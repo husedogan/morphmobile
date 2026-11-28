@@ -2976,18 +2976,75 @@ export const WheelFab: React.FC<{
                         />
                       </>
                     );
-                  case 'nova_core':
+                  case 'diamond_core':
                     return (
                       <>
-                        <circle cx="14" cy="14" r="9.4" stroke={wheelTone} strokeWidth="1.4" strokeOpacity="0.35" />
-                        <path
-                          d="M14 4.4 C15.1 10.7 17.3 12.9 23.6 14 C17.3 15.1 15.1 17.3 14 23.6 C12.9 17.3 10.7 15.1 4.4 14 C10.7 12.9 12.9 10.7 14 4.4 Z"
-                          fill={wheelTone}
+                        <polygon
+                          points="14,4.2 22.8,14 14,23.8 5.2,14"
+                          stroke={wheelTone}
+                          strokeWidth="1.9"
+                          strokeLinejoin="round"
                         />
-                        <circle cx="8.6" cy="8.6" r="1" fill={wheelTone} fillOpacity="0.65" />
-                        <circle cx="19.4" cy="8.6" r="1" fill={wheelTone} fillOpacity="0.65" />
-                        <circle cx="8.6" cy="19.4" r="1" fill={wheelTone} fillOpacity="0.65" />
-                        <circle cx="19.4" cy="19.4" r="1" fill={wheelTone} fillOpacity="0.65" />
+                        <polygon points="14,8.6 18.4,14 14,19.4 9.6,14" fill={wheelTone} />
+                      </>
+                    );
+                  case 'infinity_loop':
+                    return (
+                      <path
+                        d="M9.6 17.6 C6.7 17.6 4.8 15.8 4.8 14 C4.8 12.2 6.7 10.4 9.6 10.4 C12.4 10.4 15.6 17.6 18.4 17.6 C21.3 17.6 23.2 15.8 23.2 14 C23.2 12.2 21.3 10.4 18.4 10.4 C15.6 10.4 12.4 17.6 9.6 17.6 Z"
+                        stroke={wheelTone}
+                        strokeWidth="2.1"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    );
+                  case 'pulse_wave':
+                    return (
+                      <>
+                        <circle cx="14" cy="14" r="9.6" stroke={wheelTone} strokeWidth="1.5" strokeOpacity="0.38" />
+                        <path
+                          d="M5.5 14 H9.2 L11.4 8.2 L14.4 19.6 L16.8 11.4 L18.8 14 H22.5"
+                          stroke={wheelTone}
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </>
+                    );
+                  case 'prism_tri':
+                    return (
+                      <>
+                        <polygon
+                          points="14,4.8 23.2,21.2 4.8,21.2"
+                          stroke={wheelTone}
+                          strokeWidth="2"
+                          strokeLinejoin="round"
+                        />
+                        <circle cx="14" cy="15.4" r={2.4 + toothReveal * 0.4} fill={wheelTone} />
+                      </>
+                    );
+                  case 'atom_rings':
+                    return (
+                      <>
+                        <ellipse
+                          cx="14"
+                          cy="14"
+                          rx="9.5"
+                          ry="4.2"
+                          transform="rotate(35 14 14)"
+                          stroke={wheelTone}
+                          strokeWidth="1.7"
+                        />
+                        <ellipse
+                          cx="14"
+                          cy="14"
+                          rx="9.5"
+                          ry="4.2"
+                          transform="rotate(-35 14 14)"
+                          stroke={wheelTone}
+                          strokeWidth="1.7"
+                        />
+                        <circle cx="14" cy="14" r={2.3 + toothReveal * 0.4} fill={wheelTone} />
                       </>
                     );
                   case 'minimal_dot':

@@ -201,7 +201,12 @@ export type WheelIconStylePref =
   | 'octa_shield'
   | 'blade_hex'
   | 'star_prism'
-  | 'shield_crest';
+  | 'shield_crest'
+  | 'penta_badge'
+  | 'crystal_gem'
+  | 'chevron_wing'
+  | 'cut_corner'
+  | 'cross_plus';
 
 export type WheelInnerStylePref =
   | 'auto'
@@ -214,7 +219,11 @@ export type WheelInnerStylePref =
   | 'orbit'
   | 'crosshair'
   | 'bolt'
-  | 'nova_core'
+  | 'diamond_core'
+  | 'infinity_loop'
+  | 'pulse_wave'
+  | 'prism_tri'
+  | 'atom_rings'
   | 'minimal_dot';
 
 export type WheelBurnStylePref =
@@ -256,7 +265,11 @@ export const WHEEL_INNER_STYLES: readonly WheelInnerStyleMeta[] = [
   {id: 'orbit', titleTr: 'Yörünge', titleEn: 'Orbit'},
   {id: 'crosshair', titleTr: 'Nişan', titleEn: 'Reticle'},
   {id: 'bolt', titleTr: 'Şimşek', titleEn: 'Bolt'},
-  {id: 'nova_core', titleTr: 'Nova', titleEn: 'Nova'},
+  {id: 'diamond_core', titleTr: 'Elmas', titleEn: 'Diamond'},
+  {id: 'infinity_loop', titleTr: 'Sonsuz', titleEn: 'Loop'},
+  {id: 'pulse_wave', titleTr: 'Nabız', titleEn: 'Pulse'},
+  {id: 'prism_tri', titleTr: 'Prizma', titleEn: 'Prism'},
+  {id: 'atom_rings', titleTr: 'Atom', titleEn: 'Atom'},
   {id: 'minimal_dot', titleTr: 'Nokta', titleEn: 'Dot'},
 ] as const;
 
@@ -305,10 +318,10 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
   },
   {
     id: 'star_prism',
-    titleTr: 'Yıldız',
-    titleEn: 'Star',
-    descTr: '4 uçlu',
-    descEn: '4-point star',
+    titleTr: 'Ninja Yıldız',
+    titleEn: 'Shuriken',
+    descTr: '4 kanatlı',
+    descEn: '4-wing star',
   },
   {
     id: 'shield_crest',
@@ -316,6 +329,41 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     titleEn: 'Crest',
     descTr: 'Armalı',
     descEn: 'Shield crest',
+  },
+  {
+    id: 'penta_badge',
+    titleTr: 'Beşgen',
+    titleEn: 'Pentagon',
+    descTr: '5 köşeli',
+    descEn: '5-sided',
+  },
+  {
+    id: 'crystal_gem',
+    titleTr: 'Kristal',
+    titleEn: 'Crystal',
+    descTr: 'Dikey taş',
+    descEn: 'Vertical gem',
+  },
+  {
+    id: 'chevron_wing',
+    titleTr: 'Kanat',
+    titleEn: 'Wing',
+    descTr: 'Aero kanat',
+    descEn: 'Aero wing',
+  },
+  {
+    id: 'cut_corner',
+    titleTr: 'Kesik',
+    titleEn: 'Chamfer',
+    descTr: 'Çapraz köşe',
+    descEn: 'Cut corner',
+  },
+  {
+    id: 'cross_plus',
+    titleTr: 'Artı',
+    titleEn: 'Cross',
+    descTr: 'Dörtlü kol',
+    descEn: '4-arm cross',
   },
 ] as const;
 
