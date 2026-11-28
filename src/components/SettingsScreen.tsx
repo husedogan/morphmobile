@@ -116,6 +116,9 @@ import {
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
 import {PWAInstallButton} from './PWAInstallButton';
 import {getWheelOuterShapeGeometry} from './wheelShapeGeometry';
+const DevGodModePanel = React.lazy(() =>
+  import('./DevGodModePanel').then((mod) => ({default: mod.DevGodModePanel}))
+);
 import {
   SettingsAccordionCard,
   SettingsDownloadsExtra,
@@ -130,6 +133,7 @@ export type SettingsCategory =
   | 'permissions'
   | 'storage'
   | 'experimental'
+  | 'godmode'
   | 'system';
 
 interface SettingsScreenProps {
@@ -388,7 +392,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const expTabVisibleRef = useRef(expTabVisible && expUnlocked);
   expTabVisibleRef.current = expTabVisible && expUnlocked;
 
+  const [godModeOpen, setGodModeOpen] = useState(false);
+
   const selectCategory = useCallback((nextCat: SettingsCategory) => {
+    if (nextCat !== 'godmode') {
+      setGodModeOpen(false);
+    }
     setCategory(nextCat);
   }, []);
 
@@ -540,9 +549,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     return `${h1.toString(16)}-${h2.toString(16)}` === 'd76a0e7e-3f3532d8';
   };
 
+  const openGodModeFromGate = useCallback(() => {
+    setExpGateOpen(false);
+    setExpPassInput('');
+    setExpPassError(false);
+    setExpPassVisible(false);
+    setGodModeOpen(true);
+    setCategory('godmode');
+  }, []);
+
   const handleExpUnlockSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!expUnlocked && expPassInput.trim() === '070420') {
+      openGodModeFromGate();
+      return;
+    }
     if (verifyExpPassphrase(expPassInput)) {
+      setGodModeOpen(false);
       setExpUnlocked(true);
       setExpTabVisible(true);
       setExpGateOpen(false);
@@ -973,6 +996,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       : []),
     ...(expUnlocked && expTabVisible
       ? [{id: 'experimental' as const, label: lang === 'tr' ? 'Deneysel' : 'Experimental', Icon: FlaskConical}]
+      : []),
+    ...(godModeOpen && !expUnlocked
+      ? [{id: 'godmode' as const, label: 'God Mode', Icon: Cpu}]
       : []),
     {id: 'system', label: lang === 'tr' ? 'Sistem' : 'System', Icon: Smartphone},
   ];
@@ -4468,6 +4494,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             );
           })()}
         </div>
+      )}
+
+      {category === 'godmode' && godModeOpen && !expUnlocked && (
+        <React.Suspense
+          fallback={
+            <div className="mt-4 flex min-h-[180px] items-center justify-center rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 text-xs text-[var(--muted)]">
+              {lang === 'tr' ? 'God Mode yükleniyor…' : 'Loading God Mode…'}
+            </div>
+          }
+        >
+          <DevGodModePanel
+            prefs={prefs}
+            lang={lang}
+            appVersion={APP_VERSION}
+            onShowToast={onShowToast}
+          />
+        </React.Suspense>
       )}
 
       {/* CATEGORY 5: SYSTEM (Updates, Storage & Cache, Permissions with 7-tap Experimental unlock, Developer) */}
