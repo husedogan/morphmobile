@@ -115,7 +115,12 @@ import {
 } from '../engine/nativeBridge';
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
 import {PWAInstallButton} from './PWAInstallButton';
-import {getWheelOuterShapeGeometry} from './wheelShapeGeometry';
+import {
+  getWheelOuterShapeGeometry,
+  normalizeWheelOuterShape,
+  renderWheelInnerCoreSvg,
+  renderWheelOuterOutlineSvg,
+} from './wheelShapeGeometry';
 const DevGodModePanel = React.lazy(() =>
   import('./DevGodModePanel').then((mod) => ({default: mod.DevGodModePanel}))
 );
@@ -1506,13 +1511,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               compass: 'polar_star',
               hex: 'hex_core',
             };
-            const isRoundOuter =
-              wheelIconStyle === 'wheel' ||
-              wheelIconStyle === 'morph' ||
-              wheelIconStyle === 'gear' ||
-              wheelIconStyle === 'compass' ||
-              wheelIconStyle === 'hex';
-            const activeOuterId: WheelIconStylePref = isRoundOuter ? 'wheel' : wheelIconStyle;
+            const activeOuterId: WheelIconStylePref = normalizeWheelOuterShape(wheelIconStyle);
             const effectiveInner: WheelInnerStylePref =
               wheelInnerStyle !== 'auto'
                 ? wheelInnerStyle
@@ -1521,151 +1520,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             const activeInnerMeta = WHEEL_INNER_STYLES.find((m) => m.id === effectiveInner);
             const wheelEnabled = prefs.showQuickWheel !== false;
 
-            const renderInnerSvg = (
-              coreId: WheelInnerStylePref,
-              opts?: {deadpoolFill?: string; deadpoolRing?: string; deadpoolEye?: string | null}
-            ) => {
-              switch (coreId) {
-                case 'auto':
-                  return (
-                    <>
-                      <circle cx="14" cy="14" r="8.5" stroke="currentColor" strokeWidth="1.7" strokeDasharray="3 2.3" />
-                      <circle cx="14" cy="14" r="2.8" fill="currentColor" />
-                    </>
-                  );
-                case 'wheel_spokes':
-                  return (
-                    <>
-                      {[0, 60, 120, 180, 240, 300].map((deg) => {
-                        const a1 = ((deg - 82) * Math.PI) / 180;
-                        const a2 = ((deg - 38) * Math.PI) / 180;
-                        const r = 9.4;
-                        return (
-                          <path
-                            key={deg}
-                            d={`M ${14 + r * Math.cos(a1)} ${14 + r * Math.sin(a1)} A ${r} ${r} 0 0 1 ${14 + r * Math.cos(a2)} ${14 + r * Math.sin(a2)}`}
-                            stroke="currentColor"
-                            strokeWidth="2.1"
-                            strokeLinecap="round"
-                          />
-                        );
-                      })}
-                      <circle cx="14" cy="14" r="2.2" fill="currentColor" />
-                    </>
-                  );
-                case 'morph_m':
-                  return (
-                    <>
-                      <circle cx="14" cy="14" r="9.4" stroke="currentColor" strokeWidth="1.6" strokeOpacity="0.4" />
-                      <text x="14" y="18" textAnchor="middle" fontSize="13.5" fontWeight="800" fill="currentColor">
-                        m
-                      </text>
-                    </>
-                  );
-                case 'gear_hub':
-                  return (
-                    <>
-                      <circle cx="14" cy="14" r="6.8" stroke="currentColor" strokeWidth="2.4" strokeDasharray="3.1 2" />
-                      <circle cx="14" cy="14" r="2.8" fill="currentColor" />
-                    </>
-                  );
-                case 'polar_star':
-                  return (
-                    <path
-                      d="M14 4.5 L16.5 11.5 L23.5 14 L16.5 16.5 L14 23.5 L11.5 16.5 L4.5 14 L11.5 11.5 Z"
-                      fill="currentColor"
-                    />
-                  );
-                case 'hex_core':
-                  return (
-                    <>
-                      <polygon
-                        points="14,4.5 22,9 22,19 14,23.5 6,19 6,9"
-                        stroke="currentColor"
-                        strokeWidth="1.9"
-                        strokeLinejoin="round"
-                      />
-                      <circle cx="14" cy="14" r="2.6" fill="currentColor" />
-                    </>
-                  );
-                case 'turbine':
-                  return (
-                    <>
-                      {[0, 120, 240].map((deg) => (
-                        <path
-                          key={deg}
-                          d="M14 14 Q 18 7.5 22.8 10.5 Q 19.5 14.5 14 14 Z"
-                          fill="currentColor"
-                          transform={`rotate(${deg} 14 14)`}
-                        />
-                      ))}
-                      <circle cx="14" cy="14" r="2.4" fill="currentColor" />
-                    </>
-                  );
-                case 'orbit':
-                  return (
-                    <>
-                      <path
-                        d="M 8.2 10.2 A 6.9 6.9 0 0 1 19.8 10.2"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                      />
-                      <path
-                        d="M 19.8 17.8 A 6.9 6.9 0 0 1 8.2 17.8"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeOpacity="0.8"
-                      />
-                      <circle cx="20" cy="10.4" r="1.5" fill="currentColor" />
-                      <circle cx="8" cy="17.6" r="1.5" fill="currentColor" fillOpacity="0.85" />
-                      <circle cx="14" cy="14" r="2.4" fill="currentColor" />
-                    </>
-                  );
-                case 'bolt':
-                  return (
-                    <>
-                      <circle cx="14" cy="14" r="9.6" stroke="currentColor" strokeWidth="1.5" strokeOpacity="0.38" />
-                      <path
-                        d="M15.4 5.4 L9.0 14.6 H13.6 L12.5 22.6 L19.0 13.2 H14.4 Z"
-                        fill="currentColor"
-                        strokeLinejoin="round"
-                      />
-                    </>
-                  );
-                case 'diamond_core':
-                  return (
-                    <>
-                      <polygon
-                        points="14,4.2 22.8,14 14,23.8 5.2,14"
-                        stroke="currentColor"
-                        strokeWidth="1.9"
-                        strokeLinejoin="round"
-                      />
-                      <polygon points="14,8.6 18.4,14 14,19.4 9.6,14" fill="currentColor" />
-                    </>
-                  );
-                case 'infinity_loop':
-                  return (
-                    <path
-                      d="M9.6 17.6 C6.7 17.6 4.8 15.8 4.8 14 C4.8 12.2 6.7 10.4 9.6 10.4 C12.4 10.4 15.6 17.6 18.4 17.6 C21.3 17.6 23.2 15.8 23.2 14 C23.2 12.2 21.3 10.4 18.4 10.4 C15.6 10.4 12.4 17.6 9.6 17.6 Z"
-                      stroke="currentColor"
-                      strokeWidth="2.1"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  );
-                case 'minimal_dot':
-                default:
-                  return (
-                    <>
-                      <circle cx="14" cy="14" r="8.5" stroke="currentColor" strokeWidth="1.8" strokeOpacity="0.55" />
-                      <circle cx="14" cy="14" r="3.4" fill="currentColor" />
-                    </>
-                  );
-              }
-            };
+            const renderInnerSvg = (coreId: WheelInnerStylePref) => renderWheelInnerCoreSvg(coreId);
 
             const previewShapeGeom = getWheelOuterShapeGeometry(activeOuterId);
             const previewBadgeStyle: React.CSSProperties =
@@ -1673,17 +1528,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 ? {transform: 'rotate(45deg) scale(0.84)', borderRadius: '10px'}
                 : activeOuterId === 'squircle'
                   ? {borderRadius: '12px'}
-                  : activeOuterId === 'pebble_soft'
-                    ? {borderRadius: '62% 38% 46% 54% / 60% 42% 58% 40%'}
-                    : activeOuterId === 'arch_dome'
-                      ? {borderRadius: '999px 999px 10px 10px'}
-                      : activeOuterId === 'leaf_drop'
-                        ? {borderRadius: '999px 999px 999px 6px'}
-                        : activeOuterId === 'pill_dock'
-                          ? {width: '50px', height: '32px', borderRadius: '999px'}
-                          : previewShapeGeom.clipPath
-                            ? {clipPath: previewShapeGeom.clipPath, borderRadius: 0}
-                            : {borderRadius: '999px'};
+                  : activeOuterId === 'pill_dock'
+                    ? {width: '50px', height: '32px', borderRadius: '999px'}
+                    : previewShapeGeom.clipPath
+                      ? {clipPath: previewShapeGeom.clipPath, borderRadius: 0}
+                      : {borderRadius: '999px'};
 
             const effectivePreviewCore: WheelInnerStylePref =
               effectiveInner !== 'auto'
@@ -1869,7 +1718,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       {activeOuterMeta ? (lang === 'tr' ? activeOuterMeta.titleTr : activeOuterMeta.titleEn) : ''}
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                  <div className="grid grid-cols-4 gap-1.5">
                     {WHEEL_OUTER_SHAPES.map((shape) => {
                       const selected = activeOuterId === shape.id;
                       const shapeTitle = lang === 'tr' ? shape.titleTr : shape.titleEn;
@@ -1904,46 +1753,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             fill="none"
                             className="h-5.5 w-5.5"
                           >
-                            {shape.id === 'wheel' && <circle cx="14" cy="14" r="9.5" stroke="currentColor" strokeWidth="2" />}
-                            {shape.id === 'squircle' && <rect x="4.5" y="4.5" width="19" height="19" rx="5.5" stroke="currentColor" strokeWidth="2" />}
-                            {shape.id === 'diamond' && (
-                              <rect x="7" y="7" width="14" height="14" rx="3.2" transform="rotate(45 14 14)" stroke="currentColor" strokeWidth="2" />
-                            )}
-                            {shape.id === 'pill_dock' && <rect x="2.5" y="8" width="23" height="12" rx="6" stroke="currentColor" strokeWidth="2" />}
-                            {shape.id === 'octa_shield' && (
-                              <polygon points="9.8,4 18.2,4 24,9.8 24,18.2 18.2,24 9.8,24 4,18.2 4,9.8" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-                            )}
-                            {shape.id === 'blade_hex' && (
-                              <polygon points="8.5,4.5 19.5,4.5 24.5,14 19.5,23.5 8.5,23.5 3.5,14" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-                            )}
-                            {shape.id === 'star_prism' && (
-                              <path d="M14 3.2L17.8 10.2L24.8 14L17.8 17.8L14 24.8L10.2 17.8L3.2 14L10.2 10.2Z" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" />
-                            )}
-                            {shape.id === 'shield_crest' && (
-                              <polygon points="14,3.8 23.2,8.8 21.4,19.4 14,24.2 6.6,19.4 4.8,8.8" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-                            )}
-                            {shape.id === 'clover_four' && (
-                              <path
-                                d="M14 7.5 C15.2 4.4 20.5 4.4 20.5 8.5 C20.5 9.8 19.6 11 18.5 11.8 C21.8 11.4 23.6 15.8 20.5 19.5 C18.5 21.8 15.8 20.8 14 19 C12.2 20.8 9.5 21.8 7.5 19.5 C4.4 15.8 6.2 11.4 9.5 11.8 C8.4 11 7.5 9.8 7.5 8.5 C7.5 4.4 12.8 4.4 14 7.5 Z"
-                                stroke="currentColor"
-                                strokeWidth="1.9"
-                                strokeLinejoin="round"
-                              />
-                            )}
-                            {shape.id === 'pebble_soft' && (
-                              <path
-                                d="M15.8 4.6 C20.4 4.8 23.4 8.2 23.4 13.4 C23.4 18.8 19.6 23.4 13.6 23.4 C7.8 23.4 4.6 19.6 4.6 14.2 C4.6 8.4 9.8 4.3 15.8 4.6 Z"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinejoin="round"
-                              />
-                            )}
-                            {shape.id === 'arch_dome' && (
-                              <path d="M5.5 23 V13.5 A8.5 8.5 0 0 1 22.5 13.5 V23 Q22.5 24 21.5 24 H6.5 Q5.5 24 5.5 23 Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-                            )}
-                            {shape.id === 'leaf_drop' && (
-                              <path d="M14 4.5 A9.5 9.5 0 0 1 23.5 14 V21.5 Q23.5 23.5 21.5 23.5 H14 A9.5 9.5 0 0 1 14 4.5 Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-                            )}
+                            {renderWheelOuterOutlineSvg(shape.id)}
                           </svg>
                         </button>
                       );
@@ -1961,7 +1771,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       {activeInnerMeta ? (lang === 'tr' ? activeInnerMeta.titleTr : activeInnerMeta.titleEn) : ''}
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                  <div className="grid grid-cols-4 gap-1.5">
                     {WHEEL_INNER_STYLES.map((core) => {
                       const selected = effectiveInner === core.id;
                       const coreTitle = lang === 'tr' ? core.titleTr : core.titleEn;

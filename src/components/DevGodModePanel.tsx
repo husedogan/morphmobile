@@ -187,7 +187,18 @@ const GOD_MODE_THEMES: ReadonlyArray<GodModeThemeDef> = [
 
 const DESIGN_KEY = 'morph_godmode_design_v1';
 const SNAPSHOTS_KEY = 'morph_admin_snapshots_v1';
-const PROTECTED_LS_PREFIXES = ['morph_studio_prefs_v1', 'morph_library_', DESIGN_KEY, SNAPSHOTS_KEY];
+/** Explicit allowlist of temporary LocalStorage keys. All unknown keys are protected by default. */
+const TEMP_LS_PREFIXES = ['__morph_diag_probe__', 'morph_tmp_', 'morph_cache_'];
+
+function isTempStorageKey(key: string): boolean {
+  return TEMP_LS_PREFIXES.some((p) => key.startsWith(p));
+}
+
+function redactSensitiveText(raw: string): string {
+  return raw
+    .replace(/(token|key|secret|password|auth)["']?\s*[:=]\s*["']?[^"'\s,}]+/gi, '$1: "***"')
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer ***');
+}
 
 interface RuntimeTelemetry {
   fps: number;
@@ -229,6 +240,8 @@ interface DiagCheckResult {
   detail: string;
 }
 
+type DiagSubsystemStatus = 'passed' | 'warn' | 'fail' | 'unsupported' | 'untested';
+
 interface DeviceReadinessReport {
   cpuCores: number | null;
   deviceMemoryGb: number | null;
@@ -242,7 +255,7 @@ interface DeviceReadinessReport {
   subsystems: Array<{
     id: string;
     title: string;
-    status: 'healthy' | 'warn' | 'fail';
+    status: DiagSubsystemStatus;
     summary: string;
     advice: string;
   }>;
@@ -500,6 +513,12 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   const [showImportBox, setShowImportBox] = useState(false);
   const [cmdInput, setCmdInput] = useState('');
   const [copiedPrefs, setCopiedPrefs] = useState(false);
+  const [confirmPrompt, setConfirmPrompt] = useState<{
+    title: string;
+    detail: string;
+    onConfirm: () => void;
+  } | null>(null);
+  const netAbortRef = React.useRef<AbortController | null>(null);
 
   const selectTheme = (nextId: GodModeThemeId) => {
     setThemeId(nextId);
@@ -523,7 +542,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
         list.push({
           key,
           bytes: (key.length + val.length) * 2,
-          protected: PROTECTED_LS_PREFIXES.some((p) => key.startsWith(p)),
+          protected: !isTempStorageKey(key),
         });
       }
       list.sort((a, b) => b.bytes - a.bytes);
@@ -589,7 +608,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   useEffect(() => {
     const pushLog = (kind: 'error' | 'rejection', message: string) => {
       const ts = new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
-      setRuntimeLogs((prev) => [{ts, kind, message: message.slice(0, 220)}, ...prev.slice(0, 24)]);
+      setRuntimeLogs((prev) => [{ts, kind, message: redactSensitiveText(message).slice(0, 220)}, ...prev.slice(0, 24)]);
     };
     const onErr = (e: ErrorEvent) => pushLog('error', e.message || 'Script error');
     const onRej = (e: PromiseRejectionEvent) =>
@@ -599,10 +618,28 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     return () => {
       window.removeEventListener('error', onErr);
       window.removeEventListener('unhandledrejection', onRej);
+      netAbortRef.current?.abort();
+      const root = document.documentElement;
+      delete root.dataset.devWireframe;
+      delete root.dataset.devHitboxes;
+      delete root.dataset.devGrid;
+      delete root.dataset.devAnim;
+      delete root.dataset.devFont;
+      delete root.dataset.devVision;
+      delete root.dataset.devRadius;
+      delete root.dataset.devBlur;
+      root.style.removeProperty('--dev-anim-dur');
+      root.style.removeProperty('--dev-radius-3xl');
+      root.style.removeProperty('--dev-radius-2xl');
+      root.style.removeProperty('--dev-radius-xl');
+      root.style.removeProperty('--dev-glass-blur');
     };
   }, []);
 
   useEffect(() => {
+    const navPerf = navigator as Navigator & {deviceMemory?: number};
+    const sampleIntervalMs =
+      (navigator.hardwareConcurrency || 4) < 4 || (navPerf.deviceMemory ?? 4) < 4 ? 1500 : 750;
     let rafId = 0;
     let frames = 0;
     let windowStart = performance.now();
@@ -618,7 +655,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
         }
         lastFrame = now;
         const elapsed = now - windowStart;
-        if (elapsed >= 750) {
+        if (elapsed >= sampleIntervalMs) {
           const fps = Math.max(1, Math.min(240, Math.round((frames * 1000) / elapsed)));
           const jitter = Number(maxJitter.toFixed(1));
           frames = 0;
@@ -911,33 +948,34 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       {
         id: 'video',
         title: tr('Video Düzenleyici & FFmpeg', 'Video Editor & FFmpeg'),
-        status: !wasm ? 'fail' : 'healthy',
+        status: !wasm ? 'unsupported' : 'untested',
         summary: wasm
           ? crossOriginIsolated
-            ? tr('WASM çoklu iş parçacığı ve donanım profili hazır.', 'WASM multi-thread and hardware profile ready.')
-            : tr('WASM hazır · tek iş parçacığı mod (normal).', 'WASM ready · single-thread mode (normal).')
+            ? tr('WASM çoklu iş parçacığı API mevcut.', 'WASM multi-thread API available.')
+            : tr('WASM API mevcut (tek iş parçacığı).', 'WASM API available (single-thread).')
           : tr('WebAssembly desteği bulunamadı.', 'WebAssembly support missing.'),
         advice: !wasm
           ? tr('Cihaz/WebView WebAssembly desteklemiyor.', 'Device/WebView lacks WebAssembly.')
-          : lowRam
-            ? tr('350 MB içi kurgu hazır. Büyük dosyalarda sunucu proxy önerilir.', '350 MB on-device ready. Use server proxy for larger files.')
-            : tr('350 MB’a kadar cihaz içi kurgu ve dışa aktarım hazır.', 'On-device editing and export ready up to 350 MB.'),
+          : tr(
+              'Not: WASM API varlığı FFmpeg çekirdeğinin çalıştığını kanıtlamaz; gerçek çekirdek dışa aktarımda yüklenir.',
+              'Note: WASM API presence does not prove FFmpeg execution; core loads during real export.'
+            ),
       },
       {
         id: 'image_pdf',
         title: tr('Görsel, Canvas & PDF Motoru', 'Image, Canvas & PDF Engine'),
-        status: canvasOk && webgl2 ? 'healthy' : canvasOk ? 'warn' : 'fail',
+        status: canvasOk && webgl2 ? 'passed' : canvasOk ? 'warn' : 'fail',
         summary: `${canvasOk ? 'Canvas 2D OK' : 'Canvas Fail'} · ${gpuRenderer}`,
         advice: webgl2
-          ? tr('Yüksek çözünürlüklü görsel ve PDF sayfa çizimleri hızlı.', 'High-res image and PDF canvas rendering accelerated.')
-          : tr('WebGL2 kapalı; dev görsellerde 4096px sınırı devrede.', 'WebGL2 unavailable; 4096px memory guard active.'),
+          ? tr('Canvas 2D çizimi doğrulandı ve WebGL2 mevcut.', 'Canvas 2D verified and WebGL2 available.')
+          : tr('WebGL2 kapalı; büyük görsellerde bellek sınırı devrede.', 'WebGL2 unavailable; memory guard active.'),
       },
       {
         id: 'audio',
         title: tr('Ses Stüdyosu & WebAudio', 'Audio Studio & WebAudio'),
-        status: audioOk ? 'healthy' : 'fail',
+        status: audioOk ? 'passed' : 'unsupported',
         summary: audioOk
-          ? `${results.find((r) => r.id === 'audio')?.detail ?? 'OK'} · ${tr('Canlı DSP hazır', 'Live DSP ready')}`
+          ? `${results.find((r) => r.id === 'audio')?.detail ?? 'OK'} · ${tr('AudioContext açıldı', 'AudioContext verified')}`
           : tr('AudioContext başlatılamadı.', 'AudioContext failed to initialize.'),
         advice: audioOk
           ? tr('Kırpma, birleştirme, solma ve seslendirme aktif.', 'Trim, join, fade, and voiceover ready.')
@@ -946,24 +984,26 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       {
         id: 'storage',
         title: tr('Depolama & IndexedDB', 'Storage & IndexedDB'),
-        status: idbOk && !lowDisk ? 'healthy' : idbOk ? 'warn' : 'fail',
+        status: idbOk && !lowDisk ? 'passed' : idbOk ? 'warn' : 'fail',
         summary: `${idbOk ? 'IDB OK' : 'IDB Fail'} · ${
           freeStorageMb !== null ? `${freeStorageMb} MB ${tr('boş', 'free')}` : tr('Kota bilinmiyor', 'Unknown quota')
         }`,
         advice: lowDisk
-          ? tr('Boş alan az; Disk sekmesinden önbellek temizleyin.', 'Low free space; clear caches in Disk tab.')
+          ? tr('Boş alan az; Disk sekmesinden geçici önbelleği temizleyin.', 'Low free space; clear temp cache in Disk tab.')
           : tr('.morph projeleri ve kitaplık kaydı sağlıklı.', '.morph projects and library storage healthy.'),
       },
       {
         id: 'network',
         title: tr('Ağ, İndirme & Platform', 'Network, Downloads & Platform'),
-        status: !telemetry.online ? 'warn' : netRes?.ok ? 'healthy' : 'warn',
+        status: !telemetry.online ? 'warn' : !prefs.serverUrl?.trim() ? 'untested' : netRes?.ok ? 'passed' : 'fail',
         summary: `${isNativeApp() ? 'Capacitor Android' : 'PWA / Web'} · ${
           telemetry.online ? telemetry.netType : tr('Çevrimdışı', 'Offline')
         }`,
-        advice: isNativeApp()
-          ? tr('NewPipe ve yt-dlp yerel Android motorları kullanılabilir.', 'Native Android NewPipe & yt-dlp engines available.')
-          : tr('Çevrimdışı araçlar çalışır; bağlantı indirme sunucuya bağlı.', 'Offline tools work; link downloads require server.'),
+        advice: !prefs.serverUrl?.trim()
+          ? tr('Sunucu URL tanımlı değil (yerel/cihaz içi mod).', 'Server URL not set (local/on-device mode).')
+          : netRes?.ok
+            ? tr('Sunucu sağlık kontrolü başarılı.', 'Server health check passed.')
+            : tr('Sunucuya ulaşılamadı; Ağ sekmesinden kontrol edin.', 'Server unreachable; inspect in Network tab.'),
       },
     ];
 
@@ -1000,6 +1040,8 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
         const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/webp', 0.82));
         if (blob) webpKb = Number((blob.size / 1024).toFixed(1));
       }
+      c.width = 0;
+      c.height = 0;
     } catch {
       // Ignore canvas error
     }
@@ -1043,19 +1085,28 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       onShowToast?.(tr('http:// veya https:// ile başlayan URL girin.', 'Enter an http(s) URL.'));
       return;
     }
+    netAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    netAbortRef.current = ctrl;
+    const timer = window.setTimeout(() => ctrl.abort(), 6000);
     setUrlProbeRes({loading: true, status: null, ms: null});
     const t0 = performance.now();
     try {
-      const res = await fetch(target, {method: 'HEAD', signal: AbortSignal.timeout(6000)});
+      const res = await fetch(target, {method: 'HEAD', signal: ctrl.signal});
       const ms = Math.max(1, Math.round(performance.now() - t0));
       const status = `HTTP ${res.status}`;
       setUrlProbeRes({loading: false, status, ms});
       setProbeHistory((prev) => [{url: target, status, ms}, ...prev.slice(0, 2)]);
     } catch (err) {
       const ms = Math.max(1, Math.round(performance.now() - t0));
-      const status = err instanceof Error ? err.message : 'CORS / Network';
+      const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      const status = isAbort
+        ? tr('Zaman Aşımı (6s)', 'Timeout (6s)')
+        : tr('CORS / Ağ Engeli', 'CORS / Network Block');
       setUrlProbeRes({loading: false, status, ms});
       setProbeHistory((prev) => [{url: target, status, ms}, ...prev.slice(0, 2)]);
+    } finally {
+      window.clearTimeout(timer);
     }
   };
 
@@ -1077,8 +1128,20 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   };
 
   const handleRestoreSnapshot = (snap: PrefsSnapshot) => {
-    onChangePrefs((prev) => ({...prev, ...snap.prefs}));
-    onShowToast?.(tr('Anlık görüntü geri yüklendi.', 'Snapshot restored.'));
+    const changedKeys = (Object.keys(snap.prefs) as Array<keyof Prefs>).filter(
+      (k) => snap.prefs[k] !== prefs[k]
+    );
+    setConfirmPrompt({
+      title: tr('Ayar Anlık Görüntüsünü Geri Yükle', 'Restore Settings Snapshot'),
+      detail:
+        changedKeys.length > 0
+          ? `${tr('Değişecek ayarlar', 'Changed keys')}: ${changedKeys.slice(0, 8).join(', ')}${changedKeys.length > 8 ? ` (+${changedKeys.length - 8})` : ''}`
+          : tr('Tüm ayarlar mevcut değerlerle aynı.', 'All settings match current values.'),
+      onConfirm: () => {
+        onChangePrefs((prev) => ({...prev, ...snap.prefs}));
+        onShowToast?.(tr('Anlık görüntü geri yüklendi.', 'Snapshot restored.'));
+      },
+    });
   };
 
   const handleDeleteSnapshot = (id: string) => {
@@ -1098,45 +1161,97 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   };
 
   const handleClearTempStorage = () => {
-    let removed = 0;
-    try {
-      for (const item of lsKeys) {
-        if (item.protected) continue;
-        window.localStorage.removeItem(item.key);
-        removed += 1;
-      }
-    } catch {
-      // Ignore storage errors
+    const tempItems = lsKeys.filter((k) => !k.protected);
+    if (tempItems.length === 0) {
+      onShowToast?.(tr('Silinecek geçici anahtar yok (tüm kullanıcı verileri korunuyor).', 'No temporary keys to clear.'));
+      return;
     }
-    void refreshAsyncStats();
-    onShowToast?.(tr(`${removed} geçici anahtar silindi.`, `Cleared ${removed} temp keys.`));
+    setConfirmPrompt({
+      title: tr('Geçici Anahtarları Temizle', 'Clear Temporary Keys'),
+      detail: `${tr('Silinecek geçici kayıtlar', 'Temp keys to remove')}: ${tempItems.map((t) => t.key).join(', ')}`,
+      onConfirm: () => {
+        let removed = 0;
+        try {
+          for (const item of tempItems) {
+            window.localStorage.removeItem(item.key);
+            removed += 1;
+          }
+        } catch {
+          // Ignore storage errors
+        }
+        void refreshAsyncStats();
+        onShowToast?.(tr(`${removed} geçici anahtar silindi.`, `Cleared ${removed} temp keys.`));
+      },
+    });
   };
 
-  const handlePurgeSwAndCaches = async () => {
-    try {
-      if ('caches' in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
-      }
-      if ('serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((r) => r.unregister()));
-      }
-      await refreshAsyncStats();
-      onShowToast?.(tr('SW ve tüm Cache kovaları temizlendi.', 'SW and all Cache buckets purged.'));
-    } catch {
-      onShowToast?.(tr('Önbellek temizlenemedi.', 'Failed to purge caches.'));
-    }
+  const handleClearAppCaches = () => {
+    setConfirmPrompt({
+      title: tr('Uygulama Önbelleğini (Cache) Temizle', 'Clear App Cache Storage'),
+      detail: tr(
+        'Çevrimdışı önbelleğe alınmış varlıklar silinir; bir sonraki açılışta yeniden indirilir. Kullanıcı verileri ve projeler etkilenmez.',
+        'Clears cached offline assets; they will re-download on next load. User data and projects stay safe.'
+      ),
+      onConfirm: () => {
+        void (async () => {
+          try {
+            if ('caches' in window) {
+              const keys = await caches.keys();
+              await Promise.all(keys.map((k) => caches.delete(k)));
+            }
+            await refreshAsyncStats();
+            onShowToast?.(tr('Uygulama Cache Storage temizlendi.', 'App Cache Storage cleared.'));
+          } catch {
+            onShowToast?.(tr('Önbellek temizlenemedi.', 'Failed to clear caches.'));
+          }
+        })();
+      },
+    });
   };
 
-  const handleDeleteProject = async (id: string) => {
-    try {
-      await deleteNleProjectIdb(id);
-      await refreshAsyncStats();
-      onShowToast?.(tr('Proje silindi.', 'Project deleted.'));
-    } catch {
-      onShowToast?.(tr('Silinemedi.', 'Delete failed.'));
-    }
+  const handleUnregisterSw = () => {
+    setConfirmPrompt({
+      title: tr('Service Worker Kayıtlarını Kaldır', 'Unregister Service Workers'),
+      detail: tr(
+        'Çevrimdışı PWA desteği ve arka plan güncelleme kontrolü bir sonraki sayfa yenilemesine kadar devre dışı kalır.',
+        'Offline PWA support and update checks will pause until next reload.'
+      ),
+      onConfirm: () => {
+        void (async () => {
+          try {
+            if ('serviceWorker' in navigator) {
+              const regs = await navigator.serviceWorker.getRegistrations();
+              await Promise.all(regs.map((r) => r.unregister()));
+            }
+            await refreshAsyncStats();
+            onShowToast?.(tr('Service Worker kayıtları kaldırıldı.', 'Service Workers unregistered.'));
+          } catch {
+            onShowToast?.(tr('SW kaldırılamadı.', 'Failed to unregister SW.'));
+          }
+        })();
+      },
+    });
+  };
+
+  const handleDeleteProject = (proj: ProjectItem) => {
+    setConfirmPrompt({
+      title: tr('Projeyi Kalıcı Olarak Sil', 'Permanently Delete Project'),
+      detail: tr(
+        `"${proj.projectName}" projesi silinecek. Bu işlem geri alınamaz.`,
+        `Project "${proj.projectName}" will be permanently deleted. This cannot be undone.`
+      ),
+      onConfirm: () => {
+        void (async () => {
+          try {
+            await deleteNleProjectIdb(proj.projectId);
+            await refreshAsyncStats();
+            onShowToast?.(tr('Proje silindi.', 'Project deleted.'));
+          } catch {
+            onShowToast?.(tr('Silinemedi.', 'Delete failed.'));
+          }
+        })();
+      },
+    });
   };
 
   const handleCopyPrefs = async () => {
@@ -1178,10 +1293,17 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
         onShowToast?.(tr('Geçerli ayar alanı bulunamadı.', 'No valid preference fields found.'));
         return;
       }
-      onChangePrefs((prev) => ({...prev, ...safePatch}));
-      setImportJsonText('');
-      setShowImportBox(false);
-      onShowToast?.(tr('Doğrulanmış ayarlar uygulandı.', 'Validated settings applied.'));
+      const changed = Object.keys(safePatch) as Array<keyof Prefs>;
+      setConfirmPrompt({
+        title: tr('Doğrulanmış JSON Ayarlarını Uygula', 'Apply Validated JSON Settings'),
+        detail: `${tr('Güncellenecek alanlar', 'Fields to update')}: ${changed.join(', ')}`,
+        onConfirm: () => {
+          onChangePrefs((prev) => ({...prev, ...safePatch}));
+          setImportJsonText('');
+          setShowImportBox(false);
+          onShowToast?.(tr('Doğrulanmış ayarlar uygulandı.', 'Validated settings applied.'));
+        },
+      });
     } catch {
       onShowToast?.(tr('Geçersiz JSON biçimi.', 'Invalid JSON syntax.'));
     }
@@ -1193,7 +1315,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     setCmdInput('');
     if (!cmd) return;
     if (cmd === 'clear-filmstrip') handleClearFilmstrip();
-    else if (cmd === 'purge-cache') void handlePurgeSwAndCaches();
+    else if (cmd === 'purge-cache') handleClearAppCaches();
     else if (cmd === 'scan-overflow') {
       setActiveTab('design');
       scanHorizontalOverflow();
@@ -1203,15 +1325,32 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     } else if (cmd === 'diag') {
       setActiveTab('diagnostics');
       void runEightDiagnostics();
-    } else if (cmd === 'reset') resetVisualFlags();
-    else if (cmd === 'reload') window.location.reload();
-    else if (cmd === 'hud') onChangePrefs((p) => ({...p, devPerfHud: !p.devPerfHud}));
+    } else if (cmd === 'reset') {
+      setConfirmPrompt({
+        title: tr('Görsel Testleri Sıfırla', 'Reset Visual Overrides'),
+        detail: tr('Tüm geçici görsel test katmanları kapatılacak.', 'All temporary visual debug layers will be reset.'),
+        onConfirm: resetVisualFlags,
+      });
+    } else if (cmd === 'reload') {
+      setConfirmPrompt({
+        title: tr('Uygulamayı Yeniden Yükle', 'Reload Application'),
+        detail: tr('Kaydedilmemiş geçici oturum durumu sıfırlanabilir.', 'Unsaved transient session state may reset.'),
+        onConfirm: () => window.location.reload(),
+      });
+    } else if (cmd === 'hud') onChangePrefs((p) => ({...p, devPerfHud: !p.devPerfHud}));
     else if (cmd === 'grid') toggleGridOverlay();
     else if (cmd === 'copy-logs') {
       const text = runtimeLogs.map((l) => `[${l.ts}] ${l.kind}: ${l.message}`).join('\n') || 'No runtime errors';
       void navigator.clipboard?.writeText(text);
       onShowToast?.(tr('Loglar kopyalandı.', 'Logs copied.'));
-    } else onShowToast?.('ping · diag · hud · grid · copy-logs · reset · purge-cache · reload');
+    } else {
+      onShowToast?.(
+        tr(
+          `Bilinmeyen komut "${cmd}". Geçerli: ping, diag, hud, grid, copy-logs, clear-filmstrip, purge-cache, reset, reload`,
+          `Unknown command "${cmd}". Valid: ping, diag, hud, grid, copy-logs, clear-filmstrip, purge-cache, reset, reload`
+        )
+      );
+    }
   };
 
   const fpsPct = Math.min(100, Math.max(8, Math.round((telemetry.fps / 60) * 100)));
@@ -1346,6 +1485,51 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
           })}
         </div>
       </section>
+
+      {confirmPrompt && (
+        <section
+          role="alertdialog"
+          aria-modal="false"
+          className="rounded-2xl p-3.5"
+          style={{
+            backgroundColor: activeTheme.card,
+            border: `1.5px solid ${activeTheme.accent}`,
+            boxShadow: `0 0 18px ${activeTheme.accentGlow}`,
+          }}
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-extrabold">{confirmPrompt.title}</div>
+              <p className="mt-1 text-[11px] leading-relaxed break-words" style={{color: activeTheme.muted}}>
+                {confirmPrompt.detail}
+              </p>
+              <div className="mt-2.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fn = confirmPrompt.onConfirm;
+                    setConfirmPrompt(null);
+                    fn();
+                  }}
+                  className="rounded-xl px-3 py-1.5 text-xs font-bold"
+                  style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
+                >
+                  {tr('Onayla', 'Confirm')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmPrompt(null)}
+                  className="rounded-xl px-3 py-1.5 text-xs font-semibold"
+                  style={insetStyle}
+                >
+                  {tr('İptal', 'Cancel')}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
@@ -1759,9 +1943,9 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                     <div key={sub.id} className="rounded-xl p-3" style={insetStyle}>
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          {sub.status === 'healthy' ? (
+                          {sub.status === 'passed' ? (
                             <CheckCircle2 className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-                          ) : sub.status === 'warn' ? (
+                          ) : sub.status === 'warn' || sub.status === 'untested' ? (
                             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
                           ) : (
                             <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
@@ -1769,14 +1953,18 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                           <span className="text-xs font-bold">{sub.title}</span>
                         </div>
                         <span
-                          className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                          className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold"
                           style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                         >
-                          {sub.status === 'healthy'
-                            ? tr('Sağlıklı', 'Healthy')
+                          {sub.status === 'passed'
+                            ? tr('Başarılı', 'Passed')
                             : sub.status === 'warn'
                               ? tr('Uyarı', 'Warn')
-                              : tr('Sorun', 'Issue')}
+                              : sub.status === 'unsupported'
+                                ? tr('Desteklenmiyor', 'Unsupported')
+                                : sub.status === 'untested'
+                                  ? tr('Test Edilemedi', 'Untested')
+                                  : tr('Başarısız', 'Failed')}
                         </span>
                       </div>
                       <p className="mt-1 text-[11px] font-medium" style={{color: activeTheme.ink}}>
@@ -1888,8 +2076,14 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
             </div>
           </div>
 
-          {/* Real Codec & Hardware Capability Matrix */}
-          <div className="mt-3 grid grid-cols-2 gap-2">
+          {/* Playback Hint (canPlayType) vs Hardware API Availability */}
+          <div className="mt-3 text-[10px] font-semibold" style={{color: activeTheme.muted}}>
+            {tr(
+              'Oynatma ipucu (canPlayType) & API varlığı — tam dönüştürme garantisi değildir',
+              'Playback hints (canPlayType) & API presence — not a transcode guarantee'
+            )}
+          </div>
+          <div className="mt-1.5 grid grid-cols-2 gap-2">
             {(() => {
               const v = typeof document !== 'undefined' ? document.createElement('video') : null;
               const caps = [
@@ -2122,7 +2316,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => void handleDeleteProject(p.projectId)}
+                      onClick={() => handleDeleteProject(p)}
                       aria-label="Delete project"
                       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
                       style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
@@ -2145,7 +2339,9 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                     type="button"
                     onClick={() => {
                       const val = window.localStorage.getItem(k.key) || '';
-                      setInspectedKey((prev) => (prev?.key === k.key ? null : {key: k.key, value: val.slice(0, 420)}));
+                      setInspectedKey((prev) =>
+                        prev?.key === k.key ? null : {key: k.key, value: redactSensitiveText(val).slice(0, 420)}
+                      );
                     }}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-mono break-all"
                   >
@@ -2200,7 +2396,12 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Clock className="h-4 w-4" style={{color: activeTheme.accent}} />
-                <span className="text-xs font-bold">{tr('Zaman Makinesi', 'Time Machine')}</span>
+                <div>
+                  <span className="text-xs font-bold">{tr('Zaman Makinesi', 'Time Machine')}</span>
+                  <div className="text-[10px]" style={{color: activeTheme.muted}}>
+                    {tr('Ayar Anlık Görüntüsü (Tam yedek değildir)', 'Settings Snapshot (Not a full backup)')}
+                  </div>
+                </div>
               </div>
               <button
                 type="button"
@@ -2272,8 +2473,8 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
               </div>
             </div>
 
-            {/* Deep Power Icon Action Row */}
-            <div className="mt-2.5 grid grid-cols-4 gap-1.5">
+            {/* Deep Power Icon Action Row (Separated Cache vs SW controls) */}
+            <div className="mt-2.5 grid grid-cols-5 gap-1.5">
               <button
                 type="button"
                 onClick={() => setShowImportBox((v) => !v)}
@@ -2307,12 +2508,21 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => void handlePurgeSwAndCaches()}
+                onClick={handleClearAppCaches}
+                className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-semibold"
+                style={insetStyle}
+              >
+                <Eraser className="h-4 w-4" style={{color: activeTheme.accent}} />
+                <span>{tr('Cache', 'Cache')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleUnregisterSw}
                 className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-semibold"
                 style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText, border: `1px solid ${activeTheme.accent}`}}
               >
-                <Eraser className="h-4 w-4" />
-                <span>{tr('SW Sil', 'Purge')}</span>
+                <RefreshCw className="h-4 w-4" />
+                <span>{tr('SW Sil', 'Unreg SW')}</span>
               </button>
             </div>
 
@@ -2421,14 +2631,40 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
             </div>
 
             {runtimeLogs.length > 0 && (
-              <div className="mt-3 max-h-36 space-y-1 overflow-y-auto">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{color: activeTheme.muted}}>
-                  <AlertTriangle className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                  <span>{runtimeLogs.length}</span>
+              <div className="mt-3 max-h-40 space-y-1 overflow-y-auto">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold" style={{color: activeTheme.muted}}>
+                  <div className="flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
+                    <span>{runtimeLogs.length} {tr('Log', 'Logs')}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const txt = runtimeLogs.map((l) => `[${l.ts}] ${l.kind.toUpperCase()}: ${l.message}`).join('\n');
+                        void navigator.clipboard?.writeText(txt);
+                        onShowToast?.(tr('Loglar kopyalandı.', 'Logs copied.'));
+                      }}
+                      aria-label="Copy logs"
+                      className="flex h-6 w-6 items-center justify-center rounded-md"
+                      style={insetStyle}
+                    >
+                      <Copy className="h-3 w-3" style={{color: activeTheme.accent}} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRuntimeLogs([])}
+                      aria-label="Clear logs"
+                      className="flex h-6 w-6 items-center justify-center rounded-md"
+                      style={insetStyle}
+                    >
+                      <Trash2 className="h-3 w-3" style={{color: activeTheme.accent}} />
+                    </button>
+                  </div>
                 </div>
                 {runtimeLogs.map((log, i) => (
                   <div key={i} className="rounded-lg p-2 font-mono text-[11px] break-words" style={insetStyle}>
-                    <span style={{color: activeTheme.accentText}}>[{log.ts}]</span> {log.message}
+                    <span style={{color: activeTheme.accentText}}>[{log.ts}] [{log.kind.toUpperCase()}]</span> {log.message}
                   </div>
                 ))}
               </div>
