@@ -1782,6 +1782,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
             <div className="mt-2 flex flex-wrap gap-1.5">
               {(
                 [
+                  ['devCloudEasterEggEnabled', 'H ♥ S'],
                   ['devPerfHud', 'Perf HUD'],
                   ['expDedicatedStorageTab', tr('Depolama Sekmesi', 'Storage Tab')],
                   ['expUiSounds', tr('Ses Efektleri', 'UI Sounds')],
@@ -1791,12 +1792,23 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                   ['expWheelSpinEnabled', tr('Çark Dönüşü', 'Wheel Spin')],
                 ] as const
               ).map(([key, label]) => {
-                const active = Boolean(prefs[key]);
+                const active =
+                  key === 'devCloudEasterEggEnabled'
+                    ? prefs.devCloudEasterEggEnabled ?? true
+                    : Boolean(prefs[key]);
                 return (
                   <button
                     key={key}
                     type="button"
-                    onClick={() => onChangePrefs((p) => ({...p, [key]: !p[key]}))}
+                    onClick={() =>
+                      onChangePrefs((p) => ({
+                        ...p,
+                        [key]:
+                          key === 'devCloudEasterEggEnabled'
+                            ? !(p.devCloudEasterEggEnabled ?? true)
+                            : !p[key],
+                      }))
+                    }
                     className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition"
                     style={{
                       backgroundColor: active ? activeTheme.accentSoft : activeTheme.inset,
