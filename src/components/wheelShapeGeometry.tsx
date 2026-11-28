@@ -13,7 +13,12 @@ export function isPolygonOuterShape(shape: WheelIconStylePref): boolean {
     shape === 'octa_shield' ||
     shape === 'blade_hex' ||
     shape === 'star_prism' ||
-    shape === 'shield_crest'
+    shape === 'shield_crest' ||
+    shape === 'penta_badge' ||
+    shape === 'crystal_gem' ||
+    shape === 'chevron_wing' ||
+    shape === 'cut_corner' ||
+    shape === 'cross_plus'
   );
 }
 
@@ -35,9 +40,8 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
       };
     case 'star_prism':
       return {
-        clipPath:
-          'polygon(50% 2%, 63% 35%, 98% 38%, 71% 60%, 79% 95%, 50% 75%, 21% 95%, 29% 60%, 2% 38%, 37% 35%)',
-        polygonPoints: '50,2 63,35 98,38 71,60 79,95 50,75 21,95 29,60 2,38 37,35',
+        clipPath: 'polygon(50% 2%, 67% 33%, 98% 50%, 67% 67%, 50% 98%, 33% 67%, 2% 50%, 33% 33%)',
+        polygonPoints: '50,2 67,33 98,50 67,67 50,98 33,67 2,50 33,33',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
       };
@@ -45,6 +49,42 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
       return {
         clipPath: 'polygon(50% 2%, 95% 26%, 88% 78%, 50% 99%, 12% 78%, 5% 26%)',
         polygonPoints: '50,2 95,26 88,78 50,99 12,78 5,26',
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+      };
+    case 'penta_badge':
+      return {
+        clipPath: 'polygon(50% 3%, 97% 37%, 79% 94%, 21% 94%, 3% 37%)',
+        polygonPoints: '50,3 97,37 79,94 21,94 3,37',
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+      };
+    case 'crystal_gem':
+      return {
+        clipPath: 'polygon(50% 2%, 88% 25%, 88% 75%, 50% 98%, 12% 75%, 12% 25%)',
+        polygonPoints: '50,2 88,25 88,75 50,98 12,75 12,25',
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+      };
+    case 'chevron_wing':
+      return {
+        clipPath: 'polygon(50% 4%, 96% 42%, 78% 95%, 50% 76%, 22% 95%, 4% 42%)',
+        polygonPoints: '50,4 96,42 78,95 50,76 22,95 4,42',
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+      };
+    case 'cut_corner':
+      return {
+        clipPath: 'polygon(24% 4%, 96% 4%, 96% 76%, 76% 96%, 4% 96%, 4% 24%)',
+        polygonPoints: '24,4 96,4 96,76 76,96 4,96 4,24',
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+      };
+    case 'cross_plus':
+      return {
+        clipPath:
+          'polygon(34% 4%, 66% 4%, 66% 34%, 96% 34%, 96% 66%, 66% 66%, 66% 96%, 34% 96%, 34% 66%, 4% 66%, 4% 34%, 34% 34%)',
+        polygonPoints: '34,4 66,4 66,34 96,34 96,66 66,66 66,96 34,96 34,66 4,66 4,34 34,34',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
       };
