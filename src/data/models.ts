@@ -214,6 +214,7 @@ export type WheelInnerStylePref =
   | 'orbit'
   | 'crosshair'
   | 'bolt'
+  | 'nova_core'
   | 'minimal_dot';
 
 export type WheelBurnStylePref =
@@ -255,6 +256,7 @@ export const WHEEL_INNER_STYLES: readonly WheelInnerStyleMeta[] = [
   {id: 'orbit', titleTr: 'Yörünge', titleEn: 'Orbit'},
   {id: 'crosshair', titleTr: 'Nişan', titleEn: 'Reticle'},
   {id: 'bolt', titleTr: 'Şimşek', titleEn: 'Bolt'},
+  {id: 'nova_core', titleTr: 'Nova', titleEn: 'Nova'},
   {id: 'minimal_dot', titleTr: 'Nokta', titleEn: 'Dot'},
 ] as const;
 
