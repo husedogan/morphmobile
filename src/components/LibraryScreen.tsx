@@ -45,6 +45,7 @@ interface LibraryScreenProps {
   simpleMode?: boolean;
   showStorageSummary?: boolean;
   showFoldersBar?: boolean;
+  showFolderLabels?: boolean;
   onDownload: (item: ExportItem) => void;
   onShare: (item: ExportItem) => void;
   onDelete: (id: string) => void;
@@ -65,6 +66,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   simpleMode = false,
   showStorageSummary = true,
   showFoldersBar = true,
+  showFolderLabels = false,
   onDownload,
   onShare,
   onDelete,
@@ -462,35 +464,56 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           </div>
           )}
 
-          {/* Folder / Tag Filter Bar */}
+          {/* Folder / Tag Filter Bar (Single-row icon-first; labels optional via Experimental setting) */}
           {showFoldersBar && (
-          <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
             <button
               type="button"
               onClick={() => setActiveFolder('all')}
-              className={`min-h-[30px] shrink-0 rounded-lg border px-2 py-1 text-[10px] font-bold ${
+              title={lang === 'tr' ? 'Tüm Klasörler' : 'All Folders'}
+              aria-label={lang === 'tr' ? 'Tüm Klasörler' : 'All Folders'}
+              className={`flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
+                showFolderLabels ? 'px-2.5' : 'w-9'
+              } ${
                 activeFolder === 'all'
                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                  : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                  : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
               }`}
             >
-              {lang === 'tr' ? 'Tümü' : 'All'}
+              <LayoutGrid className="h-4 w-4 shrink-0" />
+              {showFolderLabels && <span>{lang === 'tr' ? 'Tümü' : 'All'}</span>}
             </button>
-            {folders.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setActiveFolder(activeFolder === f.id ? 'all' : f.id)}
-                className={`flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold ${
-                  activeFolder === f.id
-                    ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)]'
-                    : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
-                }`}
-              >
-                <span className="h-1.5 w-1.5 rounded-full" style={{backgroundColor: f.color}} />
-                <span>{f.name}</span>
-              </button>
-            ))}
+            {folders.map((f) => {
+              const norm = `${f.id} ${f.name}`.toLowerCase();
+              const FolderIcon =
+                norm.includes('sosyal') || norm.includes('social')
+                  ? Share2
+                  : norm.includes('müzik') || norm.includes('music') || norm.includes('ses') || norm.includes('audio')
+                    ? Music
+                    : norm.includes('belge') || norm.includes('doc')
+                      ? FileText
+                      : FolderOpen;
+              const isActive = activeFolder === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  title={f.name}
+                  aria-label={f.name}
+                  onClick={() => setActiveFolder(isActive ? 'all' : f.id)}
+                  className={`flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
+                    showFolderLabels ? 'px-2.5' : 'w-9'
+                  } ${
+                    isActive
+                      ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)]'
+                      : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <FolderIcon className="h-4 w-4 shrink-0" style={{color: f.color}} />
+                  {showFolderLabels && <span>{f.name}</span>}
+                </button>
+              );
+            })}
             {addingFolder ? (
               <div className="flex shrink-0 items-center gap-1">
                 <input
@@ -531,10 +554,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setAddingFolder(true)}
-                className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-dashed border-[var(--line)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                title={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
+                aria-label={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-dashed border-[var(--line)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
               >
-                <FolderPlus className="h-3.5 w-3.5" />
-                <span>{lang === 'tr' ? 'Klasör' : 'Folder'}</span>
+                <FolderPlus className="h-4 w-4" />
               </button>
             )}
           </div>

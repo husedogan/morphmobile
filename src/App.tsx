@@ -2748,6 +2748,7 @@ export default function App() {
             simpleMode={isSimpleMode}
             showStorageSummary={!isSimpleMode && prefs.proLibShowStorageSummary !== false}
             showFoldersBar={!isSimpleMode && prefs.proLibShowFoldersBar !== false}
+            showFolderLabels={Boolean(prefs.expFolderLabels)}
             onDownload={handleSaveOrDownload}
             onShare={handleShareItem}
             onDelete={handleDeleteExport}
