@@ -1224,17 +1224,9 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
               <Cpu className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h2 className="text-sm font-extrabold tracking-wide leading-tight">
-                  {tr('YÖNETİCİ PANELİ', 'ADMIN PANEL')}
-                </h2>
-                <span
-                  className="rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase"
-                  style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
-                >
-                  Admin
-                </span>
-              </div>
+              <h2 className="text-sm font-extrabold tracking-wide leading-tight">
+                {tr('YÖNETİCİ PANELİ', 'ADMIN PANEL')}
+              </h2>
               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]" style={{color: activeTheme.muted}}>
                 <span>v{appVersion}</span>
                 <span>·</span>
