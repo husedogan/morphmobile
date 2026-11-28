@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  Cpu,
   Database,
   Download,
   Eraser,
@@ -12,6 +13,9 @@ import {
   Gauge,
   Globe,
   HardDrive,
+  Layers,
+  Lock,
+  MousePointerClick,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -19,17 +23,22 @@ import {
   Server,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Terminal,
   Trash2,
+  Type,
+  Wifi,
+  WifiOff,
+  Zap,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {Prefs} from '../data/models';
 import {clearFilmstripCache, getFilmstripCacheStats} from '../engine/filmstripEngine';
 import {isNativeApp} from '../engine/nativeBridge';
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
+import {ServerHealth, checkServerHealth} from '../engine/serverApi';
 
 type ProjectItem = Awaited<ReturnType<typeof listNleProjectsIdb>>[number];
-import {ServerHealth, checkServerHealth} from '../engine/serverApi';
 
 interface DevGodModePanelProps {
   prefs: Prefs;
@@ -45,14 +54,14 @@ type GodModeBrandMode = 'god_mode' | 'administrator';
 interface GodModeThemeDef {
   id: GodModeThemeId;
   name: string;
-  descTr: string;
-  descEn: string;
   bg: string;
   card: string;
   inset: string;
   border: string;
   accent: string;
+  accentEnd: string;
   accentSoft: string;
+  accentGlow: string;
   accentText: string;
   ink: string;
   muted: string;
@@ -63,29 +72,29 @@ const GOD_MODE_THEMES: ReadonlyArray<GodModeThemeDef> = [
   {
     id: 'obsidian',
     name: 'Obsidian Violet',
-    descTr: 'Koyu kömür · Mor neon',
-    descEn: 'Deep charcoal · Violet neon',
-    bg: '#09090F',
-    card: '#131320',
-    inset: '#0D0D16',
+    bg: '#08080E',
+    card: '#12121E',
+    inset: '#0C0C15',
     border: 'rgba(139, 92, 246, 0.30)',
     accent: '#8B5CF6',
+    accentEnd: '#38BDF8',
     accentSoft: 'rgba(139, 92, 246, 0.16)',
+    accentGlow: 'rgba(139, 92, 246, 0.28)',
     accentText: '#C4B5FD',
     ink: '#F4F4F8',
-    muted: '#A1A1BA',
+    muted: '#9D9DB8',
   },
   {
     id: 'cyber',
     name: 'Cyber Command',
-    descTr: 'Gece mavisi · Camgöbeği',
-    descEn: 'Night canvas · Cyan neon',
-    bg: '#060913',
-    card: '#0D1526',
-    inset: '#080E1B',
+    bg: '#050912',
+    card: '#0C1424',
+    inset: '#080D1A',
     border: 'rgba(6, 182, 212, 0.32)',
     accent: '#06B6D4',
+    accentEnd: '#A855F7',
     accentSoft: 'rgba(6, 182, 212, 0.16)',
+    accentGlow: 'rgba(6, 182, 212, 0.28)',
     accentText: '#67E8F9',
     ink: '#ECFEFF',
     muted: '#94A3B8',
@@ -93,44 +102,44 @@ const GOD_MODE_THEMES: ReadonlyArray<GodModeThemeDef> = [
   {
     id: 'minimal',
     name: 'Minimal Ops',
-    descTr: 'Nötr grafit · Yüksek kontrast',
-    descEn: 'Neutral graphite · High clarity',
-    bg: '#0A0A0B',
-    card: '#141416',
-    inset: '#0E0E10',
+    bg: '#09090B',
+    card: '#131316',
+    inset: '#0D0D10',
     border: 'rgba(228, 228, 231, 0.22)',
     accent: '#E4E4E7',
-    accentSoft: 'rgba(228, 228, 231, 0.14)',
+    accentEnd: '#71717A',
+    accentSoft: 'rgba(228, 228, 231, 0.13)',
+    accentGlow: 'rgba(228, 228, 231, 0.18)',
     accentText: '#FAFAFA',
     ink: '#FAFAFA',
     muted: '#A1A1AA',
   },
   {
     id: 'holographic',
-    name: 'Holographic Lab',
-    descTr: 'Katmanlı cam · İndigo',
-    descEn: 'Layered glass · Indigo',
+    name: 'Holographic',
     bg: '#070614',
-    card: '#14122B',
-    inset: '#0C0A1C',
-    border: 'rgba(99, 102, 241, 0.35)',
+    card: '#13112A',
+    inset: '#0B091B',
+    border: 'rgba(99, 102, 241, 0.36)',
     accent: '#22D3EE',
+    accentEnd: '#818CF8',
     accentSoft: 'rgba(34, 211, 238, 0.15)',
+    accentGlow: 'rgba(99, 102, 241, 0.30)',
     accentText: '#67E8F9',
     ink: '#EEF2FF',
     muted: '#A5B4FC',
   },
   {
     id: 'terminal',
-    name: 'Command Terminal',
-    descTr: 'Saf siyah · Monospace',
-    descEn: 'Pure black · Monospace',
-    bg: '#050705',
-    card: '#0B110D',
+    name: 'Terminal',
+    bg: '#040705',
+    card: '#0A110C',
     inset: '#060B07',
-    border: 'rgba(34, 197, 94, 0.32)',
+    border: 'rgba(34, 197, 94, 0.34)',
     accent: '#22C55E',
+    accentEnd: '#10B981',
     accentSoft: 'rgba(34, 197, 94, 0.15)',
+    accentGlow: 'rgba(34, 197, 94, 0.25)',
     accentText: '#86EFAC',
     ink: '#DCFCE7',
     muted: '#86EFAC',
@@ -144,6 +153,7 @@ const PROTECTED_LS_PREFIXES = ['morph_studio_prefs_v1', 'morph_library_', DESIGN
 
 interface RuntimeTelemetry {
   fps: number;
+  fpsHistory: number[];
   domNodes: number;
   heapUsedMb: number | null;
   heapLimitMb: number | null;
@@ -174,6 +184,89 @@ function formatMb(bytes: number | undefined | null): number | null {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return null;
   return Number((bytes / (1024 * 1024)).toFixed(1));
 }
+
+const RadialGauge: React.FC<{
+  pct: number;
+  label: string;
+  value: string;
+  accent: string;
+  accentEnd: string;
+  muted: string;
+}> = ({pct, label, value, accent, accentEnd, muted}) => {
+  const r = 24;
+  const circ = 2 * Math.PI * r;
+  const clamped = Math.min(100, Math.max(0, pct));
+  const offset = circ - (clamped / 100) * circ;
+  const gradId = React.useId();
+
+  return (
+    <div className="flex items-center gap-2.5">
+      <svg width="60" height="60" viewBox="0 0 60 60" className="shrink-0">
+        <defs>
+          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor={accent} />
+            <stop offset="100%" stopColor={accentEnd} />
+          </linearGradient>
+        </defs>
+        <circle cx="30" cy="30" r={r} fill="none" stroke="rgba(255,255,255,0.09)" strokeWidth="5.5" />
+        <circle
+          cx="30"
+          cy="30"
+          r={r}
+          fill="none"
+          stroke={`url(#${gradId})`}
+          strokeWidth="5.5"
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          strokeDashoffset={offset}
+          transform="rotate(-90 30 30)"
+          style={{transition: 'stroke-dashoffset 280ms ease'}}
+        />
+        <text
+          x="30"
+          y="33"
+          textAnchor="middle"
+          fill="currentColor"
+          fontSize="12"
+          fontWeight="700"
+        >
+          {value}
+        </text>
+      </svg>
+      <div className="min-w-0">
+        <div className="truncate text-[11px] font-semibold" style={{color: muted}}>
+          {label}
+        </div>
+        <div className="text-xs font-bold">{clamped}%</div>
+      </div>
+    </div>
+  );
+};
+
+const FpsSparkline: React.FC<{values: number[]; accent: string; accentSoft: string}> = ({
+  values,
+  accent,
+  accentSoft,
+}) => {
+  const w = 140;
+  const h = 34;
+  const pts = values.length >= 2 ? values : [60, 60];
+  const step = w / Math.max(1, pts.length - 1);
+  const coords = pts.map((v, i) => {
+    const x = i * step;
+    const y = h - 4 - (Math.min(65, Math.max(0, v)) / 65) * (h - 8);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const line = `M ${coords.join(' L ')}`;
+  const area = `${line} L ${w},${h} L 0,${h} Z`;
+
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-8 w-full overflow-visible">
+      <path d={area} fill={accentSoft} />
+      <path d={line} fill="none" stroke={accent} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+};
 
 export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   prefs,
@@ -216,6 +309,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     const conn = (navigator as Navigator & {connection?: {effectiveType?: string}}).connection;
     return {
       fps: 60,
+      fpsHistory: [60, 60, 60],
       domNodes: typeof document !== 'undefined' ? document.querySelectorAll('*').length : 0,
       heapUsedMb: null,
       heapLimitMb: null,
@@ -326,15 +420,12 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       // Ignore storage estimate unavailability
     }
     try {
-      const list = await listNleProjectsIdb();
-      setProjects(list);
+      setProjects(await listNleProjectsIdb());
     } catch {
       setProjects([]);
     }
     try {
-      if ('caches' in window) {
-        setCacheNames(await caches.keys());
-      }
+      if ('caches' in window) setCacheNames(await caches.keys());
       if ('serviceWorker' in navigator) {
         const regs = await navigator.serviceWorker.getRegistrations();
         setSwCount(regs.length);
@@ -358,7 +449,6 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     void refreshAsyncStats();
   }, [refreshAsyncStats]);
 
-  // Capture runtime errors & unhandled rejections while God Mode is open
   useEffect(() => {
     const pushLog = (kind: 'error' | 'rejection', message: string) => {
       const ts = new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
@@ -375,7 +465,6 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     };
   }, []);
 
-  // Live FPS & heap sampler (active only while panel is mounted and visible)
   useEffect(() => {
     let rafId = 0;
     let frames = 0;
@@ -385,7 +474,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       if (!document.hidden) {
         frames += 1;
         const elapsed = now - windowStart;
-        if (elapsed >= 800) {
+        if (elapsed >= 750) {
           const fps = Math.max(1, Math.min(240, Math.round((frames * 1000) / elapsed)));
           frames = 0;
           windowStart = now;
@@ -401,6 +490,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
           setTelemetry((prev) => ({
             ...prev,
             fps,
+            fpsHistory: [...prev.fpsHistory.slice(-17), fps],
             domNodes: document.querySelectorAll('*').length,
             heapUsedMb: perfMem ? formatMb(perfMem.usedJSHeapSize) : null,
             heapLimitMb: perfMem ? formatMb(perfMem.jsHeapSizeLimit) : null,
@@ -487,7 +577,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     root.style.removeProperty('--dev-radius-2xl');
     root.style.removeProperty('--dev-radius-xl');
     root.style.removeProperty('--dev-glass-blur');
-    onShowToast?.(tr('Tüm geliştirici görsel ayarları sıfırlandı.', 'All developer visual overrides reset.'));
+    onShowToast?.(tr('Görsel ayarlar sıfırlandı.', 'Visual overrides reset.'));
   };
 
   const scanHorizontalOverflow = () => {
@@ -527,7 +617,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   const handleClearFilmstrip = () => {
     clearFilmstripCache();
     void refreshAsyncStats();
-    onShowToast?.(tr('Filmstrip kare önbelleği temizlendi.', 'Filmstrip frame cache cleared.'));
+    onShowToast?.(tr('Filmstrip önbelleği temizlendi.', 'Filmstrip cache cleared.'));
   };
 
   const handleClearTempStorage = () => {
@@ -542,21 +632,16 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       // Ignore storage errors
     }
     void refreshAsyncStats();
-    onShowToast?.(
-      tr(
-        `${removed} geçici anahtar temizlendi (ayarlar ve kitaplık korundu).`,
-        `Cleared ${removed} temporary keys (prefs & library preserved).`
-      )
-    );
+    onShowToast?.(tr(`${removed} geçici anahtar silindi.`, `Cleared ${removed} temp keys.`));
   };
 
   const handleDeleteProject = async (id: string) => {
     try {
       await deleteNleProjectIdb(id);
       await refreshAsyncStats();
-      onShowToast?.(tr('Video projesi silindi.', 'Video project deleted.'));
+      onShowToast?.(tr('Proje silindi.', 'Project deleted.'));
     } catch {
-      onShowToast?.(tr('Proje silinemedi.', 'Failed to delete project.'));
+      onShowToast?.(tr('Silinemedi.', 'Delete failed.'));
     }
   };
 
@@ -570,9 +655,9 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       await navigator.clipboard.writeText(JSON.stringify(safePrefs, null, 2));
       setCopiedPrefs(true);
       window.setTimeout(() => setCopiedPrefs(false), 1800);
-      onShowToast?.(tr('Ayarlar JSON panoya kopyalandı.', 'Settings JSON copied to clipboard.'));
+      onShowToast?.(tr('JSON kopyalandı.', 'JSON copied.'));
     } catch {
-      onShowToast?.(tr('Panoya kopyalanamadı.', 'Failed to copy to clipboard.'));
+      onShowToast?.(tr('Kopyalanamadı.', 'Copy failed.'));
     }
   };
 
@@ -595,18 +680,18 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   const heapPct =
     telemetry.heapUsedMb !== null && telemetry.heapLimitMb
       ? Math.min(100, Math.max(4, Math.round((telemetry.heapUsedMb / telemetry.heapLimitMb) * 100)))
-      : null;
+      : 18;
   const storagePct =
     telemetry.storageUsedMb !== null && telemetry.storageQuotaMb
       ? Math.min(100, Math.max(2, Math.round((telemetry.storageUsedMb / telemetry.storageQuotaMb) * 100)))
-      : null;
+      : 0;
 
   const tabs: Array<{id: GodModeTabId; label: string; Icon: React.FC<{className?: string}>}> = [
-    {id: 'overview', label: tr('Genel', 'Overview'), Icon: Gauge},
-    {id: 'design', label: tr('Görünüm', 'Design'), Icon: Palette},
-    {id: 'network', label: tr('Ağ', 'Network'), Icon: Globe},
-    {id: 'storage', label: tr('Depolama', 'Storage'), Icon: HardDrive},
-    {id: 'system', label: tr('Sistem', 'System'), Icon: Terminal},
+    {id: 'overview', label: tr('Genel', 'Core'), Icon: Gauge},
+    {id: 'design', label: tr('Tema', 'Theme'), Icon: Palette},
+    {id: 'network', label: tr('Ağ', 'Net'), Icon: Globe},
+    {id: 'storage', label: tr('Disk', 'Disk'), Icon: HardDrive},
+    {id: 'system', label: tr('Sistem', 'Sys'), Icon: Terminal},
   ];
 
   const cardStyle: React.CSSProperties = {
@@ -617,61 +702,76 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     backgroundColor: activeTheme.inset,
     border: `1px solid ${activeTheme.border}`,
   };
+  const gradBar = `linear-gradient(90deg, ${activeTheme.accent}, ${activeTheme.accentEnd})`;
 
   return (
     <div
-      className={`mt-4 space-y-3.5 rounded-3xl p-3 sm:p-4 ${activeTheme.mono ? 'font-mono' : ''}`}
+      className={`mt-4 space-y-3 rounded-3xl p-2.5 sm:p-4 ${activeTheme.mono ? 'font-mono' : ''}`}
       style={{
         backgroundColor: activeTheme.bg,
         border: `1px solid ${activeTheme.border}`,
+        boxShadow: `0 18px 48px -22px ${activeTheme.accentGlow}`,
         color: activeTheme.ink,
       }}
     >
-      {/* Unified Header + Harmonized Tab Bar */}
-      <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+      {/* Top Bar + Segmented Icon Tabs */}
+      <section className="rounded-2xl p-3 sm:p-4" style={cardStyle}>
+        <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <div
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-              style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accent}}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl"
+              style={{
+                background: `linear-gradient(135deg, ${activeTheme.accentSoft}, transparent)`,
+                border: `1px solid ${activeTheme.accent}`,
+                color: activeTheme.accent,
+              }}
             >
-              <Gauge className="h-4.5 w-4.5" />
+              <Cpu className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="truncate text-sm font-bold tracking-tight sm:text-base">
-                  {brandMode === 'god_mode' ? 'GOD MODE' : 'ADMINISTRATOR'}
+              <div className="flex items-center gap-1.5">
+                <h2 className="truncate text-sm font-extrabold tracking-wide">
+                  {brandMode === 'god_mode' ? 'GOD MODE' : 'ADMIN'}
                 </h2>
                 <button
                   type="button"
                   onClick={toggleBrandMode}
-                  className="shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider transition"
+                  aria-label="Toggle title"
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition"
                   style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                 >
-                  {tr('Mod', 'Mode')}
+                  <Sparkles className="h-3 w-3" />
                 </button>
               </div>
-              <p className="truncate text-[11px]" style={{color: activeTheme.muted}}>
-                v{appVersion} · {isNativeApp() ? 'Capacitor Android' : 'PWA / Web'} ·{' '}
-                {telemetry.online ? tr('Çevrimiçi', 'Online') : tr('Çevrimdışı', 'Offline')}
-              </p>
+              <div className="mt-0.5 flex items-center gap-2 text-[11px]" style={{color: activeTheme.muted}}>
+                <span>v{appVersion}</span>
+                <span>·</span>
+                <span className="flex items-center gap-1">
+                  {telemetry.online ? (
+                    <Wifi className="h-3 w-3" style={{color: activeTheme.accent}} />
+                  ) : (
+                    <WifiOff className="h-3 w-3 text-rose-400" />
+                  )}
+                  {isNativeApp() ? 'Android' : 'PWA'}
+                </span>
+              </div>
             </div>
           </div>
 
           <button
             type="button"
             onClick={() => void refreshAsyncStats()}
-            className="flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition"
+            aria-label={tr('Yenile', 'Refresh')}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition"
             style={insetStyle}
           >
-            <RefreshCw className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-            {tr('Yenile', 'Refresh')}
+            <RefreshCw className="h-4 w-4" style={{color: activeTheme.accent}} />
           </button>
         </div>
 
-        {/* Harmonized Pill Tab Bar */}
+        {/* 5-Column Icon-First Tab Switcher */}
         <div
-          className="mt-3 flex gap-1.5 overflow-x-auto rounded-xl p-1"
+          className="mt-3 grid grid-cols-5 gap-1 rounded-xl p-1"
           style={insetStyle}
           role="tablist"
         >
@@ -684,102 +784,133 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveTab(id)}
-                className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition"
+                className="relative flex flex-col items-center justify-center gap-1 rounded-lg py-2 text-[10px] font-bold transition"
                 style={{
                   backgroundColor: active ? activeTheme.accentSoft : 'transparent',
                   color: active ? activeTheme.accentText : activeTheme.muted,
                   border: `1px solid ${active ? activeTheme.accent : 'transparent'}`,
                 }}
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{label}</span>
+                <Icon className="h-4 w-4" />
+                <span className="truncate">{label}</span>
               </button>
             );
           })}
         </div>
       </section>
 
-      {/* TAB 1: OVERVIEW */}
+      {/* TAB 1: BENTO OVERVIEW (Gauges + Sparkline + Icon Quick Controls) */}
       {activeTab === 'overview' && (
-        <section className="rounded-2xl p-4" style={cardStyle}>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="rounded-xl p-3" style={insetStyle}>
-              <div className="flex items-center justify-between text-[11px]" style={{color: activeTheme.muted}}>
-                <span className="flex items-center gap-1">
-                  <Activity className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                  FPS
-                </span>
-                <span style={{color: activeTheme.accentText}}>{fpsPct}%</span>
-              </div>
-              <div className="mt-1 text-base font-bold">{telemetry.fps}</div>
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full transition-all"
-                  style={{width: `${fpsPct}%`, backgroundColor: activeTheme.accent}}
+        <div className="space-y-3">
+          <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl p-3" style={insetStyle}>
+                <RadialGauge
+                  pct={fpsPct}
+                  label="FPS"
+                  value={String(telemetry.fps)}
+                  accent={activeTheme.accent}
+                  accentEnd={activeTheme.accentEnd}
+                  muted={activeTheme.muted}
                 />
+                <div className="mt-2">
+                  <FpsSparkline
+                    values={telemetry.fpsHistory}
+                    accent={activeTheme.accent}
+                    accentSoft={activeTheme.accentSoft}
+                  />
+                </div>
               </div>
-            </div>
 
-            <div className="rounded-xl p-3" style={insetStyle}>
-              <div className="flex items-center gap-1 text-[11px]" style={{color: activeTheme.muted}}>
-                <Smartphone className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                {tr('Ekran / DPR', 'Viewport / DPR')}
-              </div>
-              <div className="mt-1 text-sm font-bold">
-                {telemetry.viewport} · {telemetry.dpr}x
-              </div>
-              <div className="mt-2 text-[10px]" style={{color: activeTheme.muted}}>
-                {telemetry.domNodes} {tr('DOM düğümü', 'DOM nodes')}
-              </div>
-            </div>
-
-            <div className="rounded-xl p-3" style={insetStyle}>
-              <div className="flex items-center justify-between text-[11px]" style={{color: activeTheme.muted}}>
-                <span className="flex items-center gap-1">
-                  <Database className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                  JS Heap
-                </span>
-                {heapPct !== null && <span style={{color: activeTheme.accentText}}>{heapPct}%</span>}
-              </div>
-              <div className="mt-1 text-sm font-bold">
-                {telemetry.heapUsedMb !== null ? `${telemetry.heapUsedMb} MB` : '—'}
-              </div>
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full transition-all"
-                  style={{width: `${heapPct ?? 12}%`, backgroundColor: activeTheme.accent}}
+              <div className="rounded-xl p-3" style={insetStyle}>
+                <RadialGauge
+                  pct={heapPct}
+                  label="JS Heap"
+                  value={telemetry.heapUsedMb !== null ? `${Math.round(telemetry.heapUsedMb)}` : '—'}
+                  accent={activeTheme.accentEnd}
+                  accentEnd={activeTheme.accent}
+                  muted={activeTheme.muted}
                 />
+                <div className="mt-3 grid grid-cols-2 gap-1.5 text-[10px]" style={{color: activeTheme.muted}}>
+                  <div className="flex items-center gap-1 truncate">
+                    <Smartphone className="h-3 w-3 shrink-0" style={{color: activeTheme.accent}} />
+                    <span className="truncate">{telemetry.viewport}</span>
+                  </div>
+                  <div className="flex items-center gap-1 truncate">
+                    <Layers className="h-3 w-3 shrink-0" style={{color: activeTheme.accent}} />
+                    <span>{telemetry.domNodes}</span>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div className="rounded-xl p-3" style={insetStyle}>
-              <div className="flex items-center gap-1 text-[11px]" style={{color: activeTheme.muted}}>
-                <Film className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                {tr('Filmstrip / Proje', 'Filmstrip / Proj')}
+            {/* Filmstrip & Projects Strip */}
+            <div className="mt-2.5 grid grid-cols-3 gap-2">
+              <div className="flex items-center gap-2 rounded-xl p-2.5" style={insetStyle}>
+                <Film className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold">{telemetry.filmstripCached}</div>
+                  <div className="truncate text-[10px]" style={{color: activeTheme.muted}}>
+                    {tr('Kare', 'Frames')}
+                  </div>
+                </div>
               </div>
-              <div className="mt-1 text-sm font-bold">
-                {telemetry.filmstripCached} {tr('kare', 'frames')} · {projects.length}
+              <div className="flex items-center gap-2 rounded-xl p-2.5" style={insetStyle}>
+                <Database className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold">{projects.length}</div>
+                  <div className="truncate text-[10px]" style={{color: activeTheme.muted}}>
+                    {tr('Proje', 'Proj')}
+                  </div>
+                </div>
               </div>
-              <div className="mt-2 text-[10px]" style={{color: activeTheme.muted}}>
-                {tr('Aktif çözücü:', 'Runners:')} {telemetry.filmstripRunners} ·{' '}
-                {tr('Kuyruk:', 'Queue:')} {telemetry.filmstripPending}
+              <div className="flex items-center gap-2 rounded-xl p-2.5" style={insetStyle}>
+                <Activity className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold">{telemetry.dpr}x</div>
+                  <div className="truncate text-[10px]" style={{color: activeTheme.muted}}>
+                    DPR
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+
+          {/* Icon-First Quick Toggles */}
+          <section className="rounded-2xl p-3.5" style={cardStyle}>
+            <div className="grid grid-cols-4 gap-2">
+              {[
+                {active: wireframe, onClick: toggleWireframe, Icon: Eye, label: tr('Çizgi', 'Wire')},
+                {active: hitboxes, onClick: toggleHitboxes, Icon: MousePointerClick, label: tr('Dokun', 'Hit')},
+                {active: monoFont, onClick: toggleMonoFont, Icon: Type, label: 'Mono'},
+                {active: instantAnim, onClick: toggleInstantAnim, Icon: Zap, label: tr('Hız', 'Fast')},
+              ].map((btn) => (
+                <button
+                  key={btn.label}
+                  type="button"
+                  onClick={btn.onClick}
+                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl py-2.5 text-[11px] font-semibold transition"
+                  style={{
+                    backgroundColor: btn.active ? activeTheme.accentSoft : activeTheme.inset,
+                    border: `1px solid ${btn.active ? activeTheme.accent : activeTheme.border}`,
+                    color: btn.active ? activeTheme.accentText : activeTheme.muted,
+                    boxShadow: btn.active ? `0 0 14px ${activeTheme.accentGlow}` : 'none',
+                  }}
+                >
+                  <btn.Icon className="h-4 w-4" />
+                  <span>{btn.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
       )}
 
-      {/* TAB 2: DESIGN & UI INSPECTOR */}
+      {/* TAB 2: VISUAL THEMES (Mini UI Preview Cards + Sliders) */}
       {activeTab === 'design' && (
-        <div className="space-y-3.5">
-          <section className="rounded-2xl p-4" style={cardStyle}>
-            <div className="flex items-center gap-2">
-              <Palette className="h-4 w-4" style={{color: activeTheme.accent}} />
-              <h3 className="text-sm font-bold">
-                {tr('God Mode Temaları (İzole)', 'God Mode Themes (Isolated)')}
-              </h3>
-            </div>
-            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="space-y-3">
+          <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {GOD_MODE_THEMES.map((item) => {
                 const selected = item.id === themeId;
                 return (
@@ -787,51 +918,77 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => selectTheme(item.id)}
-                    className="flex items-center justify-between gap-2 rounded-xl p-3 text-left transition"
+                    className="rounded-xl p-2.5 text-left transition"
                     style={{
-                      backgroundColor: selected ? item.accentSoft : activeTheme.inset,
-                      border: `1px solid ${selected ? item.accent : activeTheme.border}`,
+                      backgroundColor: item.bg,
+                      border: `1.5px solid ${selected ? item.accent : item.border}`,
+                      boxShadow: selected ? `0 0 18px ${item.accentGlow}` : 'none',
                     }}
                   >
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-bold">{item.name}</div>
-                      <div className="truncate text-[11px]" style={{color: activeTheme.muted}}>
-                        {tr(item.descTr, item.descEn)}
+                    {/* Mini UI Preview */}
+                    <div
+                      className="rounded-lg p-2"
+                      style={{backgroundColor: item.card, border: `1px solid ${item.border}`}}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span
+                          className="h-2 w-8 rounded-full"
+                          style={{background: `linear-gradient(90deg, ${item.accent}, ${item.accentEnd})`}}
+                        />
+                        <div className="flex gap-1">
+                          <span className="h-2 w-2 rounded-full" style={{backgroundColor: item.accent}} />
+                          <span className="h-2 w-2 rounded-full" style={{backgroundColor: item.accentEnd}} />
+                        </div>
+                      </div>
+                      <div className="mt-2 grid grid-cols-2 gap-1">
+                        <span className="h-3 rounded" style={{backgroundColor: item.inset}} />
+                        <span className="h-3 rounded" style={{backgroundColor: item.accentSoft}} />
                       </div>
                     </div>
-                    <span
-                      className="h-5 w-5 shrink-0 rounded-full border border-white/25"
-                      style={{backgroundColor: item.accent}}
-                    />
+                    <div className="mt-2 flex items-center justify-between gap-1">
+                      <span className="truncate text-[11px] font-bold" style={{color: item.ink}}>
+                        {item.name}
+                      </span>
+                      {selected && <Check className="h-3.5 w-3.5 shrink-0" style={{color: item.accent}} />}
+                    </div>
                   </button>
                 );
               })}
             </div>
           </section>
 
-          <section className="rounded-2xl p-4" style={cardStyle}>
+          <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="h-4 w-4" style={{color: activeTheme.accent}} />
-                <h3 className="text-sm font-bold">
-                  {tr('Özel Arayüz Ayarları & Denetim', 'Custom UI Settings & Inspector')}
-                </h3>
+                <span className="text-xs font-bold">{tr('Arayüz Ölçüleri', 'UI Geometry')}</span>
               </div>
-              <button
-                type="button"
-                onClick={resetVisualFlags}
-                className="flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold"
-                style={insetStyle}
-              >
-                <RotateCcw className="h-3 w-3" style={{color: activeTheme.accent}} />
-                {tr('Sıfırla', 'Reset')}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={scanHorizontalOverflow}
+                  className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                  style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                >
+                  <Scan className="h-3 w-3" />
+                  {tr('Taşma', 'Overflow')}
+                </button>
+                <button
+                  type="button"
+                  onClick={resetVisualFlags}
+                  aria-label={tr('Sıfırla', 'Reset')}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg"
+                  style={insetStyle}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
+                </button>
+              </div>
             </div>
 
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
               <label className="block rounded-xl p-3" style={insetStyle}>
                 <div className="flex items-center justify-between text-xs font-semibold">
-                  <span>{tr('Köşe Yuvarlaklığı', 'Corner Radius')}</span>
+                  <span>{tr('Köşe', 'Radius')}</span>
                   <span style={{color: activeTheme.accentText}}>{radiusPx}px</span>
                 </div>
                 <input
@@ -847,7 +1004,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
 
               <label className="block rounded-xl p-3" style={insetStyle}>
                 <div className="flex items-center justify-between text-xs font-semibold">
-                  <span>{tr('Cam Bulanıklığı', 'Glass Blur')}</span>
+                  <span>{tr('Bulanıklık', 'Blur')}</span>
                   <span style={{color: activeTheme.accentText}}>{blurPx}px</span>
                 </div>
                 <input
@@ -862,72 +1019,11 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
               </label>
             </div>
 
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={toggleWireframe}
-                className="rounded-xl px-3 py-2 text-xs font-semibold transition"
-                style={{
-                  backgroundColor: wireframe ? activeTheme.accentSoft : activeTheme.inset,
-                  border: `1px solid ${wireframe ? activeTheme.accent : activeTheme.border}`,
-                  color: wireframe ? activeTheme.accentText : activeTheme.ink,
-                }}
-              >
-                <Eye className="mr-1.5 inline h-3.5 w-3.5" />
-                {tr('Kutu Sınırları', 'Wireframe')}
-              </button>
-              <button
-                type="button"
-                onClick={toggleHitboxes}
-                className="rounded-xl px-3 py-2 text-xs font-semibold transition"
-                style={{
-                  backgroundColor: hitboxes ? activeTheme.accentSoft : activeTheme.inset,
-                  border: `1px solid ${hitboxes ? activeTheme.accent : activeTheme.border}`,
-                  color: hitboxes ? activeTheme.accentText : activeTheme.ink,
-                }}
-              >
-                {tr('Dokunma Alanları', 'Touch Hitboxes')}
-              </button>
-              <button
-                type="button"
-                onClick={toggleMonoFont}
-                className="rounded-xl px-3 py-2 text-xs font-semibold transition"
-                style={{
-                  backgroundColor: monoFont ? activeTheme.accentSoft : activeTheme.inset,
-                  border: `1px solid ${monoFont ? activeTheme.accent : activeTheme.border}`,
-                  color: monoFont ? activeTheme.accentText : activeTheme.ink,
-                }}
-              >
-                {tr('Monospace Yazı', 'Monospace Font')}
-              </button>
-              <button
-                type="button"
-                onClick={toggleInstantAnim}
-                className="rounded-xl px-3 py-2 text-xs font-semibold transition"
-                style={{
-                  backgroundColor: instantAnim ? activeTheme.accentSoft : activeTheme.inset,
-                  border: `1px solid ${instantAnim ? activeTheme.accent : activeTheme.border}`,
-                  color: instantAnim ? activeTheme.accentText : activeTheme.ink,
-                }}
-              >
-                {tr('Anlık Animasyon', 'Instant Anim')}
-              </button>
-              <button
-                type="button"
-                onClick={scanHorizontalOverflow}
-                className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition"
-                style={insetStyle}
-              >
-                <Scan className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                {tr('Yatay Taşma Tara', 'Scan Overflow')}
-              </button>
-            </div>
-
             {overflowList !== null && (
-              <div className="mt-3 rounded-xl p-3 text-xs" style={insetStyle}>
+              <div className="mt-2.5 rounded-xl p-2.5 text-xs" style={insetStyle}>
                 {overflowList.length === 0 ? (
                   <p className="font-semibold" style={{color: activeTheme.accentText}}>
-                    {tr('Ekran dışına taşan öğe bulunamadı.', 'No horizontal overflow detected.')}
+                    {tr('✓ Taşma yok', '✓ No overflow')}
                   </p>
                 ) : (
                   <ul className="space-y-1 font-mono text-[11px]" style={{color: activeTheme.accentText}}>
@@ -944,58 +1040,38 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
 
       {/* TAB 3: NETWORK & ENGINES */}
       {activeTab === 'network' && (
-        <section className="rounded-2xl p-4" style={cardStyle}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Server className="h-4 w-4" style={{color: activeTheme.accent}} />
-              <h3 className="text-sm font-bold">
-                {tr('Ağ & İndirme Motorları', 'Network & Download Engines')}
-              </h3>
+              <span className="text-xs font-bold">{tr('Ağ & Motorlar', 'Network & Engines')}</span>
             </div>
             <button
               type="button"
               disabled={serverProbe.loading}
               onClick={() => void runServerProbe()}
               className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-              style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+              style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
             >
-              <Server className="h-3.5 w-3.5" />
-              {serverProbe.loading
-                ? tr('Ölçülüyor…', 'Probing…')
-                : tr('Sunucu Sağlık & Ping', 'Server Health & Ping')}
+              <Activity className="h-3.5 w-3.5" />
+              {serverProbe.loading ? '…' : 'Ping'}
             </button>
           </div>
 
-          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="rounded-xl p-3" style={insetStyle}>
-              <div className="text-[11px]" style={{color: activeTheme.muted}}>
-                {tr('Bağlantı', 'Connection')}
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {[
+              {k: tr('Ağ', 'Net'), v: `${telemetry.online ? 'ON' : 'OFF'} · ${telemetry.netType}`},
+              {k: tr('Motor', 'Engine'), v: prefs.downloadEngine || 'auto'},
+              {k: tr('Kalite', 'Quality'), v: prefs.preferredVideoQuality || 'best'},
+              {k: tr('Parça', 'Chunks'), v: `${prefs.concurrentFragments ?? 4}x`},
+            ].map((item) => (
+              <div key={item.k} className="rounded-xl p-2.5" style={insetStyle}>
+                <div className="text-[10px]" style={{color: activeTheme.muted}}>
+                  {item.k}
+                </div>
+                <div className="mt-0.5 truncate text-xs font-bold">{item.v}</div>
               </div>
-              <div className="mt-1 text-xs font-bold">
-                {telemetry.online ? tr('Çevrimiçi', 'Online') : tr('Çevrimdışı', 'Offline')} ·{' '}
-                {telemetry.netType}
-              </div>
-            </div>
-            <div className="rounded-xl p-3" style={insetStyle}>
-              <div className="text-[11px]" style={{color: activeTheme.muted}}>
-                {tr('Aktif Motor', 'Engine')}
-              </div>
-              <div className="mt-1 text-xs font-bold">{prefs.downloadEngine || 'auto'}</div>
-            </div>
-            <div className="rounded-xl p-3" style={insetStyle}>
-              <div className="text-[11px]" style={{color: activeTheme.muted}}>
-                {tr('Video Kalitesi', 'Quality')}
-              </div>
-              <div className="mt-1 text-xs font-bold">{prefs.preferredVideoQuality || 'best'}</div>
-            </div>
-            <div className="rounded-xl p-3" style={insetStyle}>
-              <div className="text-[11px]" style={{color: activeTheme.muted}}>
-                {tr('Parça / Wi-Fi', 'Fragments / Wi-Fi')}
-              </div>
-              <div className="mt-1 text-xs font-bold">
-                {prefs.concurrentFragments ?? 4}x · {prefs.downloadWifiOnly ? 'Wi-Fi' : tr('Tümü', 'All')}
-              </div>
-            </div>
+            ))}
           </div>
 
           {(serverProbe.health || serverProbe.error) && (
@@ -1005,202 +1081,157 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                   {serverProbe.error} ({serverProbe.latencyMs} ms)
                 </p>
               ) : (
-                <p className="font-semibold" style={{color: activeTheme.accentText}}>
-                  HTTP OK · {serverProbe.latencyMs} ms · FFmpeg:{' '}
-                  {serverProbe.health?.ffmpeg ? '✓' : '—'} · Ofis:{' '}
-                  {serverProbe.health?.libreoffice ? '✓' : '—'} · yt-dlp:{' '}
-                  {serverProbe.health?.ytdlp ? '✓' : '—'}
-                </p>
+                <div className="flex flex-wrap items-center gap-2 font-semibold" style={{color: activeTheme.accentText}}>
+                  <span>{serverProbe.latencyMs} ms</span>
+                  <span>· FFmpeg {serverProbe.health?.ffmpeg ? '✓' : '—'}</span>
+                  <span>· Ofis {serverProbe.health?.libreoffice ? '✓' : '—'}</span>
+                  <span>· yt-dlp {serverProbe.health?.ytdlp ? '✓' : '—'}</span>
+                </div>
               )}
             </div>
           )}
         </section>
       )}
 
-      {/* TAB 4: STORAGE & PROJECTS */}
+      {/* TAB 4: STORAGE */}
       {activeTab === 'storage' && (
-        <div className="space-y-3.5">
-          <section className="rounded-2xl p-4" style={cardStyle}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <HardDrive className="h-4 w-4" style={{color: activeTheme.accent}} />
-                <h3 className="text-sm font-bold">
-                  {tr('Depolama & Önbellek', 'Storage & Cache')}
-                </h3>
-              </div>
-              <div className="flex flex-wrap gap-2">
+        <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <HardDrive className="h-4 w-4" style={{color: activeTheme.accent}} />
+              <span className="text-xs font-bold">
+                {telemetry.storageUsedMb !== null
+                  ? `${telemetry.storageUsedMb} / ${telemetry.storageQuotaMb ?? '—'} MB`
+                  : tr('Depolama', 'Storage')}
+              </span>
+            </div>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={handleClearFilmstrip}
+                className="flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold"
+                style={insetStyle}
+              >
+                <Eraser className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
+                Filmstrip
+              </button>
+              <button
+                type="button"
+                onClick={handleClearTempStorage}
+                className="flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold"
+                style={insetStyle}
+              >
+                <Trash2 className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
+                {tr('Geçici', 'Temp')}
+              </button>
+            </div>
+          </div>
+
+          {telemetry.storageUsedMb !== null && (
+            <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-white/10">
+              <div className="h-full rounded-full transition-all" style={{width: `${Math.max(3, storagePct)}%`, background: gradBar}} />
+            </div>
+          )}
+
+          {/* Projects */}
+          <div className="mt-3 space-y-1.5">
+            {projects.map((p) => (
+              <div
+                key={p.projectId}
+                className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
+                style={insetStyle}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <Film className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                  <span className="truncate font-semibold">{p.projectName}</span>
+                </div>
                 <button
                   type="button"
-                  onClick={handleClearFilmstrip}
-                  className="flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold"
-                  style={insetStyle}
+                  onClick={() => void handleDeleteProject(p.projectId)}
+                  aria-label="Delete project"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                  style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                 >
-                  <Eraser className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                  {tr('Filmstrip Temizle', 'Clear Filmstrip')}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearTempStorage}
-                  className="flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold"
-                  style={insetStyle}
-                >
-                  <Trash2 className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                  {tr('Geçici LS Temizle', 'Clear Temp LS')}
+                  <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
+            ))}
+          </div>
+
+          {/* LocalStorage Keys */}
+          <div className="mt-3 max-h-36 space-y-1 overflow-y-auto pr-1">
+            {lsKeys.map((k) => (
+              <div
+                key={k.key}
+                className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px]"
+                style={insetStyle}
+              >
+                <span className="flex min-w-0 items-center gap-1.5 font-mono">
+                  {k.protected && <Lock className="h-3 w-3 shrink-0" style={{color: activeTheme.accent}} />}
+                  <span className="truncate">{k.key}</span>
+                </span>
+                <span className="shrink-0" style={{color: activeTheme.muted}}>
+                  {(k.bytes / 1024).toFixed(1)} KB
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 5: SYSTEM */}
+      {activeTab === 'system' && (
+        <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Terminal className="h-4 w-4" style={{color: activeTheme.accent}} />
+              <span className="text-xs font-bold">SW: {swCount} · Cache: {cacheNames.length}</span>
             </div>
-
-            {telemetry.storageUsedMb !== null && (
-              <div className="mt-3 rounded-xl p-3" style={insetStyle}>
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span>{tr('Tarayıcı Kotası', 'Browser Quota')}</span>
-                  <span style={{color: activeTheme.accentText}}>
-                    {telemetry.storageUsedMb} MB / {telemetry.storageQuotaMb ?? '—'} MB (
-                    {storagePct ?? 0}%)
-                  </span>
-                </div>
-                <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{width: `${storagePct ?? 4}%`, backgroundColor: activeTheme.accent}}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Saved NLE Projects */}
-            <div className="mt-3">
-              <div className="text-xs font-semibold" style={{color: activeTheme.muted}}>
-                {tr('IndexedDB Video Projeleri', 'IndexedDB Video Projects')} ({projects.length})
-              </div>
-              {projects.length === 0 ? (
-                <p className="mt-1.5 text-xs" style={{color: activeTheme.muted}}>
-                  {tr('Kayıtlı video projesi yok.', 'No saved video projects.')}
-                </p>
-              ) : (
-                <div className="mt-2 space-y-1.5">
-                  {projects.map((p) => (
-                    <div
-                      key={p.projectId}
-                      className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
-                      style={insetStyle}
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-semibold">{p.projectName}</div>
-                        <div className="text-[10px]" style={{color: activeTheme.muted}}>
-                          {new Date(p.updatedAt).toLocaleString()}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteProject(p.projectId)}
-                        className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold"
-                        style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
-                      >
-                        {tr('Sil', 'Delete')}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleCopyPrefs()}
+                className="flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold"
+                style={insetStyle}
+              >
+                {copiedPrefs ? (
+                  <Check className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
+                )}
+                JSON
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadPrefsJson}
+                aria-label="Export JSON"
+                className="flex h-8 w-8 items-center justify-center rounded-xl"
+                style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
+              >
+                <Download className="h-3.5 w-3.5" />
+              </button>
             </div>
+          </div>
 
-            {/* LocalStorage Keys */}
-            <div className="mt-3">
-              <div className="text-xs font-semibold" style={{color: activeTheme.muted}}>
-                LocalStorage ({lsKeys.length})
-              </div>
-              <div className="mt-2 max-h-40 space-y-1 overflow-y-auto pr-1">
-                {lsKeys.map((k) => (
-                  <div
-                    key={k.key}
-                    className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px]"
-                    style={insetStyle}
-                  >
-                    <span className="truncate font-mono">{k.key}</span>
-                    <span className="shrink-0" style={{color: activeTheme.muted}}>
-                      {(k.bytes / 1024).toFixed(1)} KB {k.protected ? '· 🔒' : ''}
-                    </span>
+          <div className="mt-3">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{color: activeTheme.muted}}>
+              <AlertTriangle className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
+              <span>{runtimeLogs.length}</span>
+            </div>
+            {runtimeLogs.length > 0 && (
+              <div className="mt-2 max-h-36 space-y-1 overflow-y-auto">
+                {runtimeLogs.map((log, i) => (
+                  <div key={i} className="rounded-lg p-2 font-mono text-[11px]" style={insetStyle}>
+                    <span style={{color: activeTheme.accentText}}>
+                      [{log.ts}]
+                    </span>{' '}
+                    {log.message}
                   </div>
                 ))}
               </div>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* TAB 5: SYSTEM, LOGS & PREFS */}
-      {activeTab === 'system' && (
-        <div className="space-y-3.5">
-          <section className="rounded-2xl p-4" style={cardStyle}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Terminal className="h-4 w-4" style={{color: activeTheme.accent}} />
-                <h3 className="text-sm font-bold">
-                  {tr('Sistem, SW & Ayarlar', 'System, SW & Prefs')}
-                </h3>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyPrefs()}
-                  className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold"
-                  style={insetStyle}
-                >
-                  {copiedPrefs ? (
-                    <Check className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" style={{color: activeTheme.muted}} />
-                  )}
-                  {tr('JSON Kopyala', 'Copy JSON')}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadPrefsJson}
-                  className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold"
-                  style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {tr('İndir', 'Export')}
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl p-3 text-xs" style={insetStyle}>
-                <div style={{color: activeTheme.muted}}>Service Workers</div>
-                <div className="mt-1 font-bold">{swCount}</div>
-              </div>
-              <div className="rounded-xl p-3 text-xs" style={insetStyle}>
-                <div style={{color: activeTheme.muted}}>{tr('Cache Kovaları', 'Cache Buckets')}</div>
-                <div className="mt-1 font-bold">{cacheNames.length}</div>
-              </div>
-            </div>
-
-            <div className="mt-3">
-              <div className="flex items-center gap-1.5 text-xs font-semibold" style={{color: activeTheme.muted}}>
-                <AlertTriangle className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                {tr('Canlı Çalışma Zamanı Günlüğü', 'Live Runtime Error Log')} ({runtimeLogs.length})
-              </div>
-              {runtimeLogs.length === 0 ? (
-                <p className="mt-1.5 text-xs" style={{color: activeTheme.muted}}>
-                  {tr('Henüz yakalanan hata yok.', 'No runtime errors captured.')}
-                </p>
-              ) : (
-                <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
-                  {runtimeLogs.map((log, i) => (
-                    <div key={i} className="rounded-lg p-2 font-mono text-[11px]" style={insetStyle}>
-                      <span style={{color: activeTheme.accentText}}>
-                        [{log.ts}] {log.kind}:
-                      </span>{' '}
-                      {log.message}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
-        </div>
+            )}
+          </div>
+        </section>
       )}
     </div>
   );
