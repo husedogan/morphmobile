@@ -303,6 +303,7 @@ export interface LibraryFolder {
   id: string;
   name: string;
   color: string;
+  icon?: string;
 }
 
 const LIB_FOLDERS_KEY = 'morph_lib_folders_v1';
@@ -328,7 +329,7 @@ export function loadLibraryFolders(): LibraryFolder[] {
 
 export function saveLibraryFolders(folders: LibraryFolder[]): void {
   try {
-    localStorage.setItem(LIB_FOLDERS_KEY, JSON.stringify(folders.slice(0, 20)));
+    localStorage.setItem(LIB_FOLDERS_KEY, JSON.stringify(folders.slice(0, 60)));
   } catch {
     // ignore
   }

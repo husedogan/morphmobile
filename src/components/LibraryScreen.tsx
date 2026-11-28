@@ -2,27 +2,55 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import JSZip from 'jszip';
 import {
   Archive,
+  Award,
+  BookOpen,
+  Bookmark,
+  Briefcase,
+  Camera,
   Check,
   CheckSquare,
   Clock,
+  Cloud,
+  Code,
+  Coffee,
+  Compass,
+  Cpu,
   Download,
   Eye,
   FileArchive,
   FileText,
   Film,
+  Flame,
   FolderOpen,
   FolderPlus,
+  Gamepad2,
+  Gift,
+  Globe,
   HardDrive,
+  Headphones,
+  Heart,
   Image as ImageIcon,
+  Key,
   LayoutGrid,
   Loader2,
+  Lock,
+  MapPin,
   Music,
+  Package,
+  Palette,
   Search,
+  Send,
   Share2,
+  Shield,
   ShieldCheck,
+  ShoppingBag,
+  Star,
   Tag,
+  Terminal,
   Trash2,
+  Video,
   X,
+  Zap,
 } from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {ExportItem, detectFileKind, formatBytes, formatDate} from '../data/models';
@@ -60,6 +88,47 @@ interface LibraryScreenProps {
 type FilterKind = 'all' | 'image' | 'pdf' | 'archive' | 'other';
 type SortKind = 'newest' | 'oldest' | 'largest' | 'smallest';
 
+const FOLDER_ICON_OPTIONS: ReadonlyArray<{id: string; Icon: React.FC<{className?: string; style?: React.CSSProperties}>}> = [
+  {id: 'folder', Icon: FolderOpen},
+  {id: 'work', Icon: Briefcase},
+  {id: 'heart', Icon: Heart},
+  {id: 'star', Icon: Star},
+  {id: 'bookmark', Icon: Bookmark},
+  {id: 'flame', Icon: Flame},
+  {id: 'zap', Icon: Zap},
+  {id: 'music', Icon: Music},
+  {id: 'headphones', Icon: Headphones},
+  {id: 'video', Icon: Video},
+  {id: 'film', Icon: Film},
+  {id: 'camera', Icon: Camera},
+  {id: 'image', Icon: ImageIcon},
+  {id: 'doc', Icon: FileText},
+  {id: 'book', Icon: BookOpen},
+  {id: 'archive', Icon: Archive},
+  {id: 'package', Icon: Package},
+  {id: 'code', Icon: Code},
+  {id: 'terminal', Icon: Terminal},
+  {id: 'cpu', Icon: Cpu},
+  {id: 'globe', Icon: Globe},
+  {id: 'share', Icon: Share2},
+  {id: 'send', Icon: Send},
+  {id: 'download', Icon: Download},
+  {id: 'cloud', Icon: Cloud},
+  {id: 'lock', Icon: Lock},
+  {id: 'shield', Icon: Shield},
+  {id: 'key', Icon: Key},
+  {id: 'award', Icon: Award},
+  {id: 'gift', Icon: Gift},
+  {id: 'bag', Icon: ShoppingBag},
+  {id: 'coffee', Icon: Coffee},
+  {id: 'game', Icon: Gamepad2},
+  {id: 'palette', Icon: Palette},
+  {id: 'compass', Icon: Compass},
+  {id: 'pin', Icon: MapPin},
+];
+
+const FOLDER_COLORS = ['#EC4899', '#3B82F6', '#10B981', '#F59E0B', '#8B5CF6', '#EF4444', '#06B6D4', '#84CC16'];
+
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   items,
   lang,
@@ -92,6 +161,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const [activeFolder, setActiveFolder] = useState<string>('all');
   const [addingFolder, setAddingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderIcon, setNewFolderIcon] = useState('folder');
+  const [newFolderColor, setNewFolderColor] = useState(FOLDER_COLORS[0]);
 
   useEffect(() => {
     setFolders(loadLibraryFolders());
@@ -237,13 +308,16 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   );
 
   const commitNewFolder = () => {
-    const trimmed = newFolderName.trim();
-    if (!trimmed) return;
-    const palette = ['#F0788A', '#0EA5E9', '#10B981', '#D97706', '#6366F1'];
+    const trimmed = newFolderName.trim() || newFolderIcon.toUpperCase();
+    if (folders.length >= 60) {
+      onShowToast?.(lang === 'tr' ? 'En fazla 60 klasör eklenebilir.' : 'Maximum 60 folders reached.');
+      return;
+    }
     const created: LibraryFolder = {
       id: `fld_${Date.now()}`,
       name: trimmed,
-      color: palette[folders.length % palette.length],
+      color: newFolderColor,
+      icon: newFolderIcon,
     };
     const next = [...folders, created];
     setFolders(next);
@@ -485,14 +559,18 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             </button>
             {folders.map((f) => {
               const norm = `${f.id} ${f.name}`.toLowerCase();
+              const explicitIcon = f.icon ? FOLDER_ICON_OPTIONS.find((o) => o.id === f.icon)?.Icon : undefined;
               const FolderIcon =
-                norm.includes('sosyal') || norm.includes('social')
+                explicitIcon ??
+                (norm.includes('sosyal') || norm.includes('social')
                   ? Share2
                   : norm.includes('müzik') || norm.includes('music') || norm.includes('ses') || norm.includes('audio')
                     ? Music
                     : norm.includes('belge') || norm.includes('doc')
                       ? FileText
-                      : FolderOpen;
+                      : norm.includes('iş') || norm.includes('work')
+                        ? Briefcase
+                        : FolderOpen);
               const isActive = activeFolder === f.id;
               return (
                 <button
@@ -514,54 +592,81 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 </button>
               );
             })}
-            {addingFolder ? (
-              <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setAddingFolder((v) => !v)}
+              title={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
+              aria-label={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                addingFolder
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                  : 'border-dashed border-[var(--line)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {addingFolder ? <X className="h-4 w-4" /> : <FolderPlus className="h-4 w-4" />}
+            </button>
+          </div>
+          )}
+
+          {/* Clean 36-Icon + Color Folder Creator Card */}
+          {showFoldersBar && addingFolder && (
+            <div className="mt-2 rounded-2xl border border-[var(--accent)]/40 bg-[var(--surface)] p-3 shadow-lg">
+              <div className="flex items-center gap-2">
                 <input
                   type="text"
                   value={newFolderName}
                   onChange={(e) => setNewFolderName(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      commitNewFolder();
-                    }
+                    if (e.key === 'Enter') commitNewFolder();
                   }}
-                  placeholder={lang === 'tr' ? 'Klasör adı…' : 'Folder…'}
-                  className="w-28 rounded-xl border border-[var(--accent)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--ink)] focus:outline-none"
+                  placeholder={lang === 'tr' ? 'Ad (isteğe bağlı)…' : 'Name (optional)…'}
+                  className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   autoFocus
                 />
                 <button
                   type="button"
-                  disabled={!newFolderName.trim()}
                   onClick={commitNewFolder}
                   aria-label={lang === 'tr' ? 'Klasörü Onayla' : 'Confirm Folder'}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/15 text-[var(--accent-text)] disabled:opacity-35"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl morph-accent-btn"
                 >
                   <Check className="h-4 w-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewFolderName('');
-                    setAddingFolder(false);
-                  }}
-                  aria-label={t('Cancel', lang)}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setAddingFolder(true)}
-                title={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
-                aria-label={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-dashed border-[var(--line)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
-              >
-                <FolderPlus className="h-4 w-4" />
-              </button>
-            )}
-          </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {FOLDER_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-label={c}
+                    onClick={() => setNewFolderColor(c)}
+                    className={`h-6 w-6 rounded-full border-2 transition-transform ${
+                      newFolderColor === c ? 'scale-110 border-white' : 'border-transparent opacity-75'
+                    }`}
+                    style={{backgroundColor: c}}
+                  />
+                ))}
+              </div>
+              <div className="mt-2.5 grid max-h-40 grid-cols-6 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-9">
+                {FOLDER_ICON_OPTIONS.map(({id, Icon}) => {
+                  const sel = newFolderIcon === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setNewFolderIcon(id)}
+                      aria-label={id}
+                      className={`flex h-9 items-center justify-center rounded-xl border transition-colors ${
+                        sel
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/15'
+                          : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/40'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" style={{color: sel ? newFolderColor : 'var(--muted)'}} />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
       )}

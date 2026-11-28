@@ -202,32 +202,24 @@ export type WheelIconStylePref =
   | 'blade_hex'
   | 'star_prism'
   | 'shield_crest'
-  | 'penta_badge'
-  | 'crystal_gem'
-  | 'cut_corner'
-  | 'trapezoid_pod'
-  | 'kite_dart'
-  | 'ticket_notch'
+  | 'clover_four'
+  | 'pebble_soft'
   | 'arch_dome'
   | 'leaf_drop';
 
 export type WheelInnerStylePref =
   | 'auto'
-  | 'wheel_spokes'
+  | 'minimal_dot'
   | 'morph_m'
+  | 'wheel_spokes'
+  | 'turbine'
+  | 'orbit'
   | 'gear_hub'
   | 'polar_star'
   | 'hex_core'
-  | 'turbine'
-  | 'orbit'
-  | 'crosshair'
-  | 'bolt'
   | 'diamond_core'
   | 'infinity_loop'
-  | 'pulse_wave'
-  | 'prism_tri'
-  | 'atom_rings'
-  | 'minimal_dot';
+  | 'bolt';
 
 export type WheelBurnStylePref =
   | 'classic_fire'
@@ -259,28 +251,24 @@ export interface WheelInnerStyleMeta {
 
 export const WHEEL_INNER_STYLES: readonly WheelInnerStyleMeta[] = [
   {id: 'auto', titleTr: 'Otomatik', titleEn: 'Auto'},
-  {id: 'wheel_spokes', titleTr: 'Çark', titleEn: 'Wheel'},
+  {id: 'minimal_dot', titleTr: 'Nokta', titleEn: 'Dot'},
   {id: 'morph_m', titleTr: 'Morph', titleEn: 'Morph'},
-  {id: 'gear_hub', titleTr: 'Dişli', titleEn: 'Gear'},
-  {id: 'polar_star', titleTr: 'Yıldız', titleEn: 'Star'},
-  {id: 'hex_core', titleTr: 'Altıgen', titleEn: 'Hex'},
+  {id: 'wheel_spokes', titleTr: 'Çark', titleEn: 'Spokes'},
   {id: 'turbine', titleTr: 'Türbin', titleEn: 'Turbine'},
   {id: 'orbit', titleTr: 'Yörünge', titleEn: 'Orbit'},
-  {id: 'crosshair', titleTr: 'Nişan', titleEn: 'Reticle'},
-  {id: 'bolt', titleTr: 'Şimşek', titleEn: 'Bolt'},
-  {id: 'diamond_core', titleTr: 'Elmas', titleEn: 'Diamond'},
+  {id: 'gear_hub', titleTr: 'Dişli', titleEn: 'Gear'},
+  {id: 'polar_star', titleTr: 'Yıldız', titleEn: 'Spark'},
+  {id: 'hex_core', titleTr: 'Altıgen', titleEn: 'Hex'},
+  {id: 'diamond_core', titleTr: 'Elmas', titleEn: 'Gem'},
   {id: 'infinity_loop', titleTr: 'Sonsuz', titleEn: 'Loop'},
-  {id: 'pulse_wave', titleTr: 'Nabız', titleEn: 'Pulse'},
-  {id: 'prism_tri', titleTr: 'Prizma', titleEn: 'Prism'},
-  {id: 'atom_rings', titleTr: 'Atom', titleEn: 'Atom'},
-  {id: 'minimal_dot', titleTr: 'Nokta', titleEn: 'Dot'},
+  {id: 'bolt', titleTr: 'Şimşek', titleEn: 'Bolt'},
 ] as const;
 
 export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
   {
     id: 'wheel',
     titleTr: 'Yuvarlak',
-    titleEn: 'Round',
+    titleEn: 'Circle',
     descTr: 'Klasik daire',
     descEn: 'Classic circle',
   },
@@ -289,7 +277,7 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     titleTr: 'Karemsi',
     titleEn: 'Squircle',
     descTr: 'Yumuşak kare',
-    descEn: 'Rounded square',
+    descEn: 'Smooth squircle',
   },
   {
     id: 'diamond',
@@ -301,7 +289,7 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
   {
     id: 'pill_dock',
     titleTr: 'Kapsül',
-    titleEn: 'Capsule',
+    titleEn: 'Pill',
     descTr: 'Yatay bar',
     descEn: 'Horizontal pill',
   },
@@ -329,65 +317,37 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
   {
     id: 'shield_crest',
     titleTr: 'Kalkan',
-    titleEn: 'Crest',
+    titleEn: 'Shield',
     descTr: 'Armalı',
     descEn: 'Shield crest',
   },
   {
-    id: 'penta_badge',
-    titleTr: 'Beşgen',
-    titleEn: 'Pentagon',
-    descTr: '5 köşeli',
-    descEn: '5-sided',
+    id: 'clover_four',
+    titleTr: 'Yonca',
+    titleEn: 'Clover',
+    descTr: '4 yaprak',
+    descEn: '4-leaf clover',
   },
   {
-    id: 'crystal_gem',
-    titleTr: 'Kristal',
-    titleEn: 'Crystal',
-    descTr: 'Dikey taş',
-    descEn: 'Vertical gem',
-  },
-  {
-    id: 'cut_corner',
-    titleTr: 'Kesik',
-    titleEn: 'Chamfer',
-    descTr: 'Çapraz köşe',
-    descEn: 'Cut corner',
-  },
-  {
-    id: 'trapezoid_pod',
-    titleTr: 'Kapsam',
-    titleEn: 'Pod',
-    descTr: 'Siber pod',
-    descEn: 'Cyber pod',
-  },
-  {
-    id: 'kite_dart',
-    titleTr: 'Ok',
-    titleEn: 'Dart',
-    descTr: 'Aero ok',
-    descEn: 'Aero dart',
-  },
-  {
-    id: 'ticket_notch',
-    titleTr: 'Köşeli',
-    titleEn: 'Bevel',
-    descTr: '4 köşe kesik',
-    descEn: '4-corner bevel',
+    id: 'pebble_soft',
+    titleTr: 'Çakıl',
+    titleEn: 'Pebble',
+    descTr: 'Organik taş',
+    descEn: 'Organic pebble',
   },
   {
     id: 'arch_dome',
     titleTr: 'Kubbe',
-    titleEn: 'Dome',
-    descTr: 'Yuvarlak tepe',
-    descEn: 'Arch dome',
+    titleEn: 'Arch',
+    descTr: 'Material kemer',
+    descEn: 'Material arch',
   },
   {
     id: 'leaf_drop',
     titleTr: 'Damla',
-    titleEn: 'Drop',
+    titleEn: 'Teardrop',
     descTr: 'Akışkan damla',
-    descEn: 'Liquid drop',
+    descEn: 'Teardrop',
   },
 ] as const;
 

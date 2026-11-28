@@ -1623,14 +1623,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       <circle cx="14" cy="14" r="2.4" fill="currentColor" />
                     </>
                   );
-                case 'crosshair':
-                  return (
-                    <>
-                      <circle cx="14" cy="14" r="7.8" stroke="currentColor" strokeWidth="1.8" strokeOpacity="0.7" />
-                      <path d="M14 4v4.3M14 19.7V24M4 14h4.3M19.7 14H24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                      <circle cx="14" cy="14" r="2.2" fill="currentColor" />
-                    </>
-                  );
                 case 'bolt':
                   return (
                     <>
@@ -1664,55 +1656,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       strokeLinejoin="round"
                     />
                   );
-                case 'pulse_wave':
-                  return (
-                    <>
-                      <circle cx="14" cy="14" r="9.6" stroke="currentColor" strokeWidth="1.5" strokeOpacity="0.38" />
-                      <path
-                        d="M5.5 14 H9.2 L11.4 8.2 L14.4 19.6 L16.8 11.4 L18.8 14 H22.5"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </>
-                  );
-                case 'prism_tri':
-                  return (
-                    <>
-                      <polygon
-                        points="14,4.8 23.2,21.2 4.8,21.2"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinejoin="round"
-                      />
-                      <circle cx="14" cy="15.4" r="2.5" fill="currentColor" />
-                    </>
-                  );
-                case 'atom_rings':
-                  return (
-                    <>
-                      <ellipse
-                        cx="14"
-                        cy="14"
-                        rx="9.5"
-                        ry="4.2"
-                        transform="rotate(35 14 14)"
-                        stroke="currentColor"
-                        strokeWidth="1.7"
-                      />
-                      <ellipse
-                        cx="14"
-                        cy="14"
-                        rx="9.5"
-                        ry="4.2"
-                        transform="rotate(-35 14 14)"
-                        stroke="currentColor"
-                        strokeWidth="1.7"
-                      />
-                      <circle cx="14" cy="14" r="2.3" fill="currentColor" />
-                    </>
-                  );
                 case 'minimal_dot':
                 default:
                   return (
@@ -1730,15 +1673,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 ? {transform: 'rotate(45deg) scale(0.84)', borderRadius: '10px'}
                 : activeOuterId === 'squircle'
                   ? {borderRadius: '12px'}
-                  : activeOuterId === 'arch_dome'
-                    ? {borderRadius: '999px 999px 10px 10px'}
-                    : activeOuterId === 'leaf_drop'
-                      ? {borderRadius: '999px 999px 999px 6px'}
-                      : activeOuterId === 'pill_dock'
-                        ? {width: '50px', height: '32px', borderRadius: '999px'}
-                        : previewShapeGeom.clipPath
-                          ? {clipPath: previewShapeGeom.clipPath, borderRadius: 0}
-                          : {borderRadius: '999px'};
+                  : activeOuterId === 'pebble_soft'
+                    ? {borderRadius: '62% 38% 46% 54% / 60% 42% 58% 40%'}
+                    : activeOuterId === 'arch_dome'
+                      ? {borderRadius: '999px 999px 10px 10px'}
+                      : activeOuterId === 'leaf_drop'
+                        ? {borderRadius: '999px 999px 999px 6px'}
+                        : activeOuterId === 'pill_dock'
+                          ? {width: '50px', height: '32px', borderRadius: '999px'}
+                          : previewShapeGeom.clipPath
+                            ? {clipPath: previewShapeGeom.clipPath, borderRadius: 0}
+                            : {borderRadius: '999px'};
 
             const effectivePreviewCore: WheelInnerStylePref =
               effectiveInner !== 'auto'
@@ -1924,7 +1869,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       {activeOuterMeta ? (lang === 'tr' ? activeOuterMeta.titleTr : activeOuterMeta.titleEn) : ''}
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
+                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
                     {WHEEL_OUTER_SHAPES.map((shape) => {
                       const selected = activeOuterId === shape.id;
                       const shapeTitle = lang === 'tr' ? shape.titleTr : shape.titleEn;
@@ -1977,23 +1922,21 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             {shape.id === 'shield_crest' && (
                               <polygon points="14,3.8 23.2,8.8 21.4,19.4 14,24.2 6.6,19.4 4.8,8.8" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
                             )}
-                            {shape.id === 'penta_badge' && (
-                              <polygon points="14,3.6 24.2,11.0 20.3,23.2 7.7,23.2 3.8,11.0" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+                            {shape.id === 'clover_four' && (
+                              <path
+                                d="M14 7.5 C15.2 4.4 20.5 4.4 20.5 8.5 C20.5 9.8 19.6 11 18.5 11.8 C21.8 11.4 23.6 15.8 20.5 19.5 C18.5 21.8 15.8 20.8 14 19 C12.2 20.8 9.5 21.8 7.5 19.5 C4.4 15.8 6.2 11.4 9.5 11.8 C8.4 11 7.5 9.8 7.5 8.5 C7.5 4.4 12.8 4.4 14 7.5 Z"
+                                stroke="currentColor"
+                                strokeWidth="1.9"
+                                strokeLinejoin="round"
+                              />
                             )}
-                            {shape.id === 'crystal_gem' && (
-                              <polygon points="14,3.2 22.2,8.6 22.2,19.4 14,24.8 5.8,19.4 5.8,8.6" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-                            )}
-                            {shape.id === 'cut_corner' && (
-                              <polygon points="8.4,4.2 23.8,4.2 23.8,19.6 19.6,23.8 4.2,23.8 4.2,8.4" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-                            )}
-                            {shape.id === 'trapezoid_pod' && (
-                              <polygon points="4.5,5.5 23.5,5.5 20.5,22.5 7.5,22.5" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-                            )}
-                            {shape.id === 'kite_dart' && (
-                              <polygon points="14,3.4 23.8,13 14,24.6 4.2,13" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-                            )}
-                            {shape.id === 'ticket_notch' && (
-                              <polygon points="8.2,4 19.8,4 24,8.2 24,19.8 19.8,24 8.2,24 4,19.8 4,8.2" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+                            {shape.id === 'pebble_soft' && (
+                              <path
+                                d="M15.8 4.6 C20.4 4.8 23.4 8.2 23.4 13.4 C23.4 18.8 19.6 23.4 13.6 23.4 C7.8 23.4 4.6 19.6 4.6 14.2 C4.6 8.4 9.8 4.3 15.8 4.6 Z"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinejoin="round"
+                              />
                             )}
                             {shape.id === 'arch_dome' && (
                               <path d="M5.5 23 V13.5 A8.5 8.5 0 0 1 22.5 13.5 V23 Q22.5 24 21.5 24 H6.5 Q5.5 24 5.5 23 Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
@@ -2018,7 +1961,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       {activeInnerMeta ? (lang === 'tr' ? activeInnerMeta.titleTr : activeInnerMeta.titleEn) : ''}
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
+                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
                     {WHEEL_INNER_STYLES.map((core) => {
                       const selected = effectiveInner === core.id;
                       const coreTitle = lang === 'tr' ? core.titleTr : core.titleEn;

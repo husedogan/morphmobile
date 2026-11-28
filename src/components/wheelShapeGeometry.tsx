@@ -14,12 +14,7 @@ export function isPolygonOuterShape(shape: WheelIconStylePref): boolean {
     shape === 'blade_hex' ||
     shape === 'star_prism' ||
     shape === 'shield_crest' ||
-    shape === 'penta_badge' ||
-    shape === 'crystal_gem' ||
-    shape === 'cut_corner' ||
-    shape === 'trapezoid_pod' ||
-    shape === 'kite_dart' ||
-    shape === 'ticket_notch'
+    shape === 'clover_four'
   );
 }
 
@@ -53,47 +48,19 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
       };
-    case 'penta_badge':
+    case 'clover_four':
       return {
-        clipPath: 'polygon(50% 3%, 97% 37%, 79% 94%, 21% 94%, 3% 37%)',
-        polygonPoints: '50,3 97,37 79,94 21,94 3,37',
+        clipPath:
+          'polygon(22% 5%, 42% 5%, 50% 18%, 58% 5%, 78% 5%, 95% 22%, 95% 42%, 82% 50%, 95% 58%, 95% 78%, 78% 95%, 58% 95%, 50% 82%, 42% 95%, 22% 95%, 5% 78%, 5% 58%, 18% 50%, 5% 42%, 5% 22%)',
+        polygonPoints:
+          '22,5 42,5 50,18 58,5 78,5 95,22 95,42 82,50 95,58 95,78 78,95 58,95 50,82 42,95 22,95 5,78 5,58 18,50 5,42 5,22',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
       };
-    case 'crystal_gem':
+    case 'pebble_soft':
       return {
-        clipPath: 'polygon(50% 2%, 88% 25%, 88% 75%, 50% 98%, 12% 75%, 12% 25%)',
-        polygonPoints: '50,2 88,25 88,75 50,98 12,75 12,25',
         baseRotationDeg: 0,
-        defaultBorderRadius: '0%',
-      };
-    case 'cut_corner':
-      return {
-        clipPath: 'polygon(24% 4%, 96% 4%, 96% 76%, 76% 96%, 4% 96%, 4% 24%)',
-        polygonPoints: '24,4 96,4 96,76 76,96 4,96 4,24',
-        baseRotationDeg: 0,
-        defaultBorderRadius: '0%',
-      };
-    case 'trapezoid_pod':
-      return {
-        clipPath: 'polygon(8% 6%, 92% 6%, 80% 94%, 20% 94%)',
-        polygonPoints: '8,6 92,6 80,94 20,94',
-        baseRotationDeg: 0,
-        defaultBorderRadius: '0%',
-      };
-    case 'kite_dart':
-      return {
-        clipPath: 'polygon(50% 2%, 94% 46%, 50% 98%, 6% 46%)',
-        polygonPoints: '50,2 94,46 50,98 6,46',
-        baseRotationDeg: 0,
-        defaultBorderRadius: '0%',
-      };
-    case 'ticket_notch':
-      return {
-        clipPath: 'polygon(18% 3%, 82% 3%, 97% 18%, 97% 82%, 82% 97%, 18% 97%, 3% 82%, 3% 18%)',
-        polygonPoints: '18,3 82,3 97,18 97,82 82,97 18,97 3,82 3,18',
-        baseRotationDeg: 0,
-        defaultBorderRadius: '0%',
+        defaultBorderRadius: '62% 38% 46% 54% / 60% 42% 58% 40%',
       };
     case 'arch_dome':
       return {
