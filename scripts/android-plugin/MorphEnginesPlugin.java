@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -1481,8 +1482,8 @@ public class MorphEnginesPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         try {
-            for (Future<?> job : newPipeJobs.values()) {
-                job.cancel(true);
+            for (AtomicBoolean cancelFlag : newPipeJobs.values()) {
+                cancelFlag.set(true);
             }
             newPipeJobs.clear();
             executor.shutdownNow();
