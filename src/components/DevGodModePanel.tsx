@@ -2,11 +2,14 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {
   Activity,
   AlertTriangle,
+  BatteryCharging,
+  Bell,
   Binary,
   Camera,
   Check,
   CheckCircle2,
   CircleOff,
+  Clipboard,
   Clock,
   Contrast,
   Copy,
@@ -23,7 +26,9 @@ import {
   Heart,
   KeyRound,
   Layers,
+  LayoutGrid,
   Lock,
+  Mic,
   MousePointerClick,
   Palette,
   Play,
@@ -32,6 +37,7 @@ import {
   Scan,
   Server,
   Shield,
+  ShieldCheck,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -186,6 +192,7 @@ const PROTECTED_LS_PREFIXES = ['morph_studio_prefs_v1', 'morph_library_', DESIGN
 interface RuntimeTelemetry {
   fps: number;
   fpsHistory: number[];
+  frameJitterMs: number;
   domNodes: number;
   heapUsedMb: number | null;
   heapLimitMb: number | null;
@@ -193,6 +200,8 @@ interface RuntimeTelemetry {
   dpr: number;
   online: boolean;
   netType: string;
+  netDownlink: number | null;
+  netRtt: number | null;
   storageUsedMb: number | null;
   storageQuotaMb: number | null;
   filmstripCached: number;
@@ -388,10 +397,11 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
 
   const [telemetry, setTelemetry] = useState<RuntimeTelemetry>(() => {
     const fs = getFilmstripCacheStats();
-    const conn = (navigator as Navigator & {connection?: {effectiveType?: string}}).connection;
+    const conn = (navigator as Navigator & {connection?: {effectiveType?: string; downlink?: number; rtt?: number}}).connection;
     return {
       fps: 60,
       fpsHistory: [60, 60, 60],
+      frameJitterMs: 0,
       domNodes: typeof document !== 'undefined' ? document.querySelectorAll('*').length : 0,
       heapUsedMb: null,
       heapLimitMb: null,
@@ -399,6 +409,8 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       dpr: typeof window !== 'undefined' ? Number((window.devicePixelRatio || 1).toFixed(2)) : 1,
       online: typeof navigator !== 'undefined' ? navigator.onLine : true,
       netType: conn?.effectiveType ? conn.effectiveType.toUpperCase() : '—',
+      netDownlink: typeof conn?.downlink === 'number' ? conn.downlink : null,
+      netRtt: typeof conn?.rtt === 'number' ? conn.rtt : null,
       storageUsedMb: null,
       storageQuotaMb: null,
       filmstripCached: fs.cachedFrames,
@@ -419,6 +431,13 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   const [hitboxes, setHitboxes] = useState<boolean>(
     () => typeof document !== 'undefined' && document.documentElement.dataset.devHitboxes === 'on'
   );
+  const [gridOverlay, setGridOverlay] = useState<boolean>(
+    () => typeof document !== 'undefined' && document.documentElement.dataset.devGrid === 'on'
+  );
+  const [inspectedKey, setInspectedKey] = useState<{key: string; value: string} | null>(null);
+  const [probeHistory, setProbeHistory] = useState<Array<{url: string; status: string; ms: number}>>([]);
+  const [permStates, setPermStates] = useState<Record<string, string>>({});
+  const [batteryInfo, setBatteryInfo] = useState<{pct: number; charging: boolean} | null>(null);
   const [instantAnim, setInstantAnim] = useState<boolean>(
     () => typeof document !== 'undefined' && document.documentElement.dataset.devAnim === 'instant'
   );
@@ -542,6 +561,36 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       // Ignore SW/Cache errors
     }
     scanLocalStorage();
+    try {
+      const navBat = navigator as Navigator & {
+        getBattery?: () => Promise<{level: number; charging: boolean}>;
+      };
+      if (navBat.getBattery) {
+        const b = await navBat.getBattery();
+        setBatteryInfo({pct: Math.round(b.level * 100), charging: b.charging});
+      }
+    } catch {
+      // Ignore Battery API errors
+    }
+    try {
+      if (navigator.permissions?.query) {
+        const names = ['camera', 'microphone', 'notifications', 'clipboard-read'] as const;
+        const nextPerms: Record<string, string> = {};
+        await Promise.all(
+          names.map(async (n) => {
+            try {
+              const res = await navigator.permissions.query({name: n as PermissionName});
+              nextPerms[n] = res.state;
+            } catch {
+              nextPerms[n] = '—';
+            }
+          })
+        );
+        setPermStates(nextPerms);
+      }
+    } catch {
+      // Ignore Permissions API errors
+    }
     const fs = getFilmstripCacheStats();
     setTelemetry((prev) => ({
       ...prev,
@@ -577,14 +626,23 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     let rafId = 0;
     let frames = 0;
     let windowStart = performance.now();
+    let lastFrame = windowStart;
+    let maxJitter = 0;
 
     const tick = (now: number) => {
       if (!document.hidden) {
         frames += 1;
+        const frameDelta = now - lastFrame;
+        if (frameDelta < 250) {
+          maxJitter = Math.max(maxJitter, Math.abs(frameDelta - 16.67));
+        }
+        lastFrame = now;
         const elapsed = now - windowStart;
         if (elapsed >= 750) {
           const fps = Math.max(1, Math.min(240, Math.round((frames * 1000) / elapsed)));
+          const jitter = Number(maxJitter.toFixed(1));
           frames = 0;
+          maxJitter = 0;
           windowStart = now;
 
           const perfMem = (
@@ -593,12 +651,13 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
             }
           ).memory;
           const fs = getFilmstripCacheStats();
-          const conn = (navigator as Navigator & {connection?: {effectiveType?: string}}).connection;
+          const conn = (navigator as Navigator & {connection?: {effectiveType?: string; downlink?: number; rtt?: number}}).connection;
 
           setTelemetry((prev) => ({
             ...prev,
             fps,
             fpsHistory: [...prev.fpsHistory.slice(-17), fps],
+            frameJitterMs: jitter,
             domNodes: document.querySelectorAll('*').length,
             heapUsedMb: perfMem ? formatMb(perfMem.usedJSHeapSize) : null,
             heapLimitMb: perfMem ? formatMb(perfMem.jsHeapSizeLimit) : null,
@@ -606,6 +665,8 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
             dpr: Number((window.devicePixelRatio || 1).toFixed(2)),
             online: navigator.onLine,
             netType: conn?.effectiveType ? conn.effectiveType.toUpperCase() : '—',
+            netDownlink: typeof conn?.downlink === 'number' ? conn.downlink : null,
+            netRtt: typeof conn?.rtt === 'number' ? conn.rtt : null,
             filmstripCached: fs.cachedFrames,
             filmstripPending: fs.pendingJobs,
             filmstripRunners: fs.activeRunners,
@@ -613,7 +674,9 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
         }
       } else {
         frames = 0;
+        maxJitter = 0;
         windowStart = now;
+        lastFrame = now;
       }
       rafId = window.requestAnimationFrame(tick);
     };
@@ -634,6 +697,12 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     const next = !hitboxes;
     setHitboxes(next);
     document.documentElement.dataset.devHitboxes = next ? 'on' : 'off';
+  };
+
+  const toggleGridOverlay = () => {
+    const next = !gridOverlay;
+    setGridOverlay(next);
+    document.documentElement.dataset.devGrid = next ? 'on' : 'off';
   };
 
   const toggleInstantAnim = () => {
@@ -682,6 +751,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   const resetVisualFlags = () => {
     setWireframe(false);
     setHitboxes(false);
+    setGridOverlay(false);
     setInstantAnim(false);
     setAnimDurationMs(220);
     setMonoFont(false);
@@ -692,6 +762,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     const root = document.documentElement;
     delete root.dataset.devWireframe;
     delete root.dataset.devHitboxes;
+    delete root.dataset.devGrid;
     delete root.dataset.devAnim;
     delete root.dataset.devFont;
     delete root.dataset.devVision;
@@ -985,8 +1056,9 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     }
   };
 
-  const runCustomUrlProbe = async () => {
-    const target = probeUrl.trim();
+  const runCustomUrlProbe = async (overrideUrl?: string) => {
+    const target = (overrideUrl ?? probeUrl).trim();
+    if (overrideUrl) setProbeUrl(overrideUrl);
     if (!/^https?:\/\//i.test(target)) {
       onShowToast?.(tr('http:// veya https:// ile başlayan URL girin.', 'Enter an http(s) URL.'));
       return;
@@ -995,17 +1067,15 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     const t0 = performance.now();
     try {
       const res = await fetch(target, {method: 'HEAD', signal: AbortSignal.timeout(6000)});
-      setUrlProbeRes({
-        loading: false,
-        status: `HTTP ${res.status}`,
-        ms: Math.max(1, Math.round(performance.now() - t0)),
-      });
+      const ms = Math.max(1, Math.round(performance.now() - t0));
+      const status = `HTTP ${res.status}`;
+      setUrlProbeRes({loading: false, status, ms});
+      setProbeHistory((prev) => [{url: target, status, ms}, ...prev.slice(0, 2)]);
     } catch (err) {
-      setUrlProbeRes({
-        loading: false,
-        status: err instanceof Error ? err.message : 'CORS / Network',
-        ms: Math.max(1, Math.round(performance.now() - t0)),
-      });
+      const ms = Math.max(1, Math.round(performance.now() - t0));
+      const status = err instanceof Error ? err.message : 'CORS / Network';
+      setUrlProbeRes({loading: false, status, ms});
+      setProbeHistory((prev) => [{url: target, status, ms}, ...prev.slice(0, 2)]);
     }
   };
 
@@ -1156,7 +1226,12 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     } else if (cmd === 'reset') resetVisualFlags();
     else if (cmd === 'reload') window.location.reload();
     else if (cmd === 'hud') onChangePrefs((p) => ({...p, devPerfHud: !p.devPerfHud}));
-    else onShowToast?.('ping · diag · hud · reset · purge-cache · reload');
+    else if (cmd === 'grid') toggleGridOverlay();
+    else if (cmd === 'copy-logs') {
+      const text = runtimeLogs.map((l) => `[${l.ts}] ${l.kind}: ${l.message}`).join('\n') || 'No runtime errors';
+      void navigator.clipboard?.writeText(text);
+      onShowToast?.(tr('Loglar kopyalandı.', 'Logs copied.'));
+    } else onShowToast?.('ping · diag · hud · grid · copy-logs · reset · purge-cache · reload');
   };
 
   const fpsPct = Math.min(100, Math.max(8, Math.round((telemetry.fps / 60) * 100)));
@@ -1337,7 +1412,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
               </div>
             </div>
 
-            <div className="mt-2.5 grid grid-cols-3 gap-2">
+            <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <div className="flex items-center gap-2 rounded-xl p-2.5" style={insetStyle}>
                 <Film className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
                 <div>
@@ -1359,9 +1434,20 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
               <div className="flex items-center gap-2 rounded-xl p-2.5" style={insetStyle}>
                 <Activity className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
                 <div>
-                  <div className="text-xs font-bold">{telemetry.dpr}x</div>
+                  <div className="text-xs font-bold">{telemetry.frameJitterMs}ms</div>
                   <div className="text-[10px]" style={{color: activeTheme.muted}}>
-                    DPR
+                    Jitter
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 rounded-xl p-2.5" style={insetStyle}>
+                <BatteryCharging className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+                <div>
+                  <div className="text-xs font-bold">
+                    {batteryInfo ? `${batteryInfo.pct}%${batteryInfo.charging ? '⚡' : ''}` : `${telemetry.dpr}x`}
+                  </div>
+                  <div className="text-[10px]" style={{color: activeTheme.muted}}>
+                    {batteryInfo ? tr('Pil', 'Batt') : 'DPR'}
                   </div>
                 </div>
               </div>
@@ -1369,11 +1455,12 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
           </section>
 
           <section className="rounded-2xl p-3.5" style={cardStyle}>
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
               {[
                 {active: Boolean(prefs.devPerfHud), onClick: () => onChangePrefs((p) => ({...p, devPerfHud: !p.devPerfHud})), Icon: Gauge, label: 'HUD'},
                 {active: wireframe, onClick: toggleWireframe, Icon: Eye, label: tr('Çizgi', 'Wire')},
                 {active: hitboxes, onClick: toggleHitboxes, Icon: MousePointerClick, label: tr('Dokun', 'Hit')},
+                {active: gridOverlay, onClick: toggleGridOverlay, Icon: LayoutGrid, label: tr('Izgara', 'Grid')},
                 {active: monoFont, onClick: toggleMonoFont, Icon: Type, label: 'Mono'},
                 {active: instantAnim, onClick: toggleInstantAnim, Icon: Zap, label: tr('Hız', 'Fast')},
               ].map((btn) => (
@@ -1555,6 +1642,40 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Responsive Breakpoint & Viewport Strip */}
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              <div className="rounded-xl p-2 text-center" style={insetStyle}>
+                <div className="text-[10px]" style={{color: activeTheme.muted}}>
+                  {tr('Ekran', 'Viewport')}
+                </div>
+                <div className="text-[11px] font-bold">{telemetry.viewport}</div>
+              </div>
+              <div className="rounded-xl p-2 text-center" style={insetStyle}>
+                <div className="text-[10px]" style={{color: activeTheme.muted}}>
+                  Breakpoint
+                </div>
+                <div className="text-[11px] font-bold" style={{color: activeTheme.accentText}}>
+                  {typeof window === 'undefined'
+                    ? '—'
+                    : window.innerWidth >= 1280
+                      ? 'XL'
+                      : window.innerWidth >= 1024
+                        ? 'LG'
+                        : window.innerWidth >= 768
+                          ? 'MD'
+                          : window.innerWidth >= 640
+                            ? 'SM'
+                            : 'XS'}
+                </div>
+              </div>
+              <div className="rounded-xl p-2 text-center" style={insetStyle}>
+                <div className="text-[10px]" style={{color: activeTheme.muted}}>
+                  DPR
+                </div>
+                <div className="text-[11px] font-bold">{telemetry.dpr}×</div>
+              </div>
             </div>
 
             {overflowList !== null && (
@@ -1786,6 +1907,49 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Real Codec & Hardware Capability Matrix */}
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {(() => {
+              const v = typeof document !== 'undefined' ? document.createElement('video') : null;
+              const caps = [
+                {
+                  name: 'H.264 / MP4',
+                  ok: Boolean(v?.canPlayType('video/mp4; codecs="avc1.42E01E"')),
+                },
+                {
+                  name: 'VP9 / WebM',
+                  ok: Boolean(v?.canPlayType('video/webm; codecs="vp9"')),
+                },
+                {
+                  name: 'AV1 Codec',
+                  ok: Boolean(v?.canPlayType('video/mp4; codecs="av01.0.04M.08"')),
+                },
+                {
+                  name: 'Opus Audio',
+                  ok: Boolean(v?.canPlayType('audio/webm; codecs="opus"')),
+                },
+                {
+                  name: 'WebCodecs',
+                  ok: typeof (window as unknown as {VideoEncoder?: unknown}).VideoEncoder === 'function',
+                },
+                {
+                  name: 'OffscreenCanvas',
+                  ok: typeof OffscreenCanvas === 'function',
+                },
+              ];
+              return caps.map((c) => (
+                <div key={c.name} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs" style={insetStyle}>
+                  <span className="font-semibold">{c.name}</span>
+                  {c.ok ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                  ) : (
+                    <XCircle className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.muted}} />
+                  )}
+                </div>
+              ));
+            })()}
+          </div>
         </section>
       )}
 
@@ -1830,18 +1994,58 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
             </button>
           </div>
 
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => void runCustomUrlProbe('https://api.github.com/repos/husedogan/morphmobile/releases/latest')}
+              className="rounded-lg px-2.5 py-1 text-[10px] font-semibold"
+              style={insetStyle}
+            >
+              GitHub API
+            </button>
+            <button
+              type="button"
+              onClick={() => void runCustomUrlProbe('https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg')}
+              className="rounded-lg px-2.5 py-1 text-[10px] font-semibold"
+              style={insetStyle}
+            >
+              YouTube CDN
+            </button>
+          </div>
+
           {urlProbeRes.status && (
             <div className="mt-2 rounded-xl px-3 py-2 text-xs font-semibold" style={insetStyle}>
               {urlProbeRes.status} · {urlProbeRes.ms} ms
             </div>
           )}
 
+          {probeHistory.length > 0 && (
+            <div className="mt-2 space-y-1">
+              {probeHistory.map((h, idx) => (
+                <div key={idx} className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[10px]" style={insetStyle}>
+                  <span className="min-w-0 flex-1 font-mono break-all" style={{color: activeTheme.muted}}>
+                    {h.url}
+                  </span>
+                  <span className="shrink-0 font-bold" style={{color: activeTheme.accentText}}>
+                    {h.status} · {h.ms}ms
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {[
-              {k: tr('Ağ', 'Net'), v: `${telemetry.online ? 'ON' : 'OFF'} · ${telemetry.netType}`},
-              {k: tr('Motor', 'Engine'), v: prefs.downloadEngine || 'auto'},
+              {
+                k: tr('Ağ', 'Net'),
+                v: `${telemetry.online ? 'ON' : 'OFF'} · ${telemetry.netType}${telemetry.netRtt !== null ? ` (${telemetry.netRtt}ms)` : ''}`,
+              },
+              {k: tr('Motor', 'Engine'), v: prefs.downloadEngine || 'builtin'},
               {k: tr('Kalite', 'Quality'), v: prefs.preferredVideoQuality || 'best'},
-              {k: tr('Parça', 'Chunks'), v: `${prefs.concurrentFragments ?? 4}x`},
+              {
+                k: tr('Hız / Parça', 'Speed'),
+                v: `${telemetry.netDownlink !== null ? `${telemetry.netDownlink}Mbps · ` : ''}${prefs.concurrentFragments ?? 4}x`,
+              },
             ].map((item) => (
               <div key={item.k} className="rounded-xl p-2.5" style={insetStyle}>
                 <div className="text-[10px]" style={{color: activeTheme.muted}}>
@@ -1950,27 +2154,66 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
               </div>
             )}
 
-            <div className="mt-3 grid max-h-36 grid-cols-1 gap-1.5 overflow-y-auto pr-1">
+            <div className="mt-3 grid max-h-40 grid-cols-1 gap-1.5 overflow-y-auto pr-1">
               {lsKeys.map((k) => (
                 <div
                   key={k.key}
                   className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-[11px]"
                   style={insetStyle}
                 >
-                  <span className="flex min-w-0 items-center gap-1.5 font-mono break-all">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = window.localStorage.getItem(k.key) || '';
+                      setInspectedKey((prev) => (prev?.key === k.key ? null : {key: k.key, value: val.slice(0, 420)}));
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-mono break-all"
+                  >
                     {k.protected ? (
                       <Lock className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
                     ) : (
                       <Database className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.muted}} />
                     )}
                     <span>{k.key}</span>
-                  </span>
-                  <span className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold" style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}>
-                    {(k.bytes / 1024).toFixed(1)}KB
-                  </span>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <span className="rounded-md px-1.5 py-0.5 text-[10px] font-bold" style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}>
+                      {(k.bytes / 1024).toFixed(1)}KB
+                    </span>
+                    {!k.protected && (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${k.key}`}
+                        onClick={() => {
+                          window.localStorage.removeItem(k.key);
+                          if (inspectedKey?.key === k.key) setInspectedKey(null);
+                          scanLocalStorage();
+                          onShowToast?.(tr('Anahtar silindi.', 'Key deleted.'));
+                        }}
+                        className="flex h-6 w-6 items-center justify-center rounded-md"
+                        style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
+
+            {inspectedKey && (
+              <div className="mt-2.5 rounded-xl p-2.5 text-[11px]" style={insetStyle}>
+                <div className="flex items-center justify-between gap-2 font-mono font-bold" style={{color: activeTheme.accentText}}>
+                  <span className="break-all">{inspectedKey.key}</span>
+                  <button type="button" onClick={() => setInspectedKey(null)} className="text-[10px] underline">
+                    {tr('Kapat', 'Close')}
+                  </button>
+                </div>
+                <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px]" style={{color: activeTheme.muted}}>
+                  {inspectedKey.value || '—'}
+                </pre>
+              </div>
+            )}
           </section>
 
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
@@ -2172,6 +2415,59 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Live Permissions Probe */}
+            <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {[
+                {id: 'camera', label: tr('Kamera', 'Camera'), Icon: Camera},
+                {id: 'microphone', label: tr('Mikrofon', 'Mic'), Icon: Mic},
+                {id: 'notifications', label: tr('Bildirim', 'Notif'), Icon: Bell},
+                {id: 'clipboard-read', label: tr('Pano', 'Clip'), Icon: Clipboard},
+              ].map(({id, label, Icon}) => {
+                const st = permStates[id] || '—';
+                const granted = st === 'granted';
+                return (
+                  <div key={id} className="flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 text-[10px]" style={insetStyle}>
+                    <div className="flex items-center gap-1.5">
+                      <Icon className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                      <span className="font-semibold">{label}</span>
+                    </div>
+                    <span
+                      className="rounded px-1.5 py-0.5 font-bold"
+                      style={{
+                        backgroundColor: granted ? activeTheme.accentSoft : 'transparent',
+                        color: granted ? activeTheme.accentText : activeTheme.muted,
+                      }}
+                    >
+                      {st === 'granted' ? 'OK' : st === 'denied' ? 'NO' : st}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Runtime Environment Summary */}
+            <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[10px]" style={insetStyle}>
+              <div className="flex min-w-0 items-center gap-2">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                <span className="font-mono break-all" style={{color: activeTheme.muted}}>
+                  v{appVersion} · {isNativeApp() ? 'Capacitor' : window.matchMedia?.('(display-mode: standalone)').matches ? 'PWA' : 'Web'} · {lang.toUpperCase()} · {telemetry.viewport}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const bundle = `Morph v${appVersion}\nPlatform: ${isNativeApp() ? 'Android' : 'Web/PWA'}\nViewport: ${telemetry.viewport} (${telemetry.dpr}x)\nFPS: ${telemetry.fps} (Jitter: ${telemetry.frameJitterMs}ms)\nDOM: ${telemetry.domNodes}\nUA: ${navigator.userAgent}`;
+                  void navigator.clipboard?.writeText(bundle);
+                  onShowToast?.(tr('Sistem özeti kopyalandı.', 'Runtime bundle copied.'));
+                }}
+                aria-label="Copy runtime bundle"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+              >
+                <Copy className="h-3 w-3" />
+              </button>
             </div>
 
             {runtimeLogs.length > 0 && (

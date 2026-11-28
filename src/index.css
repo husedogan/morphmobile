@@ -1079,6 +1079,18 @@ html[data-dev-hitboxes="on"] [role="switch"] {
   box-shadow: inset 0 0 0 1.5px rgba(56, 189, 248, 0.72) !important;
 }
 
+html[data-dev-grid="on"] body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(139, 92, 246, 0.14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(139, 92, 246, 0.14) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
 html[data-dev-radius="on"] .rounded-3xl {
   border-radius: var(--dev-radius-3xl, 1.5rem) !important;
 }
