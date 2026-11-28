@@ -130,7 +130,6 @@ export type SettingsCategory =
   | 'permissions'
   | 'storage'
   | 'experimental'
-  | 'personal'
   | 'system';
 
 interface SettingsScreenProps {
@@ -389,12 +388,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const expTabVisibleRef = useRef(expTabVisible && expUnlocked);
   expTabVisibleRef.current = expTabVisible && expUnlocked;
 
-  const [personalMenuOpen, setPersonalMenuOpen] = useState(false);
-
   const selectCategory = useCallback((nextCat: SettingsCategory) => {
-    if (nextCat !== 'personal') {
-      setPersonalMenuOpen(false);
-    }
     setCategory(nextCat);
   }, []);
 
@@ -409,7 +403,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   }, [initialCategory, prefs.simpleMode, selectCategory]);
 
   useEffect(() => {
-    if (prefs.simpleMode && (category === 'studio' || category === 'personal')) {
+    if (prefs.simpleMode && category === 'studio') {
       selectCategory('appearance');
     } else if (!prefs.expDedicatedStorageTab && category === 'storage') {
       selectCategory('system');
@@ -546,23 +540,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     return `${h1.toString(16)}-${h2.toString(16)}` === 'd76a0e7e-3f3532d8';
   };
 
-  const openPersonalMenuFromGate = useCallback(() => {
-    setExpGateOpen(false);
-    setExpPassInput('');
-    setExpPassError(false);
-    setExpPassVisible(false);
-    setPersonalMenuOpen(true);
-    setCategory('personal');
-  }, []);
-
   const handleExpUnlockSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!expUnlocked && expPassInput.trim() === '070420') {
-      openPersonalMenuFromGate();
-      return;
-    }
     if (verifyExpPassphrase(expPassInput)) {
-      setPersonalMenuOpen(false);
       setExpUnlocked(true);
       setExpTabVisible(true);
       setExpGateOpen(false);
@@ -595,7 +575,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const handleExpLock = () => {
     setExpUnlocked(false);
     setExpTabVisible(false);
-    setPersonalMenuOpen(false);
     setExpGateOpen(false);
     setExpPassInput('');
     setExpPassError(false);
@@ -995,9 +974,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     ...(expUnlocked && expTabVisible
       ? [{id: 'experimental' as const, label: lang === 'tr' ? 'Deneysel' : 'Experimental', Icon: FlaskConical}]
       : []),
-    ...(personalMenuOpen && !expUnlocked
-      ? [{id: 'personal' as const, label: lang === 'tr' ? 'Sana Özel' : 'Just For You', Icon: Heart}]
-      : []),
     {id: 'system', label: lang === 'tr' ? 'Sistem' : 'System', Icon: Smartphone},
   ];
 
@@ -1203,9 +1179,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   return (
     <div
-      className={`mx-auto w-full ${
-        category === 'personal' && personalMenuOpen && !expUnlocked ? 'max-w-7xl' : 'max-w-4xl'
-      } px-4 pb-28 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-10 [@media(max-height:500px)]:pt-3`}
+      className="mx-auto w-full max-w-4xl px-4 pb-28 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-10 [@media(max-height:500px)]:pt-3"
     >
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-2xl font-bold tracking-tight text-[var(--ink)] sm:text-3xl">
@@ -2995,10 +2969,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     value={expPassInput}
                     onChange={(e) => {
                       const val = e.target.value;
-                      if (!expUnlocked && val.trim() === '070420') {
-                        openPersonalMenuFromGate();
-                        return;
-                      }
                       setExpPassInput(val);
                       if (expPassError) setExpPassError(false);
                     }}
@@ -4880,10 +4850,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     value={expPassInput}
                     onChange={(e) => {
                       const val = e.target.value;
-                      if (!expUnlocked && val.trim() === '070420') {
-                        openPersonalMenuFromGate();
-                        return;
-                      }
                       setExpPassInput(val);
                       if (expPassError) setExpPassError(false);
                     }}
