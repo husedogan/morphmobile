@@ -202,6 +202,10 @@ export type WheelIconStylePref =
   | 'blade_hex'
   | 'star_prism'
   | 'shield_crest'
+  | 'chamfer_box'
+  | 'penta_crest'
+  | 'hex_tall'
+  | 'octa_star'
   | 'clover_four'
   | 'pebble_soft'
   | 'arch_dome'
@@ -322,32 +326,32 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     descEn: 'Shield crest',
   },
   {
-    id: 'clover_four',
-    titleTr: 'Yonca',
-    titleEn: 'Clover',
-    descTr: '4 yaprak',
-    descEn: '4-leaf clover',
+    id: 'chamfer_box',
+    titleTr: 'Pahlı',
+    titleEn: 'Chamfer',
+    descTr: 'Kesik köşe',
+    descEn: 'Chamfered box',
   },
   {
-    id: 'pebble_soft',
-    titleTr: 'Çakıl',
-    titleEn: 'Pebble',
-    descTr: 'Organik taş',
-    descEn: 'Organic pebble',
+    id: 'penta_crest',
+    titleTr: 'Beşgen',
+    titleEn: 'Pentagon',
+    descTr: '5 köşeli',
+    descEn: '5-sided',
   },
   {
-    id: 'arch_dome',
-    titleTr: 'Kubbe',
-    titleEn: 'Arch',
-    descTr: 'Material kemer',
-    descEn: 'Material arch',
+    id: 'hex_tall',
+    titleTr: 'Prizma',
+    titleEn: 'Prism',
+    descTr: 'Dikey altıgen',
+    descEn: 'Vertical hex',
   },
   {
-    id: 'leaf_drop',
-    titleTr: 'Damla',
-    titleEn: 'Teardrop',
-    descTr: 'Akışkan damla',
-    descEn: 'Teardrop',
+    id: 'octa_star',
+    titleTr: 'Sekiz Uç',
+    titleEn: 'Octagram',
+    descTr: '8 uçlu yıldız',
+    descEn: '8-point star',
   },
 ] as const;
 

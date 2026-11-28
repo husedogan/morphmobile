@@ -10,7 +10,13 @@ import {
   WheelSpinModePref,
   WheelSpinTriggerPref,
 } from '../data/models';
-import {WheelPolygonBorder, getWheelOuterShapeGeometry} from './wheelShapeGeometry';
+import {
+  WheelPolygonBorder,
+  getWheelOuterShapeGeometry,
+  isPolygonOuterShape,
+  normalizeWheelOuterShape,
+  renderWheelInnerCoreSvg,
+} from './wheelShapeGeometry';
 
 export function isLandscapeFixedWheelViewport(): boolean {
   if (typeof window === 'undefined') return false;
@@ -2038,28 +2044,17 @@ export const WheelFab: React.FC<{
 
   // Shape geometry for both classic circular & 7 sculpted non-circular designs
 
+  const effectiveOuterShape = normalizeWheelOuterShape(iconStyle);
   const shapeShellClass =
-    iconStyle === 'squircle'
+    effectiveOuterShape === 'squircle'
       ? 'h-14 w-14 rounded-[18px]'
-      : iconStyle === 'diamond'
+      : effectiveOuterShape === 'diamond'
         ? 'h-[50px] w-[50px] rounded-[14px]'
-        : iconStyle === 'pill_dock'
+        : effectiveOuterShape === 'pill_dock'
           ? 'h-12 w-[78px] rounded-full'
-          : iconStyle === 'octa_shield'
+          : isPolygonOuterShape(effectiveOuterShape)
             ? 'h-[58px] w-[58px] rounded-none'
-            : iconStyle === 'blade_hex'
-              ? 'h-[54px] w-[60px] rounded-none'
-              : iconStyle === 'star_prism'
-                ? 'h-[62px] w-[62px] rounded-none'
-                : iconStyle === 'shield_crest'
-                  ? 'h-[58px] w-[58px] rounded-none'
-                  : iconStyle === 'pebble_soft'
-                    ? 'h-14 w-14 rounded-[62%_38%_46%_54%/60%_42%_58%_40%]'
-                    : iconStyle === 'arch_dome'
-                      ? 'h-14 w-14 rounded-t-full rounded-b-[14px]'
-                      : iconStyle === 'leaf_drop'
-                        ? 'h-14 w-14 rounded-tl-full rounded-tr-full rounded-bl-full rounded-br-[8px]'
-                        : 'h-14 w-14 rounded-full';
+            : 'h-14 w-14 rounded-full';
 
   const shapeClipPath: string | undefined = getWheelOuterShapeGeometry(iconStyle).clipPath;
 
@@ -2851,158 +2846,8 @@ export const WheelFab: React.FC<{
               })}
 
             {(() => {
-              const renderCustomCore = (mode: Exclude<WheelInnerStylePref, 'auto'>) => {
-                switch (mode) {
-                  case 'morph_m':
-                    return (
-                      <>
-                        <circle cx="14" cy="14" r="9.6" stroke={wheelTone} strokeWidth="1.7" strokeOpacity="0.42" />
-                        <text
-                          x="14"
-                          y="18.2"
-                          textAnchor="middle"
-                          fontSize="14.5"
-                          fontWeight="800"
-                          fill={wheelTone}
-                          fontFamily="system-ui, sans-serif"
-                        >
-                          m
-                        </text>
-                      </>
-                    );
-                  case 'wheel_spokes':
-                    return (
-                      <>
-                        {[0, 60, 120, 180, 240, 300].map((deg) => {
-                          const a1 = ((deg - 82) * Math.PI) / 180;
-                          const a2 = ((deg - 38) * Math.PI) / 180;
-                          const r = 9.8;
-                          const x1 = 14 + r * Math.cos(a1);
-                          const y1 = 14 + r * Math.sin(a1);
-                          const x2 = 14 + r * Math.cos(a2);
-                          const y2 = 14 + r * Math.sin(a2);
-                          return (
-                            <path
-                              key={deg}
-                              d={`M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2}`}
-                              stroke={wheelTone}
-                              strokeWidth="2.2"
-                              strokeLinecap="round"
-                            />
-                          );
-                        })}
-                        <circle cx="14" cy="14" r={2.3 + toothReveal * 0.5} fill={wheelTone} />
-                      </>
-                    );
-                  case 'gear_hub':
-                    return (
-                      <g transform="translate(14 14) scale(0.68)">
-                        <path d={PRECISION_GEAR_PATH} fill={wheelTone} fillRule="evenodd" />
-                        <circle cx="0" cy="0" r="6.8" fill="none" stroke={wheelTone} strokeWidth="1.5" />
-                        <circle cx="0" cy="0" r={3 + toothReveal * 0.6} fill={wheelTone} />
-                      </g>
-                    );
-                  case 'polar_star':
-                    return (
-                      <>
-                        <circle cx="14" cy="14" r="9.2" stroke={wheelTone} strokeWidth="1.5" strokeOpacity="0.36" />
-                        <path
-                          d="M14 4.5 L16.5 11.5 L23.5 14 L16.5 16.5 L14 23.5 L11.5 16.5 L4.5 14 L11.5 11.5 Z"
-                          fill={wheelTone}
-                        />
-                        <circle cx="14" cy="14" r="2.1" fill="var(--accent)" />
-                      </>
-                    );
-                  case 'hex_core':
-                    return (
-                      <>
-                        <polygon
-                          points="14,4.2 22.2,8.9 22.2,19.1 14,23.8 5.8,19.1 5.8,8.9"
-                          stroke={wheelTone}
-                          strokeWidth="2"
-                          strokeLinejoin="round"
-                        />
-                        <circle cx="14" cy="14" r={2.8 + toothReveal * 0.5} fill={wheelTone} />
-                      </>
-                    );
-                  case 'turbine':
-                    return (
-                      <>
-                        {[0, 120, 240].map((deg) => (
-                          <path
-                            key={deg}
-                            d="M14 14 Q 18 7.5 22.8 10.5 Q 19.5 14.5 14 14 Z"
-                            fill={wheelTone}
-                            transform={`rotate(${deg} 14 14)`}
-                          />
-                        ))}
-                        <circle cx="14" cy="14" r={2.6 + toothReveal * 0.5} fill={wheelTone} />
-                      </>
-                    );
-                  case 'orbit':
-                    return (
-                      <>
-                        <path
-                          d="M 8.2 10.2 A 6.9 6.9 0 0 1 19.8 10.2"
-                          stroke={wheelTone}
-                          strokeWidth="2.1"
-                          strokeLinecap="round"
-                        />
-                        <path
-                          d="M 19.8 17.8 A 6.9 6.9 0 0 1 8.2 17.8"
-                          stroke={wheelTone}
-                          strokeWidth="2.1"
-                          strokeLinecap="round"
-                          strokeOpacity="0.82"
-                        />
-                        <circle cx="20.0" cy="10.4" r="1.55" fill={wheelTone} />
-                        <circle cx="8.0" cy="17.6" r="1.55" fill={wheelTone} fillOpacity="0.85" />
-                        <circle cx="14" cy="14" r={2.5 + toothReveal * 0.5} fill={wheelTone} />
-                      </>
-                    );
-                  case 'bolt':
-                    return (
-                      <>
-                        <circle cx="14" cy="14" r="9.8" stroke={wheelTone} strokeWidth="1.6" strokeOpacity="0.38" />
-                        <path
-                          d="M15.4 5.2 L8.8 14.8 H13.6 L12.4 22.8 L19.2 13.0 H14.4 Z"
-                          fill={wheelTone}
-                          strokeLinejoin="round"
-                        />
-                      </>
-                    );
-                  case 'diamond_core':
-                    return (
-                      <>
-                        <polygon
-                          points="14,4.2 22.8,14 14,23.8 5.2,14"
-                          stroke={wheelTone}
-                          strokeWidth="1.9"
-                          strokeLinejoin="round"
-                        />
-                        <polygon points="14,8.6 18.4,14 14,19.4 9.6,14" fill={wheelTone} />
-                      </>
-                    );
-                  case 'infinity_loop':
-                    return (
-                      <path
-                        d="M9.6 17.6 C6.7 17.6 4.8 15.8 4.8 14 C4.8 12.2 6.7 10.4 9.6 10.4 C12.4 10.4 15.6 17.6 18.4 17.6 C21.3 17.6 23.2 15.8 23.2 14 C23.2 12.2 21.3 10.4 18.4 10.4 C15.6 10.4 12.4 17.6 9.6 17.6 Z"
-                        stroke={wheelTone}
-                        strokeWidth="2.1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    );
-                  case 'minimal_dot':
-                  default:
-                    return (
-                      <>
-                        <circle cx="14" cy="14" r="8.8" stroke={wheelTone} strokeWidth="1.9" strokeOpacity="0.55" />
-                        <circle cx="14" cy="14" r={3.6 + toothReveal * 0.6} fill={wheelTone} />
-                      </>
-                    );
-                }
-              };
+              const renderCustomCore = (mode: Exclude<WheelInnerStylePref, 'auto'>) =>
+                renderWheelInnerCoreSvg(mode, wheelTone, toothReveal);
 
               if (iconStyle === 'pill_dock') {
                 const pillCenterX = 14;
