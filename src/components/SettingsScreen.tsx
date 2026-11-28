@@ -1645,13 +1645,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 case 'nova_core':
                   return (
                     <>
-                      <circle cx="14" cy="14" r="9.8" stroke="currentColor" strokeWidth="1.4" strokeDasharray="10 4" strokeOpacity="0.55" />
+                      <circle cx="14" cy="14" r="9.4" stroke="currentColor" strokeWidth="1.4" strokeOpacity="0.35" />
                       <path
-                        d="M14 4.2 L16.3 11.7 L23.8 14 L16.3 16.3 L14 23.8 L11.7 16.3 L4.2 14 L11.7 11.7 Z"
+                        d="M14 4.4 C15.1 10.7 17.3 12.9 23.6 14 C17.3 15.1 15.1 17.3 14 23.6 C12.9 17.3 10.7 15.1 4.4 14 C10.7 12.9 12.9 10.7 14 4.4 Z"
                         fill="currentColor"
-                        strokeLinejoin="round"
                       />
-                      <circle cx="14" cy="14" r="2.1" fill="var(--paper)" />
+                      <circle cx="8.6" cy="8.6" r="1" fill="currentColor" fillOpacity="0.65" />
+                      <circle cx="19.4" cy="8.6" r="1" fill="currentColor" fillOpacity="0.65" />
+                      <circle cx="8.6" cy="19.4" r="1" fill="currentColor" fillOpacity="0.65" />
+                      <circle cx="19.4" cy="19.4" r="1" fill="currentColor" fillOpacity="0.65" />
                     </>
                   );
                 case 'minimal_dot':
@@ -1909,7 +1911,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               <polygon points="8.5,4.5 19.5,4.5 24.5,14 19.5,23.5 8.5,23.5 3.5,14" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
                             )}
                             {shape.id === 'star_prism' && (
-                              <path d="M14 3.5L17.4 10.6L24.5 14L17.4 17.4L14 24.5L10.6 17.4L3.5 14L10.6 10.6Z" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" />
+                              <polygon points="14,3.2 16.9,10.5 24.6,11.1 18.6,16.0 20.4,23.8 14,19.4 7.6,23.8 9.4,16.0 3.4,11.1 11.1,10.5" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" />
                             )}
                             {shape.id === 'shield_crest' && (
                               <polygon points="14,3.8 23.2,8.8 21.4,19.4 14,24.2 6.6,19.4 4.8,8.8" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />

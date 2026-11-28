@@ -2979,13 +2979,15 @@ export const WheelFab: React.FC<{
                   case 'nova_core':
                     return (
                       <>
-                        <circle cx="14" cy="14" r="9.8" stroke={wheelTone} strokeWidth="1.4" strokeDasharray="10 4" strokeOpacity="0.58" />
+                        <circle cx="14" cy="14" r="9.4" stroke={wheelTone} strokeWidth="1.4" strokeOpacity="0.35" />
                         <path
-                          d="M14 4.2 L16.3 11.7 L23.8 14 L16.3 16.3 L14 23.8 L11.7 16.3 L4.2 14 L11.7 11.7 Z"
+                          d="M14 4.4 C15.1 10.7 17.3 12.9 23.6 14 C17.3 15.1 15.1 17.3 14 23.6 C12.9 17.3 10.7 15.1 4.4 14 C10.7 12.9 12.9 10.7 14 4.4 Z"
                           fill={wheelTone}
-                          strokeLinejoin="round"
                         />
-                        <circle cx="14" cy="14" r={2.0 + toothReveal * 0.4} fill="var(--paper)" />
+                        <circle cx="8.6" cy="8.6" r="1" fill={wheelTone} fillOpacity="0.65" />
+                        <circle cx="19.4" cy="8.6" r="1" fill={wheelTone} fillOpacity="0.65" />
+                        <circle cx="8.6" cy="19.4" r="1" fill={wheelTone} fillOpacity="0.65" />
+                        <circle cx="19.4" cy="19.4" r="1" fill={wheelTone} fillOpacity="0.65" />
                       </>
                     );
                   case 'minimal_dot':

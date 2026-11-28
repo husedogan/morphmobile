@@ -50,10 +50,14 @@ export const ResultView: React.FC<ResultViewProps> = ({
       URL.revokeObjectURL(ownedPreviewUrlRef.current);
       ownedPreviewUrlRef.current = null;
     }
-    const url = item.previewUrl || URL.createObjectURL(item.blob);
-    if (url !== item.previewUrl) {
+    let url = '';
+    if (item.blob && item.blob.size > 0) {
+      url = URL.createObjectURL(item.blob);
       ownedPreviewUrlRef.current = url;
+    } else if (item.previewUrl) {
+      url = item.previewUrl;
     }
+    if (!url) return;
     setPreviewItem({item, url});
   };
 

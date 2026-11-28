@@ -34,11 +34,18 @@ function buildHeaders(serverUrl: string, token?: string): Record<string, string>
 }
 
 export async function checkServerHealth(serverUrl: string, token?: string): Promise<ServerHealth> {
+  if (!serverUrl?.trim()) {
+    throw new Error('Sunucu URL tanımlı değil (Yerel mod)');
+  }
   const res = await fetch(buildTargetUrl(serverUrl, '/api/health'), {
     method: 'GET',
     headers: buildHeaders(serverUrl, token),
   });
-  if (!res.ok) throw new Error('Server unreachable');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.toLowerCase().includes('application/json')) {
+    throw new Error('Sunucu JSON yanıtı döndürmedi (URL kontrol edin)');
+  }
   const json = await res.json();
   return {
     ok: Boolean(json.ok ?? true),
