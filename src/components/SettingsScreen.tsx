@@ -1642,6 +1642,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       />
                     </>
                   );
+                case 'nova_core':
+                  return (
+                    <>
+                      <circle cx="14" cy="14" r="9.8" stroke="currentColor" strokeWidth="1.4" strokeDasharray="10 4" strokeOpacity="0.55" />
+                      <path
+                        d="M14 4.2 L16.3 11.7 L23.8 14 L16.3 16.3 L14 23.8 L11.7 16.3 L4.2 14 L11.7 11.7 Z"
+                        fill="currentColor"
+                        strokeLinejoin="round"
+                      />
+                      <circle cx="14" cy="14" r="2.1" fill="var(--paper)" />
+                    </>
+                  );
                 case 'minimal_dot':
                 default:
                   return (
