@@ -436,7 +436,6 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   );
   const [inspectedKey, setInspectedKey] = useState<{key: string; value: string} | null>(null);
   const [probeHistory, setProbeHistory] = useState<Array<{url: string; status: string; ms: number}>>([]);
-  const [permStates, setPermStates] = useState<Record<string, string>>({});
   const [batteryInfo, setBatteryInfo] = useState<{pct: number; charging: boolean} | null>(null);
   const [instantAnim, setInstantAnim] = useState<boolean>(
     () => typeof document !== 'undefined' && document.documentElement.dataset.devAnim === 'instant'
@@ -571,25 +570,6 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       }
     } catch {
       // Ignore Battery API errors
-    }
-    try {
-      if (navigator.permissions?.query) {
-        const names = ['camera', 'microphone', 'notifications', 'clipboard-read'] as const;
-        const nextPerms: Record<string, string> = {};
-        await Promise.all(
-          names.map(async (n) => {
-            try {
-              const res = await navigator.permissions.query({name: n as PermissionName});
-              nextPerms[n] = res.state;
-            } catch {
-              nextPerms[n] = '—';
-            }
-          })
-        );
-        setPermStates(nextPerms);
-      }
-    } catch {
-      // Ignore Permissions API errors
     }
     const fs = getFilmstripCacheStats();
     setTelemetry((prev) => ({
@@ -2413,36 +2393,6 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                     <Icon className="h-4 w-4" />
                     <span>{label}</span>
                   </button>
-                );
-              })}
-            </div>
-
-            {/* Live Permissions Probe */}
-            <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-              {[
-                {id: 'camera', label: tr('Kamera', 'Camera'), Icon: Camera},
-                {id: 'microphone', label: tr('Mikrofon', 'Mic'), Icon: Mic},
-                {id: 'notifications', label: tr('Bildirim', 'Notif'), Icon: Bell},
-                {id: 'clipboard-read', label: tr('Pano', 'Clip'), Icon: Clipboard},
-              ].map(({id, label, Icon}) => {
-                const st = permStates[id] || '—';
-                const granted = st === 'granted';
-                return (
-                  <div key={id} className="flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 text-[10px]" style={insetStyle}>
-                    <div className="flex items-center gap-1.5">
-                      <Icon className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                      <span className="font-semibold">{label}</span>
-                    </div>
-                    <span
-                      className="rounded px-1.5 py-0.5 font-bold"
-                      style={{
-                        backgroundColor: granted ? activeTheme.accentSoft : 'transparent',
-                        color: granted ? activeTheme.accentText : activeTheme.muted,
-                      }}
-                    >
-                      {st === 'granted' ? 'OK' : st === 'denied' ? 'NO' : st}
-                    </span>
-                  </div>
                 );
               })}
             </div>
