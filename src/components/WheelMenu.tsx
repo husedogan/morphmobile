@@ -2053,11 +2053,13 @@ export const WheelFab: React.FC<{
                 ? 'h-[62px] w-[62px] rounded-none'
                 : iconStyle === 'shield_crest'
                   ? 'h-[58px] w-[58px] rounded-none'
-                  : iconStyle === 'arch_dome'
-                    ? 'h-14 w-14 rounded-t-full rounded-b-[14px]'
-                    : iconStyle === 'leaf_drop'
-                      ? 'h-14 w-14 rounded-tl-full rounded-tr-full rounded-bl-full rounded-br-[8px]'
-                      : 'h-14 w-14 rounded-full';
+                  : iconStyle === 'pebble_soft'
+                    ? 'h-14 w-14 rounded-[62%_38%_46%_54%/60%_42%_58%_40%]'
+                    : iconStyle === 'arch_dome'
+                      ? 'h-14 w-14 rounded-t-full rounded-b-[14px]'
+                      : iconStyle === 'leaf_drop'
+                        ? 'h-14 w-14 rounded-tl-full rounded-tr-full rounded-bl-full rounded-br-[8px]'
+                        : 'h-14 w-14 rounded-full';
 
   const shapeClipPath: string | undefined = getWheelOuterShapeGeometry(iconStyle).clipPath;
 
@@ -2923,17 +2925,6 @@ export const WheelFab: React.FC<{
                         <circle cx="14" cy="14" r={2.8 + toothReveal * 0.5} fill={wheelTone} />
                       </>
                     );
-                  case 'crosshair':
-                    return (
-                      <>
-                        <circle cx="14" cy="14" r="8.2" stroke={wheelTone} strokeWidth="1.8" strokeOpacity="0.72" />
-                        <line x1="14" y1="3.8" x2="14" y2="8.6" stroke={wheelTone} strokeWidth="2.1" strokeLinecap="round" />
-                        <line x1="14" y1="19.4" x2="14" y2="24.2" stroke={wheelTone} strokeWidth="2.1" strokeLinecap="round" />
-                        <line x1="3.8" y1="14" x2="8.6" y2="14" stroke={wheelTone} strokeWidth="2.1" strokeLinecap="round" />
-                        <line x1="19.4" y1="14" x2="24.2" y2="14" stroke={wheelTone} strokeWidth="2.1" strokeLinecap="round" />
-                        <circle cx="14" cy="14" r={2.4 + toothReveal * 0.5} fill={wheelTone} />
-                      </>
-                    );
                   case 'turbine':
                     return (
                       <>
@@ -3001,55 +2992,6 @@ export const WheelFab: React.FC<{
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
-                    );
-                  case 'pulse_wave':
-                    return (
-                      <>
-                        <circle cx="14" cy="14" r="9.6" stroke={wheelTone} strokeWidth="1.5" strokeOpacity="0.38" />
-                        <path
-                          d="M5.5 14 H9.2 L11.4 8.2 L14.4 19.6 L16.8 11.4 L18.8 14 H22.5"
-                          stroke={wheelTone}
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </>
-                    );
-                  case 'prism_tri':
-                    return (
-                      <>
-                        <polygon
-                          points="14,4.8 23.2,21.2 4.8,21.2"
-                          stroke={wheelTone}
-                          strokeWidth="2"
-                          strokeLinejoin="round"
-                        />
-                        <circle cx="14" cy="15.4" r={2.4 + toothReveal * 0.4} fill={wheelTone} />
-                      </>
-                    );
-                  case 'atom_rings':
-                    return (
-                      <>
-                        <ellipse
-                          cx="14"
-                          cy="14"
-                          rx="9.5"
-                          ry="4.2"
-                          transform="rotate(35 14 14)"
-                          stroke={wheelTone}
-                          strokeWidth="1.7"
-                        />
-                        <ellipse
-                          cx="14"
-                          cy="14"
-                          rx="9.5"
-                          ry="4.2"
-                          transform="rotate(-35 14 14)"
-                          stroke={wheelTone}
-                          strokeWidth="1.7"
-                        />
-                        <circle cx="14" cy="14" r={2.3 + toothReveal * 0.4} fill={wheelTone} />
-                      </>
                     );
                   case 'minimal_dot':
                   default:
