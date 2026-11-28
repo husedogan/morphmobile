@@ -214,6 +214,25 @@ interface DiagCheckResult {
   detail: string;
 }
 
+interface DeviceReadinessReport {
+  cpuCores: number | null;
+  deviceMemoryGb: number | null;
+  webgl2: boolean;
+  gpuRenderer: string;
+  wasm: boolean;
+  crossOriginIsolated: boolean;
+  freeStorageMb: number | null;
+  overallVerdict: 'optimal' | 'balanced' | 'limited';
+  overallSummary: string;
+  subsystems: Array<{
+    id: string;
+    title: string;
+    status: 'healthy' | 'warn' | 'fail';
+    summary: string;
+    advice: string;
+  }>;
+}
+
 interface PrefsSnapshot {
   id: string;
   label: string;
@@ -420,6 +439,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   const [overflowList, setOverflowList] = useState<string[] | null>(null);
   const [diagRunning, setDiagRunning] = useState(false);
   const [diagResults, setDiagResults] = useState<DiagCheckResult[]>([]);
+  const [readiness, setReadiness] = useState<DeviceReadinessReport | null>(null);
   const [mediaBench, setMediaBench] = useState<{
     running: boolean;
     canvasMs: number | null;
@@ -764,6 +784,142 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     });
 
     setDiagResults(results);
+
+    // Build comprehensive Device Readiness & Subsystem Health Analyzer
+    const nav = navigator as Navigator & {deviceMemory?: number};
+    const cpuCores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : null;
+    const deviceMemoryGb = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null;
+    const wasm = typeof WebAssembly === 'object';
+    const crossOriginIsolated = Boolean(window.crossOriginIsolated);
+
+    let webgl2 = false;
+    let gpuRenderer = tr('Bilinmiyor', 'Unknown');
+    try {
+      const glCanvas = document.createElement('canvas');
+      const gl = glCanvas.getContext('webgl2') || glCanvas.getContext('webgl');
+      if (gl) {
+        webgl2 = gl instanceof WebGL2RenderingContext;
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        if (dbg) {
+          const raw = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+          if (typeof raw === 'string' && raw.trim()) gpuRenderer = raw.trim().slice(0, 64);
+        } else {
+          gpuRenderer = webgl2 ? 'WebGL 2.0' : 'WebGL 1.0';
+        }
+      }
+    } catch {
+      // Ignore WebGL probe errors
+    }
+
+    let freeStorageMb: number | null = null;
+    try {
+      if (navigator.storage?.estimate) {
+        const est = await navigator.storage.estimate();
+        if (typeof est.quota === 'number' && typeof est.usage === 'number') {
+          freeStorageMb = formatMb(Math.max(0, est.quota - est.usage));
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    const lowCpu = cpuCores !== null && cpuCores < 4;
+    const lowRam = deviceMemoryGb !== null && deviceMemoryGb < 3;
+    const lowDisk = freeStorageMb !== null && freeStorageMb < 300;
+    const overallVerdict: 'optimal' | 'balanced' | 'limited' =
+      !wasm || lowRam || lowDisk ? 'limited' : lowCpu || !webgl2 ? 'balanced' : 'optimal';
+
+    const overallSummary =
+      overallVerdict === 'optimal'
+        ? tr(
+            'Cihaz donanımı ve tarayıcı motorları Morph’un tüm video, görsel, PDF ve ses araçları için tam yeterli.',
+            'Device hardware and browser engines are fully sufficient for all Morph video, image, PDF, and audio tools.'
+          )
+        : overallVerdict === 'balanced'
+          ? tr(
+              'Cihaz Morph için yeterli; çok katmanlı ağır video kurgularında 720p/1080p ve proxy önerilir.',
+              'Device is sufficient for Morph; 720p/1080p and proxy mode are recommended for heavy multi-track edits.'
+            )
+          : tr(
+              'Donanım veya depolama alanı sınırlı. Büyük dosyalarda parça sayısını düşük tutmanız ve geçici önbelleği temizlemeniz önerilir.',
+              'Hardware or free storage is limited. Keep clip sizes modest and clear temporary caches regularly.'
+            );
+
+    const idbOk = results.find((r) => r.id === 'idb')?.ok ?? false;
+    const canvasOk = results.find((r) => r.id === 'canvas')?.ok ?? false;
+    const audioOk = results.find((r) => r.id === 'audio')?.ok ?? false;
+    const netRes = results.find((r) => r.id === 'net');
+
+    const subsystems: DeviceReadinessReport['subsystems'] = [
+      {
+        id: 'video',
+        title: tr('Video Düzenleyici & FFmpeg', 'Video Editor & FFmpeg'),
+        status: wasm && !lowRam ? (crossOriginIsolated ? 'healthy' : 'warn') : 'fail',
+        summary: wasm
+          ? crossOriginIsolated
+            ? tr('WASM çoklu iş parçacığı ve donanım profili hazır.', 'WASM multi-thread and hardware profile ready.')
+            : tr('WASM hazır (tek iş parçacığı modunda çalışıyor).', 'WASM ready (running in single-thread mode).')
+          : tr('WebAssembly desteği bulunamadı.', 'WebAssembly support missing.'),
+        advice: crossOriginIsolated
+          ? tr('1080p/60fps çoklu zaman çizelgesi için uygun.', 'Ready for 1080p/60fps multi-track timelines.')
+          : tr('350 MB üzeri videolarda sunucu veya proxy kullanın.', 'Use server or proxy mode for videos over 350 MB.'),
+      },
+      {
+        id: 'image_pdf',
+        title: tr('Görsel, Canvas & PDF Motoru', 'Image, Canvas & PDF Engine'),
+        status: canvasOk && webgl2 ? 'healthy' : canvasOk ? 'warn' : 'fail',
+        summary: `${canvasOk ? 'Canvas 2D OK' : 'Canvas Fail'} · ${gpuRenderer}`,
+        advice: webgl2
+          ? tr('Yüksek çözünürlüklü görsel ve PDF sayfa çizimleri hızlı.', 'High-res image and PDF canvas rendering accelerated.')
+          : tr('WebGL2 kapalı; dev görsellerde 4096px sınırı devrede.', 'WebGL2 unavailable; 4096px memory guard active.'),
+      },
+      {
+        id: 'audio',
+        title: tr('Ses Stüdyosu & WebAudio', 'Audio Studio & WebAudio'),
+        status: audioOk ? 'healthy' : 'fail',
+        summary: audioOk
+          ? `${results.find((r) => r.id === 'audio')?.detail ?? 'OK'} · ${tr('Canlı DSP hazır', 'Live DSP ready')}`
+          : tr('AudioContext başlatılamadı.', 'AudioContext failed to initialize.'),
+        advice: audioOk
+          ? tr('Kırpma, birleştirme, solma ve seslendirme aktif.', 'Trim, join, fade, and voiceover ready.')
+          : tr('Tarayıcı ses izinlerini kontrol edin.', 'Check browser audio permissions.'),
+      },
+      {
+        id: 'storage',
+        title: tr('Depolama & IndexedDB', 'Storage & IndexedDB'),
+        status: idbOk && !lowDisk ? 'healthy' : idbOk ? 'warn' : 'fail',
+        summary: `${idbOk ? 'IDB OK' : 'IDB Fail'} · ${
+          freeStorageMb !== null ? `${freeStorageMb} MB ${tr('boş', 'free')}` : tr('Kota bilinmiyor', 'Unknown quota')
+        }`,
+        advice: lowDisk
+          ? tr('Boş alan az; Disk sekmesinden önbellek temizleyin.', 'Low free space; clear caches in Disk tab.')
+          : tr('.morph projeleri ve kitaplık kaydı sağlıklı.', '.morph projects and library storage healthy.'),
+      },
+      {
+        id: 'network',
+        title: tr('Ağ, İndirme & Platform', 'Network, Downloads & Platform'),
+        status: !telemetry.online ? 'warn' : netRes?.ok ? 'healthy' : 'warn',
+        summary: `${isNativeApp() ? 'Capacitor Android' : 'PWA / Web'} · ${
+          telemetry.online ? telemetry.netType : tr('Çevrimdışı', 'Offline')
+        }`,
+        advice: isNativeApp()
+          ? tr('NewPipe ve yt-dlp yerel Android motorları kullanılabilir.', 'Native Android NewPipe & yt-dlp engines available.')
+          : tr('Çevrimdışı araçlar çalışır; bağlantı indirme sunucuya bağlı.', 'Offline tools work; link downloads require server.'),
+      },
+    ];
+
+    setReadiness({
+      cpuCores,
+      deviceMemoryGb,
+      webgl2,
+      gpuRenderer,
+      wasm,
+      crossOriginIsolated,
+      freeStorageMb,
+      overallVerdict,
+      overallSummary,
+      subsystems,
+    });
     setDiagRunning(false);
   };
 
@@ -1419,51 +1575,146 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
         </div>
       )}
 
-      {/* TAB 3: 8-STEP DIAGNOSTICS */}
+      {/* TAB 3: 8-STEP DIAGNOSTICS & DEVICE READINESS ANALYZER */}
       {activeTab === 'diagnostics' && (
-        <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Stethoscope className="h-4 w-4" style={{color: activeTheme.accent}} />
-              <span className="text-xs font-bold">{tr('8 Adımlı Tanılama', '8-Step Diagnostics')}</span>
+        <div className="space-y-3">
+          <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Stethoscope className="h-4 w-4" style={{color: activeTheme.accent}} />
+                <span className="text-xs font-bold">
+                  {tr('Cihaz Yeterliliği & Tanılama', 'Device Readiness & Diagnostics')}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {readiness && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const lines = [
+                        `Morph v${appVersion} — ${readiness.overallVerdict.toUpperCase()}`,
+                        readiness.overallSummary,
+                        `CPU: ${readiness.cpuCores ?? '?'} | RAM: ${readiness.deviceMemoryGb ?? '?'} GB | WebGL2: ${readiness.webgl2} | WASM: ${readiness.wasm} | Free: ${readiness.freeStorageMb ?? '?'} MB`,
+                        ...readiness.subsystems.map((s) => `- [${s.status}] ${s.title}: ${s.summary} (${s.advice})`),
+                      ].join('\n');
+                      void navigator.clipboard?.writeText(lines);
+                      onShowToast?.(tr('Tam rapor panoya kopyalandı.', 'Full report copied.'));
+                    }}
+                    aria-label="Copy report"
+                    className="flex h-8 w-8 items-center justify-center rounded-xl"
+                    style={insetStyle}
+                  >
+                    <Copy className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={diagRunning}
+                  onClick={() => void runEightDiagnostics()}
+                  className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                  style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {diagRunning ? '…' : tr('Analiz Et', 'Analyze')}
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              disabled={diagRunning}
-              onClick={() => void runEightDiagnostics()}
-              className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-              style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
-            >
-              <Play className="h-3.5 w-3.5" />
-              {diagRunning ? '…' : tr('Başlat', 'Run')}
-            </button>
-          </div>
 
-          {diagResults.length > 0 && (
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {diagResults.map((r) => (
-                <div key={r.id} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs" style={insetStyle}>
-                  <div className="flex min-w-0 items-center gap-2">
-                    {r.ok ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-                    ) : (
-                      <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="font-bold leading-tight">{r.name}</div>
-                      <div className="text-[10px]" style={{color: activeTheme.muted}}>
-                        {r.detail}
+            {!readiness && !diagRunning && (
+              <p className="mt-3 text-xs leading-relaxed" style={{color: activeTheme.muted}}>
+                {tr(
+                  'Cihazın CPU, RAM, GPU, WASM, depolama ve tüm Morph modüllerinin yeterlilik raporunu çıkarmak için Analiz Et butonuna dokun.',
+                  'Tap Analyze to inspect CPU, RAM, GPU, WASM, storage, and health of all Morph subsystems.'
+                )}
+              </p>
+            )}
+
+            {readiness && (
+              <div className="mt-3 space-y-2.5">
+                {/* Overall Verdict Banner */}
+                <div className="rounded-xl p-3" style={insetStyle}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold" style={{color: activeTheme.accentText}}>
+                      {readiness.overallVerdict === 'optimal'
+                        ? tr('✓ Morph İçin Tam Yeterli', '✓ Optimal for Morph')
+                        : readiness.overallVerdict === 'balanced'
+                          ? tr('◐ Dengeli / Orta Seviye', '◐ Balanced / Moderate')
+                          : tr('⚠ Sınırlı Donanım / Alan', '⚠ Limited Hardware / Space')}
+                    </span>
+                    <span className="text-[10px] font-semibold" style={{color: activeTheme.muted}}>
+                      CPU: {readiness.cpuCores ?? '—'} · RAM: {readiness.deviceMemoryGb ?? '—'} GB ·{' '}
+                      {readiness.webgl2 ? 'WebGL2' : 'WebGL1'}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed" style={{color: activeTheme.ink}}>
+                    {readiness.overallSummary}
+                  </p>
+                </div>
+
+                {/* Subsystem Health Cards with Advice */}
+                <div className="space-y-2">
+                  {readiness.subsystems.map((sub) => (
+                    <div key={sub.id} className="rounded-xl p-3" style={insetStyle}>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {sub.status === 'healthy' ? (
+                            <CheckCircle2 className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+                          ) : sub.status === 'warn' ? (
+                            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                          ) : (
+                            <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                          )}
+                          <span className="text-xs font-bold">{sub.title}</span>
+                        </div>
+                        <span
+                          className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                          style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                        >
+                          {sub.status === 'healthy'
+                            ? tr('Sağlıklı', 'Healthy')
+                            : sub.status === 'warn'
+                              ? tr('Uyarı', 'Warn')
+                              : tr('Sorun', 'Issue')}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] font-medium" style={{color: activeTheme.ink}}>
+                        {sub.summary}
+                      </p>
+                      <p className="mt-0.5 text-[10px]" style={{color: activeTheme.muted}}>
+                        {sub.advice}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {diagResults.length > 0 && (
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {diagResults.map((r) => (
+                  <div key={r.id} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs" style={insetStyle}>
+                    <div className="flex min-w-0 items-center gap-2">
+                      {r.ok ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+                      ) : (
+                        <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-bold leading-tight">{r.name}</div>
+                        <div className="text-[10px]" style={{color: activeTheme.muted}}>
+                          {r.detail}
+                        </div>
                       </div>
                     </div>
+                    <span className="shrink-0 text-[10px] font-semibold" style={{color: activeTheme.accentText}}>
+                      {r.ms}ms
+                    </span>
                   </div>
-                  <span className="shrink-0 text-[10px] font-semibold" style={{color: activeTheme.accentText}}>
-                    {r.ms}ms
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       {/* TAB 4: MEDIA LAB */}
