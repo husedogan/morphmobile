@@ -578,8 +578,6 @@ export interface Prefs {
   expTerminal?: boolean;
   /** Experimental: Synthesized mechanical micro-sounds on UI clicks/switches */
   expUiSounds?: boolean;
-  /** Experimental: Expanding accent shockwave ring & bounce on Quick Wheel tap/snap */
-  expWheelShockwave?: boolean;
   /** Experimental (default true): Mix non-muted V2–V5 PiP clip audio into Video Editor exports using adelay + amix */
   expExportPipAudio?: boolean;
   /** Experimental (default true): Composite overlapping normal V2–V5 clips over V1 during overlap windows when allowVideoLayerOverlap is enabled */

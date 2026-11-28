@@ -358,6 +358,8 @@ async function processAssetQueue(versionKey: string): Promise<void> {
           const dataUrl = canvas.toDataURL('image/jpeg', 0.58);
           setCachedFrame(job.cacheKey, dataUrl);
           scheduleNotify();
+        } else {
+          failedKeys.add(job.cacheKey);
         }
       } catch {
         failedKeys.add(job.cacheKey);

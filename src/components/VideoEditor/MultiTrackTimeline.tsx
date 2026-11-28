@@ -495,12 +495,22 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   const safeSourceDur = Math.max(0.2, sourceDuration || totalTimelineDur || 10);
   const playheadPct = Math.min(100, Math.max(0, (playhead / safeCanvasDur) * 100));
 
-  const v1Clips = project.videoClips
-    .filter((c) => getClipTrackIndex(c) === 0)
-    .sort((a, b) => a.timelineStart - b.timelineStart);
-  const allPipClips = project.videoClips.filter((c) => getClipTrackIndex(c) >= 1);
+  const v1Clips = React.useMemo(
+    () =>
+      project.videoClips
+        .filter((c) => getClipTrackIndex(c) === 0)
+        .sort((a, b) => a.timelineStart - b.timelineStart),
+    [project.videoClips]
+  );
+  const allPipClips = React.useMemo(
+    () => project.videoClips.filter((c) => getClipTrackIndex(c) >= 1),
+    [project.videoClips]
+  );
 
-  const independentAudios = project.audioClips.filter((a) => a.kind !== 'original');
+  const independentAudios = React.useMemo(
+    () => project.audioClips.filter((a) => a.kind !== 'original'),
+    [project.audioClips]
+  );
 
   // Dynamic Row Counts (V2..V5, T1..T6, A1..A6)
   const maxUsedPipRow = allPipClips.reduce((m, c) => Math.max(m, getClipTrackIndex(c)), 0);

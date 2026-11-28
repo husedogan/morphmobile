@@ -403,7 +403,7 @@ async function startServer() {
       }
       const ct = (upstream.headers.get('content-type') || '').toLowerCase();
       if (ct.includes('text/html') || ct.includes('application/xhtml')) {
-        const html = await upstream.text();
+        const html = await readTextWithLimit(upstream);
         const mediaUrl = resolveMediaFromHtml(html, mode, upstream.url || initialUrlObj.toString());
 
         if (!mediaUrl) {
@@ -690,7 +690,7 @@ async function startServer() {
         body: JSON.stringify(v10Payload),
         signal: AbortSignal.timeout(20_000),
       });
-      const t10 = await r10.text();
+      const t10 = await readTextWithLimit(r10, 2 * 1024 * 1024);
       if (r10.ok && t10.trim().startsWith('{')) {
         res.setHeader('Content-Type', 'application/json');
         res.status(200).send(t10);
@@ -705,7 +705,7 @@ async function startServer() {
           body: JSON.stringify(v7Payload),
           signal: AbortSignal.timeout(20_000),
         });
-        const t7 = await r7.text();
+        const t7 = await readTextWithLimit(r7, 2 * 1024 * 1024);
         if (r7.ok && t7.trim().startsWith('{')) {
           res.setHeader('Content-Type', 'application/json');
           res.status(200).send(t7);
