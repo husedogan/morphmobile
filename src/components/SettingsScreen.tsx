@@ -998,7 +998,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       ? [{id: 'experimental' as const, label: lang === 'tr' ? 'Deneysel' : 'Experimental', Icon: FlaskConical}]
       : []),
     ...(godModeOpen && !expUnlocked
-      ? [{id: 'godmode' as const, label: 'God Mode', Icon: Cpu}]
+      ? [{id: 'godmode' as const, label: lang === 'tr' ? 'Yönetici Paneli' : 'Admin Panel', Icon: Cpu}]
       : []),
     {id: 'system', label: lang === 'tr' ? 'Sistem' : 'System', Icon: Smartphone},
   ];
@@ -4512,7 +4512,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <React.Suspense
           fallback={
             <div className="mt-4 flex min-h-[180px] items-center justify-center rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 text-xs text-[var(--muted)]">
-              {lang === 'tr' ? 'God Mode yükleniyor…' : 'Loading God Mode…'}
+              {lang === 'tr' ? 'Yönetici Paneli yükleniyor…' : 'Loading Admin Panel…'}
             </div>
           }
         >
@@ -4520,6 +4520,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             prefs={prefs}
             lang={lang}
             appVersion={APP_VERSION}
+            onChangePrefs={onChangePrefs}
             onShowToast={onShowToast}
           />
         </React.Suspense>
