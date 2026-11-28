@@ -1108,6 +1108,27 @@ html[data-dev-anim="instant"] *::after {
 
 html[data-dev-anim="scaled"] * {
   transition-duration: var(--dev-anim-dur, 0.22s);
+  animation-duration: var(--dev-anim-dur, 0.22s);
+}
+
+html[data-dev-vision="grayscale"] {
+  filter: grayscale(1);
+}
+
+html[data-dev-vision="high_contrast"] {
+  filter: contrast(1.28) saturate(1.1);
+}
+
+html[data-dev-vision="protanopia"] {
+  filter: sepia(0.35) hue-rotate(-18deg) saturate(0.85);
+}
+
+html[data-dev-vision="deuteranopia"] {
+  filter: sepia(0.28) hue-rotate(18deg) saturate(0.85);
+}
+
+html[data-dev-vision="invert"] {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 html[data-dev-font="mono"],
