@@ -3307,7 +3307,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expAmbientAurora ||
                 prefs.expTerminal ||
                 prefs.expUiSounds ||
-                prefs.expWheelShockwave ||
                 prefs.expDedicatedStorageTab ||
                 prefs.expExportPipAudio === false ||
                 prefs.expExportOverlapNormalVideo === false ||
@@ -3340,7 +3339,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expAmbientAurora: false,
                       expTerminal: false,
                       expUiSounds: false,
-                      expWheelShockwave: false,
                       expDedicatedStorageTab: false,
                       expExportPipAudio: true,
                       expExportOverlapNormalVideo: true,

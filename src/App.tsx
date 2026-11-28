@@ -631,8 +631,8 @@ export default function App() {
       } catch {
         // Ignore restricted history environments
       }
-    } else if (overlayDepth === 0) {
-      pushedHistoryDepthRef.current = 0;
+    } else if (overlayDepth < pushedHistoryDepthRef.current) {
+      pushedHistoryDepthRef.current = Math.max(0, overlayDepth);
     }
   }, [overlayDepth]);
 

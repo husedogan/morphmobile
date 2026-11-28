@@ -407,6 +407,16 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             muted
             playsInline
             poster={TRANSPARENT_POSTER}
+            ref={(el) => {
+              const main = videoRef.current;
+              if (el && main && Math.abs(el.currentTime - main.currentTime) > 0.12) {
+                el.currentTime = main.currentTime;
+              }
+              if (el && main) {
+                if (!main.paused && el.paused) void el.play().catch(() => {});
+                else if (main.paused && !el.paused) el.pause();
+              }
+            }}
             className="morph-nle-video pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-xl"
           />
         )}
@@ -490,6 +500,16 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     muted
                     playsInline
                     poster={TRANSPARENT_POSTER}
+                    ref={(el) => {
+                      const main = videoRef.current;
+                      if (el && main && Math.abs(el.currentTime - main.currentTime) > 0.12) {
+                        el.currentTime = main.currentTime;
+                      }
+                      if (el && main) {
+                        if (!main.paused && el.paused) void el.play().catch(() => {});
+                        else if (main.paused && !el.paused) el.pause();
+                      }
+                    }}
                     style={{
                       opacity: v1Opacity,
                       filter: cssFilter,

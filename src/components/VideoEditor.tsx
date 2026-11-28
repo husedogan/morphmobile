@@ -2883,17 +2883,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         if (!detached) return;
         targetId = detached;
       }
-      setProject((prev) => {
-        const res = duplicateAudioClip(prev.audioClips, targetId, prev.fps, prev.videoClips);
-        if (res.newId) {
-          cloneAudioClipBlob(targetId, res.newId);
-          setSelectedAudioId(res.newId);
-        }
-        const next = {...prev, audioClips: res.audioClips, updatedAt: Date.now()};
-        setHistory((h) => [...h.slice(0, historyIdx + 1).slice(-35), next]);
-        setHistoryIdx((idx) => Math.min(35, idx + 1));
-        return next;
-      });
+      const baseProj = projectRef.current;
+      const res = duplicateAudioClip(baseProj.audioClips, targetId, baseProj.fps, baseProj.videoClips);
+      if (res.newId) {
+        cloneAudioClipBlob(targetId, res.newId);
+        setSelectedAudioId(res.newId);
+      }
+      commitProject({...baseProj, audioClips: res.audioClips, updatedAt: Date.now()});
       setHasUnsavedChanges(true);
       notifyStatus(tr('Seçili ses çoğaltıldı.', 'Selected audio duplicated.'));
       return;
