@@ -2134,18 +2134,12 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
               </button>
             </form>
 
-            {/* Icon Bento Grid for Flags (No Ugly Text Pills!) */}
-            <div className="mt-3 grid grid-cols-4 gap-1.5">
+            {/* Admin-Only Quick Toggles (No Experimental features) */}
+            <div className="mt-3 grid grid-cols-2 gap-1.5">
               {(
                 [
                   {key: 'devCloudEasterEggEnabled', label: 'H ♥ S', Icon: Heart},
-                  {key: 'devPerfHud', label: 'HUD', Icon: Gauge},
-                  {key: 'expDedicatedStorageTab', label: tr('Disk', 'Disk'), Icon: HardDrive},
-                  {key: 'expUiSounds', label: tr('Ses', 'Sound'), Icon: Volume2},
-                  {key: 'expAmbientAurora', label: 'Aurora', Icon: Sparkles},
-                  {key: 'expTerminal', label: 'CLI', Icon: Terminal},
-                  {key: 'expWheelBurnEffect', label: tr('Alev', 'Burn'), Icon: Flame},
-                  {key: 'expWheelSpinEnabled', label: tr('Dönüş', 'Spin'), Icon: RefreshCw},
+                  {key: 'devPerfHud', label: 'Perf HUD', Icon: Gauge},
                 ] as const
               ).map(({key, label, Icon}) => {
                 const active =
