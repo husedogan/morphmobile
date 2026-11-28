@@ -48,7 +48,7 @@ interface DevGodModePanelProps {
 }
 
 type GodModeTabId = 'overview' | 'design' | 'network' | 'storage' | 'system';
-type GodModeThemeId = 'obsidian' | 'cyber' | 'minimal' | 'holographic' | 'terminal';
+type GodModeThemeId = 'obsidian' | 'cyber' | 'minimal' | 'holographic' | 'terminal' | 'crimson';
 type GodModeBrandMode = 'god_mode' | 'administrator';
 
 interface GodModeThemeDef {
@@ -144,6 +144,21 @@ const GOD_MODE_THEMES: ReadonlyArray<GodModeThemeDef> = [
     ink: '#DCFCE7',
     muted: '#86EFAC',
     mono: true,
+  },
+  {
+    id: 'crimson',
+    name: 'Crimson Forge',
+    bg: '#0C0508',
+    card: '#180B10',
+    inset: '#11070B',
+    border: 'rgba(244, 63, 94, 0.34)',
+    accent: '#F43F5E',
+    accentEnd: '#FB923C',
+    accentSoft: 'rgba(244, 63, 94, 0.16)',
+    accentGlow: 'rgba(244, 63, 94, 0.28)',
+    accentText: '#FDA4AF',
+    ink: '#FFF1F2',
+    muted: '#FCA5A5',
   },
 ];
 
