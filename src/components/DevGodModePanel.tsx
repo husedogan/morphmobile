@@ -854,15 +854,17 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       {
         id: 'video',
         title: tr('Video Düzenleyici & FFmpeg', 'Video Editor & FFmpeg'),
-        status: wasm && !lowRam ? (crossOriginIsolated ? 'healthy' : 'warn') : 'fail',
+        status: !wasm ? 'fail' : lowRam ? 'warn' : 'healthy',
         summary: wasm
           ? crossOriginIsolated
             ? tr('WASM çoklu iş parçacığı ve donanım profili hazır.', 'WASM multi-thread and hardware profile ready.')
-            : tr('WASM hazır (tek iş parçacığı modunda çalışıyor).', 'WASM ready (running in single-thread mode).')
+            : tr('WASM standart (tek iş parçacığı) modda hazır.', 'WASM ready in standard single-thread mode.')
           : tr('WebAssembly desteği bulunamadı.', 'WebAssembly support missing.'),
-        advice: crossOriginIsolated
-          ? tr('1080p/60fps çoklu zaman çizelgesi için uygun.', 'Ready for 1080p/60fps multi-track timelines.')
-          : tr('350 MB üzeri videolarda sunucu veya proxy kullanın.', 'Use server or proxy mode for videos over 350 MB.'),
+        advice: !wasm
+          ? tr('Cihaz/WebView WebAssembly desteklemiyor.', 'Device/WebView lacks WebAssembly.')
+          : lowRam
+            ? tr('RAM düşük; 720p ve kısa klipler önerilir.', 'Low RAM; 720p and short clips recommended.')
+            : tr('350 MB’a kadar cihaz içi kurgu ve dışa aktarım hazır.', 'On-device editing and export ready up to 350 MB.'),
       },
       {
         id: 'image_pdf',
@@ -1611,7 +1613,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                   type="button"
                   disabled={diagRunning}
                   onClick={() => void runEightDiagnostics()}
-                  className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                  className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
                   style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
                 >
                   <Play className="h-3.5 w-3.5" />
@@ -1692,23 +1694,26 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
             {diagResults.length > 0 && (
               <div className="mt-3 grid grid-cols-2 gap-2">
                 {diagResults.map((r) => (
-                  <div key={r.id} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs" style={insetStyle}>
-                    <div className="flex min-w-0 items-center gap-2">
-                      {r.ok ? (
-                        <CheckCircle2 className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-                      ) : (
-                        <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
-                      )}
-                      <div className="min-w-0">
-                        <div className="font-bold leading-tight">{r.name}</div>
-                        <div className="text-[10px]" style={{color: activeTheme.muted}}>
-                          {r.detail}
-                        </div>
+                  <div key={r.id} className="flex flex-col justify-between gap-1.5 rounded-xl p-2.5 text-xs" style={insetStyle}>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        {r.ok ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                        )}
+                        <span className="font-bold leading-tight">{r.name}</span>
                       </div>
+                      <span
+                        className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                      >
+                        {r.ms}ms
+                      </span>
                     </div>
-                    <span className="shrink-0 text-[10px] font-semibold" style={{color: activeTheme.accentText}}>
-                      {r.ms}ms
-                    </span>
+                    <div className="pl-5 text-[10px]" style={{color: activeTheme.muted}}>
+                      {r.detail}
+                    </div>
                   </div>
                 ))}
               </div>
