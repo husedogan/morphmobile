@@ -2053,7 +2053,11 @@ export const WheelFab: React.FC<{
                 ? 'h-[62px] w-[62px] rounded-none'
                 : iconStyle === 'shield_crest'
                   ? 'h-[58px] w-[58px] rounded-none'
-                  : 'h-14 w-14 rounded-full';
+                  : iconStyle === 'arch_dome'
+                    ? 'h-14 w-14 rounded-t-full rounded-b-[14px]'
+                    : iconStyle === 'leaf_drop'
+                      ? 'h-14 w-14 rounded-tl-full rounded-tr-full rounded-bl-full rounded-br-[8px]'
+                      : 'h-14 w-14 rounded-full';
 
   const shapeClipPath: string | undefined = getWheelOuterShapeGeometry(iconStyle).clipPath;
 

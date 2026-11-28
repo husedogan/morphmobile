@@ -16,9 +16,10 @@ export function isPolygonOuterShape(shape: WheelIconStylePref): boolean {
     shape === 'shield_crest' ||
     shape === 'penta_badge' ||
     shape === 'crystal_gem' ||
-    shape === 'chevron_wing' ||
     shape === 'cut_corner' ||
-    shape === 'cross_plus'
+    shape === 'trapezoid_pod' ||
+    shape === 'kite_dart' ||
+    shape === 'ticket_notch'
   );
 }
 
@@ -66,13 +67,6 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
       };
-    case 'chevron_wing':
-      return {
-        clipPath: 'polygon(50% 4%, 96% 42%, 78% 95%, 50% 76%, 22% 95%, 4% 42%)',
-        polygonPoints: '50,4 96,42 78,95 50,76 22,95 4,42',
-        baseRotationDeg: 0,
-        defaultBorderRadius: '0%',
-      };
     case 'cut_corner':
       return {
         clipPath: 'polygon(24% 4%, 96% 4%, 96% 76%, 76% 96%, 4% 96%, 4% 24%)',
@@ -80,13 +74,36 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
       };
-    case 'cross_plus':
+    case 'trapezoid_pod':
       return {
-        clipPath:
-          'polygon(34% 4%, 66% 4%, 66% 34%, 96% 34%, 96% 66%, 66% 66%, 66% 96%, 34% 96%, 34% 66%, 4% 66%, 4% 34%, 34% 34%)',
-        polygonPoints: '34,4 66,4 66,34 96,34 96,66 66,66 66,96 34,96 34,66 4,66 4,34 34,34',
+        clipPath: 'polygon(8% 6%, 92% 6%, 80% 94%, 20% 94%)',
+        polygonPoints: '8,6 92,6 80,94 20,94',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
+      };
+    case 'kite_dart':
+      return {
+        clipPath: 'polygon(50% 2%, 94% 46%, 50% 98%, 6% 46%)',
+        polygonPoints: '50,2 94,46 50,98 6,46',
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+      };
+    case 'ticket_notch':
+      return {
+        clipPath: 'polygon(18% 3%, 82% 3%, 97% 18%, 97% 82%, 82% 97%, 18% 97%, 3% 82%, 3% 18%)',
+        polygonPoints: '18,3 82,3 97,18 97,82 82,97 18,97 3,82 3,18',
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+      };
+    case 'arch_dome':
+      return {
+        baseRotationDeg: 0,
+        defaultBorderRadius: '999px 999px 14px 14px',
+      };
+    case 'leaf_drop':
+      return {
+        baseRotationDeg: 0,
+        defaultBorderRadius: '999px 999px 999px 8px',
       };
     case 'diamond':
       return {
