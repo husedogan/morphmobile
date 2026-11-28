@@ -204,9 +204,12 @@ export type WheelIconStylePref =
   | 'shield_crest'
   | 'penta_badge'
   | 'crystal_gem'
-  | 'chevron_wing'
   | 'cut_corner'
-  | 'cross_plus';
+  | 'trapezoid_pod'
+  | 'kite_dart'
+  | 'ticket_notch'
+  | 'arch_dome'
+  | 'leaf_drop';
 
 export type WheelInnerStylePref =
   | 'auto'
@@ -345,13 +348,6 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     descEn: 'Vertical gem',
   },
   {
-    id: 'chevron_wing',
-    titleTr: 'Kanat',
-    titleEn: 'Wing',
-    descTr: 'Aero kanat',
-    descEn: 'Aero wing',
-  },
-  {
     id: 'cut_corner',
     titleTr: 'Kesik',
     titleEn: 'Chamfer',
@@ -359,11 +355,39 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     descEn: 'Cut corner',
   },
   {
-    id: 'cross_plus',
-    titleTr: 'Artı',
-    titleEn: 'Cross',
-    descTr: 'Dörtlü kol',
-    descEn: '4-arm cross',
+    id: 'trapezoid_pod',
+    titleTr: 'Kapsam',
+    titleEn: 'Pod',
+    descTr: 'Siber pod',
+    descEn: 'Cyber pod',
+  },
+  {
+    id: 'kite_dart',
+    titleTr: 'Ok',
+    titleEn: 'Dart',
+    descTr: 'Aero ok',
+    descEn: 'Aero dart',
+  },
+  {
+    id: 'ticket_notch',
+    titleTr: 'Köşeli',
+    titleEn: 'Bevel',
+    descTr: '4 köşe kesik',
+    descEn: '4-corner bevel',
+  },
+  {
+    id: 'arch_dome',
+    titleTr: 'Kubbe',
+    titleEn: 'Dome',
+    descTr: 'Yuvarlak tepe',
+    descEn: 'Arch dome',
+  },
+  {
+    id: 'leaf_drop',
+    titleTr: 'Damla',
+    titleEn: 'Drop',
+    descTr: 'Akışkan damla',
+    descEn: 'Liquid drop',
   },
 ] as const;
 

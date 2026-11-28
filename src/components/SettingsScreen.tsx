@@ -1730,11 +1730,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 ? {transform: 'rotate(45deg) scale(0.84)', borderRadius: '10px'}
                 : activeOuterId === 'squircle'
                   ? {borderRadius: '12px'}
-                  : activeOuterId === 'pill_dock'
-                    ? {width: '50px', height: '32px', borderRadius: '999px'}
-                    : previewShapeGeom.clipPath
-                      ? {clipPath: previewShapeGeom.clipPath, borderRadius: 0}
-                      : {borderRadius: '999px'};
+                  : activeOuterId === 'arch_dome'
+                    ? {borderRadius: '999px 999px 10px 10px'}
+                    : activeOuterId === 'leaf_drop'
+                      ? {borderRadius: '999px 999px 999px 6px'}
+                      : activeOuterId === 'pill_dock'
+                        ? {width: '50px', height: '32px', borderRadius: '999px'}
+                        : previewShapeGeom.clipPath
+                          ? {clipPath: previewShapeGeom.clipPath, borderRadius: 0}
+                          : {borderRadius: '999px'};
 
             const effectivePreviewCore: WheelInnerStylePref =
               effectiveInner !== 'auto'
@@ -1979,14 +1983,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             {shape.id === 'crystal_gem' && (
                               <polygon points="14,3.2 22.2,8.6 22.2,19.4 14,24.8 5.8,19.4 5.8,8.6" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
                             )}
-                            {shape.id === 'chevron_wing' && (
-                              <polygon points="14,4 23.8,12.2 19.8,23.6 14,19.2 8.2,23.6 4.2,12.2" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-                            )}
                             {shape.id === 'cut_corner' && (
                               <polygon points="8.4,4.2 23.8,4.2 23.8,19.6 19.6,23.8 4.2,23.8 4.2,8.4" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
                             )}
-                            {shape.id === 'cross_plus' && (
-                              <polygon points="10.4,4 17.6,4 17.6,10.4 24,10.4 24,17.6 17.6,17.6 17.6,24 10.4,24 10.4,17.6 4,17.6 4,10.4 10.4,10.4" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" />
+                            {shape.id === 'trapezoid_pod' && (
+                              <polygon points="4.5,5.5 23.5,5.5 20.5,22.5 7.5,22.5" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+                            )}
+                            {shape.id === 'kite_dart' && (
+                              <polygon points="14,3.4 23.8,13 14,24.6 4.2,13" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+                            )}
+                            {shape.id === 'ticket_notch' && (
+                              <polygon points="8.2,4 19.8,4 24,8.2 24,19.8 19.8,24 8.2,24 4,19.8 4,8.2" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+                            )}
+                            {shape.id === 'arch_dome' && (
+                              <path d="M5.5 23 V13.5 A8.5 8.5 0 0 1 22.5 13.5 V23 Q22.5 24 21.5 24 H6.5 Q5.5 24 5.5 23 Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+                            )}
+                            {shape.id === 'leaf_drop' && (
+                              <path d="M14 4.5 A9.5 9.5 0 0 1 23.5 14 V21.5 Q23.5 23.5 21.5 23.5 H14 A9.5 9.5 0 0 1 14 4.5 Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
                             )}
                           </svg>
                         </button>
@@ -2005,7 +2018,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       {activeInnerMeta ? (lang === 'tr' ? activeInnerMeta.titleTr : activeInnerMeta.titleEn) : ''}
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
                     {WHEEL_INNER_STYLES.map((core) => {
                       const selected = effectiveInner === core.id;
                       const coreTitle = lang === 'tr' ? core.titleTr : core.titleEn;
