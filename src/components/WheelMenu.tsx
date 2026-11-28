@@ -2,7 +2,6 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {LucideIcon, SlidersHorizontal} from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {
-  DeadpoolOuterSpinDir,
   MAX_WHEEL_SLICES,
   WheelBurnStylePref,
   WheelIconStylePref,
@@ -11,21 +10,7 @@ import {
   WheelSpinModePref,
   WheelSpinTriggerPref,
 } from '../data/models';
-import {
-  DeadpoolEmblemGroup,
-  DeadpoolOuterHalo,
-  DeadpoolPolygonBorder,
-  DeadpoolResolvedConfig,
-  DeadpoolShellOverlays,
-  buildDeadpoolBoxShadow,
-  buildDeadpoolShellFilter,
-  computeDeadpoolAnimatedAngles,
-  getBreathingAnimClass,
-  getDeadpoolOuterShapeGeometry,
-  resolveDeadpoolConfig,
-  resolveDeadpoolShellBackground,
-  resolveDeadpoolShellBorderColor,
-} from './DeadpoolWheelVisual';
+import {WheelPolygonBorder, getWheelOuterShapeGeometry} from './wheelShapeGeometry';
 
 export function isLandscapeFixedWheelViewport(): boolean {
   if (typeof window === 'undefined') return false;
@@ -1325,21 +1310,6 @@ export const WheelFab: React.FC<{
   expWheelSpinEnabled?: boolean;
   expWheelSpinMode?: WheelSpinModePref;
   expWheelSpinTrigger?: WheelSpinTriggerPref;
-  deadpoolOuterSpinDir?: DeadpoolOuterSpinDir;
-  deadpoolOuterSpinTrigger?: WheelSpinTriggerPref;
-  deadpoolOuterSpinSpeed?: number;
-  deadpoolOuterColor?: string | null;
-  deadpoolOuterColorEnd?: string | null;
-  deadpoolInnerColor?: string | null;
-  deadpoolEyeColor?: string | null;
-  deadpoolRingColor?: string | null;
-  deadpoolGradientAngle?: number;
-  deadpoolGlowIntensity?: number;
-  deadpoolGlowColor?: string | null;
-  deadpoolBorderWidth?: number;
-  deadpoolEyeGlow?: boolean;
-  deadpoolMaskScale?: number;
-  deadpoolConfig?: DeadpoolResolvedConfig;
   expWheelShockwave?: boolean;
   onChangeSide?: (side: WheelSidePref) => void;
   onHoverChange?: (hover: boolean) => void;
@@ -1359,21 +1329,6 @@ export const WheelFab: React.FC<{
   expWheelSpinEnabled = false,
   expWheelSpinMode = 'outer_ccw_inner_cw',
   expWheelSpinTrigger = 'always',
-  deadpoolOuterSpinDir = 'off',
-  deadpoolOuterSpinTrigger = 'always',
-  deadpoolOuterSpinSpeed = 1,
-  deadpoolOuterColor = null,
-  deadpoolOuterColorEnd = null,
-  deadpoolInnerColor = null,
-  deadpoolEyeColor = null,
-  deadpoolRingColor = null,
-  deadpoolGradientAngle = 135,
-  deadpoolGlowIntensity = 0,
-  deadpoolGlowColor = null,
-  deadpoolBorderWidth = 1,
-  deadpoolEyeGlow = false,
-  deadpoolMaskScale = 1,
-  deadpoolConfig,
   expWheelShockwave = false,
   onChangeSide,
   onHoverChange,
@@ -1382,24 +1337,6 @@ export const WheelFab: React.FC<{
   onFocus,
   onBlur,
 }) => {
-  const dpCfg: DeadpoolResolvedConfig =
-    deadpoolConfig ??
-    resolveDeadpoolConfig({
-      deadpoolOuterSpinDir,
-      deadpoolOuterSpinTrigger,
-      deadpoolOuterSpinSpeed,
-      deadpoolOuterColor,
-      deadpoolOuterColorEnd,
-      deadpoolInnerColor,
-      deadpoolEyeColor,
-      deadpoolRingColor,
-      deadpoolGradientAngle,
-      deadpoolGlowIntensity,
-      deadpoolGlowColor,
-      deadpoolBorderWidth,
-      deadpoolEyeGlow,
-      deadpoolMaskScale,
-    });
   const burnTheme = BURN_THEMES[burnStyle] ?? BURN_THEMES.classic_fire;
   const burnThemeRef = useRef<BurnThemeConfig>(burnTheme);
   useEffect(() => {
@@ -1488,20 +1425,8 @@ export const WheelFab: React.FC<{
     setPreviewSide(side);
   }, [side]);
 
-  const [dpTapBounceKey, setDpTapBounceKey] = useState(0);
-  const [dpTapFlashKey, setDpTapFlashKey] = useState(0);
-  const [dpTapKickDeg, setDpTapKickDeg] = useState(0);
-
-  const deadpoolOuterSpinOnly =
-    innerStyle === 'deadpool' &&
-    (dpCfg.outerSpinDir === 'cw' ||
-      dpCfg.outerSpinDir === 'ccw' ||
-      dpCfg.maskMotion === 'counter_slow' ||
-      dpCfg.maskMotion === 'tilt_sway');
-  const effectiveSpinEnabled = deadpoolOuterSpinOnly || expWheelSpinEnabled;
-  const effectiveSpinTrigger: WheelSpinTriggerPref = deadpoolOuterSpinOnly
-    ? dpCfg.outerSpinTrigger
-    : expWheelSpinTrigger;
+  const effectiveSpinEnabled = expWheelSpinEnabled;
+  const effectiveSpinTrigger: WheelSpinTriggerPref = expWheelSpinTrigger;
 
   const isHeating =
     expWheelBurnEffect &&
@@ -1511,7 +1436,6 @@ export const WheelFab: React.FC<{
 
   // Keep burn acceleration direction strictly aligned with the selected dual-layer spin mode's inner direction
   innerBurnDirRef.current =
-    !deadpoolOuterSpinOnly &&
     expWheelSpinEnabled &&
     (expWheelSpinMode === 'both_ccw' ||
       expWheelSpinMode === 'outer_cw_inner_ccw' ||
@@ -1610,50 +1534,40 @@ export const WheelFab: React.FC<{
         st.elapsedSec += dtSec;
         const speedMul = effectiveSpinTrigger === 'press' ? 1.45 : 1;
 
-        if (deadpoolOuterSpinOnly) {
-          const {outerDeltaDeg, innerDeltaDeg} = computeDeadpoolAnimatedAngles(
-            dpCfg,
-            st.elapsedSec,
-            speedMul
-          );
-          st.outer = outerDeltaDeg;
-          st.inner = innerDeltaDeg;
-        } else {
-          switch (expWheelSpinMode) {
-            case 'both_cw':
-              st.outer = (st.outer + 42 * speedMul * dtSec) % 360;
-              st.inner = (st.inner + 88 * speedMul * dtSec) % 360;
-              break;
-            case 'both_ccw':
-              st.outer = (st.outer - 42 * speedMul * dtSec + 360) % 360;
-              st.inner = (st.inner - 88 * speedMul * dtSec + 360) % 360;
-              break;
-            case 'outer_cw_inner_ccw':
-              st.outer = (st.outer + 46 * speedMul * dtSec) % 360;
-              st.inner = (st.inner - 76 * speedMul * dtSec + 360) % 360;
-              break;
-            case 'outer_fixed_inner_cw':
-              st.outer = 0;
-              st.inner = (st.inner + 92 * speedMul * dtSec) % 360;
-              break;
-            case 'outer_fixed_inner_ccw':
-              st.outer = 0;
-              st.inner = (st.inner - 92 * speedMul * dtSec + 360) % 360;
-              break;
-            case 'pendulum_gyro':
-              st.outer = Math.sin(st.elapsedSec * 2.15 * speedMul) * 34;
-              st.inner = (st.inner + 102 * speedMul * dtSec) % 360;
-              break;
-            case 'turbo_counter':
-              st.outer = (st.outer - 34 * speedMul * dtSec + 360) % 360;
-              st.inner = (st.inner + 195 * speedMul * dtSec) % 360;
-              break;
-            case 'outer_ccw_inner_cw':
-            default:
-              st.outer = (st.outer - 46 * speedMul * dtSec + 360) % 360;
-              st.inner = (st.inner + 76 * speedMul * dtSec) % 360;
-              break;
-          }
+        switch (expWheelSpinMode) {
+          case 'both_cw':
+            st.outer = (st.outer + 42 * speedMul * dtSec) % 360;
+            st.inner = (st.inner + 88 * speedMul * dtSec) % 360;
+            break;
+          case 'both_ccw':
+            st.outer = (st.outer - 42 * speedMul * dtSec + 360) % 360;
+            st.inner = (st.inner - 88 * speedMul * dtSec + 360) % 360;
+            break;
+          case 'outer_cw_inner_ccw':
+            st.outer = (st.outer + 46 * speedMul * dtSec) % 360;
+            st.inner = (st.inner - 76 * speedMul * dtSec + 360) % 360;
+            break;
+          case 'outer_fixed_inner_cw':
+            st.outer = 0;
+            st.inner = (st.inner + 92 * speedMul * dtSec) % 360;
+            break;
+          case 'outer_fixed_inner_ccw':
+            st.outer = 0;
+            st.inner = (st.inner - 92 * speedMul * dtSec + 360) % 360;
+            break;
+          case 'pendulum_gyro':
+            st.outer = Math.sin(st.elapsedSec * 2.15 * speedMul) * 34;
+            st.inner = (st.inner + 102 * speedMul * dtSec) % 360;
+            break;
+          case 'turbo_counter':
+            st.outer = (st.outer - 34 * speedMul * dtSec + 360) % 360;
+            st.inner = (st.inner + 195 * speedMul * dtSec) % 360;
+            break;
+          case 'outer_ccw_inner_cw':
+          default:
+            st.outer = (st.outer - 46 * speedMul * dtSec + 360) % 360;
+            st.inner = (st.inner + 76 * speedMul * dtSec) % 360;
+            break;
         }
 
         setIdleOuterDeg(st.outer);
@@ -1687,11 +1601,6 @@ export const WheelFab: React.FC<{
     };
   }, [
     effectiveSpinEnabled,
-    deadpoolOuterSpinOnly,
-    dpCfg.outerSpinDir,
-    dpCfg.outerSpinSpeed,
-    dpCfg.motionPattern,
-    dpCfg.maskMotion,
     expWheelSpinMode,
     effectiveSpinTrigger,
     spinActiveNow,
@@ -2052,11 +1961,6 @@ export const WheelFab: React.FC<{
         hoverMsRef.current = 0;
         setHeat(0);
         setBurnLevel(0);
-        if (innerStyle === 'deadpool') {
-          if (dpCfg.tapFx === 'bounce') setDpTapBounceKey((k) => k + 1);
-          else if (dpCfg.tapFx === 'flash') setDpTapFlashKey((k) => k + 1);
-          else if (dpCfg.tapFx === 'spin_kick') setDpTapKickDeg((d) => d + 360);
-        }
         onClick();
       } else {
         suppressClickRef.current = true;
@@ -2093,13 +1997,7 @@ export const WheelFab: React.FC<{
         ? 'morph-fab-bottom left-1/2 -translate-x-1/2'
         : 'morph-fab-bottom right-5 lg:right-8';
 
-  const isDeadpoolInner = innerStyle === 'deadpool';
-  const dpOuterStart = dpCfg.outerColor || dpCfg.outerColorEnd || 'var(--accent)';
-  const dpOuterEnd = dpCfg.outerColorEnd || dpCfg.outerColor || 'var(--accent-end)';
-  const dpGradAngle = dpCfg.gradientAngle;
-  const dpBaseInnerTone = isDeadpoolInner
-    ? dpCfg.innerColor || '#0B0B0E'
-    : 'var(--accent-ink)';
+  const dpBaseInnerTone = 'var(--accent-ink)';
 
   const charLevel = Math.max(0, Math.min(1, (burnLevel - 0.42) / 0.58));
   const flameFade = Math.max(0, 1 - charLevel * 1.25);
@@ -2137,15 +2035,15 @@ export const WheelFab: React.FC<{
   const rainbowHueA = ((Math.round(Math.abs(spinDeg) * 1.4) % 360) + 360) % 360;
   const rainbowHueB = (rainbowHueA + 130) % 360;
   const baseGradStart = burnTheme.isRainbow
-    ? `color-mix(in srgb, hsl(${rainbowHueA} 92% 58%) ${Math.round(emberRatio * 100)}%, ${dpOuterStart})`
+    ? `color-mix(in srgb, hsl(${rainbowHueA} 92% 58%) ${Math.round(emberRatio * 100)}%, var(--accent))`
     : `color-mix(in srgb, ${
         heat > 0.62 ? burnTheme.gradHotStart : burnTheme.gradWarmStart
-      } ${Math.round(emberRatio * 100)}%, ${dpOuterStart})`;
+      } ${Math.round(emberRatio * 100)}%, var(--accent))`;
   const baseGradEnd = burnTheme.isRainbow
-    ? `color-mix(in srgb, hsl(${rainbowHueB} 92% 52%) ${Math.round(emberRatio * 100)}%, ${dpOuterEnd})`
+    ? `color-mix(in srgb, hsl(${rainbowHueB} 92% 52%) ${Math.round(emberRatio * 100)}%, var(--accent-end))`
     : `color-mix(in srgb, ${
         heat > 0.72 ? burnTheme.gradHotEnd : burnTheme.gradWarmEnd
-      } ${Math.round(emberRatio * 100)}%, ${dpOuterEnd})`;
+      } ${Math.round(emberRatio * 100)}%, var(--accent-end))`;
 
   // Shape geometry for both classic circular & 7 sculpted non-circular designs
 
@@ -2166,45 +2064,35 @@ export const WheelFab: React.FC<{
                   ? 'h-[58px] w-[58px] rounded-none'
                   : 'h-14 w-14 rounded-full';
 
-  const shapeClipPath: string | undefined = getDeadpoolOuterShapeGeometry(iconStyle).clipPath;
+  const shapeClipPath: string | undefined = getWheelOuterShapeGeometry(iconStyle).clipPath;
 
-  const dpShellScaleMul = isDeadpoolInner ? dpCfg.shellScale : 1;
   const baseOuterSpinRot =
     (iconStyle === 'diamond' ? 45 : 0) + (effectiveSpinEnabled ? idleOuterDeg : 0);
-  const baseOuterRot = baseOuterSpinRot + (isDeadpoolInner ? dpTapKickDeg : 0);
+  const baseOuterRot = baseOuterSpinRot;
   const effectiveBtnScale =
-    (phase === 'ash'
+    phase === 'ash'
       ? ashBtnScale
       : isDragging
         ? 1.1
         : isBlazing || isPressing
           ? 1.05
-          : 1) * dpShellScaleMul;
+          : 1;
   const baseButtonTransform =
     baseOuterRot !== 0 || effectiveBtnScale !== 1
       ? `rotate(${baseOuterRot.toFixed(1)}deg) scale(${effectiveBtnScale.toFixed(3)})`
       : undefined;
 
-  // World-space inner rotation = burn spinDeg + idleInnerDeg; subtract outer spin angle so tapKick spins together!
-  const worldInnerDeg = (deadpoolOuterSpinOnly ? 0 : spinDeg) + (effectiveSpinEnabled ? idleInnerDeg : 0);
+  const worldInnerDeg = spinDeg + (effectiveSpinEnabled ? idleInnerDeg : 0);
   const localInnerDeg = worldInnerDeg - baseOuterSpinRot;
-
-  const dpBgImage = isDeadpoolInner ? resolveDeadpoolShellBackground(dpCfg) : undefined;
-  const dpIsTransparentBg = isDeadpoolInner && dpCfg.logoBg === 'transparent';
-  const dpBoxShadow = isDeadpoolInner ? buildDeadpoolBoxShadow(dpCfg, Boolean(shapeClipPath)) : undefined;
-  const dpCustomBorderRadius =
-    isDeadpoolInner && !shapeClipPath && dpCfg.cornerRadius !== null
-      ? `${dpCfg.cornerRadius}%`
-      : undefined;
 
   const fireStyle: React.CSSProperties | undefined =
     phase === 'idle' && heat > 0.04
       ? {
-          backgroundImage: `linear-gradient(${dpGradAngle}deg, color-mix(in srgb, ${burnTheme.charDarkA} ${Math.round(
+          backgroundImage: `linear-gradient(135deg, color-mix(in srgb, ${burnTheme.charDarkA} ${Math.round(
             charLevel * 92
-          )}%, ${baseGradStart}) 0%, color-mix(in srgb, ${burnTheme.charDarkB} ${Math.round(
+          )}%, var(--accent)) 0%, color-mix(in srgb, ${burnTheme.charDarkB} ${Math.round(
             charLevel * 94
-          )}%, ${baseGradEnd}) 100%)`,
+          )}%, var(--accent-end)) 100%)`,
           borderColor:
             charLevel > 0.25
               ? `rgba(161, 161, 170, ${(0.45 - charLevel * 0.2).toFixed(2)})`
@@ -2220,29 +2108,9 @@ export const WheelFab: React.FC<{
                 glowFade
               ).toFixed(2)})`,
         }
-      : isDeadpoolInner
-        ? {
-            backgroundColor: 'transparent',
-            ...(!shapeClipPath
-              ? {
-                  borderColor:
-                    dpIsTransparentBg && !dpCfg.ringColor
-                      ? 'transparent'
-                      : resolveDeadpoolShellBorderColor(dpCfg),
-                  borderWidth: `${dpCfg.borderWidth}px`,
-                  borderStyle: dpCfg.borderStyle,
-                }
-              : {borderWidth: 0, borderStyle: 'none'}),
-            ...(dpBoxShadow
-              ? {boxShadow: dpBoxShadow}
-              : dpIsTransparentBg
-                ? {boxShadow: 'none'}
-                : {}),
-            ...(dpCustomBorderRadius ? {borderRadius: dpCustomBorderRadius} : {}),
-          }
-        : shapeClipPath
-          ? {borderWidth: 0, borderStyle: 'none'}
-          : undefined;
+      : shapeClipPath
+        ? {borderWidth: 0, borderStyle: 'none'}
+        : undefined;
 
   const particleRadiusClass =
     burnTheme.particleShape === 'square'
@@ -2906,30 +2774,6 @@ export const WheelFab: React.FC<{
               }}
             />
           ))}
-        {/* Deadpool Tap Flash */}
-        {isDeadpoolInner && dpTapFlashKey > 0 && dpCfg.tapFx === 'flash' && (
-          <span
-            key={dpTapFlashKey}
-            aria-hidden="true"
-            className="morph-dp-tap-flash pointer-events-none absolute left-1/2 top-1/2 z-0 h-16 w-16 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
-            style={{
-              borderColor:
-                dpCfg.eyeColor && dpCfg.eyeColor !== 'transparent'
-                  ? dpCfg.eyeColor
-                  : dpCfg.outerColor || '#FFFFFF',
-            }}
-          />
-        )}
-        {/* Deadpool Outer Halo Ring (shape-matched & rotated in lockstep with outer shell) */}
-        {isDeadpoolInner && phase === 'idle' && (
-          <DeadpoolOuterHalo
-            cfg={dpCfg}
-            iconStyle={iconStyle}
-            outerRotationDeg={baseOuterRot}
-            shellScale={effectiveBtnScale}
-            sizePx={78}
-          />
-        )}
         {/* Shape-contoured glowing heat aura + perimeter flames rotated in lockstep with outer shell */}
         {renderShapeHeatAura()}
         {renderBurnCorona()}
@@ -2947,11 +2791,6 @@ export const WheelFab: React.FC<{
             hoverMsRef.current = 0;
             setHeat(0);
             setBurnLevel(0);
-            if (isDeadpoolInner) {
-              if (dpCfg.tapFx === 'bounce') setDpTapBounceKey((k) => k + 1);
-              else if (dpCfg.tapFx === 'flash') setDpTapFlashKey((k) => k + 1);
-              else if (dpCfg.tapFx === 'spin_kick') setDpTapKickDeg((d) => (d + 180) % 360);
-            }
             onClick();
           }}
           onFocus={onFocus}
@@ -2965,10 +2804,9 @@ export const WheelFab: React.FC<{
           }}
           className={`group no-touch-callout relative -m-2.5 flex touch-none select-none items-center justify-center rounded-full bg-transparent p-2.5 focus-visible:outline-none ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
-          } ${isDeadpoolInner && phase === 'idle' && !isDragging ? getBreathingAnimClass(dpCfg.breathingPulse) : ''}`}
+          }`}
         >
           <span
-            key={isDeadpoolInner && dpTapBounceKey > 0 ? `dpb-${dpTapBounceKey}` : 'dpb-idle'}
             style={{
               ...fireStyle,
               clipPath: shapeClipPath,
@@ -2978,57 +2816,19 @@ export const WheelFab: React.FC<{
             }}
             className={
               className ??
-              `${isDeadpoolInner ? '' : 'morph-accent-btn '}relative flex ${shapeShellClass} items-center justify-center overflow-hidden ${
-                shapeClipPath || dpIsTransparentBg ? 'border-0' : 'border border-white/20 shadow-xl'
+              `morph-accent-btn relative flex ${shapeShellClass} items-center justify-center overflow-hidden ${
+                shapeClipPath ? 'border-0' : 'border border-white/20 shadow-xl'
               } group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)] group-focus-visible:ring-offset-2 ${
                 effectiveSpinEnabled ? '' : 'transition-transform duration-150'
-              } ${isDragging && !shapeClipPath && !dpIsTransparentBg ? 'shadow-2xl' : ''} ${
-                isDeadpoolInner && dpCfg.glowPulse && dpCfg.glowIntensity > 0
-                  ? 'morph-dp-glow-pulse'
-                  : ''
-              } ${isDeadpoolInner && dpTapBounceKey > 0 && dpCfg.tapFx === 'bounce' ? 'morph-dp-tap-bounce' : ''}`
+              } ${isDragging && !shapeClipPath ? 'shadow-2xl' : ''}`
             }
           >
-            {isDeadpoolInner && phase === 'idle' && heat <= 0.04 && !dpIsTransparentBg && dpBgImage && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 z-0"
-                style={{
-                  backgroundImage: dpBgImage,
-                  filter: buildDeadpoolShellFilter(dpCfg),
-                }}
-              />
-            )}
-            {isDeadpoolInner && phase === 'idle' && <DeadpoolShellOverlays cfg={dpCfg} />}
             {shapeClipPath && phase === 'idle' && (
-              <DeadpoolPolygonBorder
-                shape={iconStyle}
-                color={
-                  isDeadpoolInner
-                    ? resolveDeadpoolShellBorderColor(dpCfg)
-                    : 'rgba(255,255,255,0.24)'
-                }
-                width={isDeadpoolInner ? dpCfg.borderWidth : 1}
-                style={isDeadpoolInner ? dpCfg.borderStyle : 'solid'}
-              />
+              <WheelPolygonBorder shape={iconStyle} color="rgba(255,255,255,0.24)" width={1} />
             )}
             <svg
               className={`pointer-events-none relative z-10 ${
-                iconStyle === 'pill_dock'
-                  ? isDeadpoolInner
-                    ? 'h-8 w-[58px]'
-                    : 'h-6 w-12'
-                  : isDeadpoolInner
-                    ? iconStyle === 'star_prism'
-                      ? 'h-[27px] w-[27px]'
-                      : iconStyle === 'diamond'
-                        ? 'h-[34px] w-[34px]'
-                        : iconStyle === 'blade_hex'
-                          ? 'h-[37px] w-[37px]'
-                          : iconStyle === 'shield_crest'
-                            ? 'h-[38px] w-[38px] -translate-y-[0.5px]'
-                            : 'h-[44px] w-[44px]'
-                    : 'h-7 w-7'
+                iconStyle === 'pill_dock' ? 'h-6 w-12' : 'h-7 w-7'
               }`}
               viewBox={iconStyle === 'pill_dock' ? '0 0 48 24' : '0 0 28 28'}
               preserveAspectRatio="xMidYMid meet"
@@ -3199,17 +2999,6 @@ export const WheelFab: React.FC<{
                         />
                       </>
                     );
-                  case 'deadpool':
-                    return (
-                      <DeadpoolEmblemGroup
-                        cfg={
-                          iconStyle === 'star_prism' && dpCfg.maskScale > 1.08
-                            ? {...dpCfg, maskScale: 1.08}
-                            : dpCfg
-                        }
-                        maskFill={wheelTone}
-                      />
-                    );
                   case 'minimal_dot':
                   default:
                     return (
@@ -3222,8 +3011,8 @@ export const WheelFab: React.FC<{
               };
 
               if (iconStyle === 'pill_dock') {
-                const pillCenterX = innerStyle === 'deadpool' ? 13 : 14;
-                const pillScale = innerStyle === 'deadpool' ? 0.84 : 0.72;
+                const pillCenterX = 14;
+                const pillScale = 0.72;
                 return (
                   <>
                     <g transform={`rotate(${(effectiveSpinEnabled ? localInnerDeg : spinDeg).toFixed(1)} ${pillCenterX} 12)`}>
@@ -3238,8 +3027,8 @@ export const WheelFab: React.FC<{
                         </g>
                       )}
                     </g>
-                    <rect x={innerStyle === 'deadpool' ? '26.5' : '26'} y="7.5" width={innerStyle === 'deadpool' ? '13.5' : '14'} height="2.4" rx="1.2" fill={wheelTone} fillOpacity="0.92" />
-                    <rect x={innerStyle === 'deadpool' ? '26.5' : '26'} y="12.2" width={innerStyle === 'deadpool' ? '9.5' : '10'} height="2.4" rx="1.2" fill={wheelTone} fillOpacity="0.65" />
+                    <rect x="26" y="7.5" width="14" height="2.4" rx="1.2" fill={wheelTone} fillOpacity="0.92" />
+                    <rect x="26" y="12.2" width="10" height="2.4" rx="1.2" fill={wheelTone} fillOpacity="0.65" />
                     <circle cx="39" cy="13.4" r="1.5" fill={wheelTone} />
                   </>
                 );

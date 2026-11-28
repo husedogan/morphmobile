@@ -79,7 +79,6 @@ import {
 } from './components/ExperimentalToolLauncher';
 import {MainWheelCustomizeModal} from './components/MainWheelCustomizeModal';
 import {CustomizeWheelTab, WheelCustomizeModal} from './components/WheelCustomizeModal';
-import {resolveDeadpoolConfig} from './components/DeadpoolWheelVisual';
 import {WheelActionItem, WheelFab, WheelMenu, isLandscapeFixedWheelViewport} from './components/WheelMenu';
 import {t} from './data/i18n';
 import {
@@ -2930,7 +2929,6 @@ export default function App() {
                   expWheelSpinEnabled={Boolean(prefs.expWheelSpinEnabled)}
                   expWheelSpinMode={prefs.expWheelSpinMode ?? 'outer_ccw_inner_cw'}
                   expWheelSpinTrigger={prefs.expWheelSpinTrigger ?? 'always'}
-                  deadpoolConfig={resolveDeadpoolConfig(prefs)}
                   onChangeSide={(wheelSide) => setPrefs((p) => ({...p, wheelSide}))}
                   onHoverChange={(hover) => {
                     if (!hover || window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {

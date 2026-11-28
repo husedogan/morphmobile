@@ -115,19 +115,7 @@ import {
 } from '../engine/nativeBridge';
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
 import {PWAInstallButton} from './PWAInstallButton';
-import {
-  DEADPOOL_CLASSIC_EMBLEM_PATH,
-  DEADPOOL_CLASSIC_SHARED_PATHS,
-  DeadpoolEmblemGroup,
-  DeadpoolPolygonBorder,
-  DeadpoolShellOverlays,
-  buildDeadpoolBoxShadow,
-  buildDeadpoolShellFilter,
-  getDeadpoolOuterShapeGeometry,
-  resolveDeadpoolConfig,
-  resolveDeadpoolShellBackground,
-  resolveDeadpoolShellBorderColor,
-} from './DeadpoolWheelVisual';
+import {getWheelOuterShapeGeometry} from './wheelShapeGeometry';
 import {
   SettingsAccordionCard,
   SettingsDownloadsExtra,
@@ -1654,50 +1642,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       />
                     </>
                   );
-                case 'deadpool': {
-                  const dpFill = opts?.deadpoolFill || 'currentColor';
-                  const dpRing = opts?.deadpoolRing || dpFill;
-                  const dpEye = opts?.deadpoolEye ?? null;
-                  const hasSeparateRing =
-                    dpRing.trim().toUpperCase() !== dpFill.trim().toUpperCase();
-                  const hasSeparateEye =
-                    Boolean(dpEye) &&
-                    dpEye !== 'transparent' &&
-                    dpEye!.trim().toUpperCase() !== dpFill.trim().toUpperCase();
-
-                  if (hasSeparateRing) {
-                    return (
-                      <>
-                        <path
-                          d={DEADPOOL_CLASSIC_SHARED_PATHS.ringBridgePath}
-                          fill={dpRing}
-                          fillRule="evenodd"
-                        />
-                        <path
-                          d={DEADPOOL_CLASSIC_SHARED_PATHS.splitMaskCutEyesPath}
-                          fill={dpFill}
-                          fillRule="evenodd"
-                        />
-                        {hasSeparateEye && (
-                          <path d={DEADPOOL_CLASSIC_SHARED_PATHS.eyesPath} fill={dpEye!} />
-                        )}
-                      </>
-                    );
-                  }
-
-                  return (
-                    <>
-                      <path
-                        d={DEADPOOL_CLASSIC_EMBLEM_PATH}
-                        fill={dpFill}
-                        fillRule="evenodd"
-                      />
-                      {hasSeparateEye && (
-                        <path d={DEADPOOL_CLASSIC_SHARED_PATHS.eyesPath} fill={dpEye!} />
-                      )}
-                    </>
-                  );
-                }
                 case 'minimal_dot':
                 default:
                   return (
@@ -1709,7 +1653,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               }
             };
 
-            const previewShapeGeom = getDeadpoolOuterShapeGeometry(activeOuterId);
+            const previewShapeGeom = getWheelOuterShapeGeometry(activeOuterId);
             const previewBadgeStyle: React.CSSProperties =
               activeOuterId === 'diamond'
                 ? {transform: 'rotate(45deg) scale(0.84)', borderRadius: '10px'}
@@ -1743,118 +1687,34 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     className="flex min-w-0 flex-1 items-center gap-3 text-left transition-opacity hover:opacity-90"
                   >
                     <div className="flex h-11 w-11 shrink-0 items-center justify-center">
-                      {(() => {
-                        const isDpBadge = effectivePreviewCore === 'deadpool';
-                        const dpPreviewCfg = isDpBadge ? resolveDeadpoolConfig(prefs) : null;
-                        const dpPreviewBg = dpPreviewCfg ? resolveDeadpoolShellBackground(dpPreviewCfg) : undefined;
-                        const dpTransparent = Boolean(dpPreviewCfg && dpPreviewCfg.logoBg === 'transparent');
-                        const dpHasClip = Boolean(previewShapeGeom.clipPath);
-                        const dpShadow = dpPreviewCfg ? buildDeadpoolBoxShadow(dpPreviewCfg, dpHasClip) : undefined;
-                        const dpBorderCol = dpPreviewCfg ? resolveDeadpoolShellBorderColor(dpPreviewCfg) : undefined;
-                        return (
-                          <span
-                            style={{
-                              ...previewBadgeStyle,
-                              ...(isDpBadge && dpPreviewCfg
-                                ? {
-                                    backgroundColor: 'transparent',
-                                    boxShadow: dpShadow ?? (dpTransparent ? 'none' : undefined),
-                                    ...(!dpHasClip
-                                      ? {
-                                          borderColor:
-                                            dpTransparent && !dpPreviewCfg.ringColor
-                                              ? 'transparent'
-                                              : dpBorderCol,
-                                          borderWidth: `${Math.min(2, dpPreviewCfg.borderWidth)}px`,
-                                          borderStyle: dpPreviewCfg.borderStyle,
-                                        }
-                                      : {borderWidth: 0, borderStyle: 'none'}),
-                                    ...(!dpHasClip && dpPreviewCfg.cornerRadius !== null
-                                      ? {borderRadius: `${dpPreviewCfg.cornerRadius}%`}
-                                      : {}),
-                                  }
-                                : {}),
-                            }}
-                            className={`${isDpBadge ? '' : 'morph-accent-btn '}relative flex h-10 w-10 items-center justify-center overflow-hidden ${
-                              dpTransparent ? '' : 'shadow-sm'
-                            } transition-all ${wheelEnabled ? 'opacity-100' : 'opacity-40 grayscale'}`}
-                          >
-                            {isDpBadge && dpPreviewCfg && !dpTransparent && dpPreviewBg && (
-                              <span
-                                aria-hidden="true"
-                                className="pointer-events-none absolute inset-0 z-0"
-                                style={{
-                                  backgroundImage: dpPreviewBg,
-                                  filter: buildDeadpoolShellFilter(dpPreviewCfg),
-                                }}
-                              />
-                            )}
-                            {isDpBadge && dpPreviewCfg && <DeadpoolShellOverlays cfg={dpPreviewCfg} />}
-                            {isDpBadge && dpPreviewCfg && dpHasClip && (
-                              <DeadpoolPolygonBorder
-                                shape={activeOuterId}
-                                color={dpBorderCol ?? 'rgba(255,255,255,0.24)'}
-                                width={Math.min(2, dpPreviewCfg.borderWidth)}
-                                style={dpPreviewCfg.borderStyle}
-                              />
-                            )}
-                            <svg
-                              viewBox={activeOuterId === 'pill_dock' ? '0 0 48 24' : '0 0 28 28'}
-                              preserveAspectRatio="xMidYMid meet"
-                              fill="none"
-                              className={`relative z-[4] ${
-                                activeOuterId === 'pill_dock'
-                                  ? 'h-5 w-10'
-                                  : isDpBadge
-                                    ? activeOuterId === 'star_prism'
-                                      ? 'h-[22px] w-[22px]'
-                                      : 'h-8 w-8'
-                                    : 'h-5 w-5'
-                              }`}
-                              style={activeOuterId === 'diamond' ? {transform: 'rotate(-45deg)'} : undefined}
-                            >
-                              {(() => {
-                                const dpPillTone = isDpBadge
-                                  ? dpPreviewCfg?.logoVariant === 'pure_bw'
-                                    ? '#09090D'
-                                    : prefs.deadpoolEyeColor && prefs.deadpoolEyeColor !== 'transparent'
-                                      ? prefs.deadpoolEyeColor
-                                      : '#F8FAFC'
-                                  : 'currentColor';
-                                if (activeOuterId === 'pill_dock') {
-                                  const cx = isDpBadge ? 13 : 14;
-                                  const sc = isDpBadge ? 0.84 : 0.68;
-                                  return (
-                                    <>
-                                      <g transform={`translate(${cx} 12) scale(${sc}) translate(-14 -14)`}>
-                                        {isDpBadge && dpPreviewCfg ? (
-                                          <DeadpoolEmblemGroup
-                                            cfg={dpPreviewCfg}
-                                            maskFill={dpPreviewCfg.innerColor || '#0B0B0E'}
-                                          />
-                                        ) : (
-                                          renderInnerSvg(effectivePreviewCore)
-                                        )}
-                                      </g>
-                                      <rect x={isDpBadge ? '26.5' : '26'} y="7.5" width="13" height="2.4" rx="1.2" fill={dpPillTone} fillOpacity="0.92" />
-                                      <rect x={isDpBadge ? '26.5' : '26'} y="12.2" width="9.5" height="2.4" rx="1.2" fill={dpPillTone} fillOpacity="0.65" />
-                                    </>
-                                  );
-                                }
-                                if (isDpBadge && dpPreviewCfg) {
-                                  return (
-                                    <DeadpoolEmblemGroup
-                                      cfg={dpPreviewCfg}
-                                      maskFill={dpPreviewCfg.innerColor || '#0B0B0E'}
-                                    />
-                                  );
-                                }
-                                return renderInnerSvg(effectivePreviewCore);
-                              })()}
-                            </svg>
-                          </span>
-                        );
-                      })()}
+                      <span
+                        style={previewBadgeStyle}
+                        className={`morph-accent-btn relative flex h-10 w-10 items-center justify-center overflow-hidden shadow-sm transition-all ${
+                          wheelEnabled ? 'opacity-100' : 'opacity-40 grayscale'
+                        }`}
+                      >
+                        <svg
+                          viewBox={activeOuterId === 'pill_dock' ? '0 0 48 24' : '0 0 28 28'}
+                          preserveAspectRatio="xMidYMid meet"
+                          fill="none"
+                          className={`relative z-[4] ${
+                            activeOuterId === 'pill_dock' ? 'h-5 w-10' : 'h-5 w-5'
+                          }`}
+                          style={activeOuterId === 'diamond' ? {transform: 'rotate(-45deg)'} : undefined}
+                        >
+                          {activeOuterId === 'pill_dock' ? (
+                            <>
+                              <g transform="translate(14 12) scale(0.68) translate(-14 -14)">
+                                {renderInnerSvg(effectivePreviewCore)}
+                              </g>
+                              <rect x="26" y="7.5" width="13" height="2.4" rx="1.2" fill="currentColor" fillOpacity="0.92" />
+                              <rect x="26" y="12.2" width="9.5" height="2.4" rx="1.2" fill="currentColor" fillOpacity="0.65" />
+                            </>
+                          ) : (
+                            renderInnerSvg(effectivePreviewCore)
+                          )}
+                        </svg>
+                      </span>
                     </div>
                     <div className="min-w-0 flex-1">
                       <h2 className="text-sm font-bold leading-snug text-[var(--ink)] sm:text-[15px]">
@@ -4639,133 +4499,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </SettingsAccordionCard>
             );
           })()}
-        </div>
-      )}
-
-      {/* EPHEMERAL PERSONAL MENU ("Sana Özel" / "Just For You") */}
-      {category === 'personal' && personalMenuOpen && !expUnlocked && (
-        <div className="mt-4 space-y-4">
-          <section className="rounded-3xl border border-[#DC2626]/30 bg-[var(--surface)] p-5">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-[var(--ink)]">
-                  {lang === 'tr' ? 'Sana Özel — Çark & Amblem' : 'Just For You — Wheel & Emblem'}
-                </h3>
-                <p className="mt-0.5 text-xs text-[var(--muted)]">
-                  {lang === 'tr'
-                    ? 'Deadpool amblemi, dış şekle uyumlu hale ve dış kabuk dönüşü.'
-                    : 'Deadpool emblem, shape-matched outer halo and outer-shell spin.'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangePrefs((p) => ({
-                    ...p,
-                    wheelInnerStyle:
-                      (p.wheelInnerStyle ?? 'auto') === 'deadpool' ? 'auto' : 'deadpool',
-                  }))
-                }
-                className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                  prefs.wheelInnerStyle === 'deadpool'
-                    ? 'border-[#DC2626] bg-[#DC2626]/15 text-[#F87171]'
-                    : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
-                }`}
-              >
-                {prefs.wheelInnerStyle === 'deadpool'
-                  ? lang === 'tr'
-                    ? 'Deadpool Aktif'
-                    : 'Deadpool On'
-                  : lang === 'tr'
-                    ? 'Deadpool Aç'
-                    : 'Enable Deadpool'}
-              </button>
-            </div>
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
-                <p className="text-[11px] font-semibold text-[var(--muted)]">
-                  {lang === 'tr' ? 'Dış Dönsün, İç Sabit' : 'Outer Spin, Inner Fixed'}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {(['cw', 'ccw', 'off'] as const).map((dir) => {
-                    const active = (prefs.deadpoolOuterSpinDir ?? 'cw') === dir;
-                    const label =
-                      dir === 'cw'
-                        ? lang === 'tr'
-                          ? 'Saat Yönü'
-                          : 'CW'
-                        : dir === 'ccw'
-                          ? lang === 'tr'
-                            ? 'Ters Yön'
-                            : 'CCW'
-                          : lang === 'tr'
-                            ? 'Kapalı'
-                            : 'Off';
-                    return (
-                      <button
-                        key={dir}
-                        type="button"
-                        onClick={() =>
-                          onChangePrefs((p) => ({
-                            ...p,
-                            wheelInnerStyle: 'deadpool',
-                            deadpoolOuterSpinDir: dir,
-                          }))
-                        }
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                          active
-                            ? 'border-[#DC2626] bg-[#DC2626]/20 text-[var(--ink)]'
-                            : 'border-[var(--line)] text-[var(--muted)]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
-                <p className="text-[11px] font-semibold text-[var(--muted)]">
-                  {lang === 'tr' ? 'Dış Hale (Şekle Uyumlu)' : 'Outer Halo (Shape-Matched)'}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      ['pulse', lang === 'tr' ? 'Nabız' : 'Pulse'],
-                      ['double_ring', lang === 'tr' ? 'Çift Çizgi' : 'Double'],
-                      ['energy_arc', lang === 'tr' ? 'Enerji Yayı' : 'Arc'],
-                      ['orbit_dots', lang === 'tr' ? 'Yörünge' : 'Orbit'],
-                      ['none', lang === 'tr' ? 'Kapalı' : 'Off'],
-                    ] as const
-                  ).map(([haloId, label]) => {
-                    const active = (prefs.deadpoolOuterHaloRing ?? 'pulse') === haloId;
-                    return (
-                      <button
-                        key={haloId}
-                        type="button"
-                        onClick={() =>
-                          onChangePrefs((p) => ({
-                            ...p,
-                            wheelInnerStyle: 'deadpool',
-                            deadpoolOuterHaloRing: haloId,
-                          }))
-                        }
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                          active
-                            ? 'border-[#DC2626] bg-[#DC2626]/20 text-[var(--ink)]'
-                            : 'border-[var(--line)] text-[var(--muted)]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </section>
         </div>
       )}
 
