@@ -832,8 +832,8 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     const overallSummary =
       overallVerdict === 'optimal'
         ? tr(
-            'Cihaz donanımı ve tarayıcı motorları Morph’un tüm video, görsel, PDF ve ses araçları için tam yeterli.',
-            'Device hardware and browser engines are fully sufficient for all Morph video, image, PDF, and audio tools.'
+            'Donanım ve motorlar tüm video, görsel, PDF ve ses araçları için hazır.',
+            'Hardware and engines are ready for all video, image, PDF, and audio tools.'
           )
         : overallVerdict === 'balanced'
           ? tr(
@@ -1694,25 +1694,25 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
             {diagResults.length > 0 && (
               <div className="mt-3 grid grid-cols-2 gap-2">
                 {diagResults.map((r) => (
-                  <div key={r.id} className="flex flex-col justify-between gap-1.5 rounded-xl p-2.5 text-xs" style={insetStyle}>
-                    <div className="flex items-center justify-between gap-1.5">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        {r.ok ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                        )}
-                        <span className="font-bold leading-tight">{r.name}</span>
-                      </div>
+                  <div key={r.id} className="flex flex-col justify-between gap-2 rounded-xl p-2.5 text-xs" style={insetStyle}>
+                    <div className="flex items-start gap-1.5">
+                      {r.ok ? (
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                      ) : (
+                        <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                      )}
+                      <span className="font-bold leading-tight break-words">{r.name}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-1 pl-5">
+                      <span className="text-[10px] leading-tight" style={{color: activeTheme.muted}}>
+                        {r.detail}
+                      </span>
                       <span
                         className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
                         style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                       >
                         {r.ms}ms
                       </span>
-                    </div>
-                    <div className="pl-5 text-[10px]" style={{color: activeTheme.muted}}>
-                      {r.detail}
                     </div>
                   </div>
                 ))}
