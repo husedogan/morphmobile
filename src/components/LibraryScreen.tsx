@@ -464,30 +464,30 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 
           {/* Folder / Tag Filter Bar */}
           {showFoldersBar && (
-          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
             <button
               type="button"
               onClick={() => setActiveFolder('all')}
-              className={`min-h-[36px] shrink-0 rounded-xl border px-3 py-1.5 text-[11px] font-bold ${
+              className={`min-h-[30px] shrink-0 rounded-lg border px-2 py-1 text-[10px] font-bold ${
                 activeFolder === 'all'
                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                   : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
               }`}
             >
-              {lang === 'tr' ? 'Tüm Klasörler' : 'All Folders'}
+              {lang === 'tr' ? 'Tümü' : 'All'}
             </button>
             {folders.map((f) => (
               <button
                 key={f.id}
                 type="button"
                 onClick={() => setActiveFolder(activeFolder === f.id ? 'all' : f.id)}
-                className={`flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] font-bold ${
+                className={`flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold ${
                   activeFolder === f.id
                     ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)]'
                     : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
                 }`}
               >
-                <span className="h-2 w-2 rounded-full" style={{backgroundColor: f.color}} />
+                <span className="h-1.5 w-1.5 rounded-full" style={{backgroundColor: f.color}} />
                 <span>{f.name}</span>
               </button>
             ))}
