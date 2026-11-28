@@ -2,9 +2,11 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {
   Activity,
   AlertTriangle,
+  Binary,
   Camera,
   Check,
   CheckCircle2,
+  CircleOff,
   Clock,
   Contrast,
   Copy,
@@ -19,6 +21,7 @@ import {
   Globe,
   HardDrive,
   Heart,
+  KeyRound,
   Layers,
   Lock,
   MousePointerClick,
@@ -28,10 +31,13 @@ import {
   RotateCcw,
   Scan,
   Server,
+  Shield,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Square,
   Stethoscope,
+  Sun,
   Terminal,
   Trash2,
   Type,
@@ -854,16 +860,16 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       {
         id: 'video',
         title: tr('Video Düzenleyici & FFmpeg', 'Video Editor & FFmpeg'),
-        status: !wasm ? 'fail' : lowRam ? 'warn' : 'healthy',
+        status: !wasm ? 'fail' : 'healthy',
         summary: wasm
           ? crossOriginIsolated
             ? tr('WASM çoklu iş parçacığı ve donanım profili hazır.', 'WASM multi-thread and hardware profile ready.')
-            : tr('WASM standart (tek iş parçacığı) modda hazır.', 'WASM ready in standard single-thread mode.')
+            : tr('WASM hazır · tek iş parçacığı mod (normal).', 'WASM ready · single-thread mode (normal).')
           : tr('WebAssembly desteği bulunamadı.', 'WebAssembly support missing.'),
         advice: !wasm
           ? tr('Cihaz/WebView WebAssembly desteklemiyor.', 'Device/WebView lacks WebAssembly.')
           : lowRam
-            ? tr('RAM düşük; 720p ve kısa klipler önerilir.', 'Low RAM; 720p and short clips recommended.')
+            ? tr('350 MB içi kurgu hazır. Büyük dosyalarda sunucu proxy önerilir.', '350 MB on-device ready. Use server proxy for larger files.')
             : tr('350 MB’a kadar cihaz içi kurgu ve dışa aktarım hazır.', 'On-device editing and export ready up to 350 MB.'),
       },
       {
@@ -1189,13 +1195,14 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     label: string;
     c1: string;
     c2: string;
+    VIcon: React.FC<{className?: string}>;
   }> = [
-    {id: 'none', label: tr('Normal', 'Normal'), c1: activeTheme.accent, c2: activeTheme.accentEnd},
-    {id: 'grayscale', label: tr('Gri', 'Gray'), c1: '#A1A1AA', c2: '#3F3F46'},
-    {id: 'high_contrast', label: tr('Kontrast', 'High'), c1: '#FFFFFF', c2: '#09090B'},
-    {id: 'protanopia', label: 'Protan', c1: '#D97706', c2: '#2563EB'},
-    {id: 'deuteranopia', label: 'Deuter', c1: '#EAB308', c2: '#4F46E5'},
-    {id: 'invert', label: tr('Ters', 'Invert'), c1: '#22D3EE', c2: '#F43F5E'},
+    {id: 'none', label: tr('Normal', 'Normal'), c1: activeTheme.accent, c2: activeTheme.accentEnd, VIcon: Eye},
+    {id: 'grayscale', label: tr('Gri', 'Gray'), c1: '#A1A1AA', c2: '#3F3F46', VIcon: CircleOff},
+    {id: 'high_contrast', label: tr('Kontrast', 'High'), c1: '#FFFFFF', c2: '#09090B', VIcon: Sun},
+    {id: 'protanopia', label: 'Protan', c1: '#D97706', c2: '#2563EB', VIcon: Shield},
+    {id: 'deuteranopia', label: 'Deuter', c1: '#EAB308', c2: '#4F46E5', VIcon: Binary},
+    {id: 'invert', label: tr('Ters', 'Invert'), c1: '#22D3EE', c2: '#F43F5E', VIcon: Zap},
   ];
 
   return (
@@ -1685,29 +1692,45 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
 
             {diagResults.length > 0 && (
               <div className="mt-3 grid grid-cols-2 gap-2">
-                {diagResults.map((r) => (
-                  <div key={r.id} className="flex flex-col justify-between gap-2 rounded-xl p-2.5 text-xs" style={insetStyle}>
-                    <div className="flex items-start gap-1.5">
-                      {r.ok ? (
-                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                      ) : (
-                        <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-                      )}
-                      <span className="font-bold leading-tight break-words">{r.name}</span>
+                {diagResults.map((r) => {
+                  const diagIconMap: Record<string, React.FC<{className?: string; style?: React.CSSProperties}>> = {
+                    idb: Database,
+                    ls: Layers,
+                    canvas: Camera,
+                    audio: Volume2,
+                    crypto: KeyRound,
+                    sw: RefreshCw,
+                    storage: HardDrive,
+                    net: Server,
+                  };
+                  const DiagIcon = diagIconMap[r.id] ?? Square;
+                  return (
+                    <div key={r.id} className="flex flex-col justify-between gap-2 rounded-xl p-2.5 text-xs" style={insetStyle}>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <DiagIcon className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                          <span className="font-bold leading-tight break-words">{r.name}</span>
+                        </div>
+                        {r.ok ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-[10px] leading-tight" style={{color: activeTheme.muted}}>
+                          {r.detail}
+                        </span>
+                        <span
+                          className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                          style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                        >
+                          {r.ms}ms
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-1 pl-5">
-                      <span className="text-[10px] leading-tight" style={{color: activeTheme.muted}}>
-                        {r.detail}
-                      </span>
-                      <span
-                        className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
-                        style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
-                      >
-                        {r.ms}ms
-                      </span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

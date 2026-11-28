@@ -1,7 +1,7 @@
 {
   "name": "morph",
   "private": true,
-  "version": "1.2.03",
+  "version": "1.2.05",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
