@@ -995,6 +995,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   const cardStyle: React.CSSProperties = {
     backgroundColor: activeTheme.card,
     border: `1px solid ${activeTheme.border}`,
+    boxShadow: `0 0 0 1px ${activeTheme.accentSoft}, 0 10px 28px rgba(4, 4, 12, 0.45)`,
   };
   const insetStyle: React.CSSProperties = {
     backgroundColor: activeTheme.inset,
@@ -1007,8 +1008,9 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       className={`mt-4 space-y-3 rounded-3xl p-2.5 sm:p-4 ${activeTheme.mono ? 'font-mono' : ''}`}
       style={{
         backgroundColor: activeTheme.bg,
+        backgroundImage: `radial-gradient(120% 70% at 12% 0%, ${activeTheme.accentSoft}, transparent 55%), radial-gradient(90% 55% at 92% 8%, ${activeTheme.accentGlow}, transparent 48%)`,
         border: `1px solid ${activeTheme.border}`,
-        boxShadow: `0 18px 48px -22px ${activeTheme.accentGlow}`,
+        boxShadow: `0 0 0 1px ${activeTheme.accentSoft}, 0 18px 48px -18px ${activeTheme.accentGlow}`,
         color: activeTheme.ink,
       }}
     >
@@ -1064,9 +1066,9 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
           </button>
         </div>
 
-        {/* 7-Item Scroll-Free / Clean Wrapping Icon Bar */}
+        {/* 7-Icon Single-Row Side-by-Side Switcher */}
         <div
-          className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl p-1.5 sm:grid-cols-7"
+          className="mt-3 grid grid-cols-7 gap-1 rounded-xl p-1 sm:gap-1.5 sm:p-1.5"
           style={insetStyle}
           role="tablist"
         >
@@ -1078,16 +1080,18 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-label={label}
+                title={label}
                 onClick={() => setActiveTab(id)}
-                className="flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[10px] font-bold leading-none transition"
+                className="flex min-h-[44px] items-center justify-center rounded-lg transition"
                 style={{
                   backgroundColor: active ? activeTheme.accentSoft : 'transparent',
                   color: active ? activeTheme.accentText : activeTheme.muted,
                   border: `1px solid ${active ? activeTheme.accent : 'transparent'}`,
+                  boxShadow: active ? `0 0 12px ${activeTheme.accentGlow}` : 'none',
                 }}
               >
-                <Icon className="h-4 w-4" />
-                <span>{label}</span>
+                <Icon className="h-[18px] w-[18px]" />
               </button>
             );
           })}
