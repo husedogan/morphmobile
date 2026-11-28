@@ -4443,6 +4443,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   'Adds a dedicated Storage tab in Settings to inspect and clean gallery, video, audio, and document files separately.',
               },
               {
+                key: 'expFolderLabels' as const,
+                titleTr: 'Klasör Etiketlerini Göster',
+                titleEn: 'Show Folder Labels',
+                descTr:
+                  'Kitaplıktaki klasör çubuğunda yalnızca simge yerine simge + klasör adı gösterir.',
+                descEn:
+                  'Shows folder names next to folder icons in the Library folder bar instead of icon-only.',
+              },
+              {
                 key: 'expAmbientAurora' as const,
                 titleTr: 'Ortam Işığı (Aurora)',
                 titleEn: 'Ambient Aurora Glow',

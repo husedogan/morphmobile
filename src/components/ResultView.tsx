@@ -114,38 +114,36 @@ export const ResultView: React.FC<ResultViewProps> = ({
         </div>
       </div>
 
-      {/* Tabular Summary Strip */}
-      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3">
-          <p className="text-xs font-medium text-[var(--muted)]">{t('ResultSize', lang)}</p>
-          <p className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
+      {/* Compact 3-Column Metrics Bento (single row, never wraps KB) */}
+      <div className="mt-4 grid grid-cols-3 gap-2">
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">{t('ResultSize', lang)}</p>
+          <p className="font-mono-num mt-0.5 whitespace-nowrap text-sm font-extrabold text-[var(--ink)] sm:text-base">
             {formatBytes(outputBytes)}
           </p>
         </div>
-        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3">
-          <p className="text-xs font-medium text-[var(--muted)]">{t('SourceSize', lang)}</p>
-          <p className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">{t('SourceSize', lang)}</p>
+          <p className="font-mono-num mt-0.5 whitespace-nowrap text-sm font-extrabold text-[var(--ink)] sm:text-base">
             {formatBytes(sourceBytes)}
           </p>
         </div>
-        {pct !== null && (
-          <div className="col-span-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 sm:col-span-1">
-            <p className="text-xs font-medium text-[var(--muted)]">{t('Savings', lang)}</p>
-            <p className="font-mono-num mt-1 text-base font-bold text-[var(--accent-text)]">
-              {isTinySource
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">{t('Savings', lang)}</p>
+          <p className="font-mono-num mt-0.5 whitespace-nowrap text-sm font-extrabold text-[var(--accent-text)] sm:text-base">
+            {pct !== null
+              ? isTinySource
                 ? deltaBytes === 0
-                  ? lang === 'tr'
-                    ? 'Aynı boyut'
-                    : 'Same size'
+                  ? '—'
                   : deltaBytes < 0
-                    ? `▼ -${formatBytes(Math.abs(deltaBytes))}`
-                    : `▲ +${formatBytes(deltaBytes)}`
+                    ? `-${formatBytes(Math.abs(deltaBytes))}`
+                    : `+${formatBytes(deltaBytes)}`
                 : pct <= 100
-                  ? `%${100 - pct} ${t('Smaller', lang)}`
-                  : `%${pct - 100} ${t('Larger', lang)}`}
-            </p>
-          </div>
-        )}
+                  ? `-%${100 - pct}`
+                  : `+%${pct - 100}`
+              : '—'}
+          </p>
+        </div>
       </div>
 
       {/* Web-Only 100 MB+ Session Storage Warning (adaptive Light & Dark contrast) */}
@@ -160,15 +158,19 @@ export const ResultView: React.FC<ResultViewProps> = ({
         </div>
       )}
 
-      {/* Output Files List (clean single surface with dividers, tap to preview) */}
-      <div className="mt-5 overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] divide-y divide-[var(--line)]">
+      {/* Clean Icon-First Output Cards (zero KB wrapping, zero squeezed labels) */}
+      <div className="mt-4 space-y-2.5">
         {visibleItems.map((item) => {
           const kind = detectFileKind(item.name, item.mime);
           const canPreview =
             Boolean(item.blob && item.blob.size > 0) &&
             (kind === 'image' || kind === 'pdf' || kind === 'video' || kind === 'audio');
+          const ext = (item.name.split('.').pop() || '').toUpperCase().slice(0, 6);
           return (
-            <div key={item.id} className="flex items-center gap-3 px-3.5 py-3">
+            <div
+              key={item.id}
+              className="flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3 transition-colors hover:border-[var(--accent)]/40"
+            >
               <button
                 type="button"
                 disabled={!canPreview}
@@ -179,29 +181,29 @@ export const ResultView: React.FC<ResultViewProps> = ({
               >
                 <FileThumb previewUrl={item.previewUrl} kind={kind} alt={item.name} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-[var(--ink)] group-hover:text-[var(--accent-text)] transition-colors">
+                  <p className="truncate text-sm font-bold text-[var(--ink)] group-hover:text-[var(--accent-text)] transition-colors">
                     {item.name}
                   </p>
-                  <p className="font-mono-num mt-0.5 flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                    <span>{formatBytes(item.size)}</span>
-                    {canPreview && (
-                      <>
-                        <span>·</span>
-                        <span className="font-sans text-[11px] font-semibold text-[var(--accent-text)]">
-                          {t('Preview', lang)}
-                        </span>
-                      </>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <span className="font-mono-num whitespace-nowrap rounded-md bg-[var(--inset)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--ink)]">
+                      {formatBytes(item.size)}
+                    </span>
+                    {ext && (
+                      <span className="whitespace-nowrap rounded-md border border-[var(--line)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--muted)]">
+                        {ext}
+                      </span>
                     )}
-                  </p>
+                  </div>
                 </div>
               </button>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1">
                 {canPreview && (
                   <button
                     type="button"
                     onClick={() => openPreview(item)}
                     aria-label={t('Preview', lang)}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                    title={t('Preview', lang)}
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
                   >
                     <Eye className="h-4 w-4" />
                   </button>
@@ -210,7 +212,8 @@ export const ResultView: React.FC<ResultViewProps> = ({
                   type="button"
                   onClick={() => onShareItem(item)}
                   aria-label={t('Share', lang)}
-                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                  title={t('Share', lang)}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
                 >
                   <Share2 className="h-4 w-4" />
                 </button>
@@ -218,7 +221,8 @@ export const ResultView: React.FC<ResultViewProps> = ({
                   type="button"
                   onClick={() => onDownloadItem(item)}
                   aria-label={t('Download', lang)}
-                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
+                  title={t('Download', lang)}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
                 >
                   <Download className="h-4 w-4" />
                 </button>

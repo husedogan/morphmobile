@@ -638,6 +638,8 @@ export interface Prefs {
   expAudioMultiFormatExport?: boolean;
   /** Experimental (default false): Promote Storage & Cache to its own top-level Settings tab with category-by-category Library breakdown */
   expDedicatedStorageTab?: boolean;
+  /** Experimental (default false): Show text labels next to folder icons in Library folder bar */
+  expFolderLabels?: boolean;
   // Pro Modules & Features Settings (Visibility, Ordering, Defaults)
   proShowStudioSuitesBar?: boolean;
   proSuitesOrder?: Array<'audio_studio' | 'image_pro' | 'pdf_organize' | 'archive' | 'pipeline'>;
