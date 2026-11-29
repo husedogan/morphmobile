@@ -138,6 +138,20 @@ html[data-corners="soft"] .rounded-xl {
     -webkit-touch-callout: none;
     overscroll-behavior-y: contain;
     overflow-x: clip;
+    word-break: normal;
+    overflow-wrap: normal;
+    hyphens: none;
+  }
+
+  button,
+  h1,
+  h2,
+  h3,
+  h4,
+  label {
+    word-break: normal;
+    overflow-wrap: normal;
+    hyphens: none;
   }
 
   /* Mobile-first app feel: hide bulky OS scrollbars on mobile/tablet viewports */

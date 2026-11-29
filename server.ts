@@ -15,6 +15,8 @@ import {
   BROWSER_USER_AGENT,
   HttpJsonFetcher,
   extractYouTubeId,
+  isInstagramUrl,
+  isSocialPlatformUrl,
   resolveMediaFromHtml,
   resolvePlatformMedia,
   rewriteCloudDirectUrl,
@@ -378,6 +380,85 @@ async function startServer() {
         serverHttpFetcher,
         preferredQuality
       );
+      const isSocial = isSocialPlatformUrl(normalizedUrl);
+      const isIg = isInstagramUrl(normalizedUrl);
+      const isNonMediaCt = (contentType: string) =>
+        contentType.includes('text/html') ||
+        contentType.includes('application/xhtml') ||
+        contentType.includes('application/json') ||
+        contentType.includes('text/plain') ||
+        contentType.includes('text/xml') ||
+        contentType.includes('application/xml') ||
+        contentType.includes('text/css') ||
+        contentType.includes('javascript');
+
+      const looksLikeTextStub = (bytes: Uint8Array): boolean => {
+        const sample = Buffer.from(bytes.slice(0, 256)).toString('utf8').trimStart().toLowerCase();
+        return (
+          sample.startsWith('<!doctype') ||
+          sample.startsWith('<html') ||
+          sample.startsWith('<head') ||
+          sample.startsWith('<body') ||
+          sample.startsWith('<?xml') ||
+          sample.startsWith('{"message"') ||
+          sample.startsWith('{"status":"fail"') ||
+          sample.startsWith('{"require_login"') ||
+          sample.startsWith('{"error"')
+        );
+      };
+
+      const streamValidatedMedia = async (
+        mediaResp: globalThis.Response,
+        contentType: string,
+        filename: string,
+        expectedBytes?: number
+      ): Promise<boolean> => {
+        const lenHeader = mediaResp.headers.get('content-length');
+        if (lenHeader === '0' || !mediaResp.body) {
+          return false;
+        }
+        const reader = mediaResp.body.getReader();
+        const firstRead = await reader.read();
+        if (firstRead.done || !firstRead.value || firstRead.value.byteLength === 0) {
+          reader.releaseLock();
+          return false;
+        }
+        const firstChunk = firstRead.value;
+        if ((isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail') && looksLikeTextStub(firstChunk)) {
+          await reader.cancel().catch(() => {});
+          return false;
+        }
+        res.setHeader('Content-Type', contentType || 'application/octet-stream');
+        if (lenHeader) res.setHeader('Content-Length', lenHeader);
+        if (expectedBytes) res.setHeader('X-Morph-Expected-Bytes', String(expectedBytes));
+        const disp = mediaResp.headers.get('content-disposition');
+        if (disp) res.setHeader('Content-Disposition', disp);
+        res.setHeader('X-Morph-Filename', encodeURIComponent(filename));
+
+        try {
+          res.write(Buffer.from(firstChunk));
+          while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            if (value) res.write(Buffer.from(value));
+          }
+          res.end();
+        } catch {
+          if (!res.headersSent) res.status(502).end();
+          else res.end();
+        } finally {
+          reader.releaseLock();
+        }
+        return true;
+      };
+
+      const buildBlockedSocialDetail = () =>
+        isIg
+          ? 'Instagram bu bağlantı için doğrudan medya akışını engelledi (giriş veya doğrulama gerekiyor). Yedek indirici olarak Ayarlar > İndirme Motorları bölümünden Cobalt veya yt-dlp kullanabilir ya da çerez profili ekleyebilirsin.'
+          : ytId
+            ? 'YouTube bu sunucu ağında doğrulama istedi. Yedek indirici (Cobalt / NewPipe / yt-dlp) kullanabilir veya Kapak Görseli modunu seçebilirsin.'
+            : 'Bu bağlantıdan doğrudan medya akışı çıkarılamadı. Herkese açık bir video/dosya bağlantısı yapıştır veya yedek indiricileri dene.';
+
       const initialFetchUrl = resolvedPlatform?.url || normalizedUrl;
       const initialUrlObj = new URL(initialFetchUrl);
       if (
@@ -398,7 +479,9 @@ async function startServer() {
         },
       });
       if (!upstream.ok) {
-        res.status(502).json({detail: `Uzak sunucu yanıt vermedi (HTTP ${upstream.status}).`});
+        res.status(isSocial ? 422 : 502).json({
+          detail: isSocial ? buildBlockedSocialDetail() : `Uzak sunucu yanıt vermedi (HTTP ${upstream.status}).`,
+        });
         return;
       }
       const ct = (upstream.headers.get('content-type') || '').toLowerCase();
@@ -407,11 +490,7 @@ async function startServer() {
         const mediaUrl = resolveMediaFromHtml(html, mode, upstream.url || initialUrlObj.toString());
 
         if (!mediaUrl) {
-          res.status(422).json({
-            detail: ytId
-              ? 'YouTube bu sunucu ağında doğrulama istedi. Android uygulamasında doğrudan deneyebilir, Kapak Görseli modunu seçebilir veya isteğe bağlı yt-dlp sunucusu bağlayabilirsin.'
-              : 'Bu bağlantıdan doğrudan medya akışı çıkarılamadı. Herkese açık bir video/dosya bağlantısı yapıştır veya Kapak Görseli modunu dene.',
-          });
+          res.status(422).json({detail: buildBlockedSocialDetail()});
           return;
         }
         const resolved = new URL(mediaUrl, upstream.url || initialUrlObj.toString());
@@ -430,36 +509,41 @@ async function startServer() {
           res.status(502).json({detail: 'Medya akışı indirilemedi.'});
           return;
         }
-        const mCt = mediaRes.headers.get('content-type') || 'application/octet-stream';
-        if (mCt.toLowerCase().includes('text/html')) {
-          res.status(422).json({detail: 'Bu sayfa gömülü oynatıcı kullanıyor; doğrudan medya akışı bulunamadı.'});
+        const mCt = (mediaRes.headers.get('content-type') || 'application/octet-stream').toLowerCase();
+        if (isNonMediaCt(mCt)) {
+          res.status(422).json({detail: buildBlockedSocialDetail()});
           return;
         }
-        const mLen = mediaRes.headers.get('content-length');
         const urlName = resolvedPlatform?.suggestedName || path.basename(resolved.pathname) || 'morph-download';
-        res.setHeader('Content-Type', mCt);
-        if (mLen) res.setHeader('Content-Length', mLen);
-        res.setHeader('X-Morph-Filename', encodeURIComponent(urlName));
-        pipeWebStreamToResponse(mediaRes.body, res);
+        const streamed = await streamValidatedMedia(mediaRes, mCt, urlName);
+        if (!streamed) {
+          res.status(422).json({detail: buildBlockedSocialDetail()});
+        }
         return;
       }
 
-      const len = upstream.headers.get('content-length');
-      const disp = upstream.headers.get('content-disposition');
-      const urlName =
-        resolvedPlatform?.suggestedName || path.basename(new URL(upstream.url).pathname) || 'morph-download';
-      res.setHeader('Content-Type', ct || 'application/octet-stream');
-      if (len) res.setHeader('Content-Length', len);
-      if (resolvedPlatform?.expectedBytes) {
-        res.setHeader('X-Morph-Expected-Bytes', String(resolvedPlatform.expectedBytes));
-      }
-      if (disp) res.setHeader('Content-Disposition', disp);
-      res.setHeader('X-Morph-Filename', encodeURIComponent(urlName));
-      if (!upstream.body) {
-        res.end();
+      // Reject non-media or empty responses for social URLs or video/audio/thumbnail requests
+      if (isSocial && (isNonMediaCt(ct) || (!ct.startsWith('video/') && !ct.startsWith('audio/') && !ct.startsWith('image/') && !resolvedPlatform))) {
+        res.status(422).json({detail: buildBlockedSocialDetail()});
         return;
       }
-      pipeWebStreamToResponse(upstream.body, res);
+      if ((mode === 'video' || mode === 'audio' || mode === 'thumbnail') && isNonMediaCt(ct)) {
+        res.status(422).json({
+          detail: 'Bağlantı medya yerine metin/JSON belgesi döndürdü. Doğrudan medya bağlantısı veya yedek indirici (Cobalt / yt-dlp) kullan.',
+        });
+        return;
+      }
+
+      const urlName =
+        resolvedPlatform?.suggestedName || path.basename(new URL(upstream.url).pathname) || 'morph-download';
+      const streamed = await streamValidatedMedia(upstream, ct || 'application/octet-stream', urlName, resolvedPlatform?.expectedBytes);
+      if (!streamed) {
+        res.status(422).json({
+          detail: isSocial
+            ? buildBlockedSocialDetail()
+            : 'Uzak sunucu boş (0 B) dosya döndürdü. Bağlantı geçersiz veya erişime kapalı olabilir.',
+        });
+      }
     } catch (error) {
       if (streamAbort.signal.aborted) return;
       if (!res.headersSent) {

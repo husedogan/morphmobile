@@ -79,6 +79,504 @@ export function detectPlatformFromUrl(rawUrl: string): {platform: string; videoI
   }
 }
 
+export type SmartPlatformId =
+  | 'youtube'
+  | 'youtube_music'
+  | 'instagram'
+  | 'tiktok'
+  | 'twitter'
+  | 'spotify'
+  | 'soundcloud'
+  | 'reddit'
+  | 'pinterest'
+  | 'facebook'
+  | 'vimeo'
+  | 'twitch'
+  | 'dailymotion'
+  | 'cloud'
+  | 'direct_video'
+  | 'direct_audio'
+  | 'direct_image'
+  | 'direct_file'
+  | 'web';
+
+export type SmartContentKind =
+  | 'video'
+  | 'short'
+  | 'audio'
+  | 'image'
+  | 'playlist'
+  | 'story'
+  | 'live'
+  | 'post'
+  | 'file';
+
+export interface SmartLinkAnalysis {
+  valid: boolean;
+  normalizedUrl: string;
+  platformId: SmartPlatformId;
+  platformName: string;
+  contentKind: SmartContentKind;
+  contentTypeTr: string;
+  contentTypeEn: string;
+  accentHex: string;
+  suggestedFormat: 'video' | 'audio' | 'thumbnail';
+  badgeText?: string;
+  videoId?: string;
+  host: string;
+  hintTr?: string;
+  hintEn?: string;
+}
+
+export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed || trimmed.length < 4) return null;
+
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#].*)?$/i.test(trimmed)
+      ? `https://${trimmed}`
+      : '';
+  if (!candidate) return null;
+
+  let u: URL;
+  try {
+    u = new URL(candidate);
+    if (!u.hostname.includes('.')) return null;
+  } catch {
+    return null;
+  }
+
+  const host = u.hostname.toLowerCase().replace(/^(?:www|m|mobile)\./, '');
+  const path = u.pathname.toLowerCase();
+  const normalizedUrl = u.toString();
+
+  // 1. Direct media / file extensions
+  const extMatch = path.match(/\.([a-z0-9]{2,5})$/i);
+  const ext = extMatch?.[1]?.toLowerCase() || '';
+  if (['mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi', 'm3u8', 'mpd'].includes(ext)) {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'direct_video',
+      platformName: host,
+      contentKind: 'video',
+      contentTypeTr: ext === 'm3u8' || ext === 'mpd' ? 'Canlı / HLS Akışı' : `Doğrudan Video (${ext.toUpperCase()})`,
+      contentTypeEn: ext === 'm3u8' || ext === 'mpd' ? 'HLS / DASH Stream' : `Direct Video (${ext.toUpperCase()})`,
+      accentHex: '#38BDF8',
+      suggestedFormat: 'video',
+      badgeText: ext.toUpperCase(),
+      host,
+    };
+  }
+  if (['mp3', 'm4a', 'wav', 'ogg', 'flac', 'aac', 'opus'].includes(ext)) {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'direct_audio',
+      platformName: host,
+      contentKind: 'audio',
+      contentTypeTr: `Doğrudan Ses (${ext.toUpperCase()})`,
+      contentTypeEn: `Direct Audio (${ext.toUpperCase()})`,
+      accentHex: '#34D399',
+      suggestedFormat: 'audio',
+      badgeText: ext.toUpperCase(),
+      host,
+    };
+  }
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'svg'].includes(ext)) {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'direct_image',
+      platformName: host,
+      contentKind: 'image',
+      contentTypeTr: `Doğrudan Görsel (${ext.toUpperCase()})`,
+      contentTypeEn: `Direct Image (${ext.toUpperCase()})`,
+      accentHex: '#F472B6',
+      suggestedFormat: 'thumbnail',
+      badgeText: ext.toUpperCase(),
+      host,
+    };
+  }
+  if (['pdf', 'zip', 'rar', '7z', 'docx', 'xlsx', 'pptx', 'txt', 'apk'].includes(ext)) {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'direct_file',
+      platformName: host,
+      contentKind: 'file',
+      contentTypeTr: `Doğrudan Dosya (${ext.toUpperCase()})`,
+      contentTypeEn: `Direct File (${ext.toUpperCase()})`,
+      accentHex: '#A78BFA',
+      suggestedFormat: 'video',
+      badgeText: ext.toUpperCase(),
+      host,
+    };
+  }
+
+  // 2. YouTube & YouTube Music
+  if (host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtube-nocookie.com') {
+    const isMusic = host === 'music.youtube.com';
+    const videoId =
+      host === 'youtu.be'
+        ? u.pathname.replace(/^\//, '').split('/')[0] || undefined
+        : u.searchParams.get('v') ||
+          u.pathname.match(/\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]{6,15})/)?.[1] ||
+          undefined;
+    if (isMusic) {
+      return {
+        valid: true,
+        normalizedUrl,
+        platformId: 'youtube_music',
+        platformName: 'YouTube Music',
+        contentKind: 'audio',
+        contentTypeTr: u.searchParams.has('list') && !videoId ? 'Müzik Listesi' : 'Müzik Parçası',
+        contentTypeEn: u.searchParams.has('list') && !videoId ? 'Music Playlist' : 'Music Track',
+        accentHex: '#FF0033',
+        suggestedFormat: 'audio',
+        badgeText: 'MUSIC',
+        videoId,
+        host,
+      };
+    }
+    if (path.includes('/shorts/')) {
+      return {
+        valid: true,
+        normalizedUrl,
+        platformId: 'youtube',
+        platformName: 'YouTube',
+        contentKind: 'short',
+        contentTypeTr: 'Shorts Videosu',
+        contentTypeEn: 'YouTube Shorts',
+        accentHex: '#FF0033',
+        suggestedFormat: 'video',
+        badgeText: 'SHORTS',
+        videoId,
+        host,
+      };
+    }
+    if (path.includes('/live/')) {
+      return {
+        valid: true,
+        normalizedUrl,
+        platformId: 'youtube',
+        platformName: 'YouTube',
+        contentKind: 'live',
+        contentTypeTr: 'Canlı Yayın / Kayıt',
+        contentTypeEn: 'Live Stream / VOD',
+        accentHex: '#FF0033',
+        suggestedFormat: 'video',
+        badgeText: 'LIVE',
+        videoId,
+        host,
+      };
+    }
+    if (path.includes('/playlist') || (u.searchParams.has('list') && !videoId)) {
+      return {
+        valid: true,
+        normalizedUrl,
+        platformId: 'youtube',
+        platformName: 'YouTube',
+        contentKind: 'playlist',
+        contentTypeTr: 'Oynatma Listesi',
+        contentTypeEn: 'Playlist',
+        accentHex: '#FF0033',
+        suggestedFormat: 'video',
+        badgeText: 'LIST',
+        videoId,
+        host,
+      };
+    }
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'youtube',
+      platformName: 'YouTube',
+      contentKind: 'video',
+      contentTypeTr: 'Video',
+      contentTypeEn: 'Video',
+      accentHex: '#FF0033',
+      suggestedFormat: 'video',
+      badgeText: 'HD',
+      videoId,
+      host,
+    };
+  }
+
+  // 3. Instagram
+  if (host === 'instagram.com' || host === 'instagr.am' || host.endsWith('.instagram.com')) {
+    if (path.includes('/reel/') || path.includes('/reels/') || path.includes('/share/reel/')) {
+      return {
+        valid: true,
+        normalizedUrl,
+        platformId: 'instagram',
+        platformName: 'Instagram',
+        contentKind: 'short',
+        contentTypeTr: 'Reels Videosu',
+        contentTypeEn: 'Instagram Reels',
+        accentHex: '#E1306C',
+        suggestedFormat: 'video',
+        badgeText: 'REELS',
+        host,
+      };
+    }
+    if (path.includes('/stories/')) {
+      return {
+        valid: true,
+        normalizedUrl,
+        platformId: 'instagram',
+        platformName: 'Instagram',
+        contentKind: 'story',
+        contentTypeTr: 'Hikaye (Story)',
+        contentTypeEn: 'Story',
+        accentHex: '#E1306C',
+        suggestedFormat: 'video',
+        badgeText: 'STORY',
+        host,
+        hintTr: 'Hikayeler hesap girişi veya yedek indirici (Cobalt/çerez) gerektirebilir.',
+        hintEn: 'Stories may require login cookies or a backup engine.',
+      };
+    }
+    if (path.includes('/tv/')) {
+      return {
+        valid: true,
+        normalizedUrl,
+        platformId: 'instagram',
+        platformName: 'Instagram',
+        contentKind: 'video',
+        contentTypeTr: 'IGTV Videosu',
+        contentTypeEn: 'IGTV Video',
+        accentHex: '#E1306C',
+        suggestedFormat: 'video',
+        badgeText: 'IGTV',
+        host,
+      };
+    }
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'instagram',
+      platformName: 'Instagram',
+      contentKind: 'post',
+      contentTypeTr: path.includes('/p/') || path.includes('/share/') ? 'Gönderi (Video / Fotoğraf)' : 'Instagram İçeriği',
+      contentTypeEn: path.includes('/p/') || path.includes('/share/') ? 'Post (Video / Photo)' : 'Instagram Content',
+      accentHex: '#E1306C',
+      suggestedFormat: 'video',
+      badgeText: 'POST',
+      host,
+    };
+  }
+
+  // 4. TikTok
+  if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+    const isPhoto = path.includes('/photo/');
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'tiktok',
+      platformName: 'TikTok',
+      contentKind: isPhoto ? 'image' : 'short',
+      contentTypeTr: isPhoto ? 'Fotoğraf Slaytı' : 'Kısa Video (Filigransız)',
+      contentTypeEn: isPhoto ? 'Photo Slideshow' : 'Short Video (No Watermark)',
+      accentHex: '#25F4EE',
+      suggestedFormat: isPhoto ? 'thumbnail' : 'video',
+      badgeText: isPhoto ? 'SLIDE' : 'VIDEO',
+      host,
+    };
+  }
+
+  // 5. X / Twitter
+  if (host === 'x.com' || host === 'twitter.com' || host === 'fxtwitter.com' || host === 'vxtwitter.com') {
+    const isSpace = path.includes('/spaces/');
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'twitter',
+      platformName: 'X (Twitter)',
+      contentKind: isSpace ? 'audio' : 'post',
+      contentTypeTr: isSpace ? 'Sesli Alan (Space)' : 'Gönderi / Video',
+      contentTypeEn: isSpace ? 'Audio Space' : 'Post / Video',
+      accentHex: '#94A3B8',
+      suggestedFormat: isSpace ? 'audio' : 'video',
+      badgeText: isSpace ? 'SPACE' : 'MEDIA',
+      host,
+    };
+  }
+
+  // 6. Spotify
+  if (host === 'spotify.com' || host.endsWith('.spotify.com')) {
+    const isPodcast = path.includes('/episode/') || path.includes('/show/');
+    const isPlaylist = path.includes('/playlist/') || path.includes('/album/');
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'spotify',
+      platformName: 'Spotify',
+      contentKind: isPlaylist ? 'playlist' : 'audio',
+      contentTypeTr: isPodcast ? 'Podcast Bölümü' : isPlaylist ? 'Albüm / Çalma Listesi' : 'Müzik Parçası',
+      contentTypeEn: isPodcast ? 'Podcast Episode' : isPlaylist ? 'Album / Playlist' : 'Music Track',
+      accentHex: '#1DB954',
+      suggestedFormat: 'audio',
+      badgeText: 'AUDIO',
+      host,
+    };
+  }
+
+  // 7. SoundCloud
+  if (host === 'soundcloud.com' || host.endsWith('.soundcloud.com')) {
+    const isSet = path.includes('/sets/');
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'soundcloud',
+      platformName: 'SoundCloud',
+      contentKind: isSet ? 'playlist' : 'audio',
+      contentTypeTr: isSet ? 'Çalma Listesi' : 'Ses Parçası',
+      contentTypeEn: isSet ? 'Playlist' : 'Audio Track',
+      accentHex: '#FF5500',
+      suggestedFormat: 'audio',
+      badgeText: 'AUDIO',
+      host,
+    };
+  }
+
+  // 8. Reddit
+  if (host === 'reddit.com' || host.endsWith('.reddit.com') || host === 'redd.it' || host === 'v.redd.it') {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'reddit',
+      platformName: 'Reddit',
+      contentKind: host === 'v.redd.it' ? 'video' : 'post',
+      contentTypeTr: host === 'v.redd.it' ? 'Reddit Videosu' : 'Gönderi / Medya',
+      contentTypeEn: host === 'v.redd.it' ? 'Reddit Video' : 'Post / Media',
+      accentHex: '#FF4500',
+      suggestedFormat: 'video',
+      badgeText: 'POST',
+      host,
+    };
+  }
+
+  // 9. Pinterest
+  if (host.includes('pinterest.') || host === 'pin.it') {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'pinterest',
+      platformName: 'Pinterest',
+      contentKind: 'image',
+      contentTypeTr: 'Pin (Görsel / Video)',
+      contentTypeEn: 'Pin (Image / Video)',
+      accentHex: '#E60023',
+      suggestedFormat: 'thumbnail',
+      badgeText: 'PIN',
+      host,
+    };
+  }
+
+  // 10. Facebook
+  if (host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'fb.watch') {
+    const isReel = path.includes('/reel/');
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'facebook',
+      platformName: 'Facebook',
+      contentKind: isReel ? 'short' : 'video',
+      contentTypeTr: isReel ? 'Facebook Reels' : 'Facebook Videosu',
+      contentTypeEn: isReel ? 'Facebook Reels' : 'Facebook Video',
+      accentHex: '#1877F2',
+      suggestedFormat: 'video',
+      badgeText: isReel ? 'REELS' : 'VIDEO',
+      host,
+    };
+  }
+
+  // 11. Vimeo
+  if (host === 'vimeo.com' || host.endsWith('.vimeo.com')) {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'vimeo',
+      platformName: 'Vimeo',
+      contentKind: 'video',
+      contentTypeTr: 'HD Video',
+      contentTypeEn: 'HD Video',
+      accentHex: '#1AB7EA',
+      suggestedFormat: 'video',
+      badgeText: 'HD',
+      host,
+    };
+  }
+
+  // 12. Twitch
+  if (host === 'twitch.tv' || host.endsWith('.twitch.tv')) {
+    const isClip = host.startsWith('clips.') || path.includes('/clip/');
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'twitch',
+      platformName: 'Twitch',
+      contentKind: isClip ? 'short' : path.includes('/videos/') ? 'video' : 'live',
+      contentTypeTr: isClip ? 'Twitch Klibi' : path.includes('/videos/') ? 'Yayın Kaydı (VOD)' : 'Canlı Yayın',
+      contentTypeEn: isClip ? 'Twitch Clip' : path.includes('/videos/') ? 'Stream VOD' : 'Live Stream',
+      accentHex: '#9146FF',
+      suggestedFormat: 'video',
+      badgeText: isClip ? 'CLIP' : 'VOD',
+      host,
+    };
+  }
+
+  // 13. Dailymotion
+  if (host === 'dailymotion.com' || host === 'dai.ly') {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'dailymotion',
+      platformName: 'Dailymotion',
+      contentKind: 'video',
+      contentTypeTr: 'Video',
+      contentTypeEn: 'Video',
+      accentHex: '#0066DC',
+      suggestedFormat: 'video',
+      badgeText: 'VIDEO',
+      host,
+    };
+  }
+
+  // 14. Cloud storage links (Google Drive, Dropbox)
+  if (host === 'drive.google.com' || host === 'dropbox.com' || host.endsWith('.dropbox.com')) {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'cloud',
+      platformName: host.includes('google') ? 'Google Drive' : 'Dropbox',
+      contentKind: 'file',
+      contentTypeTr: 'Paylaşılan Bulut Dosyası',
+      contentTypeEn: 'Shared Cloud File',
+      accentHex: '#38BDF8',
+      suggestedFormat: 'video',
+      badgeText: 'CLOUD',
+      host,
+    };
+  }
+
+  // 15. Generic web link
+  return {
+    valid: true,
+    normalizedUrl,
+    platformId: 'web',
+    platformName: host,
+    contentKind: 'video',
+    contentTypeTr: 'Web Medya Bağlantısı',
+    contentTypeEn: 'Web Media Link',
+    accentHex: '#818CF8',
+    suggestedFormat: 'video',
+    host,
+  };
+}
+
 export function isSupportedMediaUrl(text: string): boolean {
   const trimmed = text.trim();
   if (!/^https?:\/\/\S+$/i.test(trimmed)) return false;

@@ -4,11 +4,9 @@ import {
   AlertTriangle,
   BatteryCharging,
   Bell,
-  Binary,
   Camera,
   Check,
   CheckCircle2,
-  CircleOff,
   Clipboard,
   Clock,
   Contrast,
@@ -36,14 +34,12 @@ import {
   RotateCcw,
   Scan,
   Server,
-  Shield,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
   Square,
   Stethoscope,
-  Sun,
   Terminal,
   Trash2,
   Type,
@@ -1398,14 +1394,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     label: string;
     c1: string;
     c2: string;
-    VIcon: React.FC<{className?: string}>;
   }> = [
-    {id: 'none', label: tr('Normal', 'Normal'), c1: activeTheme.accent, c2: activeTheme.accentEnd, VIcon: Eye},
-    {id: 'grayscale', label: tr('Gri', 'Gray'), c1: '#A1A1AA', c2: '#3F3F46', VIcon: CircleOff},
-    {id: 'high_contrast', label: tr('Kontrast', 'High'), c1: '#FFFFFF', c2: '#09090B', VIcon: Sun},
-    {id: 'protanopia', label: 'Protan', c1: '#D97706', c2: '#2563EB', VIcon: Shield},
-    {id: 'deuteranopia', label: 'Deuter', c1: '#EAB308', c2: '#4F46E5', VIcon: Binary},
-    {id: 'invert', label: tr('Ters', 'Invert'), c1: '#22D3EE', c2: '#F43F5E', VIcon: Zap},
+    {id: 'none', label: tr('Normal', 'Normal'), c1: activeTheme.accent, c2: activeTheme.accentEnd},
+    {id: 'grayscale', label: tr('Gri', 'Gray'), c1: '#A1A1AA', c2: '#3F3F46'},
+    {id: 'high_contrast', label: tr('Kontrast', 'High'), c1: '#FFFFFF', c2: '#18181B'},
+    {id: 'protanopia', label: 'Protan', c1: '#D97706', c2: '#2563EB'},
+    {id: 'deuteranopia', label: 'Deuter', c1: '#EAB308', c2: '#4F46E5'},
+    {id: 'invert', label: tr('Ters', 'Invert'), c1: '#22D3EE', c2: '#F43F5E'},
   ];
 
   return (
@@ -1563,7 +1558,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               </div>
 
-              <div className="rounded-xl p-3" style={insetStyle}>
+              <div className="flex flex-col justify-between rounded-xl p-3" style={insetStyle}>
                 <RadialGauge
                   pct={heapPct}
                   label="JS Heap"
@@ -1572,15 +1567,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   accentEnd={activeTheme.accent}
                   muted={activeTheme.muted}
                 />
-                <div className="mt-3 grid grid-cols-2 gap-1.5 text-[10px]" style={{color: activeTheme.muted}}>
-                  <div className="flex items-center gap-1">
-                    <Smartphone className="h-3 w-3 shrink-0" style={{color: activeTheme.accent}} />
-                    <span className="break-all">{telemetry.viewport}</span>
-                  </div>
-                  <div className="flex items-center gap-1">
+                <div
+                  className="mt-2.5 flex items-center justify-between gap-1.5 whitespace-nowrap text-[10px] font-medium tabular-nums"
+                  style={{color: activeTheme.muted}}
+                >
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
                     <Layers className="h-3 w-3 shrink-0" style={{color: activeTheme.accent}} />
-                    <span>{telemetry.domNodes}</span>
-                  </div>
+                    <span>{telemetry.domNodes} DOM</span>
+                  </span>
+                  <span className="font-mono whitespace-nowrap" style={{color: activeTheme.accentText}}>
+                    {telemetry.heapUsedMb !== null ? `${Math.round(telemetry.heapUsedMb)} MB` : '—'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -1628,32 +1625,77 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </section>
 
           <section className="rounded-2xl p-3.5" style={cardStyle}>
-            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-              {[
+            {(() => {
+              const quickVisualTools = [
                 {active: Boolean(prefs.devPerfHud), onClick: () => onChangePrefs((p) => ({...p, devPerfHud: !p.devPerfHud})), Icon: Gauge, label: 'HUD'},
                 {active: wireframe, onClick: toggleWireframe, Icon: Eye, label: tr('Çizgi', 'Wire')},
                 {active: hitboxes, onClick: toggleHitboxes, Icon: MousePointerClick, label: tr('Dokun', 'Hit')},
                 {active: gridOverlay, onClick: toggleGridOverlay, Icon: LayoutGrid, label: tr('Izgara', 'Grid')},
                 {active: monoFont, onClick: toggleMonoFont, Icon: Type, label: 'Mono'},
                 {active: instantAnim, onClick: toggleInstantAnim, Icon: Zap, label: tr('Hız', 'Fast')},
-              ].map((btn) => (
-                <button
-                  key={btn.label}
-                  type="button"
-                  onClick={btn.onClick}
-                  className="flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-semibold transition"
-                  style={{
-                    backgroundColor: btn.active ? activeTheme.accentSoft : activeTheme.inset,
-                    border: `1px solid ${btn.active ? activeTheme.accent : activeTheme.border}`,
-                    color: btn.active ? activeTheme.accentText : activeTheme.muted,
-                    boxShadow: btn.active ? `0 0 14px ${activeTheme.accentGlow}` : 'none',
-                  }}
-                >
-                  <btn.Icon className="h-4 w-4" />
-                  <span>{btn.label}</span>
-                </button>
-              ))}
-            </div>
+              ];
+              const activeCount = quickVisualTools.filter((item) => item.active).length;
+              return (
+                <>
+                  <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                      <span className="text-[11px] font-semibold whitespace-nowrap" style={{color: activeTheme.muted}}>
+                        {tr('Görsel Testler', 'Visual Tools')}
+                      </span>
+                    </div>
+                    {activeCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (prefs.devPerfHud) onChangePrefs((p) => ({...p, devPerfHud: false}));
+                          if (wireframe) toggleWireframe();
+                          if (hitboxes) toggleHitboxes();
+                          if (gridOverlay) toggleGridOverlay();
+                          if (monoFont) toggleMonoFont();
+                          if (instantAnim) toggleInstantAnim();
+                        }}
+                        className="text-[10px] font-bold whitespace-nowrap transition hover:opacity-80"
+                        style={{color: activeTheme.accentText}}
+                      >
+                        {tr(`Temizle (${activeCount})`, `Clear (${activeCount})`)}
+                      </button>
+                    ) : (
+                      <span className="text-[10px] font-medium whitespace-nowrap" style={{color: activeTheme.muted}}>
+                        {tr('Tümü kapalı', 'All off')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 rounded-xl p-1.5 sm:grid-cols-6" style={insetStyle}>
+                    {quickVisualTools.map((btn) => (
+                      <button
+                        key={btn.label}
+                        type="button"
+                        aria-pressed={btn.active}
+                        onClick={btn.onClick}
+                        className="relative flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-[10px] font-semibold whitespace-nowrap transition active:scale-[0.97]"
+                        style={{
+                          backgroundColor: btn.active ? activeTheme.accentSoft : 'transparent',
+                          border: `1px solid ${btn.active ? activeTheme.accent : 'transparent'}`,
+                          color: btn.active ? activeTheme.accentText : activeTheme.muted,
+                          boxShadow: btn.active ? `0 0 12px ${activeTheme.accentGlow}` : 'none',
+                        }}
+                      >
+                        {btn.active && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full"
+                            style={{backgroundColor: activeTheme.accent}}
+                          />
+                        )}
+                        <btn.Icon className="h-3.5 w-3.5 shrink-0" />
+                        <span className="leading-none">{btn.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
           </section>
         </div>
       )}
@@ -1711,25 +1753,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <SlidersHorizontal className="h-4 w-4" style={{color: activeTheme.accent}} />
-                <span className="text-xs font-bold">{tr('Ölçü & Filtre', 'Geometry & Filter')}</span>
+                <SlidersHorizontal className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+                <span className="text-xs font-bold whitespace-nowrap">{tr('Ölçü & Filtre', 'Geometry & Filter')}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={scanHorizontalOverflow}
                   aria-label={tr('Taşma Tara', 'Scan Overflow')}
-                  className="flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold"
+                  className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition active:scale-95"
                   style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                 >
-                  <Scan className="h-3.5 w-3.5" />
+                  <Scan className="h-3.5 w-3.5 shrink-0" />
                   <span>{tr('Taşma', 'Overflow')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={resetVisualFlags}
                   aria-label={tr('Sıfırla', 'Reset')}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg transition active:scale-95"
                   style={insetStyle}
                 >
                   <RotateCcw className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
@@ -1737,109 +1779,246 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
 
-            <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
-              <label className="block rounded-xl p-3" style={insetStyle}>
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span>{tr('Köşe', 'Radius')}</span>
-                  <span style={{color: activeTheme.accentText}}>{radiusPx}px</span>
-                </div>
-                <input
-                  type="range"
-                  min={4}
-                  max={32}
-                  value={radiusPx}
-                  onChange={(e) => handleRadiusChange(Number(e.target.value))}
-                  className="mt-2 w-full"
-                  style={{accentColor: activeTheme.accent}}
-                />
-              </label>
-
-              <label className="block rounded-xl p-3" style={insetStyle}>
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span>{tr('Bulanıklık', 'Blur')}</span>
-                  <span style={{color: activeTheme.accentText}}>{blurPx}px</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={28}
-                  value={blurPx}
-                  onChange={(e) => handleBlurChange(Number(e.target.value))}
-                  className="mt-2 w-full"
-                  style={{accentColor: activeTheme.accent}}
-                />
-              </label>
-
-              <label className="block rounded-xl p-3" style={insetStyle}>
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span>{tr('Animasyon', 'Motion')}</span>
-                  <span style={{color: activeTheme.accentText}}>{animDurationMs}ms</span>
-                </div>
-                <input
-                  type="range"
-                  min={40}
-                  max={700}
-                  step={20}
-                  value={animDurationMs}
-                  onChange={(e) => handleAnimDuration(Number(e.target.value))}
-                  className="mt-2 w-full"
-                  style={{accentColor: activeTheme.accent}}
-                />
-              </label>
+            {/* Unified Precision Sliders (accurate --slider-pct + theme-matched track) */}
+            <div className="mt-3 overflow-hidden rounded-xl" style={insetStyle}>
+              <div className="grid sm:grid-cols-3">
+                {[
+                  {
+                    label: tr('Köşe', 'Radius'),
+                    display: `${radiusPx}px`,
+                    min: 4,
+                    max: 32,
+                    step: 1,
+                    value: radiusPx,
+                    onChange: handleRadiusChange,
+                  },
+                  {
+                    label: tr('Bulanıklık', 'Blur'),
+                    display: `${blurPx}px`,
+                    min: 0,
+                    max: 28,
+                    step: 1,
+                    value: blurPx,
+                    onChange: handleBlurChange,
+                  },
+                  {
+                    label: tr('Animasyon', 'Motion'),
+                    display: `${animDurationMs}ms`,
+                    min: 40,
+                    max: 700,
+                    step: 20,
+                    value: animDurationMs,
+                    onChange: handleAnimDuration,
+                  },
+                ].map((sl, idx) => {
+                  const pct = Math.max(
+                    0,
+                    Math.min(100, Math.round(((sl.value - sl.min) / (sl.max - sl.min)) * 100))
+                  );
+                  return (
+                    <label
+                      key={sl.label}
+                      className={`block px-3 py-2.5 ${idx > 0 ? 'border-t sm:border-t-0 sm:border-l' : ''}`}
+                      style={idx > 0 ? {borderColor: activeTheme.border} : undefined}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                        <span className="whitespace-nowrap">{sl.label}</span>
+                        <span
+                          className="font-mono font-bold tabular-nums whitespace-nowrap"
+                          style={{color: activeTheme.accentText}}
+                        >
+                          {sl.display}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={sl.min}
+                        max={sl.max}
+                        step={sl.step}
+                        value={sl.value}
+                        onChange={(e) => sl.onChange(Number(e.target.value))}
+                        className="mt-2 w-full"
+                        style={
+                          {
+                            '--slider-pct': `${pct}%`,
+                            '--accent': activeTheme.accent,
+                            '--accent-end': activeTheme.accentEnd,
+                            '--line': activeTheme.border,
+                            '--surface': activeTheme.card,
+                            '--ink': activeTheme.ink,
+                          } as React.CSSProperties
+                        }
+                      />
+                    </label>
+                  );
+                })}
+              </div>
             </div>
 
-            {/* Visual Color-Vision Swatch Grid (3x2 Icon + Dual-Tone Swatch) */}
-            <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-6">
-              {visionSwatches.map((v) => {
-                const active = visionMode === v.id;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => selectVisionMode(v.id)}
-                    className="flex min-h-[48px] flex-col items-center justify-center gap-1.5 rounded-xl p-2 text-[10px] font-semibold transition"
+            {/* Color-Vision Segmented Selector Tray (clean dual-tone bars, zero icon clutter) */}
+            <div className="mt-3.5">
+              <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
+                <div className="flex items-center gap-1.5">
+                  <Contrast className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                  <span className="text-[11px] font-semibold whitespace-nowrap" style={{color: activeTheme.muted}}>
+                    {tr('Renk Görüşü', 'Color Vision')}
+                  </span>
+                </div>
+                <span className="text-[11px] font-bold whitespace-nowrap" style={{color: activeTheme.accentText}}>
+                  {visionSwatches.find((v) => v.id === visionMode)?.label ?? tr('Normal', 'Normal')}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 rounded-xl p-1.5 sm:grid-cols-6" style={insetStyle}>
+                {visionSwatches.map((v) => {
+                  const active = visionMode === v.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => selectVisionMode(v.id)}
+                      className="flex min-h-[44px] flex-col items-center justify-center gap-1.5 rounded-lg px-1.5 py-2 text-[10px] font-semibold whitespace-nowrap transition active:scale-[0.97]"
+                      style={{
+                        backgroundColor: active ? activeTheme.accentSoft : 'transparent',
+                        border: `1px solid ${active ? activeTheme.accent : 'transparent'}`,
+                        color: active ? activeTheme.accentText : activeTheme.muted,
+                        boxShadow: active ? `0 0 12px ${activeTheme.accentGlow}` : 'none',
+                      }}
+                    >
+                      <span
+                        className="flex h-2 w-8 overflow-hidden rounded-full ring-1 ring-white/20"
+                        aria-hidden="true"
+                      >
+                        <span className="h-full flex-1" style={{backgroundColor: v.c1}} />
+                        <span className="h-full flex-1" style={{backgroundColor: v.c2}} />
+                      </span>
+                      <span className="leading-none">{v.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Elevated 3-Column Viewport Telemetry Bento */}
+            {(() => {
+              const width = typeof window === 'undefined' ? 0 : window.innerWidth;
+              const bp =
+                width === 0
+                  ? '—'
+                  : width >= 1280
+                    ? 'XL'
+                    : width >= 1024
+                      ? 'LG'
+                      : width >= 768
+                        ? 'MD'
+                        : width >= 640
+                          ? 'SM'
+                          : 'XS';
+              const tierLabel =
+                width === 0
+                  ? '—'
+                  : width >= 1024
+                    ? tr('Masaüstü', 'Desktop')
+                    : width >= 640
+                      ? tr('Tablet', 'Tablet')
+                      : tr('Mobil', 'Mobile');
+              const isPortrait =
+                typeof window === 'undefined' ? true : window.innerHeight >= window.innerWidth;
+              const dprNum = Number(telemetry.dpr) || 1;
+              const densityLabel =
+                dprNum >= 3
+                  ? tr('Ultra HD', 'Ultra HD')
+                  : dprNum >= 2
+                    ? tr('Retina', 'Retina')
+                    : dprNum > 1
+                      ? tr('Yüksek', 'High')
+                      : tr('Standart', 'Standard');
+
+              return (
+                <div className="mt-3.5 grid grid-cols-3 gap-2">
+                  {/* Screen Dimensions */}
+                  <div
+                    className="flex flex-col items-center justify-center rounded-xl px-2 py-2.5 text-center"
                     style={{
-                      backgroundColor: active ? activeTheme.accentSoft : activeTheme.inset,
-                      border: `1px solid ${active ? activeTheme.accent : activeTheme.border}`,
-                      color: active ? activeTheme.accentText : activeTheme.muted,
-                      boxShadow: active ? `0 0 12px ${activeTheme.accentGlow}` : 'none',
+                      background: `linear-gradient(180deg, ${activeTheme.card} 0%, ${activeTheme.inset} 100%)`,
+                      border: `1px solid ${activeTheme.border}`,
                     }}
                   >
-                    <span
-                      className="flex h-5 w-5 items-center justify-center rounded-full border border-white/25"
-                      style={{background: `linear-gradient(135deg, ${v.c1} 50%, ${v.c2} 50%)`}}
+                    <div
+                      className="flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap"
+                      style={{color: activeTheme.muted}}
                     >
-                      <Contrast className="h-2.5 w-2.5 text-white drop-shadow" />
+                      <Smartphone className="h-3 w-3 shrink-0" style={{color: activeTheme.accent}} />
+                      <span>{tr('Ekran', 'Screen')}</span>
+                    </div>
+                    <span className="mt-1 font-mono text-[13px] font-extrabold leading-none tabular-nums whitespace-nowrap">
+                      {telemetry.viewport}
                     </span>
-                    <span>{v.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+                    <span
+                      className="mt-1 text-[9.5px] font-medium leading-none whitespace-nowrap opacity-75"
+                      style={{color: activeTheme.muted}}
+                    >
+                      {isPortrait ? tr('Dikey', 'Portrait') : tr('Yatay', 'Landscape')}
+                    </span>
+                  </div>
 
-            {/* Compact Single-Row Screen & DPR Pill */}
-            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]" style={insetStyle}>
-              <div className="flex items-center gap-1.5">
-                <Smartphone className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                <span className="font-bold whitespace-nowrap">{telemetry.viewport}</span>
-              </div>
-              <span className="font-bold whitespace-nowrap" style={{color: activeTheme.accentText}}>
-                {typeof window === 'undefined'
-                  ? '—'
-                  : window.innerWidth >= 1280
-                    ? 'XL'
-                    : window.innerWidth >= 1024
-                      ? 'LG'
-                      : window.innerWidth >= 768
-                        ? 'MD'
-                        : window.innerWidth >= 640
-                          ? 'SM'
-                          : 'XS'}
-              </span>
-              <span className="font-semibold whitespace-nowrap" style={{color: activeTheme.muted}}>
-                {telemetry.dpr}× DPR
-              </span>
-            </div>
+                  {/* Responsive Scale / Breakpoint (calm read-only stat tile) */}
+                  <div
+                    className="flex flex-col items-center justify-center rounded-xl px-2 py-2.5 text-center"
+                    style={{
+                      background: `linear-gradient(180deg, ${activeTheme.card} 0%, ${activeTheme.inset} 100%)`,
+                      border: `1px solid ${activeTheme.border}`,
+                    }}
+                  >
+                    <div
+                      className="flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap"
+                      style={{color: activeTheme.muted}}
+                    >
+                      <LayoutGrid className="h-3 w-3 shrink-0" style={{color: activeTheme.accent}} />
+                      <span>{tr('Ölçek', 'Scale')}</span>
+                    </div>
+                    <span
+                      className="mt-1 font-mono text-[13px] font-extrabold leading-none tracking-wide whitespace-nowrap"
+                      style={{color: activeTheme.accentText}}
+                    >
+                      {bp}
+                    </span>
+                    <span
+                      className="mt-1 text-[9.5px] font-medium leading-none whitespace-nowrap opacity-75"
+                      style={{color: activeTheme.muted}}
+                    >
+                      {tierLabel}
+                    </span>
+                  </div>
+
+                  {/* Pixel Density (DPR) */}
+                  <div
+                    className="flex flex-col items-center justify-center rounded-xl px-2 py-2.5 text-center"
+                    style={{
+                      background: `linear-gradient(180deg, ${activeTheme.card} 0%, ${activeTheme.inset} 100%)`,
+                      border: `1px solid ${activeTheme.border}`,
+                    }}
+                  >
+                    <div
+                      className="flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap"
+                      style={{color: activeTheme.muted}}
+                    >
+                      <Layers className="h-3 w-3 shrink-0" style={{color: activeTheme.accent}} />
+                      <span>DPR</span>
+                    </div>
+                    <span className="mt-1 font-mono text-[13px] font-extrabold leading-none tabular-nums whitespace-nowrap">
+                      {telemetry.dpr}×
+                    </span>
+                    <span
+                      className="mt-1 text-[9.5px] font-medium leading-none whitespace-nowrap opacity-75"
+                      style={{color: activeTheme.muted}}
+                    >
+                      {densityLabel}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
 
             {overflowList !== null && (
               <div className="mt-2.5 rounded-xl p-2.5 text-xs" style={insetStyle}>
@@ -1997,7 +2176,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <div className="flex items-center justify-between gap-1.5">
                         <div className="flex items-center gap-1.5">
                           <DiagIcon className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                          <span className="font-bold leading-tight break-words">{r.name}</span>
+                          <span className="font-bold leading-tight break-normal">{r.name}</span>
                         </div>
                         {r.ok ? (
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
@@ -2233,7 +2412,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <div className="text-[10px]" style={{color: activeTheme.muted}}>
                   {item.k}
                 </div>
-                <div className="mt-0.5 text-xs font-bold break-words">{item.v}</div>
+                <div className="mt-0.5 truncate text-xs font-bold">{item.v}</div>
               </div>
             ))}
           </div>
@@ -2320,7 +2499,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       <Film className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                      <span className="font-semibold break-words">{p.projectName}</span>
+                      <span className="truncate font-semibold">{p.projectName}</span>
                     </div>
                     <button
                       type="button"
@@ -2459,78 +2638,94 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {activeTab === 'system' && (
         <div className="space-y-3">
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
-            {/* Clean 2-Tile Status + Icon Action Bar (Never Clips!) */}
+            {/* Clean 2-Tile Status with Integrated Maintenance Actions */}
             <div className="grid grid-cols-2 gap-2">
-              <div className="flex items-center gap-2 rounded-xl p-2.5" style={insetStyle}>
-                <RefreshCw className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-                <div>
-                  <div className="text-xs font-bold">{swCount}</div>
-                  <div className="text-[10px]" style={{color: activeTheme.muted}}>
-                    SW
+              <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={insetStyle}>
+                <div className="flex min-w-0 items-center gap-2">
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                  <div className="min-w-0 leading-tight">
+                    <div className="font-mono text-xs font-extrabold tabular-nums">{swCount}</div>
+                    <div className="text-[10px] whitespace-nowrap" style={{color: activeTheme.muted}}>
+                      SW
+                    </div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleUnregisterSw}
+                  title={tr('Service Worker Kaldır', 'Unregister SW')}
+                  className="rounded-lg px-2 py-1 text-[10px] font-semibold whitespace-nowrap transition active:scale-95"
+                  style={{
+                    backgroundColor: 'rgba(244, 63, 94, 0.1)',
+                    border: '1px solid rgba(244, 63, 94, 0.28)',
+                    color: '#fda4af',
+                  }}
+                >
+                  {tr('Kaldır', 'Clear')}
+                </button>
               </div>
-              <div className="flex items-center gap-2 rounded-xl p-2.5" style={insetStyle}>
-                <Database className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-                <div>
-                  <div className="text-xs font-bold">{cacheNames.length}</div>
-                  <div className="text-[10px]" style={{color: activeTheme.muted}}>
-                    Cache
+              <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={insetStyle}>
+                <div className="flex min-w-0 items-center gap-2">
+                  <Database className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                  <div className="min-w-0 leading-tight">
+                    <div className="font-mono text-xs font-extrabold tabular-nums">{cacheNames.length}</div>
+                    <div className="text-[10px] whitespace-nowrap" style={{color: activeTheme.muted}}>
+                      Cache
+                    </div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleClearAppCaches}
+                  title={tr('Önbelleği Temizle', 'Clear Cache')}
+                  className="rounded-lg px-2 py-1 text-[10px] font-semibold whitespace-nowrap transition active:scale-95"
+                  style={{
+                    backgroundColor: activeTheme.accentSoft,
+                    border: `1px solid ${activeTheme.border}`,
+                    color: activeTheme.accentText,
+                  }}
+                >
+                  {tr('Temizle', 'Purge')}
+                </button>
               </div>
             </div>
 
-            {/* Deep Power Icon Action Row (Separated Cache vs SW controls) */}
-            <div className="mt-2.5 grid grid-cols-5 gap-1.5">
+            {/* Settings JSON Backup Row (3 comfortable buttons, zero 5-column squeeze) */}
+            <div className="mt-2.5 grid grid-cols-3 gap-1.5">
               <button
                 type="button"
                 onClick={() => setShowImportBox((v) => !v)}
-                className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-semibold"
-                style={insetStyle}
+                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                style={
+                  showImportBox
+                    ? {backgroundColor: activeTheme.accentSoft, border: `1px solid ${activeTheme.accent}`, color: activeTheme.accentText}
+                    : insetStyle
+                }
               >
-                <Upload className="h-4 w-4" style={{color: activeTheme.accent}} />
+                <Upload className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
                 <span>{tr('Yükle', 'Import')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => void handleCopyPrefs()}
-                className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-semibold"
+                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
                 style={insetStyle}
               >
                 {copiedPrefs ? (
-                  <Check className="h-4 w-4" style={{color: activeTheme.accent}} />
+                  <Check className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
                 ) : (
-                  <Copy className="h-4 w-4" style={{color: activeTheme.accent}} />
+                  <Copy className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
                 )}
                 <span>JSON</span>
               </button>
               <button
                 type="button"
                 onClick={handleDownloadPrefsJson}
-                className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-semibold"
+                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
                 style={insetStyle}
               >
-                <Download className="h-4 w-4" style={{color: activeTheme.accent}} />
+                <Download className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
                 <span>{tr('İndir', 'Export')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleClearAppCaches}
-                className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-semibold"
-                style={insetStyle}
-              >
-                <Eraser className="h-4 w-4" style={{color: activeTheme.accent}} />
-                <span>{tr('Cache', 'Cache')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleUnregisterSw}
-                className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-semibold"
-                style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText, border: `1px solid ${activeTheme.accent}`}}
-              >
-                <RefreshCw className="h-4 w-4" />
-                <span>{tr('SW Sil', 'Unreg SW')}</span>
               </button>
             </div>
 
@@ -2555,77 +2750,82 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             )}
 
-            {/* Quick Command Bar */}
-            <form onSubmit={handleQuickCommand} className="mt-2.5 flex gap-2">
+            {/* Unified Command Bar (clean short placeholder, never cuts off mid-word) */}
+            <form
+              onSubmit={handleQuickCommand}
+              className="mt-2.5 flex items-center gap-1.5 rounded-xl p-1 pl-2.5"
+              style={insetStyle}
+            >
+              <Terminal className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
               <input
                 type="text"
                 value={cmdInput}
                 onChange={(e) => setCmdInput(e.target.value)}
-                placeholder="ping · diag · hud · purge-cache · reload"
-                className="min-w-0 flex-1 rounded-xl px-3 py-2 font-mono text-[11px] focus:outline-none"
-                style={insetStyle}
+                placeholder="ping · diag · hud · reset"
+                className="min-w-0 flex-1 bg-transparent py-1.5 font-mono text-[11px] focus:outline-none"
               />
               <button
                 type="submit"
                 aria-label="Run command"
-                className="flex h-9 w-10 shrink-0 items-center justify-center rounded-xl"
+                className="flex h-8 w-9 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
                 style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
               >
                 <Play className="h-3.5 w-3.5" />
               </button>
             </form>
 
-            {/* Admin-Only Quick Toggles (No Experimental features) */}
-            <div className="mt-3 grid grid-cols-2 gap-1.5">
-              {(
-                [
-                  {key: 'devCloudEasterEggEnabled', label: 'H ♥ S', Icon: Heart},
-                  {key: 'devPerfHud', label: 'Perf HUD', Icon: Gauge},
-                ] as const
-              ).map(({key, label, Icon}) => {
-                const active =
-                  key === 'devCloudEasterEggEnabled'
-                    ? prefs.devCloudEasterEggEnabled ?? true
-                    : Boolean(prefs[key]);
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() =>
-                      onChangePrefs((p) => ({
-                        ...p,
-                        [key]:
-                          key === 'devCloudEasterEggEnabled'
-                            ? !(p.devCloudEasterEggEnabled ?? true)
-                            : !p[key],
-                      }))
-                    }
-                    className="flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold transition"
+            {/* Single Easter-Egg Toggle (HUD lives exclusively in Overview > Visual Tests) */}
+            {(() => {
+              const active = prefs.devCloudEasterEggEnabled ?? true;
+              return (
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    onChangePrefs((p) => ({
+                      ...p,
+                      devCloudEasterEggEnabled: !(p.devCloudEasterEggEnabled ?? true),
+                    }))
+                  }
+                  className="mt-2.5 flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                  style={{
+                    backgroundColor: active ? activeTheme.accentSoft : activeTheme.inset,
+                    border: `1px solid ${active ? activeTheme.accent : activeTheme.border}`,
+                    color: active ? activeTheme.accentText : activeTheme.muted,
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Heart className="h-3.5 w-3.5 shrink-0" />
+                    <span>H ♥ S</span>
+                    <span className="text-[10px] font-normal opacity-75">
+                      {tr('Bulut Sürprizi', 'Cloud Easter Egg')}
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full transition-colors"
                     style={{
-                      backgroundColor: active ? activeTheme.accentSoft : activeTheme.inset,
-                      border: `1px solid ${active ? activeTheme.accent : activeTheme.border}`,
-                      color: active ? activeTheme.accentText : activeTheme.muted,
-                      boxShadow: active ? `0 0 12px ${activeTheme.accentGlow}` : 'none',
+                      backgroundColor: active ? activeTheme.accent : activeTheme.border,
+                      boxShadow: active ? `0 0 8px ${activeTheme.accent}` : 'none',
                     }}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
+                  />
+                </button>
+              );
+            })()}
 
-            {/* Runtime Environment Summary */}
+            {/* Single-Line Runtime Summary (no redundant screen dimensions) */}
             <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[10px]" style={insetStyle}>
-              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono" style={{color: activeTheme.muted}}>
+              <div className="flex min-w-0 items-center gap-1.5 overflow-hidden font-mono whitespace-nowrap" style={{color: activeTheme.muted}}>
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                <span className="whitespace-nowrap">v{appVersion}</span>
+                <span className="font-semibold" style={{color: activeTheme.ink}}>v{appVersion}</span>
                 <span>·</span>
-                <span className="whitespace-nowrap">{isNativeApp() ? 'Android' : window.matchMedia?.('(display-mode: standalone)').matches ? 'PWA' : 'Web'}</span>
+                <span>{isNativeApp() ? 'Android' : window.matchMedia?.('(display-mode: standalone)').matches ? 'PWA' : 'Web'}</span>
                 <span>·</span>
-                <span className="whitespace-nowrap">{lang.toUpperCase()}</span>
+                <span>{lang.toUpperCase()}</span>
                 <span>·</span>
-                <span className="whitespace-nowrap">{telemetry.viewport}</span>
+                <span style={{color: telemetry.online ? activeTheme.accentText : activeTheme.muted}}>
+                  {telemetry.online ? tr('Çevrimiçi', 'Online') : tr('Çevrimdışı', 'Offline')}
+                </span>
               </div>
               <button
                 type="button"
@@ -2635,7 +2835,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   onShowToast?.(tr('Sistem özeti kopyalandı.', 'Runtime bundle copied.'));
                 }}
                 aria-label="Copy runtime bundle"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
                 style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
               >
                 <Copy className="h-3 w-3" />

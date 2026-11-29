@@ -314,7 +314,7 @@ export const LauncherLabel: React.FC<LauncherLabelProps> = ({
             : undefined
         }
       >
-        <span className={`whitespace-normal break-words leading-[1.18] ${clampClass}`}>
+        <span className={`whitespace-normal break-normal leading-[1.18] ${clampClass}`}>
           {text}
         </span>
       </span>
@@ -331,10 +331,10 @@ export const LauncherLabel: React.FC<LauncherLabelProps> = ({
     );
   }
 
-  // Default: 'wrap' — clean word wrapping with optional line clamp to keep layout grids crisp
+  // Default: 'wrap' — clean word-boundary wrapping (never breaks words mid-syllable) with proper line-clamp
   return (
     <span
-      className={`block whitespace-normal break-words leading-[1.2] ${clampClass} ${align === 'center' ? 'text-center' : 'text-left'} ${className}`}
+      className={`${clampClass ? clampClass : 'block'} whitespace-normal break-normal leading-[1.2] ${align === 'center' ? 'text-center' : 'text-left'} ${className}`}
     >
       {text}
     </span>
@@ -1360,7 +1360,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
             className={`relative grid items-stretch gap-0 ${
               labelsHidden
                 ? 'mx-auto w-fit grid-cols-[56px_44px_56px]'
-                : 'grid-cols-[minmax(112px,0.78fr)_28px_minmax(0,1.42fr)] sm:grid-cols-[minmax(132px,0.8fr)_34px_minmax(0,1.45fr)]'
+                : 'grid-cols-[minmax(132px,0.94fr)_24px_minmax(0,1.34fr)] sm:grid-cols-[minmax(156px,0.88fr)_32px_minmax(0,1.45fr)]'
             }`}
           >
             {/* Left Column: Parent Category Nodes */}
@@ -1559,7 +1559,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
           {/* Left Category Rail */}
           <div
             className={`no-scrollbar flex shrink-0 flex-col gap-1 overflow-y-auto border-r p-2 pb-[calc(var(--morph-safe-bottom)+0.75rem)] ${dividerBorder} ${
-              labelsHidden ? 'w-[62px]' : 'w-[126px] sm:w-[144px]'
+              labelsHidden ? 'w-[62px]' : 'w-[138px] sm:w-[156px]'
             }`}
           >
             {categories.map((cat) => {

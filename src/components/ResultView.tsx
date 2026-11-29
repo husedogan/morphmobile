@@ -114,37 +114,75 @@ export const ResultView: React.FC<ResultViewProps> = ({
         </div>
       </div>
 
-      {/* Compact 3-Column Metrics Bento (single row, never wraps KB) */}
-      <div className="mt-4 grid grid-cols-3 gap-2">
-        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">{t('ResultSize', lang)}</p>
-          <p className="font-mono-num mt-0.5 whitespace-nowrap text-sm font-extrabold text-[var(--ink)] sm:text-base">
-            {formatBytes(outputBytes)}
-          </p>
-        </div>
-        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">{t('SourceSize', lang)}</p>
-          <p className="font-mono-num mt-0.5 whitespace-nowrap text-sm font-extrabold text-[var(--ink)] sm:text-base">
-            {formatBytes(sourceBytes)}
-          </p>
-        </div>
-        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">{t('Savings', lang)}</p>
-          <p className="font-mono-num mt-0.5 whitespace-nowrap text-sm font-extrabold text-[var(--accent-text)] sm:text-base">
-            {pct !== null
-              ? isTinySource
-                ? deltaBytes === 0
-                  ? '—'
-                  : deltaBytes < 0
-                    ? `-${formatBytes(Math.abs(deltaBytes))}`
-                    : `+${formatBytes(deltaBytes)}`
-                : pct <= 100
-                  ? `-%${100 - pct}`
-                  : `+%${pct - 100}`
-              : '—'}
-          </p>
-        </div>
-      </div>
+      {/* Minimal Single-Bar Size Summary (Kaynak → Çıktı → Tasarruf/Artış) */}
+      {(() => {
+        const isSaved = pct !== null && deltaBytes < 0;
+        const isGrown = pct !== null && deltaBytes > 0;
+        const savedPct = pct !== null ? Math.max(1, 100 - pct) : 0;
+        const grownPct = pct !== null ? Math.max(1, pct - 100) : 0;
+
+        const changeLabel = isSaved
+          ? lang === 'tr'
+            ? 'Tasarruf'
+            : 'Saved'
+          : isGrown
+            ? lang === 'tr'
+              ? 'Artış'
+              : 'Increase'
+            : lang === 'tr'
+              ? 'Değişim'
+              : 'Change';
+
+        const changeValue =
+          pct === null
+            ? '—'
+            : deltaBytes === 0
+              ? lang === 'tr'
+                ? 'Aynı'
+                : 'Same'
+              : isTinySource
+                ? isSaved
+                  ? formatBytes(Math.abs(deltaBytes))
+                  : `+${formatBytes(deltaBytes)}`
+                : isSaved
+                  ? `%${savedPct}`
+                  : `+%${grownPct}`;
+
+        const changeTone = isSaved
+          ? 'text-emerald-500 dark:text-emerald-400'
+          : isGrown
+            ? 'text-amber-500 dark:text-amber-400'
+            : 'text-[var(--muted)]';
+
+        return (
+          <div className="mt-4 grid grid-cols-3 divide-x divide-[var(--line)]/70 rounded-2xl border border-[var(--line)] bg-[var(--surface)]/85 py-2.5">
+            <div className="flex flex-col items-center justify-center px-2 text-center">
+              <span className="text-[10px] font-medium whitespace-nowrap text-[var(--muted)]">
+                {lang === 'tr' ? 'Kaynak' : 'Source'}
+              </span>
+              <span className="font-mono-num mt-0.5 whitespace-nowrap text-xs font-bold text-[var(--ink)]/75 sm:text-sm">
+                {formatBytes(sourceBytes)}
+              </span>
+            </div>
+            <div className="flex flex-col items-center justify-center px-2 text-center">
+              <span className="text-[10px] font-medium whitespace-nowrap text-[var(--muted)]">
+                {lang === 'tr' ? 'Çıktı' : 'Output'}
+              </span>
+              <span className="font-mono-num mt-0.5 whitespace-nowrap text-xs font-extrabold text-[var(--ink)] sm:text-sm">
+                {formatBytes(outputBytes)}
+              </span>
+            </div>
+            <div className="flex flex-col items-center justify-center px-2 text-center">
+              <span className="text-[10px] font-medium whitespace-nowrap text-[var(--muted)]">
+                {changeLabel}
+              </span>
+              <span className={`font-mono-num mt-0.5 whitespace-nowrap text-xs font-extrabold sm:text-sm ${changeTone}`}>
+                {changeValue}
+              </span>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Web-Only 100 MB+ Session Storage Warning (adaptive Light & Dark contrast) */}
       {hasLargeWebItem && (
@@ -345,7 +383,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
             <button
               type="button"
               onClick={onKeepFiles}
-              className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)] transition-all hover:border-[var(--accent)] active:scale-[0.98]"
             >
               {lang === 'tr' ? 'Dosyaları Koru' : 'Keep Files'}
             </button>
@@ -353,11 +391,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
           <button
             type="button"
             onClick={onNewTask}
-            className={`flex min-h-[44px] w-full items-center justify-center rounded-xl px-3 text-xs font-semibold transition-colors ${
-              onKeepFiles
-                ? 'border border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]'
-                : 'text-[var(--muted)] hover:text-[var(--ink)]'
-            }`}
+            className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/[0.08] px-3 text-xs font-semibold text-[var(--accent-text)] transition-all hover:border-[var(--accent)] hover:bg-[var(--accent)]/[0.14] active:scale-[0.98]"
           >
             {t('NewTask', lang)}
           </button>

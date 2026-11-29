@@ -56,6 +56,8 @@ import {
   Prefs,
   ScreenOrientationPref,
   UiScalePref,
+  UI_SOUND_PROFILES,
+  UiSoundProfilePref,
   VideoQualityPref,
   WHEEL_BURN_STYLES,
   WHEEL_INNER_STYLES,
@@ -70,6 +72,7 @@ import {
   detectFileKind,
   formatBytes,
 } from '../data/models';
+import {previewUiTouchSound} from './ExperimentalFxLayer';
 import {
   EXP_LAUNCHER_LABEL_MODES,
   EXP_LAUNCHER_STYLES,
@@ -116,10 +119,12 @@ import {
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
 import {PWAInstallButton} from './PWAInstallButton';
 import {
+  WheelPolygonBorder,
   getWheelOuterShapeGeometry,
   normalizeWheelOuterShape,
   renderWheelInnerCoreSvg,
   renderWheelOuterOutlineSvg,
+  resolveAutoWheelInnerCore,
 } from './wheelShapeGeometry';
 const AdminPanel = React.lazy(() =>
   import('./AdminPanel').then((mod) => ({default: mod.AdminPanel}))
@@ -1503,7 +1508,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
           </section>
 
-          {/* 2. Quick Wheel Appearance — Live Preview, Segmented Position, 8 Outer Shapes & 12 Inner Icons */}
+          {/* 2. Quick Wheel Appearance — Live Preview, Segmented Position, 16 Outer Shapes (4x4) & 16 Inner Icons (4x4) */}
           {!simpleMode && (() => {
             const legacyRoundInnerMap: Partial<Record<WheelIconStylePref, WheelInnerStylePref>> = {
               morph: 'morph_m',
@@ -1534,16 +1539,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       ? {clipPath: previewShapeGeom.clipPath, borderRadius: 0}
                       : {borderRadius: '999px'};
 
-            const effectivePreviewCore: WheelInnerStylePref =
-              effectiveInner !== 'auto'
-                ? effectiveInner
-                : activeOuterId === 'blade_hex'
-                  ? 'turbine'
-                  : activeOuterId === 'star_prism'
-                    ? 'orbit'
-                    : activeOuterId === 'wheel'
-                      ? 'wheel_spokes'
-                      : 'minimal_dot';
+            const effectivePreviewCore: Exclude<WheelInnerStylePref, 'auto'> =
+              effectiveInner !== 'auto' ? effectiveInner : resolveAutoWheelInnerCore(wheelIconStyle);
+
+            const previewSvgTransform =
+              activeOuterId === 'pill_dock'
+                ? undefined
+                : [
+                    previewShapeGeom.innerOffsetY !== 0
+                      ? `translateY(${((previewShapeGeom.innerOffsetY / 100) * 40).toFixed(2)}px)`
+                      : '',
+                    previewShapeGeom.baseRotationDeg !== 0
+                      ? `rotate(${-previewShapeGeom.baseRotationDeg}deg)`
+                      : '',
+                    previewShapeGeom.innerScale !== 1
+                      ? `scale(${previewShapeGeom.innerScale.toFixed(3)})`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ') || undefined;
 
             return (
               <section className="overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
@@ -1555,13 +1569,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     onClick={() => setWheelExpanded((v) => !v)}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left transition-opacity hover:opacity-90"
                   >
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center">
+                    <div
+                      className={`flex h-11 shrink-0 items-center justify-center ${
+                        activeOuterId === 'pill_dock' ? 'w-[52px]' : 'w-11'
+                      }`}
+                    >
                       <span
                         style={previewBadgeStyle}
                         className={`morph-accent-btn relative flex h-10 w-10 items-center justify-center overflow-hidden shadow-sm transition-all ${
                           wheelEnabled ? 'opacity-100' : 'opacity-40 grayscale'
                         }`}
                       >
+                        {previewShapeGeom.clipPath && (
+                          <WheelPolygonBorder shape={activeOuterId} color="rgba(255,255,255,0.24)" width={1} />
+                        )}
                         <svg
                           viewBox={activeOuterId === 'pill_dock' ? '0 0 48 24' : '0 0 28 28'}
                           preserveAspectRatio="xMidYMid meet"
@@ -1569,15 +1590,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           className={`relative z-[4] ${
                             activeOuterId === 'pill_dock' ? 'h-5 w-10' : 'h-5 w-5'
                           }`}
-                          style={activeOuterId === 'diamond' ? {transform: 'rotate(-45deg)'} : undefined}
+                          style={previewSvgTransform ? {transform: previewSvgTransform} : undefined}
                         >
                           {activeOuterId === 'pill_dock' ? (
                             <>
-                              <g transform="translate(14 12) scale(0.68) translate(-14 -14)">
+                              <g transform="translate(14 12) scale(0.72) translate(-14 -14)">
                                 {renderInnerSvg(effectivePreviewCore)}
                               </g>
-                              <rect x="26" y="7.5" width="13" height="2.4" rx="1.2" fill="currentColor" fillOpacity="0.92" />
-                              <rect x="26" y="12.2" width="9.5" height="2.4" rx="1.2" fill="currentColor" fillOpacity="0.65" />
+                              <rect x="26" y="7.5" width="14" height="2.4" rx="1.2" fill="currentColor" fillOpacity="0.92" />
+                              <rect x="26" y="12.2" width="10" height="2.4" rx="1.2" fill="currentColor" fillOpacity="0.65" />
+                              <circle cx="39" cy="13.4" r="1.5" fill="currentColor" />
                             </>
                           ) : (
                             renderInnerSvg(effectivePreviewCore)
@@ -1708,7 +1730,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   );
                 })()}
 
-                {/* Outer Shape (8 — 4x2 mobile, 8x1 desktop) */}
+                {/* Outer Shape (16 — 4x4 grid across all viewports) */}
                 <div className="mt-4 border-t border-[var(--line)]/70 pt-3.5">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[var(--ink)]">
@@ -1761,7 +1783,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Inner Design (12 — 4x3 mobile, 6x2 desktop) */}
+                {/* Inner Design (16 — 4x4 grid across all viewports) */}
                 <div className="mt-3.5 border-t border-[var(--line)]/70 pt-3.5">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[var(--ink)]">
@@ -3155,6 +3177,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expAmbientAurora ||
                 prefs.expTerminal ||
                 prefs.expUiSounds ||
+                (prefs.expUiSoundProfile && prefs.expUiSoundProfile !== 'mechanical') ||
+                prefs.expProDownloader ||
+                prefs.expDlSmartDetect === false ||
+                prefs.expDlQualitySheet === false ||
+                prefs.expDlErrorAdvisor === false ||
                 prefs.expDedicatedStorageTab ||
                 prefs.expExportPipAudio === false ||
                 prefs.expExportOverlapNormalVideo === false ||
@@ -3187,6 +3214,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expAmbientAurora: false,
                       expTerminal: false,
                       expUiSounds: false,
+                      expUiSoundProfile: 'mechanical',
+                      expDlSmartDetect: true,
+                      expDlQualitySheet: true,
+                      expDlErrorAdvisor: true,
+                      expProDownloader: false,
                       expDedicatedStorageTab: false,
                       expExportPipAudio: true,
                       expExportOverlapNormalVideo: true,
@@ -4237,12 +4269,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expUiSounds' as const,
-                titleTr: 'Mekanik Arayüz Sesleri',
-                titleEn: 'Tactile UI Sounds',
+                titleTr: 'Dokunma Sesleri',
+                titleEn: 'Tactile Touch Sounds',
                 descTr:
-                  'Düğmelere, sekmelere ve anahtarlara dokunduğunda hafif, mekanik ve çevrimdışı dokunsal ses verir.',
+                  'Düğmelere, sekmelere ve anahtarlara dokunduğunda çevrimdışı ses verir. 6 farklı ses modeli seçebilirsin.',
                 descEn:
-                  'Synthesizes subtle, crisp mechanical clicks and switch tones on taps with zero external audio files.',
+                  'Synthesizes offline touch feedback sounds on taps and switches with 6 selectable sound models.',
               },
               {
                 key: 'expVideoExtraTimecodes' as const,
@@ -4289,14 +4321,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
             ] as const;
             const activeUiCount = uiExpItems.filter((it) => Boolean(prefs[it.key])).length;
+            const activeSoundProfile: UiSoundProfilePref = prefs.expUiSoundProfile || 'mechanical';
             return (
               <SettingsAccordionCard
                 icon={<SlidersHorizontal className="h-4.5 w-4.5" />}
                 title={lang === 'tr' ? 'Arayüz Deneyleri' : 'UI Experiments'}
                 subtitle={
                   lang === 'tr'
-                    ? 'Depolama yönetimi, aurora, terminal ve sesler'
-                    : 'Storage management, aurora, terminal & UI sounds'
+                    ? 'Depolama yönetimi, aurora, indirici ve sesler'
+                    : 'Storage management, aurora, downloader & sounds'
                 }
                 badge={
                   activeUiCount > 0
@@ -4311,28 +4344,177 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   {uiExpItems.map((item) => {
                     const checked = Boolean(prefs[item.key]);
                     return (
+                      <div key={item.key} className="space-y-2">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={checked}
+                          onClick={() => {
+                            const nextVal = !prefs[item.key];
+                            onChangePrefs((p) => ({
+                              ...p,
+                              [item.key]: nextVal,
+                            }));
+                            if (item.key === 'expUiSounds' && nextVal) {
+                              previewUiTouchSound(activeSoundProfile);
+                            }
+                            if (item.key === 'expDedicatedStorageTab') {
+                              onShowToast?.(
+                                nextVal
+                                  ? lang === 'tr'
+                                    ? 'Depolama sekmesi Ayarlar çubuğuna eklendi.'
+                                    : 'Storage tab added to Settings.'
+                                  : lang === 'tr'
+                                    ? 'Depolama sekmesi gizlendi.'
+                                    : 'Storage tab hidden.'
+                              );
+                            }
+                          }}
+                          className="flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 text-left transition-colors hover:border-[var(--accent)]/50"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[var(--ink)]">
+                              {lang === 'tr' ? item.titleTr : item.titleEn}
+                            </p>
+                            <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                              {lang === 'tr' ? item.descTr : item.descEn}
+                            </p>
+                          </div>
+                          <span className="morph-switch shrink-0" data-checked={checked ? 'true' : 'false'}>
+                            <span className="morph-switch-thumb" />
+                          </span>
+                        </button>
+
+                        {item.key === 'expUiSounds' && checked && (
+                          <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)]/65 p-3">
+                            <div className="mb-2 flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+                                <Volume2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                                {lang === 'tr' ? 'Ses Modeli' : 'Sound Model'}
+                              </span>
+                              <span className="text-[10px] font-medium text-[var(--muted)]">
+                                {lang === 'tr' ? 'Dokunarak dinle' : 'Tap to preview'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                              {UI_SOUND_PROFILES.map((model) => {
+                                const isSel = activeSoundProfile === model.id;
+                                return (
+                                  <button
+                                    key={model.id}
+                                    type="button"
+                                    data-sound-preview="true"
+                                    aria-pressed={isSel}
+                                    onClick={() => {
+                                      onChangePrefs((p) => ({
+                                        ...p,
+                                        expUiSoundProfile: model.id,
+                                      }));
+                                      previewUiTouchSound(model.id);
+                                    }}
+                                    className={`flex min-h-[48px] flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left transition active:scale-[0.98] ${
+                                      isSel
+                                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
+                                    }`}
+                                  >
+                                    <span className="text-[11px] font-bold leading-tight">
+                                      {lang === 'tr' ? model.labelTr : model.labelEn}
+                                    </span>
+                                    <span
+                                      className={`mt-0.5 text-[10px] leading-tight ${
+                                        isSel ? 'text-[var(--accent-text)]/80' : 'text-[var(--muted)]'
+                                      }`}
+                                    >
+                                      {lang === 'tr' ? model.tagTr : model.tagEn}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </SettingsAccordionCard>
+            );
+          })()}
+
+          {/* Experimental Link Downloader Controls */}
+          {(() => {
+            const dlExpItems = [
+              {
+                key: 'expDlSmartDetect' as const,
+                defaultOn: true,
+                titleTr: 'Akıllı Platform Algılama',
+                titleEn: 'Smart Platform Detection',
+                descTr:
+                  'Bağlantı yapıştırıldığında platformu ve içerik türünü (Reels, Shorts, Müzik vb.) simgeleriyle anında tanır ve uygun formatı seçer.',
+                descEn:
+                  'Detects platform and media type (Reels, Shorts, Music, etc.) with brand icons and auto-matches format.',
+              },
+              {
+                key: 'expDlQualitySheet' as const,
+                defaultOn: true,
+                titleTr: 'Alt Kutucuk Kalite Seçici',
+                titleEn: 'Bottom Sheet Quality Picker',
+                descTr:
+                  'Çözünürlük ve tahmini boyut seçimini tek satır tetikleyici + açılır alt kutucuk olarak gösterir; kapalıyken klasik ızgara kullanılır.',
+                descEn:
+                  'Shows a compact trigger row that opens a clean bottom sheet for quality & size; turn off for the classic inline grid.',
+              },
+              {
+                key: 'expDlErrorAdvisor' as const,
+                defaultOn: true,
+                titleTr: 'Akıllı Hata & Motor Önerici',
+                titleEn: 'Smart Engine Error Advisor',
+                descTr:
+                  'İndirme başarısız olduğunda denenen yedek motorları listeler, tek dokunuşla alternatif indirici ve platforma özel çözüm önerir.',
+                descEn:
+                  'Shows attempted fallback engines on failures with 1-tap alternative engine retries and platform-specific recovery tips.',
+              },
+              {
+                key: 'expProDownloader' as const,
+                defaultOn: false,
+                titleTr: 'Gelişmiş İndirici Modu',
+                titleEn: 'Advanced Downloader Mode',
+                descTr:
+                  'Kuyruk, Akış Avcısı, kesit seçici, SponsorBlock, altyazı/çerez profili ve manuel motor çubuğunu açar.',
+                descEn:
+                  'Unlocks Queue, Stream Sniffer, Trim, SponsorBlock, Subtitles/Cookies, and the manual engine bar.',
+              },
+            ] as const;
+            const activeDlCount = dlExpItems.filter((it) =>
+              it.defaultOn ? prefs[it.key] !== false : Boolean(prefs[it.key])
+            ).length;
+            return (
+              <SettingsAccordionCard
+                icon={<Download className="h-4.5 w-4.5" />}
+                title={lang === 'tr' ? 'Bağlantı İndirici' : 'Link Downloader'}
+                subtitle={
+                  lang === 'tr'
+                    ? 'Akıllı algılama, alt kutucuk seçici ve motor önerileri'
+                    : 'Smart detection, quality sheet & engine advisor'
+                }
+                badge={`${activeDlCount}/${dlExpItems.length} ${lang === 'tr' ? 'aktif' : 'on'}`}
+                defaultOpen={true}
+              >
+                <div className="space-y-2.5">
+                  {dlExpItems.map((item) => {
+                    const checked = item.defaultOn ? prefs[item.key] !== false : Boolean(prefs[item.key]);
+                    return (
                       <button
                         key={item.key}
                         type="button"
                         role="switch"
                         aria-checked={checked}
                         onClick={() => {
-                          const nextVal = !prefs[item.key];
                           onChangePrefs((p) => ({
                             ...p,
-                            [item.key]: nextVal,
+                            [item.key]: !checked,
                           }));
-                          if (item.key === 'expDedicatedStorageTab') {
-                            onShowToast?.(
-                              nextVal
-                                ? lang === 'tr'
-                                  ? 'Depolama sekmesi Ayarlar çubuğuna eklendi.'
-                                  : 'Storage tab added to Settings.'
-                                : lang === 'tr'
-                                  ? 'Depolama sekmesi gizlendi.'
-                                  : 'Storage tab hidden.'
-                            );
-                          }
                         }}
                         className="flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 text-left transition-colors hover:border-[var(--accent)]/50"
                       >

@@ -124,6 +124,7 @@ import {
 } from './PdfVisualTools';
 import {PdfCanvasViewer, PdfReaderModal} from './PdfCanvasViewer';
 import type {VideoEditorState, VideoEditorTab} from './VideoEditor';
+import type {LinkDownloadFailureState} from './LinkDownloaderPro';
 
 const AUDIO_EFFECT_TOOL_IDS = new Set<AudioEffectToolId>([
   'audio_normalize',
@@ -480,6 +481,8 @@ interface ToolFlowProps {
   initialServerTool?: ServerToolDef | null;
   initialImportedProject?: NleProjectState | null;
   initialLinkUrl?: string;
+  linkError?: LinkDownloadFailureState | null;
+  onClearLinkError?: () => void;
   directEntry?: boolean;
   onBack: () => void;
   onRunLocal: (tool: ToolId, title: string, options: ToolOptions) => void;
@@ -655,6 +658,8 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
   initialServerTool = null,
   initialImportedProject = null,
   initialLinkUrl = '',
+  linkError = null,
+  onClearLinkError,
   directEntry = false,
   onBack,
   onRunLocal,
@@ -753,6 +758,8 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         lang={lang}
         prefs={prefs}
         initialUrl={initialLinkUrl}
+        linkError={linkError}
+        onClearLinkError={onClearLinkError}
         onChangePrefs={onChangePrefs}
         onOpenSettings={onOpenSettings}
         onBack={onBack}
@@ -1110,7 +1117,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
               </div>
 
               {availableCategories.length > 2 && (
-                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                <div className="flex flex-wrap gap-1.5">
                   {availableCategories.map((cat) => {
                     const active = activeCategory === cat;
                     return (

@@ -206,6 +206,10 @@ export type WheelIconStylePref =
   | 'penta_crest'
   | 'hex_tall'
   | 'octa_star'
+  | 'star_five'
+  | 'star_six'
+  | 'plus_cross'
+  | 'delta_tri'
   | 'clover_four'
   | 'pebble_soft'
   | 'arch_dome'
@@ -223,7 +227,11 @@ export type WheelInnerStylePref =
   | 'hex_core'
   | 'diamond_core'
   | 'infinity_loop'
-  | 'bolt';
+  | 'bolt'
+  | 'crosshair'
+  | 'grid_quad'
+  | 'aperture'
+  | 'prism_tri';
 
 export type WheelBurnStylePref =
   | 'classic_fire'
@@ -266,6 +274,10 @@ export const WHEEL_INNER_STYLES: readonly WheelInnerStyleMeta[] = [
   {id: 'diamond_core', titleTr: 'Elmas', titleEn: 'Gem'},
   {id: 'infinity_loop', titleTr: 'Sonsuz', titleEn: 'Loop'},
   {id: 'bolt', titleTr: 'Şimşek', titleEn: 'Bolt'},
+  {id: 'crosshair', titleTr: 'Nişan', titleEn: 'Target'},
+  {id: 'grid_quad', titleTr: 'Kareler', titleEn: 'Grid'},
+  {id: 'aperture', titleTr: 'Diyafram', titleEn: 'Iris'},
+  {id: 'prism_tri', titleTr: 'Üçgen', titleEn: 'Delta'},
 ] as const;
 
 export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
@@ -329,8 +341,8 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     id: 'chamfer_box',
     titleTr: 'Pahlı',
     titleEn: 'Chamfer',
-    descTr: 'Kesik köşe',
-    descEn: 'Chamfered box',
+    descTr: 'Çapraz kesik',
+    descEn: 'Diagonal cut',
   },
   {
     id: 'penta_crest',
@@ -352,6 +364,34 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     titleEn: 'Octagram',
     descTr: '8 uçlu yıldız',
     descEn: '8-point star',
+  },
+  {
+    id: 'star_five',
+    titleTr: 'Beş Uç',
+    titleEn: 'Star',
+    descTr: '5 uçlu yıldız',
+    descEn: '5-point star',
+  },
+  {
+    id: 'star_six',
+    titleTr: 'Altı Uç',
+    titleEn: 'Hexagram',
+    descTr: '6 uçlu yıldız',
+    descEn: '6-point star',
+  },
+  {
+    id: 'plus_cross',
+    titleTr: 'Artı',
+    titleEn: 'Cross',
+    descTr: 'Geometrik artı',
+    descEn: 'Geometric cross',
+  },
+  {
+    id: 'delta_tri',
+    titleTr: 'Üçgen',
+    titleEn: 'Delta',
+    descTr: 'Pahlı üçgen',
+    descEn: 'Beveled delta',
   },
 ] as const;
 
@@ -614,8 +654,18 @@ export interface Prefs {
   expAmbientAurora?: boolean;
   /** Experimental: Termux-style interactive Morph Shell terminal (Header button + Ctrl+`) */
   expTerminal?: boolean;
-  /** Experimental: Synthesized mechanical micro-sounds on UI clicks/switches */
+  /** Experimental: Synthesized micro-sounds on UI clicks/switches */
   expUiSounds?: boolean;
+  /** Experimental: Selected touch sound synthesis model (default: 'mechanical') */
+  expUiSoundProfile?: UiSoundProfilePref;
+  /** Experimental (default true): Smart platform & content-type detection with brand icons and auto-format */
+  expDlSmartDetect?: boolean;
+  /** Experimental (default true): Modern bottom-sheet quality & estimated size picker in Link Downloader */
+  expDlQualitySheet?: boolean;
+  /** Experimental (default true): Automatic engine fallback timeline & smart recovery advisor on download errors */
+  expDlErrorAdvisor?: boolean;
+  /** Experimental (default false): Show full Pro Link Downloader controls (Queue, Sniffer, Trim, SponsorBlock, Subtitles, Engine Bar) */
+  expProDownloader?: boolean;
   /** Experimental (default true): Mix non-muted V2–V5 PiP clip audio into Video Editor exports using adelay + amix */
   expExportPipAudio?: boolean;
   /** Experimental (default true): Composite overlapping normal V2–V5 clips over V1 during overlap windows when allowVideoLayerOverlap is enabled */
@@ -648,6 +698,7 @@ export interface Prefs {
   proDlRangeResumeCache?: boolean;
   proDlAutoCategorize?: boolean;
   proAudioDefaultEq?: string;
+  proAudioEffectQueue?: AudioEffectModelId[];
   proAudioNormalizeDefault?: boolean;
   proAudioCompressorDefault?: boolean;
   proAudioSilenceThresholdDb?: number;
@@ -658,6 +709,36 @@ export interface Prefs {
   proLibShowStorageSummary?: boolean;
   proLibShowFoldersBar?: boolean;
 }
+
+export type AudioEffectModelId =
+  | 'warm_tape'
+  | 'lofi_chill'
+  | 'subtle_echo'
+  | 'noise_reduction_lite'
+  | 'vocal_enhancer';
+
+export type UiSoundProfilePref =
+  | 'mechanical'
+  | 'water_drop'
+  | 'glass_chime'
+  | 'wood_marimba'
+  | 'cyber_pulse'
+  | 'soft_pop';
+
+export const UI_SOUND_PROFILES: ReadonlyArray<{
+  id: UiSoundProfilePref;
+  labelTr: string;
+  labelEn: string;
+  tagTr: string;
+  tagEn: string;
+}> = [
+  {id: 'mechanical', labelTr: 'Mekanik', labelEn: 'Mechanical', tagTr: 'Net tık', tagEn: 'Crisp click'},
+  {id: 'water_drop', labelTr: 'Su Damlası', labelEn: 'Water Drop', tagTr: 'Akışkan', tagEn: 'Liquid plop'},
+  {id: 'glass_chime', labelTr: 'Kristal', labelEn: 'Crystal', tagTr: 'Cam tınısı', tagEn: 'Glass chime'},
+  {id: 'wood_marimba', labelTr: 'Ahşap', labelEn: 'Wood', tagTr: 'Sıcak marimba', tagEn: 'Warm wood'},
+  {id: 'cyber_pulse', labelTr: 'Dijital', labelEn: 'Cyber', tagTr: 'Mikro synth', tagEn: 'Micro synth'},
+  {id: 'soft_pop', labelTr: 'Yumuşak Pop', labelEn: 'Soft Pop', tagTr: 'Hafif hava', tagEn: 'Velvet pop'},
+];
 
 export interface VideoEditorSizingPrefs {
   dockTabHeight: number;

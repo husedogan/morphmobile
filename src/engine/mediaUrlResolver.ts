@@ -16,7 +16,7 @@ declare const __MORPH_VERSION__: string | undefined;
 const MORPH_AGENT_VERSION =
   typeof __MORPH_VERSION__ === 'string' && __MORPH_VERSION__.trim().length > 0
     ? __MORPH_VERSION__
-    : '1.2.25';
+    : '1.2.27';
 
 export const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
@@ -128,15 +128,57 @@ export function isRedditUrl(rawUrl: string): boolean {
   }
 }
 
+export function isInstagramUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase().replace(/^(?:www|m)\./, '');
+    return host === 'instagram.com' || host === 'instagr.am' || host.endsWith('.instagram.com');
+  } catch {
+    return false;
+  }
+}
+
+export function isSocialPlatformUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase().replace(/^(?:www|m|mobile|music)\./, '');
+    return (
+      host === 'youtube.com' ||
+      host === 'youtu.be' ||
+      host === 'youtube-nocookie.com' ||
+      host === 'instagram.com' ||
+      host === 'instagr.am' ||
+      host.endsWith('.instagram.com') ||
+      host === 'tiktok.com' ||
+      host.endsWith('.tiktok.com') ||
+      host === 'x.com' ||
+      host === 'twitter.com' ||
+      host === 'fxtwitter.com' ||
+      host === 'vxtwitter.com' ||
+      host === 'reddit.com' ||
+      host.endsWith('.reddit.com') ||
+      host === 'redd.it' ||
+      host === 'facebook.com' ||
+      host === 'fb.watch' ||
+      host === 'spotify.com' ||
+      host === 'open.spotify.com' ||
+      host === 'soundcloud.com' ||
+      host === 'pinterest.com' ||
+      host === 'pin.it' ||
+      host === 'vimeo.com' ||
+      host === 'twitch.tv'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function extractInstagramShortcode(rawUrl: string): string | null {
   try {
     const u = new URL(rawUrl);
-    const host = u.hostname.toLowerCase().replace(/^www\./, '');
-    if (host !== 'instagram.com' && host !== 'instagr.am' && !host.endsWith('.instagram.com')) {
-      return null;
-    }
-    const m = u.pathname.match(/\/(?:reel|reels|p|tv)\/([^/?#]+)/i);
-    return m?.[1] || null;
+    if (!isInstagramUrl(rawUrl)) return null;
+    // Matches /reel/CODE, /reels/CODE, /p/CODE, /tv/CODE, or /username/reel/CODE
+    const m = u.pathname.match(/\/(?:[^/]+\/)?(?:reel|reels|p|tv)\/([A-Za-z0-9_-]{5,32})/i);
+    if (m?.[1] && m[1].toLowerCase() !== 'embed') return m[1];
+    return null;
   } catch {
     return null;
   }
@@ -236,10 +278,22 @@ export function resolveMediaFromHtml(html: string, mode: string, baseUrl: string
     if (vidMatch?.[1]) candidates.push(vidMatch[1].replace(/&amp;/g, '&'));
   }
 
+  const isPlaceholderAsset = (u: string): boolean => {
+    const lower = u.toLowerCase();
+    return (
+      lower.includes('static.cdninstagram.com/rsrc.php') ||
+      lower.includes('instagram.com/static/') ||
+      lower.includes('/rsrc.php/') ||
+      lower.includes('abs.twimg.com/rweb/') ||
+      lower.endsWith('favicon.ico')
+    );
+  };
+
   for (const raw of candidates) {
     if (!raw) continue;
     try {
       const resolved = new URL(raw, baseUrl).toString();
+      if (isPlaceholderAsset(resolved)) continue;
       if (mode !== 'thumbnail' && isLikelyHtmlEmbed(resolved)) continue;
       return resolved;
     } catch {
@@ -406,35 +460,160 @@ export async function resolvePlatformMedia(
     }
   }
 
-  // 4. Instagram Reels / Posts (via public embed page parsing)
-  const igCode = extractInstagramShortcode(normalizedUrl);
-  if (igCode) {
-    try {
-      const embedUrl = `https://www.instagram.com/p/${igCode}/embed/captioned/`;
-      const res = await http.fetchText(embedUrl, {
-        'User-Agent': BROWSER_USER_AGENT,
-        Accept: 'text/html,application/xhtml+xml',
-        'Accept-Language': 'en-US,en;q=0.9',
-      });
-      if (res.status >= 200 && res.status < 300 && res.text) {
-        const base = `instagram-${igCode}`;
-        if (mode !== 'thumbnail') {
-          const videoMatch =
-            res.text.match(/"video_url"\s*:\s*"([^"]+)"/) ||
-            res.text.match(/\\"video_url\\"\s*:\s*\\"([^\\"]+)\\"/);
-          if (videoMatch?.[1]) {
-            return {url: unescapeJsonString(videoMatch[1]), suggestedName: `${base}.mp4`};
+  // 4. Instagram Reels / Posts / Share links (multi-strategy extraction, never returns placeholder/empty)
+  if (isInstagramUrl(normalizedUrl)) {
+    let igCode = extractInstagramShortcode(normalizedUrl);
+
+    // Resolve /share/reel/... or /share/p/... redirect links to obtain the real shortcode
+    if (!igCode && /\/share\//i.test(normalizedUrl)) {
+      try {
+        const sharePage = await http.fetchText(normalizedUrl, {
+          'User-Agent': BROWSER_USER_AGENT,
+          Accept: 'text/html,application/xhtml+xml',
+        });
+        if (sharePage.text) {
+          const canonMatch =
+            sharePage.text.match(/property=["']og:url["'][^>]+content=["']([^"']+)["']/i) ||
+            sharePage.text.match(/rel=["']canonical["'][^>]+href=["']([^"']+)["']/i) ||
+            sharePage.text.match(/https?:\/\/(?:www\.)?instagram\.com\/(?:reel|reels|p|tv)\/([A-Za-z0-9_-]{5,32})/i);
+          if (canonMatch?.[1]) {
+            igCode = canonMatch[1].startsWith('http')
+              ? extractInstagramShortcode(canonMatch[1])
+              : canonMatch[1];
           }
         }
-        const imgMatch =
-          res.text.match(/class=["']EmbeddedMediaImage["'][^>]+src=["']([^"']+)["']/i) ||
-          res.text.match(/"display_url"\s*:\s*"([^"]+)"/);
-        if (imgMatch?.[1] && (mode === 'thumbnail' || !res.text.includes('video_url'))) {
-          return {url: unescapeJsonString(imgMatch[1]), suggestedName: `${base}.jpg`};
+      } catch {
+        // Continue
+      }
+    }
+
+    if (igCode) {
+      const base = `instagram-${igCode}`;
+      const isValidIgMediaUrl = (u: string) =>
+        /^https?:\/\//i.test(u) &&
+        !u.includes('static.cdninstagram.com/rsrc.php') &&
+        !u.includes('/rsrc.php/') &&
+        !isLikelyHtmlEmbed(u);
+
+      const parseIgHtmlOrJson = (rawText: string): ResolvedMediaTarget | null => {
+        if (mode !== 'thumbnail') {
+          const videoPatterns = [
+            /"video_url"\s*:\s*"([^"]+)"/,
+            /\\"video_url\\"\s*:\s*\\"([^\\"]+)\\"/,
+            /"playable_url_quality_hd"\s*:\s*"([^"]+)"/,
+            /"playable_url"\s*:\s*"([^"]+)"/,
+            /"video_versions"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"/,
+            /(https:\\\/\\\/scontent[^"\\]+\.mp4[^"\\]*)/i,
+            /(https:\/\/scontent[^"'\s<>]+\.mp4[^"'\s<>]*)/i,
+          ];
+          for (const pat of videoPatterns) {
+            const m = rawText.match(pat);
+            if (m?.[1]) {
+              const candidate = unescapeJsonString(m[1]);
+              if (isValidIgMediaUrl(candidate)) {
+                return {url: candidate, suggestedName: `${base}.mp4`};
+              }
+            }
+          }
+        }
+        const imgPatterns = [
+          /class=["']EmbeddedMediaImage["'][^>]+src=["']([^"']+)["']/i,
+          /"display_url"\s*:\s*"([^"]+)"/,
+          /\\"display_url\\"\s*:\s*\\"([^\\"]+)\\"/,
+          /"image_versions2"\s*:\s*\{\s*"candidates"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"/,
+        ];
+        const hasVideoIndicator = /"is_video"\s*:\s*true|"video_url"\s*:|"video_versions"\s*:/i.test(rawText);
+        if (mode === 'thumbnail' || !hasVideoIndicator) {
+          for (const pat of imgPatterns) {
+            const m = rawText.match(pat);
+            if (m?.[1]) {
+              const candidate = unescapeJsonString(m[1]);
+              if (isValidIgMediaUrl(candidate)) {
+                return {url: candidate, suggestedName: `${base}.jpg`};
+              }
+            }
+          }
+        }
+        return null;
+      };
+
+      // Strategy 4a: Instagram captioned embed pages (/p/ and /reel/)
+      const embedTargets = [
+        `https://www.instagram.com/p/${igCode}/embed/captioned/`,
+        `https://www.instagram.com/reel/${igCode}/embed/captioned/`,
+      ];
+      for (const embedUrl of embedTargets) {
+        try {
+          const res = await http.fetchText(embedUrl, {
+            'User-Agent': BROWSER_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'en-US,en;q=0.9',
+          });
+          if (res.status >= 200 && res.status < 300 && res.text) {
+            const found = parseIgHtmlOrJson(res.text);
+            if (found) return found;
+          }
+        } catch {
+          // Try next strategy
         }
       }
-    } catch {
-      // Fall through
+
+      // Strategy 4b: Instagram public GraphQL shortcode_media query
+      try {
+        const gqlUrl = `https://www.instagram.com/graphql/query/?query_hash=b3055c01b4b222b8a47dc12b090e4e64&variables=${encodeURIComponent(
+          JSON.stringify({shortcode: igCode})
+        )}`;
+        const gql = await http.fetchText(gqlUrl, {
+          'User-Agent': BROWSER_USER_AGENT,
+          Accept: 'application/json',
+          'X-IG-App-ID': '936619743392459',
+          Referer: `https://www.instagram.com/p/${igCode}/`,
+        });
+        if (gql.status >= 200 && gql.status < 300 && gql.text) {
+          const parsed = JSON.parse(gql.text) as {data?: {shortcode_media?: Record<string, unknown>}};
+          const media = parsed?.data?.shortcode_media;
+          if (media && typeof media === 'object') {
+            if (mode !== 'thumbnail' && typeof media.video_url === 'string' && isValidIgMediaUrl(media.video_url)) {
+              return {url: media.video_url, suggestedName: `${base}.mp4`};
+            }
+            if (
+              typeof media.display_url === 'string' &&
+              isValidIgMediaUrl(media.display_url) &&
+              (mode === 'thumbnail' || !media.is_video)
+            ) {
+              return {url: media.display_url, suggestedName: `${base}.jpg`};
+            }
+          }
+        }
+      } catch {
+        // Try next strategy
+      }
+
+      // Strategy 4c: Public embed meta mirrors (kkinstagram / ddinstagram) when Instagram blocks datacenter IPs
+      const mirrorUrls = [
+        `https://www.kkinstagram.com/p/${igCode}`,
+        `https://d.ddinstagram.com/p/${igCode}`,
+      ];
+      for (const mirrorUrl of mirrorUrls) {
+        try {
+          const mirrorRes = await http.fetchText(mirrorUrl, {
+            'User-Agent': 'TelegramBot (like TwitterBot)',
+            Accept: 'text/html,application/xhtml+xml',
+          });
+          if (mirrorRes.status >= 200 && mirrorRes.status < 300 && mirrorRes.text) {
+            const extracted = resolveMediaFromHtml(mirrorRes.text, mode, mirrorUrl);
+            if (extracted && isValidIgMediaUrl(extracted)) {
+              const isImg = mode === 'thumbnail' || /\.(?:jpe?g|png|webp)(?:$|\?)/i.test(extracted);
+              return {
+                url: extracted,
+                suggestedName: `${base}.${isImg ? 'jpg' : 'mp4'}`,
+              };
+            }
+          }
+        } catch {
+          // Try next mirror
+        }
+      }
     }
   }
 
