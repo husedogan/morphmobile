@@ -1,8 +1,10 @@
 package com.morphstudio.app;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.graphics.Color;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaMuxer;
@@ -11,7 +13,19 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Environment;
+import android.view.Gravity;
+import android.view.ViewGroup;
 import android.webkit.MimeTypeMap;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -1477,6 +1491,180 @@ public class MorphEnginesPlugin extends Plugin {
         }
         //noinspection ResultOfMethodCallIgnored
         f.delete();
+    }
+
+    @PluginMethod
+    public void openMediaSnifferBrowser(PluginCall call) {
+        String rawUrl = call.getString("url", "");
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            call.reject("URL is required");
+            return;
+        }
+        final String startUrl = rawUrl.trim().startsWith("http") ? rawUrl.trim() : ("https://" + rawUrl.trim());
+        final String customUa = call.getString("userAgent", "");
+        final Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity unavailable");
+            return;
+        }
+
+        activity.runOnUiThread(() -> {
+            final Map<String, JSObject> captured = Collections.synchronizedMap(new LinkedHashMap<>());
+            final AtomicBoolean resolved = new AtomicBoolean(false);
+            final String[] currentPage = new String[]{startUrl};
+
+            final Dialog dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            LinearLayout root = new LinearLayout(activity);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(Color.parseColor("#0B0B12"));
+
+            LinearLayout bar = new LinearLayout(activity);
+            bar.setOrientation(LinearLayout.HORIZONTAL);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setPadding(24, 24, 24, 24);
+            bar.setBackgroundColor(Color.parseColor("#131320"));
+
+            final TextView statusText = new TextView(activity);
+            statusText.setText("0 akış yakalandı");
+            statusText.setTextColor(Color.parseColor("#E4E4EE"));
+            statusText.setTextSize(13f);
+            LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            statusText.setLayoutParams(tvLp);
+
+            Button doneBtn = new Button(activity);
+            doneBtn.setText("Akışları Al");
+            doneBtn.setAllCaps(false);
+            doneBtn.setTextColor(Color.WHITE);
+            doneBtn.setBackgroundColor(Color.parseColor("#8B5CF6"));
+            doneBtn.setPadding(28, 12, 28, 12);
+
+            Button closeBtn = new Button(activity);
+            closeBtn.setText("✕");
+            closeBtn.setTextColor(Color.parseColor("#A1A1B5"));
+            closeBtn.setBackgroundColor(Color.TRANSPARENT);
+
+            bar.addView(statusText);
+            bar.addView(doneBtn);
+            bar.addView(closeBtn);
+
+            final WebView webView = new WebView(activity);
+            WebSettings ws = webView.getSettings();
+            ws.setJavaScriptEnabled(true);
+            ws.setDomStorageEnabled(true);
+            ws.setMediaPlaybackRequiresUserGesture(false);
+            ws.setUserAgentString(
+                (customUa != null && !customUa.trim().isEmpty()) ? customUa.trim() : USER_AGENT
+            );
+
+            final Runnable finishCapture = () -> {
+                if (!resolved.compareAndSet(false, true)) return;
+                JSArray arr = new JSArray();
+                synchronized (captured) {
+                    for (JSObject obj : captured.values()) {
+                        arr.put(obj);
+                    }
+                }
+                try {
+                    webView.stopLoading();
+                    webView.destroy();
+                } catch (Exception ignored) {
+                }
+                if (dialog.isShowing()) {
+                    try {
+                        dialog.dismiss();
+                    } catch (Exception ignored) {
+                    }
+                }
+                JSObject res = new JSObject();
+                res.put("streams", arr);
+                call.resolve(res);
+            };
+
+            webView.setWebChromeClient(new WebChromeClient());
+            webView.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                    if (url != null && url.startsWith("http")) {
+                        currentPage[0] = url;
+                    }
+                    super.onPageFinished(view, url);
+                }
+
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    try {
+                        String reqUrl = request.getUrl() != null ? request.getUrl().toString() : "";
+                        String lower = reqUrl.split("\\?")[0].toLowerCase(Locale.ROOT);
+                        if (
+                            reqUrl.startsWith("http") &&
+                            !lower.endsWith(".ts") &&
+                            !lower.endsWith(".m4s") &&
+                            !lower.endsWith(".key") &&
+                            (lower.endsWith(".m3u8") ||
+                                lower.endsWith(".mpd") ||
+                                lower.endsWith(".mp4") ||
+                                lower.endsWith(".webm") ||
+                                lower.endsWith(".mov") ||
+                                lower.endsWith(".mkv") ||
+                                lower.endsWith(".mp3") ||
+                                lower.endsWith(".m4a") ||
+                                lower.endsWith(".aac") ||
+                                lower.endsWith(".ogg") ||
+                                reqUrl.toLowerCase(Locale.ROOT).contains(".m3u8?") ||
+                                reqUrl.toLowerCase(Locale.ROOT).contains(".mp4?"))
+                        ) {
+                            String ext = "MP4";
+                            String kind = "video";
+                            if (lower.contains(".m3u8")) {
+                                ext = "M3U8";
+                                kind = "stream";
+                            } else if (lower.contains(".mpd")) {
+                                ext = "MPD";
+                                kind = "stream";
+                            } else if (lower.endsWith(".mp3") || lower.endsWith(".m4a") || lower.endsWith(".aac") || lower.endsWith(".ogg")) {
+                                ext = lower.substring(lower.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT);
+                                kind = "audio";
+                            } else if (lower.contains(".")) {
+                                ext = lower.substring(lower.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT);
+                            }
+
+                            String referer = currentPage[0];
+                            Map<String, String> hdrs = request.getRequestHeaders();
+                            if (hdrs != null && hdrs.get("Referer") != null && !hdrs.get("Referer").isEmpty()) {
+                                referer = hdrs.get("Referer");
+                            }
+
+                            if (!captured.containsKey(reqUrl)) {
+                                JSObject item = new JSObject();
+                                item.put("url", reqUrl);
+                                item.put("kind", kind);
+                                item.put("ext", ext);
+                                String pathPart = Uri.parse(reqUrl).getLastPathSegment();
+                                item.put("label", (pathPart != null && !pathPart.isEmpty()) ? pathPart : ext + " Stream");
+                                item.put("referer", referer);
+                                item.put("sourceFrame", "WebView");
+                                captured.put(reqUrl, item);
+
+                                final int count = captured.size();
+                                activity.runOnUiThread(() -> statusText.setText(count + " akış yakalandı · oynatıcıyı aç"));
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    return super.shouldInterceptRequest(view, request);
+                }
+            });
+
+            doneBtn.setOnClickListener(v -> finishCapture.run());
+            closeBtn.setOnClickListener(v -> finishCapture.run());
+            dialog.setOnCancelListener(d -> finishCapture.run());
+
+            root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            root.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            dialog.setContentView(root);
+            dialog.show();
+            webView.loadUrl(startUrl);
+        });
     }
 
     @Override

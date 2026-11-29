@@ -27,6 +27,9 @@ export interface SniffedMediaItem {
   label: string;
   referer?: string;
   sourceFrame?: string;
+  sizeBytes?: number;
+  durationSec?: number;
+  resolution?: string;
 }
 
 export interface SniffMediaOptions {
@@ -789,9 +792,20 @@ function extractIframeUrls(rawHtml: string, baseUrl: string): string[] {
   }
 
   const embedJsonRe =
-    /(?:embedUrl|player_url|iframeSrc|iframe_url|videoUrl|file)\s*[:=]\s*["']((?:https?:)?\\?\/\\?\/[^"']+)["']/gi;
+    /(?:embedUrl|player_url|iframeSrc|iframe_url|videoUrl|file|src)\s*[:=]\s*["']((?:https?:)?\\?\/\\?\/[^"']+)["']/gi;
   while ((m = embedJsonRe.exec(rawHtml)) !== null) {
     addCandidate(m[1]);
+  }
+
+  // Decode base64-obfuscated embed URLs: atob("aHR0cHM6Ly...")
+  const atobRe = /atob\(\s*["']([A-Za-z0-9+/=]{16,400})["']\s*\)/gi;
+  while ((m = atobRe.exec(rawHtml)) !== null) {
+    try {
+      const decoded = atob(m[1]);
+      if (/^https?:\/\//i.test(decoded)) addCandidate(decoded);
+    } catch {
+      // ignore invalid base64
+    }
   }
 
   return Array.from(out).slice(0, 6);
@@ -950,6 +964,62 @@ export async function sniffMediaStreams(
 
   const order: Record<SniffedMediaItem['kind'], number> = {stream: 0, video: 1, audio: 2, image: 3};
   return Array.from(collected.values()).sort((a, b) => order[a.kind] - order[b.kind]);
+}
+
+/** Probe actual byte size (Content-Length) for direct media or duration/resolution for HLS (.m3u8). */
+export async function probeSniffedStreamInfo(
+  item: SniffedMediaItem,
+  opts?: {userAgent?: string; useNativeFetch?: boolean; signal?: AbortSignal}
+): Promise<Partial<SniffedMediaItem>> {
+  const headers: Record<string, string> = {
+    'User-Agent': opts?.userAgent?.trim() || BROWSER_USER_AGENT,
+  };
+  if (item.referer?.trim()) headers['Referer'] = item.referer.trim();
+
+  try {
+    if (item.ext === 'M3U8' || /\.m3u8(?:\?|$)/i.test(item.url)) {
+      const manifest = await fetchHtmlForSniffer(item.url, {
+        referer: item.referer,
+        userAgent: opts?.userAgent,
+        useNativeFetch: opts?.useNativeFetch,
+        signal: opts?.signal,
+      });
+      if (!manifest) return {};
+      let resolution: string | undefined;
+      const resMatches = Array.from(manifest.matchAll(/RESOLUTION=\d+x(\d+)/gi)).map((m) => Number(m[1]));
+      if (resMatches.length > 0) {
+        resolution = `${Math.max(...resMatches)}p`;
+      }
+      let durationSec = 0;
+      for (const m of manifest.matchAll(/#EXTINF:([\d.]+)/gi)) {
+        durationSec += Number(m[1]) || 0;
+      }
+      return {
+        resolution,
+        durationSec: durationSec > 0 ? Math.round(durationSec) : undefined,
+      };
+    }
+
+    if (isNativeApp() && opts?.useNativeFetch !== false) {
+      const res = await CapacitorHttp.request({
+        method: 'HEAD',
+        url: item.url,
+        headers,
+        connectTimeout: 7000,
+        readTimeout: 7000,
+      });
+      const lenStr = res.headers?.['Content-Length'] || res.headers?.['content-length'];
+      const len = lenStr ? Number(lenStr) : 0;
+      return len > 0 ? {sizeBytes: len} : {};
+    }
+
+    const res = await fetch(item.url, {method: 'HEAD', signal: opts?.signal});
+    const lenStr = res.headers.get('content-length');
+    const len = lenStr ? Number(lenStr) : 0;
+    return len > 0 ? {sizeBytes: len} : {};
+  } catch {
+    return {};
+  }
 }
 
 export function loadDownloadHistory(): DownloadHistoryEntry[] {

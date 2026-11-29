@@ -12,6 +12,7 @@ import {
   Cloud,
   Cookie,
   Download,
+  Eye,
   FileText,
   Film,
   FolderOpen,
@@ -58,11 +59,13 @@ import {
   loadDownloadHistory,
   loadDownloadQueue,
   loadSavedCookieProfile,
+  probeSniffedStreamInfo,
   saveCookieProfile,
   saveDownloadHistoryEntry,
   saveDownloadQueue,
   sniffMediaStreams,
 } from '../engine/linkMetadata';
+import {MorphEnginesNative} from '../engine/morphEnginesBridge';
 import {isNativeApp} from '../engine/nativeBridge';
 import {resolveAutoCategoryForFile} from '../engine/workspaceProStore';
 
@@ -381,6 +384,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [sniffing, setSniffing] = useState(false);
   const [sniffedItems, setSniffedItems] = useState<SniffedMediaItem[]>([]);
   const [snifferNote, setSnifferNote] = useState('');
+  const [previewStreamUrl, setPreviewStreamUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialUrl && initialUrl !== url) {
@@ -606,11 +610,30 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     setQueueRunning(false);
   };
 
+  const probeDetectedSizes = async (items: SniffedMediaItem[]) => {
+    if (prefs?.expSnifferSizeProbe === false || items.length === 0) return;
+    const targets = items.slice(0, 8);
+    await Promise.all(
+      targets.map(async (item) => {
+        const metaInfo = await probeSniffedStreamInfo(item, {
+          userAgent: prefs?.expSnifferCustomHeaders !== false ? snifferUserAgent.trim() || undefined : undefined,
+          useNativeFetch: prefs?.expSnifferNativeFetch !== false,
+        });
+        if (metaInfo.sizeBytes || metaInfo.durationSec || metaInfo.resolution) {
+          setSniffedItems((prev) =>
+            prev.map((p) => (p.url === item.url ? {...p, ...metaInfo} : p))
+          );
+        }
+      })
+    );
+  };
+
   const handleSniff = async () => {
     if (!snifferInput.trim()) return;
     setSniffing(true);
     setSnifferNote('');
     setSnifferStatus('');
+    setPreviewStreamUrl(null);
     try {
       const results = await sniffMediaStreams(snifferInput, undefined, {
         followIframes: prefs?.expSnifferIframeFollow !== false,
@@ -623,13 +646,52 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       if (results.length === 0) {
         setSnifferNote(
           isTr
-            ? 'Doğrudan medya akışı bulunamadı. Oynatıcı JS/token veya Cloudflare arkasında olabilir; tarayıcıdan .m3u8/.mp4 adresini ya da sayfa HTML kaynağını buraya yapıştırabilirsin.'
-            : 'No direct media streams detected. The player may use JS tokens or bot protection; paste the .m3u8/.mp4 URL or raw HTML source here.'
+            ? 'Doğrudan HTML/iframe taramasında akış bulunamadı (oynatıcı JS/Cloudflare kullanıyor olabilir). "Tarayıcıda Aç & Yakala" ile canlı yakalamayı dene.'
+            : 'No direct streams found in HTML/iframe scan (player may use JS/Cloudflare). Try "Open Browser & Capture".'
         );
+      } else {
+        void probeDetectedSizes(results);
       }
     } finally {
       setSniffing(false);
       setSnifferStatus('');
+    }
+  };
+
+  const handleInAppBrowserSniff = async () => {
+    const target = snifferInput.trim();
+    if (!target) return;
+    if (!isNativeApp()) {
+      setSnifferNote(
+        isTr
+          ? 'Canlı Uygulama İçi Tarayıcı yakalayıcı Android APK içinde çalışır; Web/PWA ortamında ağ sekmesinden .m3u8/.mp4 linkini kopyalayıp yapıştırabilirsin.'
+          : 'Live In-App Browser capture runs inside the Android APK; on Web/PWA, paste the .m3u8/.mp4 URL here.'
+      );
+      return;
+    }
+    setSniffing(true);
+    setSnifferNote('');
+    setPreviewStreamUrl(null);
+    try {
+      const res = await MorphEnginesNative.openMediaSnifferBrowser({
+        url: target,
+        userAgent: prefs?.expSnifferCustomHeaders !== false ? snifferUserAgent.trim() || undefined : undefined,
+      });
+      const captured: SniffedMediaItem[] = Array.isArray(res?.streams) ? res.streams : [];
+      setSniffedItems(captured);
+      if (captured.length === 0) {
+        setSnifferNote(
+          isTr
+            ? 'Tarayıcıda hiçbir medya akışı yakalanamadı. Oynatıcıyı başlatıp videonun 2-3 saniye yüklenmesini bekledikten sonra "Akışları Al" düğmesine dokun.'
+            : 'No streams captured in browser. Start playback for 2-3 seconds before tapping "Capture".'
+        );
+      } else {
+        void probeDetectedSizes(captured);
+      }
+    } catch (err) {
+      setSnifferNote(err instanceof Error ? err.message : 'WebView capture failed');
+    } finally {
+      setSniffing(false);
     }
   };
 
@@ -1950,21 +2012,34 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={sniffing || !snifferInput.trim()}
-              onClick={handleSniff}
-              className="morph-accent-btn mt-2.5 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl text-xs font-extrabold disabled:opacity-45"
-            >
-              {sniffing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />}
-              <span>
-                {sniffing
-                  ? snifferStatus || (isTr ? 'Taranıyor...' : 'Scanning...')
-                  : isTr
-                    ? 'Sayfa & iframe Medyalarını Tara'
-                    : 'Scan Page & iframe Media'}
-              </span>
-            </button>
+            <div className={`mt-2.5 grid gap-2 ${prefs?.expSnifferInAppBrowser !== false ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+              <button
+                type="button"
+                disabled={sniffing || !snifferInput.trim()}
+                onClick={handleSniff}
+                className="morph-accent-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-3 text-xs font-extrabold disabled:opacity-45"
+              >
+                {sniffing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />}
+                <span>
+                  {sniffing
+                    ? snifferStatus || (isTr ? 'Taranıyor...' : 'Scanning...')
+                    : isTr
+                      ? 'Sayfa & iframe Tara'
+                      : 'Scan Page & iframe'}
+                </span>
+              </button>
+              {prefs?.expSnifferInAppBrowser !== false && (
+                <button
+                  type="button"
+                  disabled={sniffing || !snifferInput.trim()}
+                  onClick={handleInAppBrowserSniff}
+                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 text-xs font-extrabold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
+                >
+                  <Globe className="h-4 w-4" />
+                  <span>{isTr ? 'Tarayıcıda Aç & Yakala' : 'Open Browser & Capture'}</span>
+                </button>
+              )}
+            </div>
 
             {snifferNote && (
               <p className="mt-2.5 rounded-xl bg-[var(--inset)] p-2.5 text-xs text-[var(--muted)]">
@@ -1979,75 +2054,132 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 {isTr ? `Bulunan Akışlar (${sniffedItems.length})` : `Detected Streams (${sniffedItems.length})`}
               </p>
               <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-                {sniffedItems.map((s, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5"
-                  >
-                    <span className="shrink-0 rounded-lg bg-[var(--accent)]/15 px-2 py-1 font-mono text-[10px] font-bold text-[var(--accent-text)]">
-                      {s.ext}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <p className="truncate text-xs font-semibold text-[var(--ink)]">{s.label}</p>
-                        {s.sourceFrame && (
-                          <span className="shrink-0 rounded bg-[var(--surface)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--muted)]">
-                            {s.sourceFrame}
-                          </span>
+                {sniffedItems.map((s, idx) => {
+                  const isPreviewOpen = previewStreamUrl === s.url;
+                  const canMiniPreview = prefs?.expSnifferMiniPreview !== false;
+                  const durLabel =
+                    s.durationSec && s.durationSec > 0
+                      ? s.durationSec >= 60
+                        ? `${Math.round(s.durationSec / 60)} dk`
+                        : `${s.durationSec} sn`
+                      : null;
+                  return (
+                    <div
+                      key={idx}
+                      className="rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="shrink-0 rounded-lg bg-[var(--accent)]/15 px-2 py-1 font-mono text-[10px] font-bold text-[var(--accent-text)]">
+                          {s.ext}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold text-[var(--ink)]">{s.label}</p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-semibold text-[var(--muted)]">
+                            {s.sourceFrame && (
+                              <span className="rounded bg-[var(--surface)] px-1.5 py-0.5">{s.sourceFrame}</span>
+                            )}
+                            {s.resolution && (
+                              <span className="rounded bg-[var(--accent)]/12 px-1.5 py-0.5 text-[var(--accent-text)]">
+                                {s.resolution}
+                              </span>
+                            )}
+                            {s.sizeBytes && s.sizeBytes > 0 && (
+                              <span className="whitespace-nowrap rounded bg-[var(--surface)] px-1.5 py-0.5 text-[var(--ink)]">
+                                {formatBytes(s.sizeBytes)}
+                              </span>
+                            )}
+                            {durLabel && (
+                              <span className="whitespace-nowrap rounded bg-[var(--surface)] px-1.5 py-0.5">
+                                {durLabel}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--muted)]">{s.url}</p>
+                        </div>
+                        {canMiniPreview && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewStreamUrl(isPreviewOpen ? null : s.url)}
+                            aria-label={isTr ? 'Küçük Önizleme' : 'Mini Preview'}
+                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                              isPreviewOpen
+                                ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                                : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next: DownloadQueueItem[] = [
+                              ...queue,
+                              {
+                                id: `q_${Date.now()}_${idx}`,
+                                url: s.url,
+                                title: s.label,
+                                format: s.kind === 'audio' ? 'audio' : 'video',
+                                quality: s.kind === 'audio' ? 'mp3_320' : '1080p',
+                                selected: true,
+                                status: 'pending',
+                              },
+                            ];
+                            setQueue(next);
+                            saveDownloadQueue(next);
+                          }}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
+                          title={isTr ? 'Kuyruğa Ekle' : 'Add to Queue'}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRun(s.url, {
+                              format: s.kind === 'audio' ? 'audio' : 'video',
+                              engine: activeEngine,
+                              referer:
+                                prefs?.expSnifferCustomHeaders !== false
+                                  ? snifferReferer.trim() || s.referer || ''
+                                  : '',
+                              userAgent:
+                                prefs?.expSnifferCustomHeaders !== false ? snifferUserAgent.trim() : '',
+                              hlsMux: prefs?.expSnifferHlsMux !== false ? '1' : '0',
+                            })
+                          }
+                          className="morph-accent-btn shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold"
+                        >
+                          {s.ext === 'M3U8' && prefs?.expSnifferHlsMux !== false
+                            ? isTr
+                              ? 'MP4 Al'
+                              : 'Get MP4'
+                            : isTr
+                              ? 'İndir'
+                              : 'Get'}
+                        </button>
                       </div>
-                      <p className="truncate font-mono text-[10px] text-[var(--muted)]">{s.url}</p>
+
+                      {canMiniPreview && isPreviewOpen && (
+                        <div className="mt-2.5 overflow-hidden rounded-xl border border-[var(--line)] bg-black/80 p-1.5">
+                          {s.kind === 'image' ? (
+                            <img src={s.url} alt={s.label} className="mx-auto max-h-40 rounded-lg object-contain" />
+                          ) : s.kind === 'audio' ? (
+                            <audio src={s.url} controls className="w-full" />
+                          ) : (
+                            <video
+                              src={s.url}
+                              controls
+                              playsInline
+                              muted
+                              className="max-h-44 w-full rounded-lg bg-black"
+                            />
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next: DownloadQueueItem[] = [
-                          ...queue,
-                          {
-                            id: `q_${Date.now()}_${idx}`,
-                            url: s.url,
-                            title: s.label,
-                            format: s.kind === 'audio' ? 'audio' : 'video',
-                            quality: s.kind === 'audio' ? 'mp3_320' : '1080p',
-                            selected: true,
-                            status: 'pending',
-                          },
-                        ];
-                        setQueue(next);
-                        saveDownloadQueue(next);
-                      }}
-                      className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
-                      title={isTr ? 'Kuyruğa Ekle' : 'Add to Queue'}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onRun(s.url, {
-                          format: s.kind === 'audio' ? 'audio' : 'video',
-                          engine: activeEngine,
-                          referer:
-                            prefs?.expSnifferCustomHeaders !== false
-                              ? snifferReferer.trim() || s.referer || ''
-                              : '',
-                          userAgent:
-                            prefs?.expSnifferCustomHeaders !== false ? snifferUserAgent.trim() : '',
-                          hlsMux: prefs?.expSnifferHlsMux !== false ? '1' : '0',
-                        })
-                      }
-                      className="morph-accent-btn rounded-lg px-2.5 py-1.5 text-[11px] font-bold"
-                    >
-                      {s.ext === 'M3U8' && prefs?.expSnifferHlsMux !== false
-                        ? isTr
-                          ? 'MP4 Al'
-                          : 'Get MP4'
-                        : isTr
-                          ? 'İndir'
-                          : 'Get'}
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

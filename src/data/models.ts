@@ -674,6 +674,12 @@ export interface Prefs {
   expSnifferNativeFetch?: boolean;
   /** Experimental (default true): Download & mux unencrypted HLS (.m3u8) streams into a single MP4 via FFmpeg */
   expSnifferHlsMux?: boolean;
+  /** Experimental (default true): Open Android In-App WebView browser to live-capture JS/iframe media streams */
+  expSnifferInAppBrowser?: boolean;
+  /** Experimental (default true): Probe detected stream size (MB), duration & resolution in Stream Sniffer */
+  expSnifferSizeProbe?: boolean;
+  /** Experimental (default true): Show compact inline video/audio mini preview player for detected streams */
+  expSnifferMiniPreview?: boolean;
   /** Experimental (default true): Mix non-muted V2–V5 PiP clip audio into Video Editor exports using adelay + amix */
   expExportPipAudio?: boolean;
   /** Experimental (default true): Composite overlapping normal V2–V5 clips over V1 during overlap windows when allowVideoLayerOverlap is enabled */
