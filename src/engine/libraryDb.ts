@@ -73,8 +73,8 @@ export const DEFAULT_PREFS: Prefs = {
   cobaltApiKey: '',
   quickEnginePicker: false,
   wheelConfig: DEFAULT_WHEEL_CONFIG,
-  proShowStudioSuitesBar: true,
-  proShowPinnedRecentStrip: true,
+  proShowStudioSuitesBar: false,
+  proShowPinnedRecentStrip: false,
   proShowResultChainBar: false,
   proShowClipboardBanner: false,
   expDlSmartDetect: true,
@@ -98,25 +98,15 @@ export function loadPrefs(): Prefs {
     const parsed = JSON.parse(raw) as Partial<Prefs> & {
       enginesDefaultV2?: boolean;
       studioLayoutDefaultOffV1?: boolean;
-      studioTopBarDefaultOnV1?: boolean;
     };
     const showIntegratedEngines = parsed.enginesDefaultV2
       ? Boolean(parsed.showIntegratedEngines)
       : false;
     const studioMigrated = Boolean(parsed.studioLayoutDefaultOffV1);
-    // One-time flip: users who saved prefs before the top bar became the default get it enabled once.
-    // After the marker is written, an explicit user choice (on or off) is respected.
-    const topBarMigrated = Boolean(parsed.studioTopBarDefaultOnV1);
-    const proShowStudioSuitesBar = studioMigrated
-      ? topBarMigrated
-        ? Boolean(parsed.proShowStudioSuitesBar)
-        : true
-      : true;
+    const proShowStudioSuitesBar = studioMigrated ? Boolean(parsed.proShowStudioSuitesBar) : false;
     const proShowPinnedRecentStrip = studioMigrated
-      ? topBarMigrated
-        ? Boolean(parsed.proShowPinnedRecentStrip)
-        : true
-      : true;
+      ? Boolean(parsed.proShowPinnedRecentStrip)
+      : false;
     const proShowResultChainBar = studioMigrated ? Boolean(parsed.proShowResultChainBar) : false;
     const proShowClipboardBanner = studioMigrated ? Boolean(parsed.proShowClipboardBanner) : false;
     const mainWheelItems =
@@ -132,7 +122,6 @@ export function loadPrefs(): Prefs {
       showIntegratedEngines,
       proShowStudioSuitesBar,
       proShowPinnedRecentStrip,
-      studioTopBarDefaultOnV1: true,
       proShowResultChainBar,
       proShowClipboardBanner,
       wheelConfig: {

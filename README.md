@@ -1,7 +1,6 @@
 # Morph
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.2.59--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
-[![Kararlı Sürüm](https://img.shields.io/badge/Kararl%C4%B1-1.2.57-34D399?style=flat-square)](https://github.com/husedogan/morphmobile/releases/latest)
+[![Morph Version](https://img.shields.io/badge/Morph-1.1.53--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -53,23 +52,7 @@
 ### Kitaplık & Depolama Yönetimi
 - Görsel depolama dağılım özeti, 7+ günden eski dosyaları tek tıkla temizleme, renkli proje klasörleri, çoklu seçimle tek tıkta ZIP dışa aktarımı ve uygulama içi görsel/video/ses/PDF önizleme.
 
-## Son Değişiklikler (v1.2.59 Beta)
-
-> **Kararlı sürüm: v1.2.57** — Bu Beta bir önizlemedir (`prerelease`), uygulama içi güncelleme yalnızca kararlı sürümlere geçer. Beğenmezsen v1.2.57 APK'sını yeniden kurmak yeterlidir; veritabanı şeması geriye dönük uyumludur.
-
-- **Sürüm Politikası:** Tek yama (`.57`, `.59`) = **Beta** GitHub önizlemesi; çift yama = **Kararlı**. Beta sürümler `prerelease` olarak yayınlanır ve `latest` etiketini almaz, böylece uygulama içi güncelleme yalnızca kararlı sürüme geçer. Beğenilmeyen bir Beta'ya geçildiyse kararlı APK'yı yeniden kurmak yeterlidir; SQLite tablosu şeması geriye dönük uyumlu tutulur.
-- **CI — Yayın Koruması:** `build-apk.yml` artık daha önce yayınlanmış bir sürüm numarasını (`git tag` / uzak etiket) yeniden yayınlamayı reddeder; aynı Beta'yı tekrar üretmek için numara bump'lanır.
-- **Java Derleme Denetimi:** `MorphEnginesPlugin.java` artık gerçek `javac` ile sıfır hatayla derleniyor; derleme sırasında üç gerçek hata bulunup düzeltildi (HLS alternatif ses grubu değişken kapsamı, çok bağlantılı indirmede lambda'nın `final` olmayan değişkenleri yakalaması, akış avcısı yaşam döngüsü temizliğinin yanlış sırada çalışması).
-- **CI — Java Kontrolü:** Yeni `Morph Android Java Check` iş akışı her push'ta `cap add android` + `prepare-android.mjs` + `:app:assembleDebug` çalıştırır, debug APK'yı artefakt olarak yükler ve **hiçbir release yayınlamaz**. Release iş akışı da R8 öncesi hızlı bir `compileDebugJavaWithJavac` adımıyla başlar.
-- **Android İndirici — IDM Tarzı Çok Bağlantılı Disk Motoru (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `morphEnginesBridge.ts`):** APK'da doğrudan dosyalar artık JS belleğine alınmadan `Documents/Morph` klasörüne **N paralel HTTP Range** isteğiyle yazılır; `.part.json` yan dosyası sayesinde kopan indirme **kaldığı bayttan** devam eder, 80 MB Blob sınırı kalkar.
-- **HLS Motoru Yenilendi (`MorphEnginesPlugin.java`):** `#EXT-X-BYTERANGE`, `#EXT-X-MAP` (fMP4 başlangıç segmenti), `#EXT-X-DISCONTINUITY`, ayrı `#EXT-X-MEDIA` ses kanalı ve fMP4 (`m4s`) birleştirme desteklendi; segmentler Range ile sürdürülebilir indirilir.
-- **Arka Plan İndirme & Ekran Kapanması:** NewPipe, HLS ve Range işlemleri boyunca CPU WakeLock tutulur; indirme uygulama arka plandayken de sürer.
-- **Oynatıcı & Önizleme:** Uygulama içi akış önizlemesi **Media3 ExoPlayer**'a taşındı (Referer/Origin/UA başlıklarıyla HLS oynatma).
-- **Akış Avcısı Dayanıklılığı:** WebView her kapanışta düzgün yok edilir, JS köprüsü yalnızca güvenli http(s) sayfalarda açılır, iframe oynatıcısının adresi Referer olarak kullanılır; yakalanan akışlar kuyruğa taşınırken Referer/User-Agent korunur.
-- **Release Derlemesi:** R8 (`minifyEnabled` + `shrinkResources`) ve Capacitor/NewPipe/Media3 keep kuralları eklendi; `npm run check:android` Android projesi yoksa hata verir.
-- **Erişilebilirlik:** Hız ve FX düğmeleri/slider'ları gerçek `aria-label` ve `aria-pressed` durumlarıyla etiketlendi.
-
-## Önceki Sürüm (v1.1.49 Beta) — Özet
+## Son Değişiklikler (v1.1.49 Beta)
 
 - **Armadillo Sinema Çarkı & Tam Ekran İyileştirmeleri:** Alt araç çubuğu zaman çizelgesine yaklaşınca kaymadan dönerek köşe Sinema Çarkı’na katlanır; yuvarlanırken arkası tamamen şeffaftır. Tam ekran önizlemede alttaki düz çubuk gizlenir, oynatma kontrollerinin üstünde Sinema Çarkı açılır. Deneysel ayarlara **Tam Önizlemede Çarkı Gizle** ve **Oynatırken Çarkı Gizle** seçenekleri ayrı ayrı eklendi.
 - **Akıllı Alt Sınır Kilidi (0,5 sn Basılı Tut):** Önizlemeyi aşağı çekerken mevcut satırların (V/T/W/A) yarım kesilmesini önleyen dinamik alt sınır ve **0,5 saniye (50 salise) basılı tutarak** açılan kilit simgesi eklendi.
@@ -80,11 +63,8 @@
 
 ```bash
 npm install
-npm run dev            # Yerel geliştirme (http://localhost:3000, PORT ile değiştirilebilir)
-npm run lint           # TypeScript kontrolü (tsc --noEmit)
-npm run build          # Üretim derlemesi (dist/)
-npm run check:android  # Android ön kontrol: android/ yoksa hata verir (CI/preflight)
-npm run android:sync   # Web derleme + Capacitor sync + R8/Media3 ve sürüm eşitleme
+npm run dev          # Yerel geliştirme (http://localhost:3000)
+npm run lint         # TypeScript kontrolü
+npm run build        # Üretim derlemesi (dist/)
+npm run android:sync # Web derleme + Android Capacitor ikon/sürüm eşitleme
 ```
-
-> **Gereksinim:** Node.js **≥ 22** (`package.json → engines`).

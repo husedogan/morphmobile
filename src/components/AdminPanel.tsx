@@ -51,7 +51,6 @@ import {
   Zap,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
-import {FloatingPerfHud} from './FloatingPerfHud';
 import {DevColorVisionMode, Prefs} from '../data/models';
 import {clearFilmstripCache, getFilmstripCacheStats} from '../engine/filmstripEngine';
 import {DEFAULT_PREFS} from '../engine/libraryDb';
@@ -392,24 +391,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const [themeId, setThemeId] = useState<AdminThemeId>(() => {
     try {
-      const raw = window.localStorage.getItem(DESIGN_KEY);
+      const raw = window.localStorage.getItem(DESIGN_KEY) || window.localStorage.getItem(LEGACY_DESIGN_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as {activeTheme?: AdminThemeId};
         if (parsed.activeTheme && ADMIN_THEMES.some((t) => t.id === parsed.activeTheme)) {
           return parsed.activeTheme;
-        }
-      }
-    } catch {
-      // Ignore parse errors
-    }
-    // One-time carry-over from the pre-rename storage key (`morph_godmode_design_v1`), then drop it.
-    try {
-      const legacyRaw = window.localStorage.getItem(LEGACY_DESIGN_KEY);
-      if (legacyRaw) {
-        const legacy = JSON.parse(legacyRaw) as {activeTheme?: AdminThemeId};
-        window.localStorage.removeItem(LEGACY_DESIGN_KEY);
-        if (legacy.activeTheme && ADMIN_THEMES.some((t) => t.id === legacy.activeTheme)) {
-          return legacy.activeTheme;
         }
       }
     } catch {
@@ -1522,10 +1508,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-3">
-          {/* Floating Perf HUD lives only in Overview — constitution: no global HUD */}
-          {prefs.devPerfHud && (
-            <FloatingPerfHud onClose={() => onChangePrefs((p) => ({...p, devPerfHud: false}))} />
-          )}
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-xl p-3" style={insetStyle}>
