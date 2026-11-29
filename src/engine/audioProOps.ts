@@ -1,3 +1,94 @@
+import type {AudioEffectModelId} from '../data/models';
+
+export type {AudioEffectModelId};
+
+export interface AudioEffectQueueItem {
+  id: AudioEffectModelId;
+  enabled: boolean;
+  /** Effect intensity / wet mix percentage (0 - 100) */
+  intensity: number;
+}
+
+export interface AudioEffectModelMeta {
+  id: AudioEffectModelId;
+  labelTr: string;
+  labelEn: string;
+  shortDescTr: string;
+  shortDescEn: string;
+  categoryTr: string;
+  categoryEn: string;
+  defaultIntensity: number;
+}
+
+export const AUDIO_EFFECT_MODELS: ReadonlyArray<AudioEffectModelMeta> = [
+  {
+    id: 'warm_tape',
+    labelTr: 'Sıcak Bant Doygunluğu',
+    labelEn: 'Warm Tape Saturation',
+    shortDescTr: 'Analog kaset sıcaklığı, yumuşak harmonik doygunluk ve doğal tiz yuvarlama',
+    shortDescEn: 'Analog tape warmth, smooth harmonic saturation & gentle high roll-off',
+    categoryTr: 'Analog',
+    categoryEn: 'Analog',
+    defaultIntensity: 70,
+  },
+  {
+    id: 'lofi_chill',
+    labelTr: 'Lo-Fi Rahat',
+    labelEn: 'Lo-Fi Chill',
+    shortDescTr: 'Nostaljik bant geçiren filtre, sıcak orta bas ve hafif vinil dokusu',
+    shortDescEn: 'Nostalgic bandpass tone, cozy low-mids & subtle vintage texture',
+    categoryTr: 'Vintage',
+    categoryEn: 'Vintage',
+    defaultIntensity: 75,
+  },
+  {
+    id: 'subtle_echo',
+    labelTr: 'Hafif Yankı',
+    labelEn: 'Subtle Echo',
+    shortDescTr: 'Sönümlü stüdyo gecikmesi ile temiz ve doğal derinlik hissi',
+    shortDescEn: 'Damped studio delay for clean, natural spatial depth',
+    categoryTr: 'Alan',
+    categoryEn: 'Space',
+    defaultIntensity: 55,
+  },
+  {
+    id: 'noise_reduction_lite',
+    labelTr: 'Hafif Gürültü Azaltma',
+    labelEn: 'Noise Reduction Lite',
+    shortDescTr: 'Şebeke uğultusu, dip rüzgarı ve tiz tıslamasını sesi bozmadan temizler',
+    shortDescEn: 'Removes hum, rumble & soft hiss transparently without voice artifacts',
+    categoryTr: 'Temizlik',
+    categoryEn: 'Cleanup',
+    defaultIntensity: 65,
+  },
+  {
+    id: 'vocal_enhancer',
+    labelTr: 'Vokal Güçlendirici',
+    labelEn: 'Vocal Enhancer',
+    shortDescTr: 'Konuşma ve vokal netliği, çamur temizliği ve dengeli yayın seviyesi',
+    shortDescEn: 'Broadcast vocal presence, low-mid mud cut & smooth leveling',
+    categoryTr: 'Vokal',
+    categoryEn: 'Vocal',
+    defaultIntensity: 70,
+  },
+];
+
+export function getAudioEffectModel(id: AudioEffectModelId): AudioEffectModelMeta {
+  return AUDIO_EFFECT_MODELS.find((m) => m.id === id) ?? AUDIO_EFFECT_MODELS[0];
+}
+
+export function createAudioEffectQueueItem(
+  id: AudioEffectModelId,
+  intensity?: number
+): AudioEffectQueueItem {
+  const meta = getAudioEffectModel(id);
+  return {
+    id,
+    enabled: true,
+    intensity: typeof intensity === 'number' ? Math.max(0, Math.min(100, intensity)) : meta.defaultIntensity,
+  };
+}
+
 export interface SilenceSegment {
   startSec: number;
   endSec: number;
@@ -12,6 +103,8 @@ export interface AudioStudioOptions {
   muteEndSec?: number;
   /** 10-band EQ gains in dB (-12 to +12) for [32, 64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k] */
   eqBands: number[];
+  /** Ordered Audio Studio DSP effect/filter processing queue */
+  effectQueue?: AudioEffectQueueItem[];
   /** 0 to 100 denoise intensity (high-pass rumble filter + spectral noise gate) */
   denoiseStrength: number;
   /** Enable studio dynamics compressor */
@@ -219,6 +312,235 @@ function stripSilenceFromBuffer(buffer: AudioBuffer, silences: SilenceSegment[])
   return out;
 }
 
+function makeTapeSaturationCurve(drive: number, asymmetry = 0.08): Float32Array<ArrayBuffer> {
+  const n = 2048;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  const norm = Math.tanh(drive) || 1;
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / (n - 1) - 1;
+    const shaped = x + asymmetry * x * x;
+    curve[i] = Math.max(-1, Math.min(1, Math.tanh(shaped * drive) / norm));
+  }
+  return curve;
+}
+
+/**
+ * Connects the ordered Audio Studio effect/filter processing queue into any Web Audio graph.
+ * Works identically in real-time AudioContext (live preview) and OfflineAudioContext (final render).
+ */
+export function connectAudioEffectQueue(
+  ctx: BaseAudioContext,
+  input: AudioNode,
+  queue?: AudioEffectQueueItem[]
+): AudioNode {
+  if (!queue || queue.length === 0) return input;
+  let head: AudioNode = input;
+
+  for (const item of queue) {
+    if (!item.enabled) continue;
+    const k = Math.max(0, Math.min(1, (item.intensity ?? 70) / 100));
+    if (k <= 0.01) continue;
+
+    switch (item.id) {
+      case 'warm_tape': {
+        const dry = ctx.createGain();
+        dry.gain.value = 1 - k * 0.55;
+        const wet = ctx.createGain();
+        wet.gain.value = 0.35 + k * 0.62;
+        const out = ctx.createGain();
+
+        const lowWarm = ctx.createBiquadFilter();
+        lowWarm.type = 'lowshelf';
+        lowWarm.frequency.value = 130;
+        lowWarm.gain.value = 2.6 * k;
+
+        const midBody = ctx.createBiquadFilter();
+        midBody.type = 'peaking';
+        midBody.frequency.value = 520;
+        midBody.Q.value = 0.9;
+        midBody.gain.value = 1.1 * k;
+
+        const shaper = ctx.createWaveShaper();
+        shaper.curve = makeTapeSaturationCurve(1.15 + k * 2.5, 0.07 * k);
+        shaper.oversample = '4x';
+
+        const tapeRolloff = ctx.createBiquadFilter();
+        tapeRolloff.type = 'lowpass';
+        tapeRolloff.frequency.value = 15500 - k * 4200;
+        tapeRolloff.Q.value = 0.65;
+
+        head.connect(dry);
+        dry.connect(out);
+
+        head.connect(lowWarm);
+        lowWarm.connect(midBody);
+        midBody.connect(shaper);
+        shaper.connect(tapeRolloff);
+        tapeRolloff.connect(wet);
+        wet.connect(out);
+
+        head = out;
+        break;
+      }
+
+      case 'lofi_chill': {
+        const dry = ctx.createGain();
+        dry.gain.value = 1 - k * 0.78;
+        const wet = ctx.createGain();
+        wet.gain.value = 0.25 + k * 0.78;
+        const out = ctx.createGain();
+
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 110 + k * 150;
+        hp.Q.value = 0.8;
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 9200 - k * 5900;
+        lp.Q.value = 1.15;
+
+        const cozyMid = ctx.createBiquadFilter();
+        cozyMid.type = 'peaking';
+        cozyMid.frequency.value = 460;
+        cozyMid.Q.value = 1.0;
+        cozyMid.gain.value = 2.6 * k;
+
+        const sat = ctx.createWaveShaper();
+        sat.curve = makeTapeSaturationCurve(1.1 + k * 1.85, 0.05 * k);
+        sat.oversample = '2x';
+
+        head.connect(dry);
+        dry.connect(out);
+
+        head.connect(hp);
+        hp.connect(lp);
+        lp.connect(cozyMid);
+        cozyMid.connect(sat);
+        sat.connect(wet);
+        wet.connect(out);
+
+        head = out;
+        break;
+      }
+
+      case 'subtle_echo': {
+        const dry = ctx.createGain();
+        dry.gain.value = 1.0;
+        const out = ctx.createGain();
+
+        const preHp = ctx.createBiquadFilter();
+        preHp.type = 'highpass';
+        preHp.frequency.value = 280;
+        preHp.Q.value = 0.707;
+
+        const delay = ctx.createDelay(1.0);
+        delay.delayTime.value = 0.215;
+
+        const dampLp = ctx.createBiquadFilter();
+        dampLp.type = 'lowpass';
+        dampLp.frequency.value = 2900;
+        dampLp.Q.value = 0.707;
+
+        const feedback = ctx.createGain();
+        feedback.gain.value = 0.14 + k * 0.24; // strictly <= 0.38 for clean decay
+
+        const wet = ctx.createGain();
+        wet.gain.value = 0.08 + k * 0.28;
+
+        head.connect(dry);
+        dry.connect(out);
+
+        head.connect(preHp);
+        preHp.connect(delay);
+        delay.connect(dampLp);
+        dampLp.connect(feedback);
+        feedback.connect(delay);
+        dampLp.connect(wet);
+        wet.connect(out);
+
+        head = out;
+        break;
+      }
+
+      case 'noise_reduction_lite': {
+        const rumbleHp = ctx.createBiquadFilter();
+        rumbleHp.type = 'highpass';
+        rumbleHp.frequency.value = 70 + k * 45;
+        rumbleHp.Q.value = 0.707;
+
+        const humNotch = ctx.createBiquadFilter();
+        humNotch.type = 'notch';
+        humNotch.frequency.value = 50;
+        humNotch.Q.value = 5.0;
+
+        const mudTrim = ctx.createBiquadFilter();
+        mudTrim.type = 'peaking';
+        mudTrim.frequency.value = 310;
+        mudTrim.Q.value = 1.4;
+        mudTrim.gain.value = -1.2 * k;
+
+        const hissTamer = ctx.createBiquadFilter();
+        hissTamer.type = 'highshelf';
+        hissTamer.frequency.value = 8200;
+        hissTamer.gain.value = -(1.2 + k * 3.8);
+
+        head.connect(rumbleHp);
+        rumbleHp.connect(humNotch);
+        humNotch.connect(mudTrim);
+        mudTrim.connect(hissTamer);
+        head = hissTamer;
+        break;
+      }
+
+      case 'vocal_enhancer': {
+        const subHp = ctx.createBiquadFilter();
+        subHp.type = 'highpass';
+        subHp.frequency.value = 88;
+        subHp.Q.value = 0.707;
+
+        const mudScoop = ctx.createBiquadFilter();
+        mudScoop.type = 'peaking';
+        mudScoop.frequency.value = 275;
+        mudScoop.Q.value = 1.35;
+        mudScoop.gain.value = -2.4 * k;
+
+        const presence = ctx.createBiquadFilter();
+        presence.type = 'peaking';
+        presence.frequency.value = 3100;
+        presence.Q.value = 1.15;
+        presence.gain.value = 4.0 * k;
+
+        const air = ctx.createBiquadFilter();
+        air.type = 'highshelf';
+        air.frequency.value = 10500;
+        air.gain.value = 2.6 * k;
+
+        const leveler = ctx.createDynamicsCompressor();
+        leveler.threshold.value = -16 - k * 6;
+        leveler.knee.value = 22;
+        leveler.ratio.value = 2.2 + k * 2.0;
+        leveler.attack.value = 0.008;
+        leveler.release.value = 0.14;
+
+        const makeup = ctx.createGain();
+        makeup.gain.value = 1 + k * 0.12;
+
+        head.connect(subHp);
+        subHp.connect(mudScoop);
+        mudScoop.connect(presence);
+        presence.connect(air);
+        air.connect(leveler);
+        leveler.connect(makeup);
+        head = makeup;
+        break;
+      }
+    }
+  }
+
+  return head;
+}
+
 export async function processAudioStudio(
   sourceBuffer: AudioBuffer,
   opts: AudioStudioOptions
@@ -259,8 +581,14 @@ export async function processAudioStudio(
     working = stripSilenceFromBuffer(working, silences);
   }
 
-  // Build real OfflineAudioContext DSP graph (Denoise HPF + 10-band EQ + Compressor + Gain + Fades)
-  const offline = new OfflineAudioContext(numCh, working.length, sr);
+  const activeEffects = (opts.effectQueue ?? []).filter((e) => e.enabled && e.intensity > 0);
+  const hasSubtleEcho = activeEffects.some((e) => e.id === 'subtle_echo');
+  const nrLiteEffect = activeEffects.find((e) => e.id === 'noise_reduction_lite');
+  const lofiEffect = activeEffects.find((e) => e.id === 'lofi_chill');
+  const echoTailSamples = hasSubtleEcho ? Math.floor(sr * 0.85) : 0;
+
+  // Build real OfflineAudioContext DSP graph (Denoise HPF + 10-band EQ + Effect Queue + Compressor + Gain + Fades)
+  const offline = new OfflineAudioContext(numCh, working.length + echoTailSamples, sr);
   const srcNode = offline.createBufferSource();
   srcNode.buffer = working;
 
@@ -298,6 +626,11 @@ export async function processAudioStudio(
     head = eq;
   }
 
+  // Ordered Audio Effect / Filter Processing Queue
+  if (activeEffects.length > 0) {
+    head = connectAudioEffectQueue(offline, head, activeEffects);
+  }
+
   if (opts.compressorEnabled) {
     const comp = offline.createDynamicsCompressor();
     comp.threshold.value = -20;
@@ -311,7 +644,7 @@ export async function processAudioStudio(
 
   const gainNode = offline.createGain();
   const baseGain = Math.max(0.1, Math.min(3, opts.gain || 1));
-  const dur = working.duration;
+  const dur = (working.length + echoTailSamples) / sr;
   const fadeIn = Math.min(opts.fadeInSec || 0, dur * 0.45);
   const fadeOut = Math.min(opts.fadeOutSec || 0, dur * 0.45);
 
@@ -340,6 +673,45 @@ export async function processAudioStudio(
       const ch = rendered.getChannelData(c);
       for (let i = 0; i < ch.length; i++) {
         if (Math.abs(ch[i]) < gateThresh) ch[i] *= atten;
+      }
+    }
+  }
+
+  // Smooth RMS-envelope soft-knee floor attenuation for Noise Reduction Lite
+  if (nrLiteEffect) {
+    const k = Math.max(0, Math.min(1, nrLiteEffect.intensity / 100));
+    const thresh = 0.005 + k * 0.011; // ~ -46 to -36 dBFS
+    const floorGain = 1 - k * 0.58;
+    const alphaAttack = 1 - Math.exp(-1 / Math.max(1, sr * 0.008));
+    const alphaRelease = 1 - Math.exp(-1 / Math.max(1, sr * 0.065));
+    for (let c = 0; c < rendered.numberOfChannels; c++) {
+      const ch = rendered.getChannelData(c);
+      let env = 0;
+      let curGain = 1;
+      for (let i = 0; i < ch.length; i++) {
+        const abs = Math.abs(ch[i]);
+        env += (abs > env ? alphaAttack : alphaRelease) * (abs - env);
+        const ratio = Math.min(1, env / thresh);
+        const targetGain = floorGain + (1 - floorGain) * (ratio * ratio);
+        curGain += (targetGain > curGain ? alphaAttack : alphaRelease) * (targetGain - curGain);
+        ch[i] *= curGain;
+      }
+    }
+  }
+
+  // Subtle organic vintage tape/vinyl micro-texture for Lo-Fi Chill
+  if (lofiEffect) {
+    const k = Math.max(0, Math.min(1, lofiEffect.intensity / 100));
+    const dustAmp = 0.0018 * k;
+    let seed = 0x51a3f291;
+    let lpState = 0;
+    for (let c = 0; c < rendered.numberOfChannels; c++) {
+      const ch = rendered.getChannelData(c);
+      for (let i = 0; i < ch.length; i++) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const white = (seed / 0xffffffff) * 2 - 1;
+        lpState = lpState * 0.86 + white * 0.14;
+        ch[i] = Math.max(-1, Math.min(1, ch[i] + lpState * dustAmp));
       }
     }
   }

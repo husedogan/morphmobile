@@ -1,138 +1,246 @@
 import React, {useEffect, useRef} from 'react';
+import type {UiSoundProfilePref} from '../data/models';
 
 interface ExperimentalFxLayerProps {
   auroraEnabled: boolean;
   uiSoundsEnabled: boolean;
+  uiSoundProfile?: UiSoundProfilePref;
 }
 
-/**
- * Self-contained experimental visual & tactile FX layer.
- * All features are 100% opt-in (OFF by default) and unmount all listeners/nodes when disabled.
- */
-export const ExperimentalFxLayer: React.FC<ExperimentalFxLayerProps> = ({
-  auroraEnabled,
-  uiSoundsEnabled,
-}) => {
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const lastSoundAtRef = useRef(0);
+type SoundEventKind = 'click' | 'switch_on' | 'switch_off' | 'tab';
 
-  // Synthesized Mechanical Tactile UI Micro-Sounds (Web Audio API, zero external assets)
-  useEffect(() => {
-    if (!uiSoundsEnabled) return;
+let sharedAudioCtx: AudioContext | null = null;
 
-    const getCtx = (): AudioContext | null => {
-      try {
-        if (!audioCtxRef.current) {
-          const Ctx =
-            window.AudioContext ||
-            (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
-          if (!Ctx) return null;
-          audioCtxRef.current = new Ctx();
-        }
-        if (audioCtxRef.current.state === 'suspended') {
-          void audioCtxRef.current.resume().catch(() => {});
-        }
-        return audioCtxRef.current;
-      } catch {
-        return null;
-      }
-    };
+function getSharedAudioContext(): AudioContext | null {
+  try {
+    const AudioCtx =
+      window.AudioContext || (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+    if (sharedAudioCtx.state === 'suspended') {
+      void sharedAudioCtx.resume();
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function playSynthTouchSound(profile: UiSoundProfilePref, kind: SoundEventKind): void {
+  const ctx = getSharedAudioContext();
+  if (!ctx) return;
+
+  try {
+    const now = ctx.currentTime;
 
     const playTone = (
       freqStart: number,
       freqEnd: number,
       durationSec: number,
-      gainPeak: number,
+      volume: number,
       type: OscillatorType = 'triangle',
       delaySec = 0
     ) => {
-      const ctx = getCtx();
-      if (!ctx) return;
-      try {
-        const now = ctx.currentTime + delaySec;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = type;
-        osc.frequency.setValueAtTime(freqStart, now);
-        osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + durationSec);
-
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(gainPeak, now + 0.004);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
-
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + durationSec + 0.01);
-      } catch {
-        // Ignore audio scheduling errors in restricted contexts
-      }
+      const startAt = now + delaySec;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(40, freqStart), startAt);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), startAt + durationSec);
+      gain.gain.setValueAtTime(0.0001, startAt);
+      gain.gain.linearRampToValueAtTime(volume, startAt + Math.min(0.005, durationSec * 0.25));
+      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + durationSec);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(startAt);
+      osc.stop(startAt + durationSec + 0.01);
     };
 
-    const onClickCapture = (e: MouseEvent) => {
+    switch (profile) {
+      case 'water_drop': {
+        // Organic resonant upward bubble plop
+        if (kind === 'switch_on') {
+          playTone(340, 820, 0.065, 0.05, 'sine');
+          playTone(620, 1180, 0.055, 0.035, 'sine', 0.032);
+        } else if (kind === 'switch_off') {
+          playTone(640, 290, 0.06, 0.045, 'sine');
+        } else if (kind === 'tab') {
+          playTone(420, 960, 0.055, 0.04, 'sine');
+        } else {
+          playTone(360, 780, 0.05, 0.042, 'sine');
+        }
+        break;
+      }
+
+      case 'glass_chime': {
+        // Crystalline harmonic glass bell ping
+        if (kind === 'switch_on') {
+          playTone(1320, 1568, 0.09, 0.032, 'sine');
+          playTone(2640, 3136, 0.075, 0.016, 'sine', 0.012);
+        } else if (kind === 'switch_off') {
+          playTone(1046, 784, 0.08, 0.03, 'sine');
+          playTone(2093, 1568, 0.06, 0.012, 'sine', 0.01);
+        } else if (kind === 'tab') {
+          playTone(1174, 1396, 0.075, 0.028, 'sine');
+          playTone(2349, 2793, 0.055, 0.012, 'sine');
+        } else {
+          playTone(1480, 1420, 0.068, 0.028, 'sine');
+          playTone(2960, 2840, 0.048, 0.012, 'sine');
+        }
+        break;
+      }
+
+      case 'wood_marimba': {
+        // Warm hollow bamboo/marimba percussive knock
+        if (kind === 'switch_on') {
+          playTone(392, 370, 0.052, 0.055, 'triangle');
+          playTone(587, 560, 0.058, 0.045, 'sine', 0.034);
+        } else if (kind === 'switch_off') {
+          playTone(440, 310, 0.05, 0.05, 'triangle');
+        } else if (kind === 'tab') {
+          playTone(523, 495, 0.05, 0.048, 'triangle');
+          playTone(1046, 980, 0.025, 0.018, 'sine');
+        } else {
+          playTone(330, 290, 0.045, 0.052, 'triangle');
+          playTone(660, 580, 0.022, 0.018, 'sine');
+        }
+        break;
+      }
+
+      case 'cyber_pulse': {
+        // Crisp futuristic micro-synth digital blip
+        if (kind === 'switch_on') {
+          playTone(520, 1040, 0.035, 0.028, 'square');
+          playTone(1040, 1560, 0.038, 0.024, 'sawtooth', 0.026);
+        } else if (kind === 'switch_off') {
+          playTone(880, 360, 0.042, 0.026, 'square');
+        } else if (kind === 'tab') {
+          playTone(680, 1120, 0.032, 0.024, 'sawtooth');
+        } else {
+          playTone(760, 480, 0.028, 0.024, 'square');
+          playTone(1520, 960, 0.018, 0.014, 'triangle');
+        }
+        break;
+      }
+
+      case 'soft_pop': {
+        // Ultra-gentle velvety soft-touch air pop
+        if (kind === 'switch_on') {
+          playTone(220, 390, 0.048, 0.055, 'sine');
+          playTone(390, 520, 0.04, 0.035, 'sine', 0.024);
+        } else if (kind === 'switch_off') {
+          playTone(340, 175, 0.045, 0.05, 'sine');
+        } else if (kind === 'tab') {
+          playTone(260, 410, 0.042, 0.048, 'sine');
+        } else {
+          playTone(240, 145, 0.038, 0.05, 'sine');
+        }
+        break;
+      }
+
+      case 'mechanical':
+      default: {
+        // Original tactile mechanical switch click
+        if (kind === 'switch_on') {
+          playTone(460, 740, 0.045, 0.04, 'sine');
+        } else if (kind === 'switch_off') {
+          playTone(520, 320, 0.045, 0.035, 'sine');
+        } else if (kind === 'tab') {
+          playTone(680, 510, 0.03, 0.028, 'triangle');
+        } else {
+          playTone(540, 290, 0.026, 0.032, 'triangle');
+        }
+        break;
+      }
+    }
+  } catch {
+    // Ignore audio context autoplay restrictions cleanly
+  }
+}
+
+/** Play an instant preview of any touch sound profile (used in Settings selector). */
+export function previewUiTouchSound(profile: UiSoundProfilePref): void {
+  playSynthTouchSound(profile, 'switch_on');
+}
+
+/**
+ * Renders lightweight experimental visual & tactile FX:
+ * 1. Ambient Aurora: Theme-tinted living radial glow behind content (pointer-events: none)
+ * 2. Tactile UI Sounds: Pure Web Audio API synthesized clicks/switches across 6 selectable sound models (zero external audio files)
+ */
+export const ExperimentalFxLayer: React.FC<ExperimentalFxLayerProps> = ({
+  auroraEnabled,
+  uiSoundsEnabled,
+  uiSoundProfile = 'mechanical',
+}) => {
+  const lastSoundAtRef = useRef(0);
+
+  useEffect(() => {
+    if (!uiSoundsEnabled) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
       const interactive = target.closest(
-        'button, [role="button"], [role="switch"], [role="tab"], a, select, input[type="range"]'
+        'button, a, [role="button"], [role="switch"], [role="tab"], input[type="checkbox"], input[type="radio"], summary'
       ) as HTMLElement | null;
       if (!interactive) return;
       if ((interactive as HTMLButtonElement).disabled) return;
+      // Avoid double-firing when clicking a sound profile preview chip that triggers its own preview
+      if (interactive.dataset.soundPreview === 'true') return;
 
-      const now = performance.now();
-      if (now - lastSoundAtRef.current < 32) return;
-      lastSoundAtRef.current = now;
+      const nowMs = performance.now();
+      if (nowMs - lastSoundAtRef.current < 48) return;
+      lastSoundAtRef.current = nowMs;
 
       const role = interactive.getAttribute('role');
-      if (role === 'switch') {
-        const wasOn = interactive.getAttribute('aria-checked') === 'true';
-        if (wasOn) {
-          playTone(540, 310, 0.042, 0.048, 'sine');
-          playTone(340, 220, 0.036, 0.032, 'triangle', 0.022);
-        } else {
-          playTone(420, 680, 0.042, 0.048, 'sine');
-          playTone(720, 960, 0.048, 0.036, 'triangle', 0.024);
-        }
-      } else if (role === 'tab') {
-        playTone(620, 420, 0.034, 0.044, 'triangle');
+      const isSwitch = role === 'switch' || (interactive as HTMLInputElement).type === 'checkbox';
+      const isTab = role === 'tab';
+
+      if (isSwitch) {
+        const checked =
+          interactive.getAttribute('aria-checked') === 'true' ||
+          (interactive as HTMLInputElement).checked === true;
+        playSynthTouchSound(uiSoundProfile, checked ? 'switch_off' : 'switch_on');
+      } else if (isTab) {
+        playSynthTouchSound(uiSoundProfile, 'tab');
       } else {
-        playTone(520, 260, 0.026, 0.04, 'triangle');
+        playSynthTouchSound(uiSoundProfile, 'click');
       }
     };
 
-    window.addEventListener('click', onClickCapture, {capture: true});
+    window.addEventListener('pointerdown', handlePointerDown, {passive: true, capture: true});
     return () => {
-      window.removeEventListener('click', onClickCapture, {capture: true});
+      window.removeEventListener('pointerdown', handlePointerDown, true);
     };
-  }, [uiSoundsEnabled]);
-
-  useEffect(() => {
-    return () => {
-      if (audioCtxRef.current) {
-        void audioCtxRef.current.close().catch(() => {});
-        audioCtxRef.current = null;
-      }
-    };
-  }, []);
+  }, [uiSoundsEnabled, uiSoundProfile]);
 
   if (!auroraEnabled) return null;
 
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
     >
       <div
-        className="morph-aurora-orb-a absolute -left-[18%] -top-[14%] h-[58vmax] w-[58vmax] rounded-full opacity-[0.16] blur-[88px]"
+        className="morph-aurora-blob morph-aurora-blob-a"
         style={{
           background:
-            'radial-gradient(circle, var(--accent) 0%, color-mix(in srgb, var(--accent-end) 55%, transparent) 48%, transparent 72%)',
+            'radial-gradient(circle at center, color-mix(in srgb, var(--accent) 26%, transparent), transparent 68%)',
         }}
       />
       <div
-        className="morph-aurora-orb-b absolute -bottom-[20%] -right-[16%] h-[62vmax] w-[62vmax] rounded-full opacity-[0.14] blur-[96px]"
+        className="morph-aurora-blob morph-aurora-blob-b"
         style={{
           background:
-            'radial-gradient(circle, var(--accent-end) 0%, color-mix(in srgb, var(--accent) 50%, transparent) 48%, transparent 72%)',
+            'radial-gradient(circle at center, color-mix(in srgb, var(--accent-2, var(--accent)) 22%, transparent), transparent 68%)',
+        }}
+      />
+      <div
+        className="morph-aurora-blob morph-aurora-blob-c"
+        style={{
+          background:
+            'radial-gradient(circle at center, color-mix(in srgb, var(--accent-text, var(--accent)) 14%, transparent), transparent 72%)',
         }}
       />
     </div>

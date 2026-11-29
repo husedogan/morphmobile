@@ -37,7 +37,12 @@ import {
   VideoEditorSizingPrefs,
   clampVideoEditorSizing,
 } from '../data/models';
-import {EQ_PRESETS} from '../engine/audioProOps';
+import {
+  AUDIO_EFFECT_MODELS,
+  AudioEffectModelId,
+  EQ_PRESETS,
+  getAudioEffectModel,
+} from '../engine/audioProOps';
 import {
   clearDownloadHistory,
   loadDownloadHistory,
@@ -946,6 +951,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
       expVideoMobileGridInHeader: true,
       expVideoMobileMuteInTransport: true,
       proAudioDefaultEq: 'flat',
+      proAudioEffectQueue: [],
       proAudioNormalizeDefault: true,
       proAudioCompressorDefault: false,
       proAudioSilenceThresholdDb: -36,
@@ -980,8 +986,12 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
     }));
 
   const activeEqPreset = EQ_PRESETS[prefs.proAudioDefaultEq || 'flat'] ?? EQ_PRESETS.flat;
+  const defaultFxQueue: AudioEffectModelId[] = prefs.proAudioEffectQueue ?? [];
   const audioBadge = [
     isTr ? activeEqPreset.labelTr : activeEqPreset.labelEn,
+    defaultFxQueue.length > 0
+      ? `${defaultFxQueue.length} ${isTr ? 'Efekt' : 'FX'}`
+      : null,
     prefs.proAudioNormalizeDefault !== false ? 'Normalize' : null,
   ]
     .filter(Boolean)
@@ -1263,6 +1273,131 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Sana Özel Audio Studio Default Effect Processing Queue (5 Models) */}
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[var(--ink)]">
+                  {isTr ? 'Varsayılan Efekt İşleme Kuyruğu' : 'Default Effect Processing Queue'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                  {isTr
+                    ? 'Ses Stüdyosu açıldığında otomatik yüklenen efekt zinciri'
+                    : 'Effect chain pre-loaded automatically when Audio Studio opens'}
+                </p>
+              </div>
+              {defaultFxQueue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onChangePrefs((p) => ({...p, proAudioEffectQueue: []}))}
+                  className="shrink-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  {isTr ? 'Temizle' : 'Clear'}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {AUDIO_EFFECT_MODELS.map((model) => {
+                const qIdx = defaultFxQueue.indexOf(model.id);
+                const selected = qIdx !== -1;
+                return (
+                  <button
+                    key={model.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() =>
+                      onChangePrefs((p) => {
+                        const cur = p.proAudioEffectQueue ?? [];
+                        const next = cur.includes(model.id)
+                          ? cur.filter((x) => x !== model.id)
+                          : [...cur, model.id];
+                        return {...p, proAudioEffectQueue: next};
+                      })
+                    }
+                    className={`flex min-h-[48px] items-start justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
+                      selected
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--ink)]'
+                        : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]/45'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold leading-snug text-[var(--ink)]">
+                        {isTr ? model.labelTr : model.labelEn}
+                      </p>
+                      <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--muted)]">
+                        {isTr ? model.shortDescTr : model.shortDescEn}
+                      </p>
+                    </div>
+                    <span
+                      className={`font-mono-num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10px] font-extrabold ${
+                        selected
+                          ? 'morph-accent-solid'
+                          : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                      }`}
+                    >
+                      {selected ? qIdx + 1 : '+'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {defaultFxQueue.length > 1 && (
+              <div className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)]">
+                {defaultFxQueue.map((id, idx) => {
+                  const meta = getAudioEffectModel(id);
+                  return (
+                    <div key={id} className="flex items-center justify-between gap-2 px-3 py-2">
+                      <div className="flex min-w-0 items-center gap-2 text-xs">
+                        <span className="font-mono-num font-extrabold text-[var(--accent-text)]">
+                          #{idx + 1}
+                        </span>
+                        <span className="truncate font-semibold text-[var(--ink)]">
+                          {isTr ? meta.labelTr : meta.labelEn}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() =>
+                            onChangePrefs((p) => {
+                              const cur = [...(p.proAudioEffectQueue ?? [])];
+                              if (idx <= 0) return p;
+                              [cur[idx - 1], cur[idx]] = [cur[idx], cur[idx - 1]];
+                              return {...p, proAudioEffectQueue: cur};
+                            })
+                          }
+                          aria-label={isTr ? 'Yukarı taşı' : 'Move up'}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === defaultFxQueue.length - 1}
+                          onClick={() =>
+                            onChangePrefs((p) => {
+                              const cur = [...(p.proAudioEffectQueue ?? [])];
+                              if (idx >= cur.length - 1) return p;
+                              [cur[idx], cur[idx + 1]] = [cur[idx + 1], cur[idx]];
+                              return {...p, proAudioEffectQueue: cur};
+                            })
+                          }
+                          aria-label={isTr ? 'Aşağı taşı' : 'Move down'}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="divide-y divide-[var(--line)]">

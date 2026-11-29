@@ -125,7 +125,8 @@ import {
   savePrefs,
   subscribeLibraryChanges,
 } from './engine/libraryDb';
-import {downloadBuiltInLink} from './engine/linkDownloader';
+import {LinkDownloadError, downloadBuiltInLink, getDownloadEngineLabel} from './engine/linkDownloader';
+import type {LinkDownloadFailureState} from './components/LinkDownloaderPro';
 import {applyScreenOrientationPref} from './engine/morphEnginesBridge';
 import {
   acquireJobWakeLock,
@@ -269,6 +270,7 @@ export default function App() {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateDownload, setUpdateDownload] = useState<UpdateDownloadProgress | null>(null);
   const [apkReadyOnDevice, setApkReadyOnDevice] = useState<boolean>(false);
+  const [linkDownloadError, setLinkDownloadError] = useState<LinkDownloadFailureState | null>(null);
   const updateDownloadBusyRef = useRef<boolean>(false);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -1155,6 +1157,7 @@ export default function App() {
       abortRef.current?.abort();
       const ctrl = new AbortController();
       abortRef.current = ctrl;
+      setLinkDownloadError(null);
       setJob({status: 'running', title, progress: 0.08, step: t('Uploading', lang), canCancel: true});
 
       try {
@@ -1191,12 +1194,16 @@ export default function App() {
           ...(mappedQuality ? {preferredVideoQuality: mappedQuality} : {}),
         };
 
+        let fallbackNotice = '';
         const item = await downloadBuiltInLink(
           url,
           options.format || 'video',
           title,
           (progress, step) => {
             if (!ctrl.signal.aborted) {
+              if (step.includes('yedek') || step.toLowerCase().includes('backup engine')) {
+                fallbackNotice = step;
+              }
               setJob({status: 'running', title, progress, step, canCancel: true});
             }
           },
@@ -1232,7 +1239,9 @@ export default function App() {
           return;
         }
 
-        if (autoCat.folderName) {
+        if (fallbackNotice) {
+          showToast(fallbackNotice);
+        } else if (autoCat.folderName) {
           showToast(
             lang === 'tr'
               ? `Kütüphane klasörüne eklendi: ${autoCat.folderName}`
@@ -1250,7 +1259,24 @@ export default function App() {
           setJob({status: 'idle'});
           throw err;
         }
-        setJob({status: 'failed', message: err instanceof Error ? err.message : t('ProcessFailed', lang)});
+        const message = err instanceof Error ? err.message : t('ProcessFailed', lang);
+        const triedEngines =
+          err instanceof LinkDownloadError
+            ? err.meta.triedEngines
+            : [((options.engine as Prefs['downloadEngine']) || prefs.downloadEngine || 'builtin')];
+        const isInstagram = err instanceof LinkDownloadError ? err.meta.isInstagram : /instagram\.com|instagr\.am/i.test(url);
+        const isSocial = err instanceof LinkDownloadError ? err.meta.isSocial : true;
+        setLinkDownloadError({
+          url,
+          format: (options.format as 'video' | 'audio' | 'thumbnail') || 'video',
+          quality: options.quality || '720p',
+          message,
+          triedEngines,
+          triedLabels: triedEngines.map((id) => getDownloadEngineLabel(id, lang)),
+          isInstagram,
+          isSocial,
+        });
+        setJob({status: 'idle'});
       }
     },
     [addFiles, clearFiles, lang, openToolMode, prefs, pollAndFinishServerJob, serverReady, showToast]
@@ -2223,7 +2249,7 @@ export default function App() {
       if (avFmts.length > 0) {
         categories.push({
           id: 'fmt-av',
-          label: tr('Ses & Video Formatları', 'Audio & Video Formats'),
+          label: tr('Ses & Video', 'Audio & Video'),
           icon: Music,
           accent: '#F43F5E',
           items: avFmts.map((f) => toFmtItem(f, '#F43F5E')),
@@ -2241,7 +2267,7 @@ export default function App() {
       if (docFmts.length > 0) {
         categories.push({
           id: 'fmt-doc',
-          label: tr('Belge & Arşiv Formatları', 'Document & Archive'),
+          label: tr('Belge & Arşiv', 'Document & Archive'),
           icon: FileText,
           accent: '#38BDF8',
           items: docFmts.map((f) => toFmtItem(f, '#38BDF8')),
@@ -2249,7 +2275,7 @@ export default function App() {
       }
       categories.push({
         id: 'fmt-more',
-        label: tr('Tüm Dönüştürme Seçenekleri', 'All Convert Options'),
+        label: tr('Tüm Seçenekler', 'All Options'),
         icon: SlidersHorizontal,
         accent: '#A78BFA',
         items: [
@@ -2512,6 +2538,7 @@ export default function App() {
       <ExperimentalFxLayer
         auroraEnabled={Boolean(prefs.expAmbientAurora)}
         uiSoundsEnabled={Boolean(prefs.expUiSounds)}
+        uiSoundProfile={prefs.expUiSoundProfile || 'mechanical'}
       />
 
       {prefs.devPerfHud && (
@@ -2700,6 +2727,8 @@ export default function App() {
             initialServerTool={directServerTool}
             initialImportedProject={importedMorphProject}
             initialLinkUrl={initialLinkUrl}
+            linkError={linkDownloadError}
+            onClearLinkError={() => setLinkDownloadError(null)}
             directEntry={Boolean(directTool || directFormat || directServerTool)}
             onBack={() => {
               setDirectTool(null);
@@ -2707,6 +2736,7 @@ export default function App() {
               setDirectServerTool(null);
               setImportedMorphProject(null);
               setInitialLinkUrl('');
+              setLinkDownloadError(null);
               setToolMode(null);
             }}
             onRunLocal={handleRunLocal}

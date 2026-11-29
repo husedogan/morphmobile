@@ -324,7 +324,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       {/* Bottom Controls */}
       <div className="shrink-0 border-t border-[var(--line)] bg-[var(--paper)] px-4 pb-safe pt-3 [@media(max-height:500px)]:pt-2 [@media(max-height:500px)]:pb-2">
         <div className="mx-auto max-w-xl">
-          <div className="no-scrollbar flex flex-nowrap gap-2 overflow-x-auto pb-1 sm:flex-wrap">
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
             {aspectOptions.map((opt) => {
               const active = aspect === opt.value;
               return (
@@ -337,7 +337,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                       setRect(rectForAspect(opt.value, imgSize.w, imgSize.h));
                     }
                   }}
-                  className={`min-h-[42px] rounded-xl border px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[42px] w-full rounded-xl border px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
                     active
                       ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--ink)]'
                       : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'

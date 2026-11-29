@@ -1,21 +1,23 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   CheckSquare,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Clapperboard,
   Clipboard,
-  Clock,
+  Cloud,
   Cookie,
   Download,
-  ExternalLink,
+  FileText,
   Film,
   FolderOpen,
   Globe,
   History,
-  KeyRound,
-  Layers,
+  Image as ImageIcon,
   ListVideo,
   Loader2,
   Music,
@@ -23,14 +25,18 @@ import {
   Play,
   Plus,
   Radar,
+  Radio,
+  RefreshCw,
   Scissors,
   Settings,
   Shield,
   SlidersHorizontal,
+  Smartphone,
   Square,
   Subtitles,
   Trash2,
   Wand2,
+  X,
   Zap,
 } from 'lucide-react';
 import {Lang, t} from '../data/i18n';
@@ -39,8 +45,11 @@ import {
   DownloadHistoryEntry,
   DownloadQueueItem,
   LinkMediaMeta,
+  SmartContentKind,
+  SmartPlatformId,
   SniffedMediaItem,
   SponsorBlockSegment,
+  analyzeSmartLink,
   clearDownloadHistory,
   detectPlatformFromUrl,
   estimateSizeByQuality,
@@ -54,12 +63,26 @@ import {
   saveDownloadQueue,
   sniffMediaStreams,
 } from '../engine/linkMetadata';
+import {isNativeApp} from '../engine/nativeBridge';
 import {resolveAutoCategoryForFile} from '../engine/workspaceProStore';
+
+export interface LinkDownloadFailureState {
+  url: string;
+  format: 'video' | 'audio' | 'thumbnail';
+  quality: string;
+  message: string;
+  triedEngines: DownloadEngineId[];
+  triedLabels: string[];
+  isInstagram: boolean;
+  isSocial: boolean;
+}
 
 export interface LinkDownloaderProProps {
   lang: Lang;
   prefs?: Prefs;
   initialUrl?: string;
+  linkError?: LinkDownloadFailureState | null;
+  onClearLinkError?: () => void;
   onChangePrefs?: (updater: (prev: Prefs) => Prefs) => void;
   onOpenSettings?: () => void;
   onBack: () => void;
@@ -69,18 +92,18 @@ export interface LinkDownloaderProProps {
 type DownloaderTab = 'single' | 'queue' | 'sniffer';
 
 const VIDEO_QUALITIES = [
-  {id: '2160p', label: '4K · 2160p', codec: 'VP9/AV1'},
-  {id: '1080p60', label: '1080p 60fps', codec: 'H.264/MP4'},
-  {id: '1080p', label: '1080p HD', codec: 'MP4'},
-  {id: '720p', label: '720p', codec: 'MP4'},
-  {id: '480p', label: '480p', codec: 'MP4'},
+  {id: '2160p', label: '4K · 2160p', shortLabel: '4K', codec: 'VP9 / AV1'},
+  {id: '1080p60', label: '1080p 60fps', shortLabel: '1080p60', codec: 'H.264 / MP4'},
+  {id: '1080p', label: '1080p HD', shortLabel: '1080p', codec: 'MP4'},
+  {id: '720p', label: '720p', shortLabel: '720p', codec: 'MP4'},
+  {id: '480p', label: '480p', shortLabel: '480p', codec: 'MP4'},
 ];
 
 const AUDIO_QUALITIES = [
-  {id: 'mp3_320', label: 'MP3 · 320k', codec: 'En Yüksek'},
-  {id: 'm4a_256', label: 'M4A · 256k', codec: 'AAC'},
-  {id: 'opus_160', label: 'Opus · 160k', codec: 'Verimli'},
-  {id: 'mp3_192', label: 'MP3 · 192k', codec: 'Standart'},
+  {id: 'mp3_320', label: 'MP3 · 320 kbps', shortLabel: 'MP3 320k', codec: 'En Yüksek'},
+  {id: 'm4a_256', label: 'M4A · 256 kbps', shortLabel: 'M4A 256k', codec: 'AAC'},
+  {id: 'opus_160', label: 'Opus · 160 kbps', shortLabel: 'Opus 160k', codec: 'Verimli'},
+  {id: 'mp3_192', label: 'MP3 · 192 kbps', shortLabel: 'MP3 192k', codec: 'Standart'},
 ];
 
 const SB_CATEGORIES = [
@@ -91,6 +114,16 @@ const SB_CATEGORIES = [
   {id: 'selfpromo', labelTr: 'Öz Tanıtım', labelEn: 'Self-Promo'},
 ];
 
+const SUPPORTED_PREVIEW_PLATFORMS: Array<{id: SmartPlatformId; label: string}> = [
+  {id: 'youtube', label: 'YouTube'},
+  {id: 'instagram', label: 'Instagram'},
+  {id: 'tiktok', label: 'TikTok'},
+  {id: 'twitter', label: 'X'},
+  {id: 'spotify', label: 'Spotify'},
+  {id: 'soundcloud', label: 'SoundCloud'},
+  {id: 'reddit', label: 'Reddit'},
+];
+
 function fmtSec(s: number): string {
   const sec = Math.max(0, Math.floor(s));
   const m = Math.floor(sec / 60);
@@ -98,10 +131,167 @@ function fmtSec(s: number): string {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
+const SmartPlatformIcon: React.FC<{platformId: SmartPlatformId; className?: string}> = ({
+  platformId,
+  className = 'h-5 w-5',
+}) => {
+  switch (platformId) {
+    case 'youtube':
+    case 'youtube_music':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2.5" y="5" width="19" height="14" rx="4.2" stroke="currentColor" strokeWidth="1.9" />
+          <path d="M10 9.2L15.4 12L10 14.8V9.2Z" fill="currentColor" />
+        </svg>
+      );
+    case 'instagram':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="3.2" y="3.2" width="17.6" height="17.6" rx="5.2" stroke="currentColor" strokeWidth="1.9" />
+          <circle cx="12" cy="12" r="4.1" stroke="currentColor" strokeWidth="1.9" />
+          <circle cx="17.2" cy="6.9" r="1.2" fill="currentColor" />
+        </svg>
+      );
+    case 'tiktok':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <path
+            d="M14.5 4.2v10.1a3.7 3.7 0 1 1-2.6-3.54"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M14.5 5.2c1.1 2.2 2.9 3.4 5 3.6"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'twitter':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <path
+            d="M4.5 4.5l15 15M19.5 4.5l-15 15"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'spotify':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M7.8 9.6c2.9-.8 6.1-.5 8.5.9" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M8.5 12.6c2.3-.6 4.9-.4 6.9.7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M9.3 15.4c1.8-.4 3.7-.2 5.2.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'soundcloud':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <path
+            d="M6.5 16.5h11a3 3 0 0 0 .4-5.97A4.6 4.6 0 0 0 9 9.7"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+          <path d="M4 13v3.5M6.5 11.5v5M9 10v6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'reddit':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <circle cx="12" cy="13.5" r="6.2" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M12 7.3L13.8 4l3 .8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          <circle cx="9.8" cy="13" r="1" fill="currentColor" />
+          <circle cx="14.2" cy="13" r="1" fill="currentColor" />
+          <path d="M9.8 16c1.2.8 3.2.8 4.4 0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'pinterest':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
+          <path
+            d="M10.2 17.8l1.6-6.2m-1.8 2.2c.8.8 2.4.9 3.6-.1 1.3-1 1.4-3.1.2-4.2-1.3-1.2-3.7-1.1-4.8.4-.7 1-.7 2.2-.2 3"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'facebook':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M13.2 20.8v-7.6h2.4l.4-2.8h-2.8V8.8c0-.8.3-1.4 1.4-1.4H16V5h-2.2c-2.2 0-3.4 1.3-3.4 3.5v1.9H8.2v2.8h2.2v7.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'twitch':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <path d="M5 4h14v10.5L15.5 18H12l-3 2.5V18H5V4Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M11 8.5v4M15 8.5v4" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+        </svg>
+      );
+    case 'vimeo':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <path
+            d="M4.5 9.2c1.2-1 2.4-1.9 3.2-1.7.8.2 1.2 1.6 1.7 3.8.5 2.1 1 3.7 1.7 3.7.7 0 2.5-2.1 3.5-4 .5-1 .1-1.9-.9-1.7 1-2.5 3.4-3.7 5-2.7 1.2.8.8 3.6-1.3 6.7-2.2 3.3-4.6 5.5-6.4 5.5-1.4 0-2.4-1.7-3.4-5.3-.6-2.1-1-3.1-1.8-2.9l-1.3.7Z"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'cloud':
+      return <Cloud className={className} />;
+    case 'direct_video':
+      return <Film className={className} />;
+    case 'direct_audio':
+      return <Music className={className} />;
+    case 'direct_image':
+      return <ImageIcon className={className} />;
+    case 'direct_file':
+      return <FileText className={className} />;
+    default:
+      return <Globe className={className} />;
+  }
+};
+
+function renderContentKindIcon(kind: SmartContentKind, className = 'h-3.5 w-3.5') {
+  switch (kind) {
+    case 'short':
+    case 'story':
+      return <Smartphone className={className} />;
+    case 'audio':
+      return <Music className={className} />;
+    case 'image':
+      return <ImageIcon className={className} />;
+    case 'live':
+      return <Radio className={className} />;
+    case 'playlist':
+      return <ListVideo className={className} />;
+    case 'file':
+      return <FileText className={className} />;
+    case 'video':
+    case 'post':
+    default:
+      return <Clapperboard className={className} />;
+  }
+}
+
 export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   lang,
   prefs,
   initialUrl = '',
+  linkError = null,
+  onClearLinkError,
   onChangePrefs,
   onOpenSettings,
   onBack,
@@ -109,13 +299,28 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 }) => {
   const isTr = lang === 'tr';
   const simpleMode = Boolean(prefs?.simpleMode);
+  const smartDetectEnabled = prefs?.expDlSmartDetect !== false;
+  const qualitySheetEnabled = prefs?.expDlQualitySheet !== false;
+  const errorAdvisorEnabled = prefs?.expDlErrorAdvisor !== false;
+  const isProDownloader = Boolean(prefs?.expProDownloader) && !simpleMode;
   const [activeTab, setActiveTab] = useState<DownloaderTab>('single');
+  const [qualitySheetOpen, setQualitySheetOpen] = useState(false);
+  const [thumbFailed, setThumbFailed] = useState(false);
 
   useEffect(() => {
-    if (simpleMode && activeTab !== 'single') {
+    if (!isProDownloader && activeTab !== 'single') {
       setActiveTab('single');
     }
-  }, [simpleMode, activeTab]);
+  }, [isProDownloader, activeTab]);
+
+  useEffect(() => {
+    if (!qualitySheetOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setQualitySheetOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [qualitySheetOpen]);
 
   // Single Download State
   const [url, setUrl] = useState(initialUrl);
@@ -129,6 +334,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   );
   const [meta, setMeta] = useState<LinkMediaMeta | null>(null);
   const [metaLoading, setMetaLoading] = useState(false);
+
+  useEffect(() => {
+    setThumbFailed(false);
+  }, [meta?.thumbnailUrl]);
 
   // Trim before download
   const [trimEnabled, setTrimEnabled] = useState(false);
@@ -223,10 +432,30 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   }, [url, sbCats.join(','), prefs?.proDlLivePreview]);
 
   const activeEngine: DownloadEngineId = prefs?.downloadEngine ?? 'builtin';
+  const smartAnalysis = useMemo(
+    () => (smartDetectEnabled ? analyzeSmartLink(url) : null),
+    [url, smartDetectEnabled]
+  );
+  const lastAutoFormatUrlRef = useRef<string>('');
+
+  // Auto-select suggested format once per distinct URL (never fights manual user selection)
+  useEffect(() => {
+    if (!smartDetectEnabled || !smartAnalysis) return;
+    if (lastAutoFormatUrlRef.current === smartAnalysis.normalizedUrl) return;
+    lastAutoFormatUrlRef.current = smartAnalysis.normalizedUrl;
+    if (smartAnalysis.suggestedFormat !== format) {
+      setFormat(smartAnalysis.suggestedFormat);
+    }
+  }, [smartDetectEnabled, smartAnalysis]);
 
   const qualityChoices = useMemo(
     () => (format === 'audio' ? AUDIO_QUALITIES : VIDEO_QUALITIES),
     [format]
+  );
+
+  const selectedQualityInfo = useMemo(
+    () => qualityChoices.find((q) => q.id === quality) ?? qualityChoices[0],
+    [qualityChoices, quality]
   );
 
   const estimatedBytes = useMemo(() => {
@@ -247,30 +476,37 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const handlePasteSingle = async () => {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) setUrl(text.trim());
+      if (text) {
+        setUrl(text.trim());
+        onClearLinkError?.();
+      }
     } catch {
       // clipboard permission denied
     }
   };
 
-  const buildDownloadOptions = (overrideFormat?: 'video' | 'audio' | 'thumbnail', overrideQuality?: string) => {
+  const buildDownloadOptions = (
+    overrideFormat?: 'video' | 'audio' | 'thumbnail',
+    overrideQuality?: string,
+    overrideEngine?: DownloadEngineId
+  ) => {
     const fmt = overrideFormat ?? format;
     const q = overrideQuality ?? quality;
     const opts: Record<string, string> = {
       format: fmt,
       quality: q,
-      engine: activeEngine,
+      engine: overrideEngine ?? activeEngine,
     };
-    if (trimEnabled && trimStart.trim() && trimEnd.trim()) {
+    if (isProDownloader && trimEnabled && trimStart.trim() && trimEnd.trim()) {
       opts.trimStart = trimStart.trim();
       opts.trimEnd = trimEnd.trim();
     }
-    if (sbEnabled && sbCats.length > 0) {
+    if (isProDownloader && sbEnabled && sbCats.length > 0) {
       opts.sponsorBlock = sbCats.join(',');
     }
-    if (embedSubtitles !== 'off') opts.subtitles = embedSubtitles;
-    if (embedChapters) opts.embedChapters = '1';
-    if (embedMetadata) opts.embedMetadata = '1';
+    if (isProDownloader && embedSubtitles !== 'off') opts.subtitles = embedSubtitles;
+    if (isProDownloader && embedChapters) opts.embedChapters = '1';
+    if (isProDownloader && embedMetadata) opts.embedMetadata = '1';
     if (cookieText.trim()) opts.cookies = cookieText.trim();
     return opts;
   };
@@ -278,18 +514,20 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const triggerSingleDownload = (
     overridePostAction?: 'none' | 'video_editor' | 'audio_studio',
     overrideFormat?: 'video' | 'audio' | 'thumbnail',
-    overrideQuality?: string
+    overrideQuality?: string,
+    overrideEngine?: DownloadEngineId
   ) => {
-    const clean = url.trim();
+    const clean = (smartAnalysis?.normalizedUrl || url).trim();
     if (!clean) return;
+    onClearLinkError?.();
     const fmt = overrideFormat ?? format;
     const q = overrideQuality ?? quality;
     if (prefs?.proDlSaveHistory !== false) {
       const platformInfo = detectPlatformFromUrl(clean);
       const updatedHistory = saveDownloadHistoryEntry({
         url: clean,
-        title: meta?.title || clean.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
-        platform: meta?.platform || platformInfo.platform,
+        title: meta?.title || smartAnalysis?.platformName || clean.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
+        platform: smartAnalysis?.platformName || meta?.platform || platformInfo.platform,
         format: fmt,
         quality: q,
         thumbnailUrl: meta?.thumbnailUrl,
@@ -297,7 +535,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       setHistory(updatedHistory);
     }
     if (cookieText.trim()) saveCookieProfile(cookieText);
-    const opts = buildDownloadOptions(fmt, q);
+    const opts = buildDownloadOptions(fmt, q, overrideEngine);
     if (overridePostAction && overridePostAction !== 'none') {
       opts.postAction = overridePostAction;
     }
@@ -392,7 +630,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
             aria-label={t('Back', lang)}
           >
             <ArrowLeft className="h-4.5 w-4.5" />
@@ -411,7 +649,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               <input
                 type="url"
                 value={url}
-                onChange={(e) => setUrl(e.target.value)}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  if (linkError) onClearLinkError?.();
+                }}
                 placeholder="https://..."
                 className="min-h-[48px] min-w-0 flex-1 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
               />
@@ -424,6 +665,31 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <span>{isTr ? 'Yapıştır' : 'Paste'}</span>
               </button>
             </div>
+
+            {smartAnalysis && (
+              <div className="mt-2.5 flex items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
+                <span
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+                  style={{
+                    backgroundColor: `${smartAnalysis.accentHex}1A`,
+                    color: smartAnalysis.accentHex,
+                  }}
+                >
+                  <SmartPlatformIcon platformId={smartAnalysis.platformId} className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-bold text-[var(--ink)]">
+                    {smartAnalysis.platformName}
+                    <span className="ml-1.5 font-normal text-[var(--muted)]">
+                      · {isTr ? smartAnalysis.contentTypeTr : smartAnalysis.contentTypeEn}
+                    </span>
+                  </p>
+                  {meta?.title && (
+                    <p className="truncate text-[11px] text-[var(--muted)]">{meta.title}</p>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
@@ -452,6 +718,30 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               <span>{isTr ? 'Ses (MP3)' : 'Audio (MP3)'}</span>
             </button>
           </div>
+
+          {linkError && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3 text-xs">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <div className="min-w-0 flex-1">
+                <p className="font-bold text-[var(--ink)]">
+                  {isTr ? 'İndirme tamamlanamadı' : 'Download could not complete'}
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                  {linkError.message}
+                </p>
+              </div>
+              {onClearLinkError && (
+                <button
+                  type="button"
+                  onClick={onClearLinkError}
+                  aria-label={isTr ? 'Kapat' : 'Dismiss'}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
           <button
             type="button"
@@ -489,10 +779,14 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           <h2 className="truncate text-lg font-extrabold text-[var(--ink)]">
             {isTr ? 'Bağlantı İndirici' : 'Link Downloader'}
           </h2>
-          <p className="truncate text-xs text-[var(--muted)]">
-            {isTr
-              ? 'Önizleme · Kesit · SponsorBlock · Kuyruk · Akış Avcısı'
-              : 'Preview · Trim · SponsorBlock · Queue · Stream Sniffer'}
+          <p className="text-xs text-[var(--muted)]">
+            {isProDownloader
+              ? isTr
+                ? 'Gelişmiş mod'
+                : 'Advanced mode'
+              : isTr
+                ? 'Video, ses ve kapak indir'
+                : 'Download video, audio & cover'}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -505,6 +799,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                   : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]'
               }`}
+              aria-label={isTr ? 'Geçmiş' : 'History'}
             >
               <History className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{isTr ? 'Geçmiş' : 'History'}</span>
@@ -525,8 +820,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         </div>
       </div>
 
-      {/* Mode Tabs */}
-      {!simpleMode && (
+      {/* Mode Tabs — Only shown when Experimental Advanced Link Downloader is enabled */}
+      {isProDownloader && (
         <div className="mt-4 grid grid-cols-3 gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1">
           {(
             [
@@ -620,24 +915,44 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
       {/* ==================== TAB 1: SINGLE DOWNLOADER ==================== */}
       {activeTab === 'single' && (
-        <div className="mt-4 space-y-4">
-          {/* URL Input */}
+        <div className="mt-4 space-y-3.5">
+          {/* Clean Everyday URL + Smart Detection Card */}
           <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
-            <label className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
-              {isTr ? 'Medya Bağlantısı' : 'Media URL'}
+            <label htmlFor="morph-link-input" className="block text-xs font-bold text-[var(--muted)]">
+              {isTr ? 'Medya bağlantısı' : 'Media link'}
             </label>
+
             <div className="mt-2 flex items-center gap-2">
-              <input
-                type="url"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://youtube.com/watch?v=... / instagram / tiktok / .mp4"
-                className="min-h-[46px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-              />
+              <div className="relative flex min-w-0 flex-1 items-center">
+                <input
+                  id="morph-link-input"
+                  type="url"
+                  value={url}
+                  onChange={(e) => {
+                    setUrl(e.target.value);
+                    if (linkError) onClearLinkError?.();
+                  }}
+                  placeholder={isTr ? 'Bağlantı yapıştır (https://...)' : 'Paste a link (https://...)'}
+                  className="min-h-[48px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-3.5 pr-9 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                {url.trim().length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUrl('');
+                      onClearLinkError?.();
+                    }}
+                    aria-label={isTr ? 'Temizle' : 'Clear'}
+                    className="absolute right-2 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={handlePasteSingle}
-                className="flex h-[46px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                className="flex h-[48px] shrink-0 items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
                 title={isTr ? 'Panodan Yapıştır' : 'Paste'}
               >
                 <Clipboard className="h-4 w-4 text-[var(--accent-text)]" />
@@ -645,36 +960,103 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </button>
             </div>
 
-            {/* Live Media Preview Card */}
-            {(metaLoading || meta) && (
-              <div className="mt-3 flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-2.5">
-                {meta?.thumbnailUrl ? (
-                  <img
-                    src={meta.thumbnailUrl}
-                    alt={meta.title}
-                    className="h-16 w-24 shrink-0 rounded-xl object-cover bg-black/20"
-                  />
-                ) : (
-                  <div className="flex h-16 w-24 shrink-0 items-center justify-center rounded-xl bg-[var(--surface)] text-[var(--muted)]">
-                    {metaLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Film className="h-5 w-5" />}
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded-md bg-[var(--accent)]/15 px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
-                      {meta?.platform || '...'}
-                    </span>
-                    <span className="font-mono-num text-[10px] font-semibold text-[var(--muted)]">
-                      ~{formatBytes(estimatedBytes)}
-                    </span>
-                  </div>
-                  <p className="mt-1 line-clamp-2 text-xs font-bold text-[var(--ink)]">
-                    {meta?.title || (isTr ? 'Bilgi alınıyor...' : 'Fetching metadata...')}
-                  </p>
-                  {meta?.author && (
-                    <p className="truncate text-[11px] text-[var(--muted)]">{meta.author}</p>
+            {/* Quiet supported platform icon strip when input is empty */}
+            {!url.trim() && smartDetectEnabled && (
+              <div className="mt-3 flex items-center justify-around px-1 text-[var(--muted)] opacity-65">
+                {SUPPORTED_PREVIEW_PLATFORMS.map((p) => (
+                  <span key={p.id} title={p.label} className="inline-flex items-center">
+                    <SmartPlatformIcon platformId={p.id} className="h-4 w-4" />
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Smart Platform & Content Detection Strip (zero-pill, unified with live metadata) */}
+            {smartAnalysis && (
+              <div
+                className="mt-3 rounded-2xl border bg-[var(--inset)] p-3 transition-colors"
+                style={{
+                  borderColor: `${smartAnalysis.accentHex}38`,
+                }}
+              >
+                <div className="flex items-center gap-3">
+                  {meta?.thumbnailUrl && !thumbFailed ? (
+                    <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-xl bg-black/25">
+                      <img
+                        src={meta.thumbnailUrl}
+                        alt={meta.title}
+                        referrerPolicy="no-referrer"
+                        onError={() => setThumbFailed(true)}
+                        className="h-full w-full object-cover"
+                      />
+                      <span
+                        className="absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-lg shadow-sm"
+                        style={{
+                          backgroundColor: `${smartAnalysis.accentHex}EB`,
+                          color: smartAnalysis.platformId === 'tiktok' ? '#09090B' : '#FFFFFF',
+                        }}
+                      >
+                        <SmartPlatformIcon platformId={smartAnalysis.platformId} className="h-3.5 w-3.5" />
+                      </span>
+                    </div>
+                  ) : (
+                    <div
+                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
+                      style={{
+                        backgroundColor: `${smartAnalysis.accentHex}1C`,
+                        color: smartAnalysis.accentHex,
+                      }}
+                    >
+                      {metaLoading ? (
+                        <Loader2 className="h-5 w-5 animate-spin" />
+                      ) : (
+                        <SmartPlatformIcon platformId={smartAnalysis.platformId} className="h-5 w-5" />
+                      )}
+                    </div>
                   )}
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-extrabold text-[var(--ink)]">
+                        {smartAnalysis.platformName}
+                      </span>
+                      <span className="text-[var(--muted)]">·</span>
+                      <span
+                        className="inline-flex items-center gap-1 font-semibold"
+                        style={{color: smartAnalysis.accentHex}}
+                      >
+                        {renderContentKindIcon(smartAnalysis.contentKind, 'h-3.5 w-3.5')}
+                        <span>{isTr ? smartAnalysis.contentTypeTr : smartAnalysis.contentTypeEn}</span>
+                      </span>
+                    </div>
+
+                    <p className="mt-0.5 line-clamp-1 text-xs font-medium text-[var(--ink)]">
+                      {meta?.title
+                        ? meta.title
+                        : metaLoading
+                          ? isTr
+                            ? 'İçerik bilgisi kontrol ediliyor…'
+                            : 'Inspecting link metadata…'
+                          : smartAnalysis.host}
+                    </p>
+
+                    {(meta?.author || meta?.durationSec) && (
+                      <p className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
+                        {meta?.author ? meta.author : ''}
+                        {meta?.author && meta?.durationSec ? ' · ' : ''}
+                        {meta?.durationSec ? (
+                          <span className="font-mono-num">{fmtSec(meta.durationSec)}</span>
+                        ) : null}
+                      </p>
+                    )}
+                  </div>
                 </div>
+
+                {(smartAnalysis.hintTr || smartAnalysis.hintEn) && (
+                  <p className="mt-2.5 border-t border-[var(--line)]/60 pt-2 text-[11px] leading-snug text-[var(--muted)]">
+                    {isTr ? smartAnalysis.hintTr : smartAnalysis.hintEn}
+                  </p>
+                )}
               </div>
             )}
 
@@ -684,7 +1066,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 [
                   {id: 'video' as const, icon: Film, tr: 'Video', en: 'Video'},
                   {id: 'audio' as const, icon: Music, tr: 'Ses / MP3', en: 'Audio'},
-                  {id: 'thumbnail' as const, icon: Globe, tr: 'Kapak', en: 'Cover'},
+                  {id: 'thumbnail' as const, icon: ImageIcon, tr: 'Kapak', en: 'Cover'},
                 ] as const
               ).map((f) => {
                 const Icon = f.icon;
@@ -694,7 +1076,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     key={f.id}
                     type="button"
                     onClick={() => setFormat(f.id)}
-                    className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-all ${
+                    className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border text-xs font-bold transition-all ${
                       active
                         ? 'border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--accent-text)]'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -707,43 +1089,68 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               })}
             </div>
 
-            {/* Quality & Codec Selector */}
-            {format !== 'thumbnail' && (
-              <div className="mt-3">
-                <p className="mb-1.5 text-[11px] font-bold text-[var(--muted)]">
-                  {isTr ? 'Çözünürlük / Kodek & Tahmini Boyut' : 'Resolution / Codec & Estimated Size'}
-                </p>
-                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                  {qualityChoices.map((q) => {
-                    const active = quality === q.id;
-                    const est = estimateSizeByQuality(q.id, meta?.durationSec ?? 210);
-                    return (
-                      <button
-                        key={q.id}
-                        type="button"
-                        onClick={() => setQuality(q.id)}
-                        className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition-colors ${
-                          active
-                            ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--ink)]'
-                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        <span className="text-xs font-bold text-[var(--ink)]">{q.label}</span>
-                        <span className="font-mono-num text-[10px] text-[var(--muted)]">
-                          {q.codec} · ~{formatBytes(est)}
-                        </span>
-                      </button>
-                    );
-                  })}
+            {/* Quality & Estimated Size: Bottom Sheet Trigger OR Classic Inline Grid */}
+            {format !== 'thumbnail' &&
+              (qualitySheetEnabled ? (
+                <button
+                  type="button"
+                  onClick={() => setQualitySheetOpen(true)}
+                  className="mt-3 flex min-h-[56px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 py-2.5 text-left transition-colors hover:border-[var(--accent)]/60 active:scale-[0.99]"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-[var(--muted)]">
+                      {isTr ? 'Kalite ve boyut' : 'Quality & size'}
+                    </p>
+                    <p className="mt-0.5 truncate text-sm font-bold text-[var(--ink)]">
+                      {selectedQualityInfo.label}
+                      <span className="ml-1.5 text-xs font-normal text-[var(--muted)]">
+                        · {selectedQualityInfo.codec}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="font-mono-num text-xs font-bold text-[var(--accent-text)]">
+                      ~{formatBytes(estimatedBytes)}
+                    </span>
+                    <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
+                  </div>
+                </button>
+              ) : (
+                <div className="mt-3">
+                  <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+                    {isTr ? 'Kalite ve tahmini boyut' : 'Quality & estimated size'}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {qualityChoices.map((q) => {
+                      const active = quality === q.id;
+                      const est = estimateSizeByQuality(q.id, meta?.durationSec ?? 210);
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => setQuality(q.id)}
+                          className={`flex min-h-[48px] flex-col justify-center rounded-2xl border px-3 py-2 text-left transition-colors ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--ink)]'
+                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
+                          }`}
+                        >
+                          <span className="truncate text-xs font-bold">{q.label}</span>
+                          <span className="font-mono-num truncate text-[11px] text-[var(--muted)]">
+                            {q.codec} · ~{formatBytes(est)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              ))}
 
-            {/* Quick Engine Picker + Parallel Range Accelerator & Auto-Category Strip */}
-            {!simpleMode && onChangePrefs && (
-              <div className="mt-3.5 space-y-2 pt-1">
+            {/* Pro-Only Controls: Engine Bar, Range Boost & Auto-Category (hidden by default; unlock in Experimental) */}
+            {isProDownloader && onChangePrefs && (
+              <div className="mt-3.5 space-y-2 border-t border-[var(--line)]/70 pt-3">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-semibold text-[var(--muted)] mr-1">
+                  <span className="mr-1 text-[11px] font-semibold text-[var(--muted)]">
                     {isTr ? 'Motor:' : 'Engine:'}
                   </span>
                   {(
@@ -769,7 +1176,6 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   ))}
                 </div>
 
-                {/* Parallel Range Speed Boost & Live Auto-Categorization Controls */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -803,17 +1209,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         ? 'border-amber-500/50 bg-amber-500/12 text-amber-400'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
                     }`}
-                    title={
-                      isTr
-                        ? 'Paralel HTTP Range parça sayısını değiştir (2× / 4× / 6× / 8× / Kapalı)'
-                        : 'Cycle parallel HTTP Range connections (2× / 4× / 6× / 8× / Off)'
-                    }
                   >
                     <Zap className="h-3 w-3" />
                     <span>
                       {prefs?.proDlRangeAccel !== false
                         ? isTr
-                          ? `${prefs?.proDlRangeConnections ?? 4}× Paralel Hızlandırıcı`
+                          ? `${prefs?.proDlRangeConnections ?? 4}× Hızlandırıcı`
                           : `${prefs?.proDlRangeConnections ?? 4}× Range Boost`
                         : isTr
                           ? 'Hızlandırıcı Kapalı'
@@ -850,8 +1251,216 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             )}
           </div>
 
-          {/* Trim Before Download + SponsorBlock Card */}
-          {!simpleMode && (
+          {/* Smart Error & Backup Engine Suggestion Card (shown ONLY when a download fails) */}
+          {linkError &&
+            (errorAdvisorEnabled ? (
+              (() => {
+                const isYouTubeErr =
+                  smartAnalysis?.platformId === 'youtube' ||
+                  smartAnalysis?.platformId === 'youtube_music' ||
+                  /(?:youtube\.com|youtu\.be)/i.test(linkError.url);
+                const hasCobaltUrl = Boolean((prefs?.cobaltUrl || '').trim());
+                const headline = linkError.isInstagram
+                  ? isTr
+                    ? 'Instagram erişim doğrulaması istedi'
+                    : 'Instagram requested access verification'
+                  : isYouTubeErr
+                    ? isTr
+                      ? 'YouTube sunucu doğrulamasına takıldı'
+                      : 'YouTube blocked server fetch'
+                    : isTr
+                      ? 'İndirme tamamlanamadı'
+                      : 'Download could not complete';
+
+                // Platform-ranked untried engine order
+                const nativeOrder: Array<{id: DownloadEngineId; tr: string; en: string}> = isYouTubeErr
+                  ? [
+                      {id: 'newpipe', tr: 'NewPipe ile Dene', en: 'Try with NewPipe'},
+                      {id: 'ytdlp_native', tr: 'yt-dlp ile Dene', en: 'Try with yt-dlp'},
+                    ]
+                  : [
+                      {id: 'ytdlp_native', tr: 'yt-dlp ile Dene', en: 'Try with yt-dlp'},
+                      {id: 'newpipe', tr: 'NewPipe ile Dene', en: 'Try with NewPipe'},
+                    ];
+                const candidateEngines = [
+                  ...(isNativeApp() ? nativeOrder : []),
+                  ...(hasCobaltUrl
+                    ? [{id: 'cobalt' as DownloadEngineId, tr: 'Cobalt ile Dene', en: 'Try with Cobalt'}]
+                    : []),
+                ].filter((e) => !linkError.triedEngines.includes(e.id));
+
+                return (
+                  <div className="space-y-3 rounded-3xl border border-amber-500/35 bg-amber-500/8 p-4">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-amber-500/18 text-amber-400">
+                          <AlertTriangle className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-extrabold text-[var(--ink)]">{headline}</p>
+                          <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
+                            {linkError.message}
+                          </p>
+                        </div>
+                      </div>
+                      {onClearLinkError && (
+                        <button
+                          type="button"
+                          onClick={onClearLinkError}
+                          aria-label={isTr ? 'Kapat' : 'Dismiss'}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {linkError.triedLabels.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-amber-500/20 pt-2.5 text-xs">
+                        <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                        <span className="text-[var(--muted)]">
+                          {linkError.triedLabels.length > 1
+                            ? isTr
+                              ? 'Otomatik yedek denendi:'
+                              : 'Auto-fallback tried:'
+                            : isTr
+                              ? 'Denenen motor:'
+                              : 'Engine tried:'}
+                        </span>
+                        <span className="font-bold text-[var(--ink)]">
+                          {linkError.triedLabels.join(' → ')}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="space-y-2.5">
+                      <p className="text-xs font-semibold text-[var(--ink)]">
+                        {isTr ? 'Önerilen adımlar:' : 'Recommended actions:'}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {candidateEngines.map((eng) => (
+                          <button
+                            key={eng.id}
+                            type="button"
+                            onClick={() =>
+                              triggerSingleDownload('none', linkError.format, linkError.quality, eng.id)
+                            }
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            <span>{isTr ? eng.tr : eng.en}</span>
+                          </button>
+                        ))}
+                        {candidateEngines.length === 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              triggerSingleDownload('none', linkError.format, linkError.quality)
+                            }
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            <span>{isTr ? 'Tekrar Dene' : 'Try Again'}</span>
+                          </button>
+                        )}
+                        {linkError.isInstagram && !isProDownloader && onChangePrefs && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onChangePrefs((p) => ({...p, expProDownloader: true}));
+                              setShowProOptions(true);
+                            }}
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                          >
+                            <Cookie className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                            <span>{isTr ? 'Çerez Profilini Aç' : 'Open Cookie Profile'}</span>
+                          </button>
+                        )}
+                        {linkError.format !== 'thumbnail' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormat('thumbnail');
+                              triggerSingleDownload('none', 'thumbnail', quality);
+                            }}
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                          >
+                            <ImageIcon className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                            <span>{isTr ? 'Kapak Görseli İndir' : 'Download Cover'}</span>
+                          </button>
+                        )}
+                        {onOpenSettings && (
+                          <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                          >
+                            <Settings className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                            <span>
+                              {!hasCobaltUrl
+                                ? isTr
+                                  ? 'Cobalt / Motor Ekle'
+                                  : 'Add Cobalt / Engine'
+                                : isTr
+                                  ? 'İndirme Motorları'
+                                  : 'Download Engines'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-[var(--muted)]">
+                        {linkError.isInstagram
+                          ? isTr
+                            ? 'Instagram bağlantıları bazen giriş doğrulaması ister. Ayarlar → İndirme Motorları üzerinden Cobalt veya yt-dlp sunucusu tanımlayabilir ya da çerez profiliyle tekrar deneyebilirsin.'
+                            : 'Instagram often enforces login checks. Configure Cobalt or a yt-dlp server in Settings → Download Engines, or retry with a cookie profile.'
+                          : isYouTubeErr
+                            ? isTr
+                              ? 'YouTube bot doğrulamalarında Android üzerinde NewPipe/yt-dlp, web üzerinde Cobalt sunucusu en yüksek başarı oranını verir.'
+                              : 'For YouTube bot checks, NewPipe/yt-dlp on Android or a Cobalt server on web offers the highest reliability.'
+                            : isTr
+                              ? 'Ayarlar → İndirme Motorları bölümünden Cobalt, NewPipe veya yt-dlp ekleyerek engelli bağlantılarda otomatik yedekleme kullanabilirsin.'
+                              : 'Configure Cobalt, NewPipe, or yt-dlp in Settings → Download Engines for automatic backup downloads.'}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
+              <div className="flex items-start gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-[var(--ink)]">
+                    {isTr ? 'İndirme tamamlanamadı' : 'Download could not complete'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                    {linkError.message}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => triggerSingleDownload('none', linkError.format, linkError.quality)}
+                    className="flex h-8 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)]"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>{isTr ? 'Tekrar' : 'Retry'}</span>
+                  </button>
+                  {onClearLinkError && (
+                    <button
+                      type="button"
+                      onClick={onClearLinkError}
+                      aria-label={isTr ? 'Kapat' : 'Dismiss'}
+                      className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--muted)] hover:text-[var(--ink)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+
+          {/* Trim Before Download + SponsorBlock Card (Experimental Pro Mode only) */}
+          {isProDownloader && (
           <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3">
             {/* Trim Range */}
             <div className="flex items-center justify-between gap-3">
@@ -1070,7 +1679,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           </div>
           )}
 
-          {/* Primary Download + Chain Actions */}
+          {/* Primary Download + Pro-only Chain Actions */}
           <div className="space-y-2">
             <button
               type="button"
@@ -1080,13 +1689,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             >
               <Download className="h-4.5 w-4.5" />
               <span>
-                {isTr
-                  ? `İndir (${format === 'thumbnail' ? 'Kapak' : quality.toUpperCase()})`
-                  : `Download (${format === 'thumbnail' ? 'Cover' : quality.toUpperCase()})`}
+                {format === 'thumbnail'
+                  ? isTr
+                    ? 'Kapak İndir'
+                    : 'Download Cover'
+                  : isTr
+                    ? `İndir · ${selectedQualityInfo.shortLabel}`
+                    : `Download · ${selectedQualityInfo.shortLabel}`}
               </span>
             </button>
 
-            {!simpleMode && (
+            {isProDownloader && (
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -1350,6 +1963,93 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Quality & Estimated Size Bottom Sheet ("Alt Kutucuk") */}
+      {qualitySheetOpen && qualitySheetEnabled && format !== 'thumbnail' && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-[2px] sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isTr ? 'Kalite ve Boyut Seç' : 'Select Quality & Size'}
+          onClick={() => setQualitySheetOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-t-3xl border border-[var(--line)] bg-[var(--surface)] px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl sm:rounded-3xl sm:pb-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3.5 h-1.5 w-10 rounded-full bg-[var(--line)] sm:hidden" />
+            <div className="mb-3.5 flex items-center justify-between gap-2 px-0.5">
+              <div>
+                <h3 className="text-base font-extrabold text-[var(--ink)]">
+                  {format === 'audio'
+                    ? isTr
+                      ? 'Ses kalitesi ve boyut'
+                      : 'Audio quality & size'
+                    : isTr
+                      ? 'Video kalitesi ve boyut'
+                      : 'Video quality & size'}
+                </h3>
+                <p className="text-xs text-[var(--muted)]">
+                  {isTr ? 'Çözünürlük ve tahmini dosya boyutunu seç' : 'Pick target quality and estimated file size'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQualitySheetOpen(false)}
+                aria-label={isTr ? 'Kapat' : 'Close'}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+              {qualityChoices.map((q) => {
+                const active = quality === q.id;
+                const est = estimateSizeByQuality(q.id, meta?.durationSec ?? 210);
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => {
+                      setQuality(q.id);
+                      setQualitySheetOpen(false);
+                    }}
+                    className={`flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors active:bg-[var(--accent)]/12 ${
+                      active
+                        ? 'bg-[var(--accent)]/12 text-[var(--ink)]'
+                        : 'text-[var(--ink)] hover:bg-[var(--surface)]/70'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[var(--ink)]">{q.label}</p>
+                      <p className="text-xs text-[var(--muted)]">{q.codec}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <span
+                        className={`font-mono-num text-xs font-bold ${
+                          active ? 'text-[var(--accent-text)]' : 'text-[var(--muted)]'
+                        }`}
+                      >
+                        ~{formatBytes(est)}
+                      </span>
+                      <span
+                        className={`flex h-5 w-5 items-center justify-center rounded-full border ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                            : 'border-[var(--line)] bg-transparent text-transparent'
+                        }`}
+                      >
+                        <Check className="h-3 w-3" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
     </div>

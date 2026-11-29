@@ -6,6 +6,10 @@ export interface WheelOuterShapeGeometry {
   polygonPoints?: string;
   baseRotationDeg: number;
   defaultBorderRadius: string;
+  /** Safe inner SVG scale multiplier derived from each shape's inscribed circle so inner icons never clip. */
+  innerScale: number;
+  /** Optical vertical centroid offset (as % of outer shell height) for asymmetric polygons like pentagon/delta/star. */
+  innerOffsetY: number;
 }
 
 /** Migrate retired organic/legacy outer shape IDs to geometric equivalents without breaking saved prefs. */
@@ -32,6 +36,61 @@ export function normalizeWheelOuterShape(shape?: WheelIconStylePref | null): Whe
   }
 }
 
+/** Map legacy circular shape IDs or modern outer shapes to their paired automatic inner core. */
+export function resolveAutoWheelInnerCore(
+  shape?: WheelIconStylePref | null
+): Exclude<WheelInnerStylePref, 'auto'> {
+  switch (shape) {
+    case 'morph':
+      return 'morph_m';
+    case 'gear':
+      return 'gear_hub';
+    case 'compass':
+      return 'polar_star';
+    case 'hex':
+      return 'hex_core';
+    default:
+      break;
+  }
+
+  switch (normalizeWheelOuterShape(shape)) {
+    case 'wheel':
+      return 'wheel_spokes';
+    case 'squircle':
+      return 'grid_quad';
+    case 'diamond':
+      return 'diamond_core';
+    case 'pill_dock':
+      return 'wheel_spokes';
+    case 'octa_shield':
+      return 'crosshair';
+    case 'blade_hex':
+      return 'turbine';
+    case 'star_prism':
+      return 'orbit';
+    case 'shield_crest':
+      return 'diamond_core';
+    case 'chamfer_box':
+      return 'grid_quad';
+    case 'penta_crest':
+      return 'polar_star';
+    case 'hex_tall':
+      return 'hex_core';
+    case 'octa_star':
+      return 'aperture';
+    case 'star_five':
+      return 'polar_star';
+    case 'star_six':
+      return 'aperture';
+    case 'plus_cross':
+      return 'crosshair';
+    case 'delta_tri':
+      return 'prism_tri';
+    default:
+      return 'minimal_dot';
+  }
+}
+
 export function isPolygonOuterShape(shape: WheelIconStylePref): boolean {
   const s = normalizeWheelOuterShape(shape);
   return (
@@ -42,7 +101,11 @@ export function isPolygonOuterShape(shape: WheelIconStylePref): boolean {
     s === 'chamfer_box' ||
     s === 'penta_crest' ||
     s === 'hex_tall' ||
-    s === 'octa_star'
+    s === 'octa_star' ||
+    s === 'star_five' ||
+    s === 'star_six' ||
+    s === 'plus_cross' ||
+    s === 'delta_tri'
   );
 }
 
@@ -54,6 +117,8 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         polygonPoints: '29,2 71,2 98,29 98,71 71,98 29,98 2,71 2,29',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
+        innerScale: 0.96,
+        innerOffsetY: 0,
       };
     case 'blade_hex':
       return {
@@ -61,13 +126,17 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         polygonPoints: '25,5 75,5 98,50 75,95 25,95 2,50',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
+        innerScale: 0.94,
+        innerOffsetY: 0,
       };
     case 'star_prism':
       return {
-        clipPath: 'polygon(50% 2%, 66% 34%, 98% 50%, 66% 66%, 50% 98%, 34% 66%, 2% 50%, 34% 34%)',
-        polygonPoints: '50,2 66,34 98,50 66,66 50,98 34,66 2,50 34,34',
+        clipPath: 'polygon(50% 2%, 67% 33%, 98% 50%, 67% 67%, 50% 98%, 33% 67%, 2% 50%, 33% 33%)',
+        polygonPoints: '50,2 67,33 98,50 67,67 50,98 33,67 2,50 33,33',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
+        innerScale: 0.72,
+        innerOffsetY: 0,
       };
     case 'shield_crest':
       return {
@@ -75,13 +144,17 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         polygonPoints: '50,3 94,25 86,77 50,98 14,77 6,25',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
+        innerScale: 0.88,
+        innerOffsetY: -1.5,
       };
     case 'chamfer_box':
       return {
-        clipPath: 'polygon(18% 4%, 82% 4%, 96% 18%, 96% 82%, 82% 96%, 18% 96%, 4% 82%, 4% 18%)',
-        polygonPoints: '18,4 82,4 96,18 96,82 82,96 18,96 4,82 4,18',
+        clipPath: 'polygon(24% 4%, 96% 4%, 96% 76%, 76% 96%, 4% 96%, 4% 24%)',
+        polygonPoints: '24,4 96,4 96,76 76,96 4,96 4,24',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
+        innerScale: 0.94,
+        innerOffsetY: 0,
       };
     case 'penta_crest':
       return {
@@ -89,6 +162,8 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         polygonPoints: '50,4 96,37 78,94 22,94 4,37',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
+        innerScale: 0.86,
+        innerOffsetY: 3.5,
       };
     case 'hex_tall':
       return {
@@ -96,6 +171,8 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         polygonPoints: '50,2 90,26 90,74 50,98 10,74 10,26',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
+        innerScale: 0.88,
+        innerOffsetY: 0,
       };
     case 'octa_star':
       return {
@@ -105,28 +182,92 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
           '50,2 62,22 84,16 78,38 98,50 78,62 84,84 62,78 50,98 38,78 16,84 22,62 2,50 22,38 16,16 38,22',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
+        innerScale: 0.82,
+        innerOffsetY: 0,
+      };
+    case 'star_five':
+      return {
+        clipPath:
+          'polygon(50% 5%, 64% 35%, 97% 39%, 73% 62%, 79% 94%, 50% 79%, 21% 94%, 27% 62%, 3% 39%, 36% 35%)',
+        polygonPoints: '50,5 64,35 97,39 73,62 79,94 50,79 21,94 27,62 3,39 36,35',
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+        innerScale: 0.72,
+        innerOffsetY: 4.5,
+      };
+    case 'star_six':
+      return {
+        clipPath:
+          'polygon(50% 2%, 66% 23%, 92% 26%, 81% 50%, 92% 74%, 66% 77%, 50% 98%, 34% 77%, 8% 74%, 19% 50%, 8% 26%, 34% 23%)',
+        polygonPoints:
+          '50,2 66,23 92,26 81,50 92,74 66,77 50,98 34,77 8,74 19,50 8,26 34,23',
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+        innerScale: 0.8,
+        innerOffsetY: 0,
+      };
+    case 'plus_cross':
+      return {
+        clipPath:
+          'polygon(32% 4%, 68% 4%, 68% 32%, 96% 32%, 96% 68%, 68% 68%, 68% 96%, 32% 96%, 32% 68%, 4% 68%, 4% 32%, 32% 32%)',
+        polygonPoints:
+          '32,4 68,4 68,32 96,32 96,68 68,68 68,96 32,96 32,68 4,68 4,32 32,32',
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+        innerScale: 0.78,
+        innerOffsetY: 0,
+      };
+    case 'delta_tri':
+      return {
+        clipPath: 'polygon(45% 6%, 55% 6%, 95% 80%, 90% 90%, 10% 90%, 5% 80%)',
+        polygonPoints: '45,6 55,6 95,80 90,90 10,90 5,80',
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+        innerScale: 0.78,
+        innerOffsetY: 9.5,
       };
     case 'diamond':
       return {
         baseRotationDeg: 45,
         defaultBorderRadius: '24%',
+        innerScale: 0.9,
+        innerOffsetY: 0,
       };
     case 'squircle':
       return {
         baseRotationDeg: 0,
         defaultBorderRadius: '30%',
+        innerScale: 1,
+        innerOffsetY: 0,
       };
     case 'pill_dock':
       return {
         baseRotationDeg: 0,
         defaultBorderRadius: '9999px',
+        innerScale: 1,
+        innerOffsetY: 0,
       };
     default:
       return {
         baseRotationDeg: 0,
         defaultBorderRadius: '50%',
+        innerScale: 1,
+        innerOffsetY: 0,
       };
   }
+}
+
+/** Derive centered polygon vertices ([-halfExtent, +halfExtent]) for burn corona / aura perimeter tracing. */
+export function getWheelOuterPolygonVerts(
+  shape: WheelIconStylePref,
+  halfExtent = 29
+): Array<[number, number]> | null {
+  const geom = getWheelOuterShapeGeometry(shape);
+  if (!geom.polygonPoints) return null;
+  return geom.polygonPoints.split(' ').map((pair) => {
+    const [x, y] = pair.split(',').map(Number);
+    return [((x - 50) / 50) * halfExtent, ((y - 50) / 50) * halfExtent];
+  });
 }
 
 export const WheelPolygonBorder: React.FC<{
@@ -167,36 +308,40 @@ export function renderWheelOuterOutlineSvg(shape: WheelIconStylePref): React.Rea
       .split(' ')
       .map((pair) => {
         const [x, y] = pair.split(',').map(Number);
-        return `${(2.8 + x * 0.224).toFixed(1)},${(2.8 + y * 0.224).toFixed(1)}`;
+        return `${(3.2 + x * 0.216).toFixed(1)},${(3.2 + y * 0.216).toFixed(1)}`;
       })
       .join(' ');
-    return <polygon points={scaled} stroke="currentColor" strokeWidth="1.95" strokeLinejoin="round" />;
+    return <polygon points={scaled} stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" />;
   }
   switch (s) {
     case 'squircle':
-      return <rect x="4.5" y="4.5" width="19" height="19" rx="5.5" stroke="currentColor" strokeWidth="2" />;
+      return <rect x="4.6" y="4.6" width="18.8" height="18.8" rx="5.4" stroke="currentColor" strokeWidth="1.95" />;
     case 'diamond':
       return (
         <rect
-          x="7"
-          y="7"
-          width="14"
-          height="14"
-          rx="3.2"
+          x="7.2"
+          y="7.2"
+          width="13.6"
+          height="13.6"
+          rx="3"
           transform="rotate(45 14 14)"
           stroke="currentColor"
-          strokeWidth="2"
+          strokeWidth="1.95"
         />
       );
     case 'pill_dock':
-      return <rect x="2.5" y="8" width="23" height="12" rx="6" stroke="currentColor" strokeWidth="2" />;
+      return <rect x="2.8" y="8.2" width="22.4" height="11.6" rx="5.8" stroke="currentColor" strokeWidth="1.95" />;
     case 'wheel':
     default:
-      return <circle cx="14" cy="14" r="9.5" stroke="currentColor" strokeWidth="2" />;
+      return <circle cx="14" cy="14" r="9.4" stroke="currentColor" strokeWidth="1.95" />;
   }
 }
 
-/** Shared 28x28 inner core SVG used by both Settings preview/grid and the live WheelMenu FAB. */
+/**
+ * Shared 28x28 inner core SVG used by both Settings preview/grid and the live WheelMenu FAB.
+ * Every glyph is strictly bounded within r <= 9.0 around (14, 14) so it stays optically centered
+ * and never clips inside any outer polygon when paired with shapeGeom.innerScale.
+ */
 export function renderWheelInnerCoreSvg(
   coreId: WheelInnerStylePref,
   tone = 'currentColor',
@@ -206,8 +351,8 @@ export function renderWheelInnerCoreSvg(
     case 'auto':
       return (
         <>
-          <circle cx="14" cy="14" r="8.5" stroke={tone} strokeWidth="1.7" strokeDasharray="3 2.3" />
-          <circle cx="14" cy="14" r="2.8" fill={tone} />
+          <circle cx="14" cy="14" r="8.2" stroke={tone} strokeWidth="1.75" strokeDasharray="3 2.3" />
+          <circle cx="14" cy="14" r="2.7" fill={tone} />
         </>
       );
     case 'wheel_spokes':
@@ -216,40 +361,59 @@ export function renderWheelInnerCoreSvg(
           {[0, 60, 120, 180, 240, 300].map((deg) => {
             const a1 = ((deg - 82) * Math.PI) / 180;
             const a2 = ((deg - 38) * Math.PI) / 180;
-            const r = 9.4;
+            const r = 8.6;
             return (
               <path
                 key={deg}
                 d={`M ${(14 + r * Math.cos(a1)).toFixed(2)} ${(14 + r * Math.sin(a1)).toFixed(2)} A ${r} ${r} 0 0 1 ${(14 + r * Math.cos(a2)).toFixed(2)} ${(14 + r * Math.sin(a2)).toFixed(2)}`}
                 stroke={tone}
-                strokeWidth="2.1"
+                strokeWidth="2"
                 strokeLinecap="round"
               />
             );
           })}
-          <circle cx="14" cy="14" r={2.4 + toothReveal * 0.5} fill={tone} />
+          <circle cx="14" cy="14" r={2.3 + toothReveal * 0.5} fill={tone} />
         </>
       );
     case 'morph_m':
       return (
         <>
-          <circle cx="14" cy="14" r="9.4" stroke={tone} strokeWidth="1.6" strokeOpacity="0.4" />
-          <text x="14" y="18" textAnchor="middle" fontSize="13.5" fontWeight="800" fill={tone}>
-            m
-          </text>
+          <circle cx="14" cy="14" r="8.8" stroke={tone} strokeWidth="1.55" strokeOpacity="0.45" />
+          <path
+            d="M 8.9 17.4 V 12.6 C 8.9 11.3 10.0 10.7 11.2 10.7 C 12.4 10.7 13.4 11.4 14.0 12.4 C 14.6 11.4 15.6 10.7 16.8 10.7 C 18.0 10.7 19.1 11.3 19.1 12.6 V 17.4 M 14.0 12.4 V 17.4"
+            stroke={tone}
+            strokeWidth="1.95"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
         </>
       );
     case 'gear_hub':
       return (
         <>
-          <circle cx="14" cy="14" r="6.8" stroke={tone} strokeWidth="2.4" strokeDasharray="3.1 2" />
-          <circle cx="14" cy="14" r={2.8 + toothReveal * 0.5} fill={tone} />
+          <circle cx="14" cy="14" r="5.6" stroke={tone} strokeWidth="1.85" />
+          {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => {
+            const rad = (deg * Math.PI) / 180;
+            return (
+              <line
+                key={deg}
+                x1={(14 + 6.4 * Math.cos(rad)).toFixed(2)}
+                y1={(14 + 6.4 * Math.sin(rad)).toFixed(2)}
+                x2={(14 + 8.7 * Math.cos(rad)).toFixed(2)}
+                y2={(14 + 8.7 * Math.sin(rad)).toFixed(2)}
+                stroke={tone}
+                strokeWidth="2.05"
+                strokeLinecap="round"
+              />
+            );
+          })}
+          <circle cx="14" cy="14" r={2.3 + toothReveal * 0.45} fill={tone} />
         </>
       );
     case 'polar_star':
       return (
         <path
-          d="M14 4.5 L16.5 11.5 L23.5 14 L16.5 16.5 L14 23.5 L11.5 16.5 L4.5 14 L11.5 11.5 Z"
+          d="M14 5.2 L16.3 11.7 L22.8 14 L16.3 16.3 L14 22.8 L11.7 16.3 L5.2 14 L11.7 11.7 Z"
           fill={tone}
         />
       );
@@ -257,12 +421,12 @@ export function renderWheelInnerCoreSvg(
       return (
         <>
           <polygon
-            points="14,4.5 22,9 22,19 14,23.5 6,19 6,9"
+            points="14,5.2 21.6,9.6 21.6,18.4 14,22.8 6.4,18.4 6.4,9.6"
             stroke={tone}
-            strokeWidth="1.9"
+            strokeWidth="1.85"
             strokeLinejoin="round"
           />
-          <circle cx="14" cy="14" r={2.6 + toothReveal * 0.5} fill={tone} />
+          <circle cx="14" cy="14" r={2.5 + toothReveal * 0.45} fill={tone} />
         </>
       );
     case 'turbine':
@@ -271,41 +435,41 @@ export function renderWheelInnerCoreSvg(
           {[0, 120, 240].map((deg) => (
             <path
               key={deg}
-              d="M14 14 Q 18 7.5 22.8 10.5 Q 19.5 14.5 14 14 Z"
+              d="M14 14 Q 17.5 8.2 22.0 10.8 Q 19.0 14.4 14 14 Z"
               fill={tone}
               transform={`rotate(${deg} 14 14)`}
             />
           ))}
-          <circle cx="14" cy="14" r={2.4 + toothReveal * 0.5} fill={tone} />
+          <circle cx="14" cy="14" r={2.3 + toothReveal * 0.45} fill={tone} />
         </>
       );
     case 'orbit':
       return (
         <>
           <path
-            d="M 8.2 10.2 A 6.9 6.9 0 0 1 19.8 10.2"
+            d="M 8.4 10.3 A 6.7 6.7 0 0 1 19.6 10.3"
             stroke={tone}
-            strokeWidth="2.1"
+            strokeWidth="2"
             strokeLinecap="round"
           />
           <path
-            d="M 19.8 17.8 A 6.9 6.9 0 0 1 8.2 17.8"
+            d="M 19.6 17.7 A 6.7 6.7 0 0 1 8.4 17.7"
             stroke={tone}
-            strokeWidth="2.1"
+            strokeWidth="2"
             strokeLinecap="round"
             strokeOpacity="0.82"
           />
-          <circle cx="20.0" cy="10.4" r="1.55" fill={tone} />
-          <circle cx="8.0" cy="17.6" r="1.55" fill={tone} fillOpacity="0.85" />
-          <circle cx="14" cy="14" r={2.5 + toothReveal * 0.5} fill={tone} />
+          <circle cx="19.8" cy="10.5" r="1.45" fill={tone} />
+          <circle cx="8.2" cy="17.5" r="1.45" fill={tone} fillOpacity="0.85" />
+          <circle cx="14" cy="14" r={2.35 + toothReveal * 0.45} fill={tone} />
         </>
       );
     case 'bolt':
       return (
         <>
-          <circle cx="14" cy="14" r="9.6" stroke={tone} strokeWidth="1.5" strokeOpacity="0.38" />
+          <circle cx="14" cy="14" r="8.8" stroke={tone} strokeWidth="1.5" strokeOpacity="0.4" />
           <path
-            d="M15.4 5.4 L9.0 14.6 H13.6 L12.5 22.6 L19.0 13.2 H14.4 Z"
+            d="M15.1 6.6 L9.6 14.5 H13.7 L12.8 21.4 L18.4 13.5 H14.3 Z"
             fill={tone}
             strokeLinejoin="round"
           />
@@ -315,30 +479,85 @@ export function renderWheelInnerCoreSvg(
       return (
         <>
           <polygon
-            points="14,4.2 22.8,14 14,23.8 5.2,14"
+            points="14,5.0 23.0,14 14,23.0 5.0,14"
             stroke={tone}
-            strokeWidth="1.9"
+            strokeWidth="1.85"
             strokeLinejoin="round"
           />
-          <polygon points="14,8.6 18.4,14 14,19.4 9.6,14" fill={tone} />
+          <polygon points="14,9.3 18.7,14 14,18.7 9.3,14" fill={tone} />
         </>
       );
     case 'infinity_loop':
       return (
         <path
-          d="M9.6 17.6 C6.7 17.6 4.8 15.8 4.8 14 C4.8 12.2 6.7 10.4 9.6 10.4 C12.4 10.4 15.6 17.6 18.4 17.6 C21.3 17.6 23.2 15.8 23.2 14 C23.2 12.2 21.3 10.4 18.4 10.4 C15.6 10.4 12.4 17.6 9.6 17.6 Z"
+          d="M9.7 17.3 C7.2 17.3 5.6 15.8 5.6 14 C5.6 12.2 7.2 10.7 9.7 10.7 C12.2 10.7 15.8 17.3 18.3 17.3 C20.8 17.3 22.4 15.8 22.4 14 C22.4 12.2 20.8 10.7 18.3 10.7 C15.8 10.7 12.2 17.3 9.7 17.3 Z"
           stroke={tone}
-          strokeWidth="2.1"
+          strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
+      );
+    case 'crosshair':
+      return (
+        <>
+          <circle cx="14" cy="14" r="6.2" stroke={tone} strokeWidth="1.7" strokeOpacity="0.7" />
+          <line x1="14" y1="5.2" x2="14" y2="9.2" stroke={tone} strokeWidth="1.9" strokeLinecap="round" />
+          <line x1="14" y1="18.8" x2="14" y2="22.8" stroke={tone} strokeWidth="1.9" strokeLinecap="round" />
+          <line x1="5.2" y1="14" x2="9.2" y2="14" stroke={tone} strokeWidth="1.9" strokeLinecap="round" />
+          <line x1="18.8" y1="14" x2="22.8" y2="14" stroke={tone} strokeWidth="1.9" strokeLinecap="round" />
+          <circle cx="14" cy="14" r={2.0 + toothReveal * 0.4} fill={tone} />
+        </>
+      );
+    case 'grid_quad':
+      return (
+        <>
+          <rect x="6.8" y="6.8" width="5.8" height="5.8" rx="1.7" stroke={tone} strokeWidth="1.8" />
+          <rect x="15.4" y="6.8" width="5.8" height="5.8" rx="1.7" stroke={tone} strokeWidth="1.8" />
+          <rect x="6.8" y="15.4" width="5.8" height="5.8" rx="1.7" stroke={tone} strokeWidth="1.8" />
+          <rect x="15.4" y="15.4" width="5.8" height="5.8" rx="1.7" fill={tone} />
+        </>
+      );
+    case 'aperture':
+      return (
+        <>
+          <circle cx="14" cy="14" r="8.6" stroke={tone} strokeWidth="1.55" strokeOpacity="0.48" />
+          {[0, 60, 120, 180, 240, 300].map((deg) => {
+            const rad = (deg * Math.PI) / 180;
+            const nextRad = ((deg + 75) * Math.PI) / 180;
+            return (
+              <line
+                key={deg}
+                x1={(14 + 3.0 * Math.cos(rad)).toFixed(2)}
+                y1={(14 + 3.0 * Math.sin(rad)).toFixed(2)}
+                x2={(14 + 8.1 * Math.cos(nextRad)).toFixed(2)}
+                y2={(14 + 8.1 * Math.sin(nextRad)).toFixed(2)}
+                stroke={tone}
+                strokeWidth="1.7"
+                strokeLinecap="round"
+              />
+            );
+          })}
+          <circle cx="14" cy="14" r={1.8 + toothReveal * 0.35} fill={tone} />
+        </>
+      );
+    case 'prism_tri':
+      return (
+        <>
+          <polygon
+            points="14,5.8 21.5,18.8 6.5,18.8"
+            stroke={tone}
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
+          <circle cx="14" cy="14.5" r={2.2 + toothReveal * 0.45} fill={tone} />
+        </>
       );
     case 'minimal_dot':
     default:
       return (
         <>
-          <circle cx="14" cy="14" r="8.6" stroke={tone} strokeWidth="1.9" strokeOpacity="0.55" />
-          <circle cx="14" cy="14" r={3.5 + toothReveal * 0.5} fill={tone} />
+          <circle cx="14" cy="14" r="8.4" stroke={tone} strokeWidth="1.85" strokeOpacity="0.58" />
+          <circle cx="14" cy="14" r={3.3 + toothReveal * 0.5} fill={tone} />
         </>
       );
   }

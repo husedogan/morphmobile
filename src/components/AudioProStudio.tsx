@@ -1,5 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   Disc3,
   Download,
@@ -11,22 +13,26 @@ import {
   RotateCcw,
   Scissors,
   Sliders,
-  Sparkles,
   Upload,
-  Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {Prefs, formatBytes} from '../data/models';
 import {
+  AUDIO_EFFECT_MODELS,
+  AudioEffectModelId,
+  AudioEffectQueueItem,
   EQ_FREQUENCIES,
   EQ_PRESETS,
   Id3Tags,
   SilenceSegment,
+  connectAudioEffectQueue,
+  createAudioEffectQueueItem,
   decodeAudioBlob,
   detectSilenceSegments,
   extractWaveformPeaks,
+  getAudioEffectModel,
   processAudioStudio,
   readId3Tags,
   writeId3Tags,
@@ -93,8 +99,11 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
   const analyserRef = useRef<AnalyserNode | null>(null);
   const playRafRef = useRef<number>(0);
 
-  // DSP: EQ, Denoise, Compressor, Normalize
+  // DSP: EQ, Effect Processing Queue, Denoise, Compressor, Normalize
   const [eqBands, setEqBands] = useState<number[]>(() => [...EQ_PRESETS.flat.bands]);
+  const [effectQueue, setEffectQueue] = useState<AudioEffectQueueItem[]>(() =>
+    (prefs?.proAudioEffectQueue ?? []).map((id) => createAudioEffectQueueItem(id))
+  );
   const [denoiseStrength, setDenoiseStrength] = useState(0);
   const [compressorEnabled, setCompressorEnabled] = useState(false);
   const [normalizeEnabled, setNormalizeEnabled] = useState(true);
@@ -114,6 +123,25 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
 
+  const toggleEffectInQueue = (id: AudioEffectModelId) => {
+    setEffectQueue((prev) => {
+      const exists = prev.some((item) => item.id === id);
+      if (exists) return prev.filter((item) => item.id !== id);
+      return [...prev, createAudioEffectQueueItem(id)];
+    });
+  };
+
+  const moveQueuedEffect = (index: number, delta: -1 | 1) => {
+    setEffectQueue((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
   useEffect(() => {
     if (open) {
       setTab(initialTab);
@@ -122,6 +150,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         const presetKey = prefs.proAudioDefaultEq ?? 'flat';
         const preset = EQ_PRESETS[presetKey] ?? EQ_PRESETS.flat;
         setEqBands([...preset.bands]);
+        setEffectQueue((prefs.proAudioEffectQueue ?? []).map((id) => createAudioEffectQueueItem(id)));
         setNormalizeEnabled(prefs.proAudioNormalizeDefault !== false);
         setCompressorEnabled(Boolean(prefs.proAudioCompressorDefault));
         if (typeof prefs.proAudioSilenceThresholdDb === 'number') {
@@ -136,6 +165,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     initialFile,
     initialTab,
     prefs?.proAudioDefaultEq,
+    prefs?.proAudioEffectQueue,
     prefs?.proAudioNormalizeDefault,
     prefs?.proAudioCompressorDefault,
     prefs?.proAudioSilenceThresholdDb,
@@ -417,6 +447,11 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
       head = bq;
     }
 
+    // Live Audio Effect Processing Queue preview
+    if (effectQueue.some((fx) => fx.enabled && fx.intensity > 0)) {
+      head = connectAudioEffectQueue(ctx, head, effectQueue);
+    }
+
     // Experimental Live Web Audio DSP Preview: Denoise filters + Dynamics Compressor
     if (expAudioLiveDspPreview) {
       if (denoiseStrength > 0) {
@@ -635,6 +670,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         muteStartSec: muteEnabled ? muteStart : undefined,
         muteEndSec: muteEnabled ? muteEnd : undefined,
         eqBands,
+        effectQueue,
         denoiseStrength,
         compressorEnabled,
         normalizeEnabled,
@@ -748,7 +784,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
           {(
             [
               {id: 'waveform' as const, icon: Scissors, tr: 'Dalga & Kırp', en: 'Waveform'},
-              {id: 'eq' as const, icon: Sliders, tr: '10-Bant EQ', en: '10-Band EQ'},
+              {id: 'eq' as const, icon: Sliders, tr: 'EQ & Efekt', en: 'EQ & FX'},
               {id: 'silence' as const, icon: VolumeX, tr: 'Sessizlik Sil', en: 'Silence'},
               {id: 'id3' as const, icon: Disc3, tr: 'ID3 & Kapak', en: 'ID3 Tags'},
             ] as const
@@ -990,9 +1026,181 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                 </div>
               )}
 
-              {/* TAB 2: 10-BAND EQ, DENOISE, COMPRESSOR */}
+              {/* TAB 2: 10-BAND EQ, EFFECT QUEUE, DENOISE & COMPRESSOR */}
               {tab === 'eq' && (
-                <div className="space-y-3">
+                <div className="space-y-3.5">
+                  {/* Effect / Filter Models & Processing Queue */}
+                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-[var(--ink)]">
+                          {isTr ? 'Efekt İşleme Kuyruğu' : 'Effect Processing Queue'}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                          {effectQueue.length > 0
+                            ? isTr
+                              ? `${effectQueue.filter((fx) => fx.enabled).length} aktif efekt sırayla uygulanır`
+                              : `${effectQueue.filter((fx) => fx.enabled).length} active effects chained in order`
+                            : isTr
+                              ? 'Kuyruğa eklemek istediğin filtre modellerine dokun'
+                              : 'Tap filter models below to add to your DSP chain'}
+                        </p>
+                      </div>
+                      {effectQueue.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setEffectQueue([])}
+                          className="shrink-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+                        >
+                          {isTr ? 'Temizle' : 'Clear'}
+                        </button>
+                      )}
+                    </div>
+
+                    {/* 5 Selectable Audio Effect Models */}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {AUDIO_EFFECT_MODELS.map((model) => {
+                        const queueIdx = effectQueue.findIndex((fx) => fx.id === model.id);
+                        const inQueue = queueIdx !== -1;
+                        return (
+                          <button
+                            key={model.id}
+                            type="button"
+                            onClick={() => toggleEffectInQueue(model.id)}
+                            aria-pressed={inQueue}
+                            className={`flex min-h-[54px] items-start justify-between gap-2.5 rounded-2xl border px-3 py-2.5 text-left transition-colors ${
+                              inQueue
+                                ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--ink)]'
+                                : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]/45'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-bold leading-snug text-[var(--ink)]">
+                                {isTr ? model.labelTr : model.labelEn}
+                              </p>
+                              <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                                {isTr ? model.shortDescTr : model.shortDescEn}
+                              </p>
+                            </div>
+                            <span
+                              className={`font-mono-num mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[11px] font-extrabold ${
+                                inQueue
+                                  ? 'morph-accent-solid'
+                                  : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                              }`}
+                            >
+                              {inQueue ? queueIdx + 1 : '+'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Ordered Active Processing Queue Controls */}
+                    {effectQueue.length > 0 && (
+                      <div className="divide-y divide-[var(--line)]/70 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
+                        {effectQueue.map((fx, idx) => {
+                          const meta = getAudioEffectModel(fx.id);
+                          return (
+                            <div key={fx.id} className="space-y-2 p-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span className="font-mono-num text-[11px] font-extrabold text-[var(--accent-text)]">
+                                    #{idx + 1}
+                                  </span>
+                                  <span
+                                    className={`truncate text-xs font-bold ${
+                                      fx.enabled ? 'text-[var(--ink)]' : 'text-[var(--muted)] line-through'
+                                    }`}
+                                  >
+                                    {isTr ? meta.labelTr : meta.labelEn}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {effectQueue.length > 1 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={idx === 0}
+                                        onClick={() => moveQueuedEffect(idx, -1)}
+                                        aria-label={isTr ? 'Yukarı taşı' : 'Move up'}
+                                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-30"
+                                      >
+                                        <ArrowUp className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={idx === effectQueue.length - 1}
+                                        onClick={() => moveQueuedEffect(idx, 1)}
+                                        aria-label={isTr ? 'Aşağı taşı' : 'Move down'}
+                                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-30"
+                                      >
+                                        <ArrowDown className="h-3.5 w-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEffectQueue((prev) =>
+                                        prev.map((item) =>
+                                          item.id === fx.id ? {...item, enabled: !item.enabled} : item
+                                        )
+                                      )
+                                    }
+                                    aria-label={fx.enabled ? (isTr ? 'Devre dışı bırak' : 'Bypass') : isTr ? 'Etkinleştir' : 'Enable'}
+                                    className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                                      fx.enabled
+                                        ? 'border-[var(--accent)]/60 bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                                    }`}
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleEffectInQueue(fx.id)}
+                                    aria-label={isTr ? 'Kaldır' : 'Remove'}
+                                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--danger)]"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-3">
+                                <span className="shrink-0 text-[11px] font-medium text-[var(--muted)]">
+                                  {isTr ? 'Yoğunluk' : 'Intensity'}
+                                </span>
+                                <input
+                                  type="range"
+                                  min={10}
+                                  max={100}
+                                  step={5}
+                                  disabled={!fx.enabled}
+                                  value={fx.intensity}
+                                  onChange={(e) => {
+                                    const val = Number(e.target.value);
+                                    setEffectQueue((prev) =>
+                                      prev.map((item) =>
+                                        item.id === fx.id ? {...item, intensity: val} : item
+                                      )
+                                    );
+                                  }}
+                                  style={{'--slider-pct': `${((fx.intensity - 10) / 90) * 100}%`} as React.CSSProperties}
+                                  className="morph-slider flex-1 disabled:opacity-40"
+                                />
+                                <span className="font-mono-num w-9 shrink-0 text-right text-[11px] font-bold text-[var(--accent-text)]">
+                                  %{fx.intensity}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
                   {/* EQ Presets */}
                   <div className="flex flex-wrap gap-1.5">
                     {Object.entries(EQ_PRESETS).map(([key, preset]) => (
@@ -1228,6 +1436,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
               type="button"
               onClick={() => {
                 setEqBands([...EQ_PRESETS.flat.bands]);
+                setEffectQueue([]);
                 setDenoiseStrength(0);
                 setFadeIn(0);
                 setFadeOut(0);

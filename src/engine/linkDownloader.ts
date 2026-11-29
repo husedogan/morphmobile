@@ -18,6 +18,8 @@ import {
   HttpJsonFetcher,
   ResolvedMediaTarget,
   extractYouTubeId,
+  isInstagramUrl,
+  isSocialPlatformUrl,
   resolveMediaFromHtml,
   resolvePlatformMedia,
   rewriteCloudDirectUrl,
@@ -37,6 +39,121 @@ import {downloadWithParallelRange} from './rangeChunkDownloader';
 const MAX_FFMPEG_WASM_INPUT_BYTES = 150 * 1024 * 1024; // 150 MB max for in-browser FFmpeg.wasm transcode
 const MAX_NATIVE_IMAGE_PREVIEW_BYTES = 25 * 1024 * 1024; // Read into Blob on Android only for <=25 MB image previews
 const MAX_HTML_SNIFF_BYTES = 512 * 1024; // Pages larger than 512 KB without HTML header are binary streams
+
+export interface LinkDownloadErrorMeta {
+  triedEngines: DownloadEngineId[];
+  usedAutoFallback: boolean;
+  isInstagram: boolean;
+  isSocial: boolean;
+  reportId?: string;
+}
+
+export class LinkDownloadError extends Error {
+  meta: LinkDownloadErrorMeta;
+  constructor(message: string, meta: LinkDownloadErrorMeta) {
+    super(message);
+    this.name = 'LinkDownloadError';
+    this.meta = meta;
+  }
+}
+
+export function getDownloadEngineLabel(id: DownloadEngineId, lang: 'tr' | 'en' = 'tr'): string {
+  switch (id) {
+    case 'cobalt':
+      return 'Cobalt';
+    case 'newpipe':
+      return 'NewPipe';
+    case 'ytdlp_native':
+      return 'yt-dlp';
+    case 'builtin':
+    default:
+      return lang === 'tr' ? 'Morph Dahili' : 'Morph Core';
+  }
+}
+
+async function validateDownloadedMediaBlob(
+  blob: Blob,
+  mime: string,
+  mode: string,
+  url: string,
+  lang: 'tr' | 'en'
+): Promise<void> {
+  const isSocial = isSocialPlatformUrl(url);
+  const isIg = isInstagramUrl(url);
+  const lowerMime = (mime || blob.type || '').toLowerCase();
+
+  if (!blob || blob.size === 0) {
+    throw new Error(
+      isIg
+        ? lang === 'tr'
+          ? 'Instagram boş (0 B) bir belge döndürdü; medya akışı engellendi. Yedek indirici (Cobalt / yt-dlp) veya çerez profili ile tekrar dene.'
+          : 'Instagram returned an empty (0 B) document; media stream was blocked. Try a backup engine (Cobalt / yt-dlp) or cookie profile.'
+        : lang === 'tr'
+          ? 'Sunucu boş (0 B) dosya döndürdü. Bağlantı geçersiz veya erişime kapalı olabilir.'
+          : 'Server returned an empty (0 B) file. The link may be invalid or protected.'
+    );
+  }
+
+  const isNonMediaMime =
+    lowerMime.includes('text/html') ||
+    lowerMime.includes('application/xhtml') ||
+    lowerMime.includes('application/json') ||
+    lowerMime.includes('text/plain') ||
+    lowerMime.includes('text/xml') ||
+    lowerMime.includes('application/xml');
+
+  if ((isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail') && isNonMediaMime) {
+    throw new Error(
+      isIg
+        ? lang === 'tr'
+          ? 'Instagram medya yerine metin/sayfa belgesi döndürdü. Yedek indirici (Cobalt / yt-dlp) veya Ayarlar > İndirme Motorları bölümünden çerez kullanabilirsin.'
+          : 'Instagram returned a webpage/document instead of media. Try Cobalt / yt-dlp or add cookies in Settings.'
+        : lang === 'tr'
+          ? 'Bağlantı doğrudan medya yerine HTML/metin belgesi döndürdü.'
+          : 'The link returned an HTML/text document instead of direct media.'
+    );
+  }
+
+  // Sniff the first 256 bytes of small blobs (< 256 KB) to catch disguised HTML/JSON error stubs
+  if (blob.size <= 256 * 1024 && (isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail')) {
+    try {
+      const headText = (await blob.slice(0, 256).text()).trimStart().toLowerCase();
+      if (
+        headText.startsWith('<!doctype') ||
+        headText.startsWith('<html') ||
+        headText.startsWith('<head') ||
+        headText.startsWith('<body') ||
+        headText.startsWith('<?xml') ||
+        headText.startsWith('{"message"') ||
+        headText.startsWith('{"status":"fail"') ||
+        headText.startsWith('{"require_login"') ||
+        headText.startsWith('{"error"')
+      ) {
+        throw new Error(
+          isIg
+            ? lang === 'tr'
+              ? 'Instagram giriş/doğrulama sayfası döndürdü; boş veya geçersiz dosya kaydedilmedi. Yedek indirici (Cobalt / yt-dlp) deneyebilirsin.'
+              : 'Instagram returned a login/verification stub; prevented saving an invalid document. Try Cobalt or yt-dlp.'
+            : lang === 'tr'
+              ? 'İndirilen içerik geçerli bir medya dosyası değil (HTML/JSON yanıtı tespit edildi).'
+              : 'Downloaded content is not a valid media file (HTML/JSON stub detected).'
+        );
+      }
+    } catch (e) {
+      if (e instanceof Error && (e.message.includes('Instagram') || e.message.includes('medya') || e.message.includes('media'))) {
+        throw e;
+      }
+    }
+  }
+
+  if (isSocial && (mode === 'video' || mode === 'audio') && blob.size < 1024) {
+    throw new Error(
+      lang === 'tr'
+        ? 'İndirilen dosya medya olamayacak kadar küçük (boş/engelli akış). Yedek indirici kullanmayı dene.'
+        : 'Downloaded file is too small to be valid media (blocked stream). Try a backup engine.'
+    );
+  }
+}
 
 function base64ToUint8(b64: string): Uint8Array<ArrayBuffer> {
   const comma = b64.indexOf(',');
@@ -423,6 +540,15 @@ async function finalizeNativeDiskDownload(
     throw new Error('Cancelled');
   }
 
+  if (diskFile.size === 0) {
+    await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
+    throw new Error(
+      isInstagramUrl(targetUrl)
+        ? 'Instagram boş (0 B) bir belge döndürdü. Yedek indirici (Cobalt / yt-dlp) ile tekrar dene.'
+        : 'Sunucu boş (0 B) dosya döndürdü; geçerli medya alınamadı.'
+    );
+  }
+
   const htmlContent = await sniffSmallHtmlOnDisk(diskFile.directory, diskFile.relPath, diskFile.size);
   let finalName = initialName;
   if (htmlContent !== null) {
@@ -430,12 +556,25 @@ async function finalizeNativeDiskDownload(
     const extractedUrl = resolveMediaFromHtml(htmlContent, mode, targetUrl);
     if (!extractedUrl) {
       throw new Error(
-        'Bu bağlantıdan doğrudan medya akışı çıkarılamadı. Farklı bir indirme motoru (NewPipe / yt-dlp) seçerek tekrar dene.'
+        isInstagramUrl(targetUrl)
+          ? 'Instagram medya akışı doğrulamaya takıldı. Yedek indirici (Cobalt / yt-dlp) veya çerez profili ile deneyebilirsin.'
+          : 'Bu bağlantıdan doğrudan medya akışı çıkarılamadı. Farklı bir indirme motoru (NewPipe / yt-dlp / Cobalt) deneyebilirsin.'
       );
     }
     finalName = guessFilename(extractedUrl, initialGuessMime, resolved?.suggestedName);
     onProgress(0.35, finalName);
     diskFile = await streamNativeUrlToDisk(extractedUrl, finalName, undefined, undefined, onProgress, signal);
+    if (diskFile.size === 0) {
+      await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
+      throw new Error('Çözümlenen medya akışı boş (0 B) döndü.');
+    }
+  }
+
+  if (isSocialPlatformUrl(targetUrl) && (mode === 'video' || mode === 'audio') && diskFile.size < 1024) {
+    await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
+    throw new Error(
+      'Platform geçerli medya yerine çok küçük/boş bir yanıt döndürdü. Yedek indirici (Cobalt / yt-dlp / NewPipe) deneyebilirsin.'
+    );
   }
 
   const finalExt = finalName.includes('.') ? finalName.split('.').pop()!.toLowerCase() : '';
@@ -752,8 +891,8 @@ async function runSingleEngineAttempt(
     return finalizeNativeDiskDownload(resolvedPlatform, normalized, mode, title, net, prefs, onProgress, signal);
   }
 
-  // Built-in Web mode: try Parallel HTTP Range Chunked Accelerator first for direct files (>= 1.5 MB)
-  if (prefs.proDlRangeAccel !== false && !ytId) {
+  // Built-in Web mode: try Parallel HTTP Range Chunked Accelerator ONLY for direct non-social files (>= 1.5 MB)
+  if (prefs.proDlRangeAccel !== false && !ytId && !isSocialPlatformUrl(normalized)) {
     const rangeConns = prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4;
     const rangeRes = await downloadWithParallelRange({
       url: normalized,
@@ -772,6 +911,7 @@ async function runSingleEngineAttempt(
       const rawFilename = guessFilename(normalized, rangeRes.contentType, rangeRes.filename);
       const rawExt = rawFilename.includes('.') ? rawFilename.split('.').pop()! : '';
       const rawMime = rangeRes.contentType || mimeFromExt(rawExt);
+      await validateDownloadedMediaBlob(rangeRes.blob, rawMime, mode, normalized, lang);
       const speedMb = (rangeRes.avgSpeedBps / (1024 * 1024)).toFixed(1);
       diag.step(
         'builtin',
@@ -812,7 +952,7 @@ async function runSingleEngineAttempt(
   }
 
   const contentType = res.headers.get('content-type') || 'application/octet-stream';
-  if (contentType.includes('text/html')) {
+  if (contentType.includes('text/html') || contentType.includes('application/xhtml')) {
     throw new Error(
       'Bu bağlantı doğrudan dosya yerine HTML sayfası döndürdü. Herkese açık bir medya/dosya bağlantısı yapıştır.'
     );
@@ -830,6 +970,9 @@ async function runSingleEngineAttempt(
   const rawExt = rawFilename.includes('.') ? rawFilename.split('.').pop()! : '';
   const rawMime = contentType.split(';')[0].trim() || mimeFromExt(rawExt);
   const initialBlob = blob.type ? blob : new Blob([blob], {type: rawMime});
+
+  // Strict anti-empty / anti-document validation gate before returning
+  await validateDownloadedMediaBlob(initialBlob, rawMime, mode, normalized, lang);
 
   const finalMedia = await convertVideoBlobToMp3IfRequested(
     initialBlob,
@@ -960,9 +1103,11 @@ export async function downloadBuiltInLink(
 
   let primaryError: string | null = null;
   let lastError: string | null = null;
+  const triedEngines: DownloadEngineId[] = [];
 
   for (let i = 0; i < chain.length; i++) {
     const engine = chain[i];
+    triedEngines.push(engine);
     if (signal?.aborted) {
       diag.step(engine, 'Kullanıcı işlemi iptal etti');
       diag.finish('failed', {error: 'Cancelled'});
@@ -971,8 +1116,15 @@ export async function downloadBuiltInLink(
 
     try {
       if (i > 0) {
-        diag.step(engine, `Yedek motor devreye alındı (${engine})`);
-        onProgress(0.16, `${engine} yedek motoru deneniyor…`);
+        const prevLabel = getDownloadEngineLabel(chain[i - 1], lang);
+        const nextLabel = getDownloadEngineLabel(engine, lang);
+        diag.step(engine, `Yedek motor devreye alındı (${nextLabel})`);
+        onProgress(
+          0.18,
+          lang === 'tr'
+            ? `${prevLabel} yanıt vermedi — otomatik olarak ${nextLabel} yedek indiricisine geçiliyor…`
+            : `${prevLabel} failed — switching automatically to ${nextLabel} backup engine…`
+        );
       }
       const item = await runSingleEngineAttempt(
         engine,
@@ -985,6 +1137,13 @@ export async function downloadBuiltInLink(
         onProgress,
         signal
       );
+      if (i > 0) {
+        const nextLabel = getDownloadEngineLabel(engine, lang);
+        onProgress(
+          0.99,
+          lang === 'tr' ? `Yedek motor (${nextLabel}) ile indirildi` : `Downloaded via backup engine (${nextLabel})`
+        );
+      }
       diag.finish('success', {outputBytes: item.size});
       return item;
     } catch (err) {
@@ -1006,7 +1165,13 @@ export async function downloadBuiltInLink(
     }
   }
 
-  const finalError = primaryError || lastError || 'Bağlantı indirilemedi.';
+  const finalError = primaryError || lastError || (lang === 'tr' ? 'Bağlantı indirilemedi.' : 'Download failed.');
   const rep = diag.finish('failed', {error: finalError});
-  throw new Error(`${finalError} (Rapor Kodu: ${rep.id})`);
+  throw new LinkDownloadError(`${finalError} (Rapor Kodu: ${rep.id})`, {
+    triedEngines,
+    usedAutoFallback: triedEngines.length > 1,
+    isInstagram: isInstagramUrl(normalized),
+    isSocial: isSocialPlatformUrl(normalized),
+    reportId: rep.id,
+  });
 }
