@@ -1989,12 +1989,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               <Radar className="h-4.5 w-4.5 text-[var(--accent-text)]" />
               <div>
                 <p className="text-xs font-bold text-[var(--ink)]">
-                  {isTr ? 'Dahili Medya & Akış Avcısı (1DM+ Tarzı)' : 'Built-In Media & Stream Sniffer'}
+                  {isTr ? 'Akış Avcısı' : 'Stream Sniffer'}
                 </p>
                 <p className="text-[11px] text-[var(--muted)]">
                   {isTr
-                    ? 'Web sayfası linki veya sayfa kaynağını yapıştır; gömülü .m3u8, .mp4, .mp3 akışlarını ayıkla'
-                    : 'Paste a webpage URL or HTML source to extract embedded .m3u8, .mp4, .mp3 streams'}
+                    ? 'Sayfa linkini yapıştır veya tarayıcıdan yakala'
+                    : 'Paste a page link or capture in browser'}
                 </p>
               </div>
             </div>

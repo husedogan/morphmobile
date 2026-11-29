@@ -1516,6 +1516,11 @@ public class MorphEnginesPlugin extends Plugin {
         return resId > 0 ? ctx.getResources().getDimensionPixelSize(resId) : dp(ctx, 24);
     }
 
+    private static int getNavigationBarHeightPx(Context ctx) {
+        int resId = ctx.getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        return resId > 0 ? ctx.getResources().getDimensionPixelSize(resId) : dp(ctx, 24);
+    }
+
     private static GradientDrawable makeRoundedBg(int color, int radiusPx, int strokeColor, int strokePx) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
@@ -1685,15 +1690,16 @@ public class MorphEnginesPlugin extends Plugin {
                 (customUa != null && !customUa.trim().isEmpty()) ? customUa.trim() : USER_AGENT
             );
 
-            // Bottom live capture feedback strip
+            // Bottom live capture feedback strip (with navigation bar safe-area padding)
             final TextView bottomFeed = new TextView(activity);
             bottomFeed.setText("Sayfadaki videoyu oynat; M3U8 / MP4 akışları otomatik yakalanır.");
             bottomFeed.setTextColor(Color.parseColor("#9CA3AF"));
-            bottomFeed.setTextSize(11f);
+            bottomFeed.setTextSize(11.5f);
             bottomFeed.setSingleLine(true);
             bottomFeed.setEllipsize(TextUtils.TruncateAt.END);
             bottomFeed.setBackgroundColor(Color.parseColor("#0D0D16"));
-            bottomFeed.setPadding(dp(activity, 14), dp(activity, 8), dp(activity, 14), dp(activity, 10));
+            int bottomSafePad = getNavigationBarHeightPx(activity) + dp(activity, 12);
+            bottomFeed.setPadding(dp(activity, 14), dp(activity, 10), dp(activity, 14), bottomSafePad);
 
             // Error recovery card (replaces ugly white Android error page)
             final LinearLayout errorCard = new LinearLayout(activity);
