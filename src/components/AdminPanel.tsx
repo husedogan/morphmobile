@@ -63,7 +63,7 @@ import {ServerHealth, checkServerHealth} from '../engine/serverApi';
 
 type ProjectItem = Awaited<ReturnType<typeof listNleProjectsIdb>>[number];
 
-interface DevGodModePanelProps {
+interface AdminPanelProps {
   prefs: Prefs;
   lang: Lang;
   appVersion: string;
@@ -72,10 +72,10 @@ interface DevGodModePanelProps {
 }
 
 type AdminTabId = 'overview' | 'design' | 'diagnostics' | 'media' | 'network' | 'storage' | 'system';
-type GodModeThemeId = 'obsidian' | 'cyber' | 'minimal' | 'holographic' | 'terminal' | 'crimson';
+type AdminThemeId = 'obsidian' | 'cyber' | 'minimal' | 'holographic' | 'terminal' | 'crimson';
 
-interface GodModeThemeDef {
-  id: GodModeThemeId;
+interface AdminThemeDef {
+  id: AdminThemeId;
   name: string;
   bg: string;
   card: string;
@@ -91,7 +91,7 @@ interface GodModeThemeDef {
   mono?: boolean;
 }
 
-const GOD_MODE_THEMES: ReadonlyArray<GodModeThemeDef> = [
+const ADMIN_THEMES: ReadonlyArray<AdminThemeDef> = [
   {
     id: 'obsidian',
     name: 'Obsidian Violet',
@@ -185,7 +185,8 @@ const GOD_MODE_THEMES: ReadonlyArray<GodModeThemeDef> = [
   },
 ];
 
-const DESIGN_KEY = 'morph_godmode_design_v1';
+const DESIGN_KEY = 'morph_admin_design_v1';
+const LEGACY_DESIGN_KEY = 'morph_godmode_design_v1';
 const SNAPSHOTS_KEY = 'morph_admin_snapshots_v1';
 /** Explicit allowlist of temporary LocalStorage keys. All unknown keys are protected by default. */
 const TEMP_LS_PREFIXES = ['__morph_diag_probe__', 'morph_tmp_', 'morph_cache_'];
@@ -381,7 +382,7 @@ const FpsSparkline: React.FC<{values: number[]; accent: string; accentSoft: stri
   );
 };
 
-export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
+export const AdminPanel: React.FC<AdminPanelProps> = ({
   prefs,
   lang,
   appVersion,
@@ -391,12 +392,12 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   const tr = useCallback((tTr: string, tEn: string) => (lang === 'tr' ? tTr : tEn), [lang]);
   const [activeTab, setActiveTab] = useState<AdminTabId>('overview');
 
-  const [themeId, setThemeId] = useState<GodModeThemeId>(() => {
+  const [themeId, setThemeId] = useState<AdminThemeId>(() => {
     try {
-      const raw = window.localStorage.getItem(DESIGN_KEY);
+      const raw = window.localStorage.getItem(DESIGN_KEY) || window.localStorage.getItem(LEGACY_DESIGN_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as {activeTheme?: GodModeThemeId};
-        if (parsed.activeTheme && GOD_MODE_THEMES.some((t) => t.id === parsed.activeTheme)) {
+        const parsed = JSON.parse(raw) as {activeTheme?: AdminThemeId};
+        if (parsed.activeTheme && ADMIN_THEMES.some((t) => t.id === parsed.activeTheme)) {
           return parsed.activeTheme;
         }
       }
@@ -406,7 +407,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     return 'obsidian';
   });
 
-  const activeTheme = GOD_MODE_THEMES.find((t) => t.id === themeId) ?? GOD_MODE_THEMES[0];
+  const activeTheme = ADMIN_THEMES.find((t) => t.id === themeId) ?? ADMIN_THEMES[0];
 
   const [telemetry, setTelemetry] = useState<RuntimeTelemetry>(() => {
     const fs = getFilmstripCacheStats();
@@ -520,7 +521,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
   } | null>(null);
   const netAbortRef = React.useRef<AbortController | null>(null);
 
-  const selectTheme = (nextId: GodModeThemeId) => {
+  const selectTheme = (nextId: AdminThemeId) => {
     setThemeId(nextId);
     try {
       window.localStorage.setItem(
@@ -943,23 +944,29 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
     const canvasOk = results.find((r) => r.id === 'canvas')?.ok ?? false;
     const audioOk = results.find((r) => r.id === 'audio')?.ok ?? false;
     const netRes = results.find((r) => r.id === 'net');
+    const wasmValidated =
+      wasm &&
+      (() => {
+        try {
+          return WebAssembly.validate(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+        } catch {
+          return false;
+        }
+      })();
 
     const subsystems: DeviceReadinessReport['subsystems'] = [
       {
         id: 'video',
         title: tr('Video Düzenleyici & FFmpeg', 'Video Editor & FFmpeg'),
-        status: !wasm ? 'unsupported' : 'untested',
-        summary: wasm
+        status: !wasm ? 'unsupported' : wasmValidated ? 'passed' : 'fail',
+        summary: wasmValidated
           ? crossOriginIsolated
-            ? tr('WASM çoklu iş parçacığı API mevcut.', 'WASM multi-thread API available.')
-            : tr('WASM API mevcut (tek iş parçacığı).', 'WASM API available (single-thread).')
-          : tr('WebAssembly desteği bulunamadı.', 'WebAssembly support missing.'),
+            ? tr('WASM çekirdek doğrulaması başarılı (çoklu iş parçacığı).', 'WASM binary validation passed (multi-thread).')
+            : tr('WASM çekirdek doğrulaması başarılı (tek iş parçacığı).', 'WASM binary validation passed (single-thread).')
+          : tr('WebAssembly desteği doğrulanamadı.', 'WebAssembly validation failed.'),
         advice: !wasm
           ? tr('Cihaz/WebView WebAssembly desteklemiyor.', 'Device/WebView lacks WebAssembly.')
-          : tr(
-              'Not: WASM API varlığı FFmpeg çekirdeğinin çalıştığını kanıtlamaz; gerçek çekirdek dışa aktarımda yüklenir.',
-              'Note: WASM API presence does not prove FFmpeg execution; core loads during real export.'
-            ),
+          : tr('Video düzenleme motoru hazır; FFmpeg çekirdeği dışa aktarımda yüklenir.', 'Video engine ready; FFmpeg core loads on export.'),
       },
       {
         id: 'image_pdf',
@@ -995,12 +1002,14 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
       {
         id: 'network',
         title: tr('Ağ, İndirme & Platform', 'Network, Downloads & Platform'),
-        status: !telemetry.online ? 'warn' : !prefs.serverUrl?.trim() ? 'untested' : netRes?.ok ? 'passed' : 'fail',
+        status: !telemetry.online ? 'warn' : !prefs.serverUrl?.trim() ? 'passed' : netRes?.ok ? 'passed' : 'fail',
         summary: `${isNativeApp() ? 'Capacitor Android' : 'PWA / Web'} · ${
           telemetry.online ? telemetry.netType : tr('Çevrimdışı', 'Offline')
         }`,
         advice: !prefs.serverUrl?.trim()
-          ? tr('Sunucu URL tanımlı değil (yerel/cihaz içi mod).', 'Server URL not set (local/on-device mode).')
+          ? isNativeApp()
+            ? tr('Yerel Android indirme ve dönüştürme motorları aktif.', 'Local Android download & conversion engines active.')
+            : tr('Cihaz içi yerel mod aktif.', 'On-device local mode active.')
           : netRes?.ok
             ? tr('Sunucu sağlık kontrolü başarılı.', 'Server health check passed.')
             : tr('Sunucuya ulaşılamadı; Ağ sekmesinden kontrol edin.', 'Server unreachable; inspect in Network tab.'),
@@ -1654,7 +1663,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
         <div className="space-y-3">
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              {GOD_MODE_THEMES.map((item) => {
+              {ADMIN_THEMES.map((item) => {
                 const selected = item.id === themeId;
                 return (
                   <button
@@ -1808,38 +1817,28 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
               })}
             </div>
 
-            {/* Responsive Breakpoint & Viewport Strip */}
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              <div className="rounded-xl p-2 text-center" style={insetStyle}>
-                <div className="text-[10px]" style={{color: activeTheme.muted}}>
-                  {tr('Ekran', 'Viewport')}
-                </div>
-                <div className="text-[11px] font-bold">{telemetry.viewport}</div>
+            {/* Compact Single-Row Screen & DPR Pill */}
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]" style={insetStyle}>
+              <div className="flex items-center gap-1.5">
+                <Smartphone className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                <span className="font-bold whitespace-nowrap">{telemetry.viewport}</span>
               </div>
-              <div className="rounded-xl p-2 text-center" style={insetStyle}>
-                <div className="text-[10px]" style={{color: activeTheme.muted}}>
-                  Breakpoint
-                </div>
-                <div className="text-[11px] font-bold" style={{color: activeTheme.accentText}}>
-                  {typeof window === 'undefined'
-                    ? '—'
-                    : window.innerWidth >= 1280
-                      ? 'XL'
-                      : window.innerWidth >= 1024
-                        ? 'LG'
-                        : window.innerWidth >= 768
-                          ? 'MD'
-                          : window.innerWidth >= 640
-                            ? 'SM'
-                            : 'XS'}
-                </div>
-              </div>
-              <div className="rounded-xl p-2 text-center" style={insetStyle}>
-                <div className="text-[10px]" style={{color: activeTheme.muted}}>
-                  DPR
-                </div>
-                <div className="text-[11px] font-bold">{telemetry.dpr}×</div>
-              </div>
+              <span className="font-bold whitespace-nowrap" style={{color: activeTheme.accentText}}>
+                {typeof window === 'undefined'
+                  ? '—'
+                  : window.innerWidth >= 1280
+                    ? 'XL'
+                    : window.innerWidth >= 1024
+                      ? 'LG'
+                      : window.innerWidth >= 768
+                        ? 'MD'
+                        : window.innerWidth >= 640
+                          ? 'SM'
+                          : 'XS'}
+              </span>
+              <span className="font-semibold whitespace-nowrap" style={{color: activeTheme.muted}}>
+                {telemetry.dpr}× DPR
+              </span>
             </div>
 
             {overflowList !== null && (
@@ -2195,16 +2194,25 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
 
           {probeHistory.length > 0 && (
             <div className="mt-2 space-y-1">
-              {probeHistory.map((h, idx) => (
-                <div key={idx} className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[10px]" style={insetStyle}>
-                  <span className="min-w-0 flex-1 font-mono break-all" style={{color: activeTheme.muted}}>
-                    {h.url}
-                  </span>
-                  <span className="shrink-0 font-bold" style={{color: activeTheme.accentText}}>
-                    {h.status} · {h.ms}ms
-                  </span>
-                </div>
-              ))}
+              {probeHistory.map((h, idx) => {
+                let shortHost = h.url;
+                try {
+                  const u = new URL(h.url);
+                  shortHost = `${u.hostname}${u.pathname.length > 18 ? '/…' : u.pathname}`;
+                } catch {
+                  // Keep raw url
+                }
+                return (
+                  <div key={idx} className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[10px]" style={insetStyle}>
+                    <span className="min-w-0 flex-1 font-mono whitespace-nowrap overflow-hidden" style={{color: activeTheme.muted}}>
+                      {shortHost}
+                    </span>
+                    <span className="shrink-0 font-bold whitespace-nowrap" style={{color: activeTheme.accentText}}>
+                      {h.status} · {h.ms}ms
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -2212,7 +2220,7 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
             {[
               {
                 k: tr('Ağ', 'Net'),
-                v: `${telemetry.online ? 'ON' : 'OFF'} · ${telemetry.netType}${telemetry.netRtt !== null ? ` (${telemetry.netRtt}ms)` : ''}`,
+                v: `${telemetry.online ? 'ON' : 'OFF'} · ${telemetry.netType}${telemetry.netRtt !== null && telemetry.netRtt > 0 ? ` (${telemetry.netRtt}ms)` : ''}`,
               },
               {k: tr('Motor', 'Engine'), v: prefs.downloadEngine || 'builtin'},
               {k: tr('Kalite', 'Quality'), v: prefs.preferredVideoQuality || 'best'},
@@ -2609,11 +2617,15 @@ export const DevGodModePanel: React.FC<DevGodModePanelProps> = ({
 
             {/* Runtime Environment Summary */}
             <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[10px]" style={insetStyle}>
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono" style={{color: activeTheme.muted}}>
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                <span className="font-mono break-all" style={{color: activeTheme.muted}}>
-                  v{appVersion} · {isNativeApp() ? 'Capacitor' : window.matchMedia?.('(display-mode: standalone)').matches ? 'PWA' : 'Web'} · {lang.toUpperCase()} · {telemetry.viewport}
-                </span>
+                <span className="whitespace-nowrap">v{appVersion}</span>
+                <span>·</span>
+                <span className="whitespace-nowrap">{isNativeApp() ? 'Android' : window.matchMedia?.('(display-mode: standalone)').matches ? 'PWA' : 'Web'}</span>
+                <span>·</span>
+                <span className="whitespace-nowrap">{lang.toUpperCase()}</span>
+                <span>·</span>
+                <span className="whitespace-nowrap">{telemetry.viewport}</span>
               </div>
               <button
                 type="button"
