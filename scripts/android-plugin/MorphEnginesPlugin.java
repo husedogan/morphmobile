@@ -902,6 +902,8 @@ public class MorphEnginesPlugin extends Plugin {
         final Integer fragsObj = call.getInt("concurrentFragments", 4);
         final int concurrentFragments = fragsObj != null ? Math.max(1, Math.min(16, fragsObj)) : 4;
         final String processId = call.getString("processId", "morph-" + System.currentTimeMillis());
+        final String referer = call.getString("referer", "");
+        final String customUa = call.getString("userAgent", "");
 
         final String trimmedUrl = url != null ? url.trim() : "";
         if (trimmedUrl.isEmpty() || !trimmedUrl.matches("(?i)^https?://.+") || trimmedUrl.startsWith("-")) {
@@ -926,6 +928,16 @@ public class MorphEnginesPlugin extends Plugin {
                 req.addOption("--no-mtime");
                 req.addOption("--windows-filenames");
                 req.addOption("--concurrent-fragments", concurrentFragments);
+                req.addOption("--retries", "10");
+                req.addOption("--fragment-retries", "10");
+                if (referer != null && !referer.trim().isEmpty()) {
+                    req.addOption("--referer", referer.trim());
+                }
+                if (customUa != null && !customUa.trim().isEmpty()) {
+                    req.addOption("--user-agent", customUa.trim());
+                } else {
+                    req.addOption("--user-agent", USER_AGENT);
+                }
                 req.addOption("-o", new File(stageDir, "%(title).80B.%(ext)s").getAbsolutePath());
 
                 if ("audio".equalsIgnoreCase(mode)) {

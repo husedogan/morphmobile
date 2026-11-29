@@ -86,6 +86,8 @@ export interface MorphEnginesPlugin {
     quality: string;
     concurrentFragments: number;
     processId: string;
+    referer?: string;
+    userAgent?: string;
   }): Promise<NativeYtDlpDownloadResult>;
   cancelYtDlp(options: {processId: string}): Promise<{cancelled: boolean}>;
   checkDownloadedApk(options: {
