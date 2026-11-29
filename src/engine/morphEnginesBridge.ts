@@ -97,14 +97,6 @@ export interface MorphEnginesPlugin {
     concurrentFragments?: number;
     processId: string;
   }): Promise<NativeNewPipeDownloadResult>;
-  downloadFileWithRanges(options: {
-    url: string;
-    title?: string;
-    referer?: string;
-    userAgent?: string;
-    connections?: number;
-    processId: string;
-  }): Promise<NativeNewPipeDownloadResult>;
   cancelYtDlp(options: {processId: string}): Promise<{cancelled: boolean}>;
   checkDownloadedApk(options: {
     fileName: string;

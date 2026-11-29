@@ -699,8 +699,6 @@ export interface Prefs {
   proSuitesOrder?: Array<'audio_studio' | 'image_pro' | 'pdf_organize' | 'archive' | 'pipeline'>;
   proHiddenSuites?: string[];
   proShowPinnedRecentStrip?: boolean;
-  /** Internal migration marker (see libraryDb.loadPrefs) — set once the top bar defaults to ON. */
-  studioTopBarDefaultOnV1?: boolean;
   proShowResultChainBar?: boolean;
   proShowClipboardBanner?: boolean;
   proDlLivePreview?: boolean;

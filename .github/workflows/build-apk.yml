@@ -40,21 +40,6 @@ jobs:
           echo "prerelease=$PRERELEASE" >> $GITHUB_OUTPUT
           echo "channel=$CHANNEL" >> $GITHUB_OUTPUT
 
-      # Yayın koruması: aynı sürüm etiketi ikinci kez yayınlanmaz.
-      # Zaten yayınlanmışsa iş akışı hata vermez; yalnızca yayın adımını atlar
-      # (böylece düzeltme push'ları web/deploy hattını kırmaz).
-      - name: Guard against re-publishing an existing release
-        id: guard
-        run: |
-          if git rev-parse -q --verify "refs/tags/v${{ steps.meta.outputs.version }}" >/dev/null \
-             || git ls-remote --exit-code --tags origin "refs/tags/v${{ steps.meta.outputs.version }}" >/dev/null 2>&1; then
-            echo "publish=false" >> $GITHUB_OUTPUT
-            echo "::notice::v${{ steps.meta.outputs.version }} zaten yayınlanmış — yayın adımı atlanıyor. Yeni test yapısı için package.json sürümünü (tek yama = Beta) bump'la."
-          else
-            echo "publish=true" >> $GITHUB_OUTPUT
-            echo "v${{ steps.meta.outputs.version }} yayınlanmamış — derleme devam ediyor."
-          fi
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -155,9 +140,6 @@ jobs:
           fi
           keytool -list -keystore app/morph-release.p12 -storepass "$MORPH_KEYSTORE_PASSWORD" -storetype PKCS12 >/dev/null
           chmod +x gradlew
-          # Debug first: if the native plugin does not compile, this fails in seconds with the
-          # plain javac error instead of a R8/ProGuard minified stack trace.
-          ./gradlew :app:compileDebugJavaWithJavac --no-daemon
           ./gradlew assembleRelease --no-daemon
 
       - name: Package release assets
@@ -177,21 +159,16 @@ jobs:
           path: release-assets/
           retention-days: 30
 
-      # prerelease korunur: kararlı (çift yama) yapılar da Latest bayrağını almaz.
-      # Beta (tek yama) = prerelease, kararlı (çift yama) = tam sürüm.
       - name: Publish GitHub Release
-        if: steps.guard.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: Morph ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.channel }})
-          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          make_latest: 'false'
+          name: Morph ${{ steps.meta.outputs.version }}
+          prerelease: false
+          make_latest: 'true'
           generate_release_notes: true
           body: |
             ### Morph ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.channel }})
-
-            > Bu bir **${{ steps.meta.outputs.channel }}** yapısıdır. Uygulama içi güncelleme yalnızca **Tam sürümler** (çift yama) kurar; bu sürümü elle kurup deneyebilirsin. Beğenmezsen kararlı sürümü yeniden kurabilirsin.
 
             - **Android Kurulum Paketi (APK):** `Morph-${{ steps.meta.outputs.tag }}.apk`
             - **Canlı Web & PWA (Tarayıcı / iOS / Masaüstü / Android):** [morphmobile.vercel.app](https://morphmobile.vercel.app)
