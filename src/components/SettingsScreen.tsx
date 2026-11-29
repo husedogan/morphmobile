@@ -4525,6 +4525,36 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Downloads unencrypted .m3u8 segments with matching Referer and muxes them into a single MP4 via FFmpeg.',
               },
+              {
+                key: 'expSnifferInAppBrowser' as const,
+                defaultOn: true,
+                titleTr: 'Akış Avcısı: Uygulama İçi Tarayıcı',
+                titleEn: 'Sniffer: In-App Browser Capture',
+                descTr:
+                  'Android APK içinde sayfayı yerleşik tarayıcıda açar; JS ve iframe oynatıcılarının çektiği .m3u8 / .mp4 ağ isteklerini canlı yakalar.',
+                descEn:
+                  'Opens the page in an in-app Android WebView and live-captures .m3u8 / .mp4 network requests from JS/iframe players.',
+              },
+              {
+                key: 'expSnifferSizeProbe' as const,
+                defaultOn: true,
+                titleTr: 'Akış Avcısı: Boyut & Kalite Ölçer',
+                titleEn: 'Sniffer: Stream Size & Quality Probe',
+                descTr:
+                  'Yakalanan .mp4/.mp3 dosyalarının MB boyutunu ve .m3u8 akışlarının süre/çözünürlük bilgisini otomatik ölçüp kartta gösterir.',
+                descEn:
+                  'Probes file size (MB) for direct streams and duration/resolution for .m3u8 playlists automatically.',
+              },
+              {
+                key: 'expSnifferMiniPreview' as const,
+                defaultOn: true,
+                titleTr: 'Akış Avcısı: Küçük Akış Önizleme',
+                titleEn: 'Sniffer: Compact Stream Mini Preview',
+                descTr:
+                  'Bulunan akış kartlarında indirmeden önce hızlı kontrol için küçük yerleşik video/ses önizleme oynatıcısı açar.',
+                descEn:
+                  'Adds a compact inline video/audio mini preview player on detected stream cards before downloading.',
+              },
             ] as const;
             const activeDlCount = dlExpItems.filter((it) =>
               it.defaultOn ? prefs[it.key] !== false : Boolean(prefs[it.key])

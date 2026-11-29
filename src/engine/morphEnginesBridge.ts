@@ -128,6 +128,16 @@ export interface MorphEnginesPlugin {
   setScreenOrientation(options: {
     orientation: ScreenOrientationPref;
   }): Promise<{applied: boolean; orientation: string}>;
+  openMediaSnifferBrowser(options: {url: string; userAgent?: string}): Promise<{
+    streams: Array<{
+      url: string;
+      kind: 'video' | 'audio' | 'stream' | 'image';
+      ext: string;
+      label: string;
+      referer?: string;
+      sourceFrame?: string;
+    }>;
+  }>;
   addListener(
     eventName: 'ytdlpProgress',
     listenerFunc: (event: {processId: string; progress: number; etaSec: number; line: string}) => void
