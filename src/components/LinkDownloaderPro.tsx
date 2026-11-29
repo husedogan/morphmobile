@@ -611,13 +611,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   };
 
   const probeDetectedSizes = async (items: SniffedMediaItem[]) => {
-    if (prefs?.expSnifferSizeProbe === false || items.length === 0) return;
+    if (!prefs?.expSnifferSizeProbe || items.length === 0) return;
     const targets = items.slice(0, 8);
     await Promise.all(
       targets.map(async (item) => {
         const metaInfo = await probeSniffedStreamInfo(item, {
-          userAgent: prefs?.expSnifferCustomHeaders !== false ? snifferUserAgent.trim() || undefined : undefined,
-          useNativeFetch: prefs?.expSnifferNativeFetch !== false,
+          userAgent: Boolean(prefs?.expSnifferCustomHeaders) ? snifferUserAgent.trim() || undefined : undefined,
+          useNativeFetch: Boolean(prefs?.expSnifferNativeFetch),
         });
         if (metaInfo.sizeBytes || metaInfo.durationSec || metaInfo.resolution) {
           setSniffedItems((prev) =>
@@ -636,10 +636,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     setPreviewStreamUrl(null);
     try {
       const results = await sniffMediaStreams(snifferInput, undefined, {
-        followIframes: prefs?.expSnifferIframeFollow !== false,
-        useNativeFetch: prefs?.expSnifferNativeFetch !== false,
-        referer: prefs?.expSnifferCustomHeaders !== false ? snifferReferer.trim() || undefined : undefined,
-        userAgent: prefs?.expSnifferCustomHeaders !== false ? snifferUserAgent.trim() || undefined : undefined,
+        followIframes: Boolean(prefs?.expSnifferIframeFollow),
+        useNativeFetch: Boolean(prefs?.expSnifferNativeFetch),
+        referer: Boolean(prefs?.expSnifferCustomHeaders) ? snifferReferer.trim() || undefined : undefined,
+        userAgent: Boolean(prefs?.expSnifferCustomHeaders) ? snifferUserAgent.trim() || undefined : undefined,
         onStatus: (msg) => setSnifferStatus(msg),
       });
       setSniffedItems(results);
@@ -675,7 +675,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     try {
       const res = await MorphEnginesNative.openMediaSnifferBrowser({
         url: target,
-        userAgent: prefs?.expSnifferCustomHeaders !== false ? snifferUserAgent.trim() || undefined : undefined,
+        userAgent: Boolean(prefs?.expSnifferCustomHeaders) ? snifferUserAgent.trim() || undefined : undefined,
       });
       const captured: SniffedMediaItem[] = Array.isArray(res?.streams) ? res.streams : [];
       setSniffedItems(captured);
@@ -1958,30 +1958,30 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10px] font-bold">
               <span
                 className={`rounded-lg px-2 py-0.5 ${
-                  prefs?.expSnifferIframeFollow !== false
+                  Boolean(prefs?.expSnifferIframeFollow)
                     ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
                     : 'bg-[var(--inset)] text-[var(--muted)] opacity-60'
                 }`}
               >
-                iframe {prefs?.expSnifferIframeFollow !== false ? 'ON' : 'OFF'}
+                iframe {Boolean(prefs?.expSnifferIframeFollow) ? 'ON' : 'OFF'}
               </span>
               <span
                 className={`rounded-lg px-2 py-0.5 ${
-                  prefs?.expSnifferCustomHeaders !== false
+                  Boolean(prefs?.expSnifferCustomHeaders)
                     ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
                     : 'bg-[var(--inset)] text-[var(--muted)] opacity-60'
                 }`}
               >
-                Referer/UA {prefs?.expSnifferCustomHeaders !== false ? 'ON' : 'OFF'}
+                Referer/UA {Boolean(prefs?.expSnifferCustomHeaders) ? 'ON' : 'OFF'}
               </span>
               <span
                 className={`rounded-lg px-2 py-0.5 ${
-                  prefs?.expSnifferHlsMux !== false
+                  Boolean(prefs?.expSnifferHlsMux)
                     ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
                     : 'bg-[var(--inset)] text-[var(--muted)] opacity-60'
                 }`}
               >
-                HLS→MP4 {prefs?.expSnifferHlsMux !== false ? 'ON' : 'OFF'}
+                HLS→MP4 {Boolean(prefs?.expSnifferHlsMux) ? 'ON' : 'OFF'}
               </span>
             </div>
 
@@ -1993,7 +1993,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               className="mt-2.5 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
             />
 
-            {prefs?.expSnifferCustomHeaders !== false && (
+            {Boolean(prefs?.expSnifferCustomHeaders) && (
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input
                   type="url"
@@ -2012,7 +2012,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             )}
 
-            <div className={`mt-2.5 grid gap-2 ${prefs?.expSnifferInAppBrowser !== false ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+            <div className={`mt-2.5 grid gap-2 ${Boolean(prefs?.expSnifferInAppBrowser) ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
               <button
                 type="button"
                 disabled={sniffing || !snifferInput.trim()}
@@ -2028,7 +2028,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       : 'Scan Page & iframe'}
                 </span>
               </button>
-              {prefs?.expSnifferInAppBrowser !== false && (
+              {Boolean(prefs?.expSnifferInAppBrowser) && (
                 <button
                   type="button"
                   disabled={sniffing || !snifferInput.trim()}
@@ -2056,7 +2056,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
                 {sniffedItems.map((s, idx) => {
                   const isPreviewOpen = previewStreamUrl === s.url;
-                  const canMiniPreview = prefs?.expSnifferMiniPreview !== false;
+                  const canMiniPreview = Boolean(prefs?.expSnifferMiniPreview);
                   const durLabel =
                     s.durationSec && s.durationSec > 0
                       ? s.durationSec >= 60
@@ -2140,17 +2140,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               format: s.kind === 'audio' ? 'audio' : 'video',
                               engine: activeEngine,
                               referer:
-                                prefs?.expSnifferCustomHeaders !== false
+                                Boolean(prefs?.expSnifferCustomHeaders)
                                   ? snifferReferer.trim() || s.referer || ''
                                   : '',
                               userAgent:
-                                prefs?.expSnifferCustomHeaders !== false ? snifferUserAgent.trim() : '',
-                              hlsMux: prefs?.expSnifferHlsMux !== false ? '1' : '0',
+                                Boolean(prefs?.expSnifferCustomHeaders) ? snifferUserAgent.trim() : '',
+                              hlsMux: Boolean(prefs?.expSnifferHlsMux) ? '1' : '0',
                             })
                           }
                           className="morph-accent-btn shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold"
                         >
-                          {s.ext === 'M3U8' && prefs?.expSnifferHlsMux !== false
+                          {s.ext === 'M3U8' && Boolean(prefs?.expSnifferHlsMux)
                             ? isTr
                               ? 'MP4 Al'
                               : 'Get MP4'

@@ -53,6 +53,7 @@ import {
 import {Lang} from '../data/i18n';
 import {DevColorVisionMode, Prefs} from '../data/models';
 import {clearFilmstripCache, getFilmstripCacheStats} from '../engine/filmstripEngine';
+import {DEFAULT_PREFS} from '../engine/libraryDb';
 import {isNativeApp} from '../engine/nativeBridge';
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
 import {ServerHealth, checkServerHealth} from '../engine/serverApi';
@@ -508,7 +509,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   });
   const [importJsonText, setImportJsonText] = useState('');
   const [showImportBox, setShowImportBox] = useState(false);
-  const [cmdInput, setCmdInput] = useState('');
   const [copiedPrefs, setCopiedPrefs] = useState(false);
   const [confirmPrompt, setConfirmPrompt] = useState<{
     title: string;
@@ -1314,48 +1314,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
-  const handleQuickCommand = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cmd = cmdInput.trim().toLowerCase();
-    setCmdInput('');
-    if (!cmd) return;
-    if (cmd === 'clear-filmstrip') handleClearFilmstrip();
-    else if (cmd === 'purge-cache') handleClearAppCaches();
-    else if (cmd === 'scan-overflow') {
-      setActiveTab('design');
-      scanHorizontalOverflow();
-    } else if (cmd === 'ping') {
-      setActiveTab('network');
-      void runServerProbe();
-    } else if (cmd === 'diag') {
-      setActiveTab('diagnostics');
-      void runEightDiagnostics();
-    } else if (cmd === 'reset') {
-      setConfirmPrompt({
-        title: tr('Görsel Testleri Sıfırla', 'Reset Visual Overrides'),
-        detail: tr('Tüm geçici görsel test katmanları kapatılacak.', 'All temporary visual debug layers will be reset.'),
-        onConfirm: resetVisualFlags,
-      });
-    } else if (cmd === 'reload') {
-      setConfirmPrompt({
-        title: tr('Uygulamayı Yeniden Yükle', 'Reload Application'),
-        detail: tr('Kaydedilmemiş geçici oturum durumu sıfırlanabilir.', 'Unsaved transient session state may reset.'),
-        onConfirm: () => window.location.reload(),
-      });
-    } else if (cmd === 'hud') onChangePrefs((p) => ({...p, devPerfHud: !p.devPerfHud}));
-    else if (cmd === 'grid') toggleGridOverlay();
-    else if (cmd === 'copy-logs') {
-      const text = runtimeLogs.map((l) => `[${l.ts}] ${l.kind}: ${l.message}`).join('\n') || 'No runtime errors';
-      void navigator.clipboard?.writeText(text);
-      onShowToast?.(tr('Loglar kopyalandı.', 'Logs copied.'));
-    } else {
-      onShowToast?.(
-        tr(
-          `Bilinmeyen komut "${cmd}". Geçerli: ping, diag, hud, grid, copy-logs, clear-filmstrip, purge-cache, reset, reload`,
-          `Unknown command "${cmd}". Valid: ping, diag, hud, grid, copy-logs, clear-filmstrip, purge-cache, reset, reload`
-        )
-      );
-    }
+  const handleResetAllSettings = () => {
+    setConfirmPrompt({
+      title: tr('Tüm Ayarları Varsayılana Çevir', 'Reset All Settings to Defaults'),
+      detail: tr(
+        'Tüm uygulama, deneysel ve arayüz ayarları fabrika varsayılanlarına döndürülecek.',
+        'All application, experimental, and UI preferences will be restored to factory defaults.'
+      ),
+      onConfirm: () => {
+        onChangePrefs(() => ({...DEFAULT_PREFS}));
+        onShowToast?.(tr('Tüm ayarlar varsayılana çevrildi.', 'All settings reset to defaults.'));
+      },
+    });
   };
 
   const fpsPct = Math.min(100, Math.max(8, Math.round((telemetry.fps / 60) * 100)));
@@ -2750,29 +2720,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             )}
 
-            {/* Unified Command Bar (clean short placeholder, never cuts off mid-word) */}
-            <form
-              onSubmit={handleQuickCommand}
-              className="mt-2.5 flex items-center gap-1.5 rounded-xl p-1 pl-2.5"
-              style={insetStyle}
+            {/* Reset All Settings to Defaults */}
+            <button
+              type="button"
+              onClick={handleResetAllSettings}
+              className="mt-2.5 flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-semibold transition active:scale-[0.98]"
+              style={{
+                backgroundColor: 'rgba(244, 63, 94, 0.1)',
+                border: '1px solid rgba(244, 63, 94, 0.28)',
+                color: '#fda4af',
+              }}
             >
-              <Terminal className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-              <input
-                type="text"
-                value={cmdInput}
-                onChange={(e) => setCmdInput(e.target.value)}
-                placeholder="ping · diag · hud · reset"
-                className="min-w-0 flex-1 bg-transparent py-1.5 font-mono text-[11px] focus:outline-none"
-              />
-              <button
-                type="submit"
-                aria-label="Run command"
-                className="flex h-8 w-9 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
-                style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
+              <span className="flex items-center gap-2">
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span>{tr('Tüm Ayarları Varsayılana Çevir', 'Reset All Settings to Defaults')}</span>
+              </span>
+              <span
+                className="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase whitespace-nowrap"
+                style={{backgroundColor: 'rgba(244, 63, 94, 0.18)', color: '#fecdd3'}}
               >
-                <Play className="h-3.5 w-3.5" />
-              </button>
-            </form>
+                {tr('Sıfırla', 'Reset')}
+              </span>
+            </button>
 
             {/* Single Easter-Egg Toggle (HUD lives exclusively in Overview > Visual Tests) */}
             {(() => {
