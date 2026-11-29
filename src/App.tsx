@@ -1208,7 +1208,12 @@ export default function App() {
             }
           },
           ctrl.signal,
-          effectivePrefs
+          effectivePrefs,
+          {
+            referer: options.referer,
+            userAgent: options.userAgent,
+            hlsMux: options.hlsMux !== '0',
+          }
         );
         await saveExportItems([item]);
         prependLibraryItems([item]);

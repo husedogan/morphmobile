@@ -1,3 +1,7 @@
+import {CapacitorHttp} from '@capacitor/core';
+import {BROWSER_USER_AGENT} from './mediaUrlResolver';
+import {isNativeApp} from './nativeBridge';
+
 export interface LinkMediaMeta {
   url: string;
   title: string;
@@ -21,6 +25,16 @@ export interface SniffedMediaItem {
   kind: 'video' | 'audio' | 'stream' | 'image';
   ext: string;
   label: string;
+  referer?: string;
+  sourceFrame?: string;
+}
+
+export interface SniffMediaOptions {
+  followIframes?: boolean;
+  useNativeFetch?: boolean;
+  referer?: string;
+  userAgent?: string;
+  onStatus?: (msg: string) => void;
 }
 
 export interface DownloadHistoryEntry {
@@ -746,45 +760,196 @@ export function extractMediaUrlsFromText(rawText: string, baseUrl?: string): Sni
   return Array.from(found.values()).sort((a, b) => order[a.kind] - order[b.kind]);
 }
 
-export async function sniffMediaStreams(input: string, signal?: AbortSignal): Promise<SniffedMediaItem[]> {
-  const trimmed = input.trim();
-  if (!trimmed) return [];
+const IFRAME_SKIP_RE =
+  /(?:googlesyndication|doubleclick|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|disqus\.com|recaptcha|hcaptcha|turnstile|ads\.|adservice\.)/i;
 
-  // If user pasted HTML or multiple lines, parse directly first
-  if (!/^https?:\/\/\S+$/i.test(trimmed)) {
-    return extractMediaUrlsFromText(trimmed);
+function extractIframeUrls(rawHtml: string, baseUrl: string): string[] {
+  const out = new Set<string>();
+  const addCandidate = (raw: string) => {
+    const cleaned = raw.replace(/\\u002F/gi, '/').replace(/\\\//g, '/').trim();
+    if (!cleaned || cleaned.startsWith('about:') || cleaned.startsWith('javascript:') || cleaned.startsWith('data:')) {
+      return;
+    }
+    try {
+      const resolved = cleaned.startsWith('//')
+        ? `https:${cleaned}`
+        : new URL(cleaned, baseUrl).href;
+      if (!/^https?:\/\//i.test(resolved)) return;
+      if (IFRAME_SKIP_RE.test(resolved)) return;
+      out.add(resolved);
+    } catch {
+      // ignore invalid URL
+    }
+  };
+
+  const iframeTagRe = /<iframe\b[^>]*\b(?:src|data-src|data-lazy-src)=["']([^"']+)["']/gi;
+  let m: RegExpExecArray | null;
+  while ((m = iframeTagRe.exec(rawHtml)) !== null) {
+    addCandidate(m[1]);
   }
 
-  // If it's already a direct media link, return it right away
-  const direct = extractMediaUrlsFromText(trimmed);
-  if (direct.length > 0 && direct[0].url === trimmed) {
-    return direct;
+  const embedJsonRe =
+    /(?:embedUrl|player_url|iframeSrc|iframe_url|videoUrl|file)\s*[:=]\s*["']((?:https?:)?\\?\/\\?\/[^"']+)["']/gi;
+  while ((m = embedJsonRe.exec(rawHtml)) !== null) {
+    addCandidate(m[1]);
   }
 
-  let html = '';
+  return Array.from(out).slice(0, 6);
+}
+
+async function fetchHtmlForSniffer(
+  targetUrl: string,
+  opts: {referer?: string; userAgent?: string; useNativeFetch?: boolean; signal?: AbortSignal}
+): Promise<string> {
+  const ua = opts.userAgent?.trim() || BROWSER_USER_AGENT;
+  const headers: Record<string, string> = {'User-Agent': ua};
+  if (opts.referer?.trim()) {
+    headers['Referer'] = opts.referer.trim();
+  }
+
+  if (isNativeApp() && opts.useNativeFetch !== false) {
+    try {
+      const res = await CapacitorHttp.get({
+        url: targetUrl,
+        headers,
+        connectTimeout: 10_000,
+        readTimeout: 10_000,
+        responseType: 'text',
+      });
+      if (res.status >= 200 && res.status < 400 && typeof res.data === 'string' && res.data.length > 40) {
+        return res.data;
+      }
+    } catch {
+      // fall through to fetch/CORS proxies
+    }
+  }
+
   const candidates = [
-    trimmed,
-    `https://api.allorigins.win/raw?url=${encodeURIComponent(trimmed)}`,
-    `https://corsproxy.io/?${encodeURIComponent(trimmed)}`,
+    targetUrl,
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+    `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
   ];
 
   for (const endpoint of candidates) {
+    if (opts.signal?.aborted) break;
     try {
-      const res = await fetch(endpoint, {signal});
+      const res = await fetch(endpoint, {
+        signal: opts.signal,
+        headers: endpoint === targetUrl && opts.referer?.trim() ? {Referer: opts.referer.trim()} : undefined,
+      });
       if (res.ok) {
         const text = await res.text();
         if (text && text.length > 40) {
-          html = text;
-          break;
+          return text;
         }
       }
     } catch {
       // try next CORS fallback
     }
   }
+  return '';
+}
 
-  if (!html) return direct;
-  return extractMediaUrlsFromText(html, trimmed);
+export async function sniffMediaStreams(
+  input: string,
+  signal?: AbortSignal,
+  options?: SniffMediaOptions
+): Promise<SniffedMediaItem[]> {
+  const trimmed = input.trim();
+  if (!trimmed) return [];
+
+  // If user pasted HTML or multiple lines, parse directly first
+  if (!/^https?:\/\/\S+$/i.test(trimmed)) {
+    const directItems = extractMediaUrlsFromText(trimmed);
+    if (options?.referer?.trim()) {
+      return directItems.map((i) => ({...i, referer: options.referer?.trim()}));
+    }
+    return directItems;
+  }
+
+  // If it's already a direct media link, return it right away
+  const direct = extractMediaUrlsFromText(trimmed);
+  if (direct.length > 0 && direct[0].url === trimmed) {
+    return direct.map((i) => ({...i, referer: options?.referer?.trim() || undefined}));
+  }
+
+  const followIframes = options?.followIframes !== false;
+  const collected = new Map<string, SniffedMediaItem>();
+  const addItems = (items: SniffedMediaItem[], referer?: string, sourceFrame?: string) => {
+    for (const item of items) {
+      if (!collected.has(item.url)) {
+        collected.set(item.url, {
+          ...item,
+          referer: referer || item.referer,
+          sourceFrame: sourceFrame || item.sourceFrame,
+        });
+      }
+    }
+  };
+
+  const visited = new Set<string>([trimmed]);
+  options?.onStatus?.('Ana sayfa taranıyor…');
+  const rootHtml = await fetchHtmlForSniffer(trimmed, {
+    referer: options?.referer,
+    userAgent: options?.userAgent,
+    useNativeFetch: options?.useNativeFetch,
+    signal,
+  });
+
+  if (!rootHtml) {
+    return direct;
+  }
+
+  addItems(extractMediaUrlsFromText(rootHtml, trimmed), options?.referer?.trim() || trimmed, 'Ana Sayfa');
+
+  if (followIframes && !signal?.aborted) {
+    const level1Frames = extractIframeUrls(rootHtml, trimmed).filter((u) => !visited.has(u));
+    for (const frameUrl of level1Frames) {
+      if (signal?.aborted) break;
+      visited.add(frameUrl);
+      let frameHost = 'iframe';
+      try {
+        frameHost = new URL(frameUrl).hostname;
+      } catch {
+        // ignore
+      }
+      options?.onStatus?.(`iframe taranıyor: ${frameHost}`);
+      const frameHtml = await fetchHtmlForSniffer(frameUrl, {
+        referer: options?.referer?.trim() || trimmed,
+        userAgent: options?.userAgent,
+        useNativeFetch: options?.useNativeFetch,
+        signal,
+      });
+      if (!frameHtml) continue;
+
+      addItems(extractMediaUrlsFromText(frameHtml, frameUrl), frameUrl, frameHost);
+
+      // Level 2 nested player iframe
+      const level2Frames = extractIframeUrls(frameHtml, frameUrl).filter((u) => !visited.has(u)).slice(0, 3);
+      for (const nestedUrl of level2Frames) {
+        if (signal?.aborted) break;
+        visited.add(nestedUrl);
+        let nestedHost = 'embed';
+        try {
+          nestedHost = new URL(nestedUrl).hostname;
+        } catch {
+          // ignore
+        }
+        options?.onStatus?.(`Derin embed taranıyor: ${nestedHost}`);
+        const nestedHtml = await fetchHtmlForSniffer(nestedUrl, {
+          referer: frameUrl,
+          userAgent: options?.userAgent,
+          useNativeFetch: options?.useNativeFetch,
+          signal,
+        });
+        if (!nestedHtml) continue;
+        addItems(extractMediaUrlsFromText(nestedHtml, nestedUrl), nestedUrl, nestedHost);
+      }
+    }
+  }
+
+  const order: Record<SniffedMediaItem['kind'], number> = {stream: 0, video: 1, audio: 2, image: 3};
+  return Array.from(collected.values()).sort((a, b) => order[a.kind] - order[b.kind]);
 }
 
 export function loadDownloadHistory(): DownloadHistoryEntry[] {

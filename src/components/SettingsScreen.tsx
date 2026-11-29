@@ -4485,6 +4485,46 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Unlocks Queue, Stream Sniffer, Trim, SponsorBlock, Subtitles/Cookies, and the manual engine bar.',
               },
+              {
+                key: 'expSnifferIframeFollow' as const,
+                defaultOn: true,
+                titleTr: 'Akış Avcısı: Otomatik iframe Takibi',
+                titleEn: 'Sniffer: Auto <iframe> Follow',
+                descTr:
+                  'Sayfa içindeki gömülü <iframe> / embed oynatıcı katmanlarını (2 seviyeye kadar) otomatik takip ederek gizli akışları arar.',
+                descEn:
+                  'Automatically follows embedded <iframe> / player layers (up to 2 levels deep) to locate hidden media streams.',
+              },
+              {
+                key: 'expSnifferCustomHeaders' as const,
+                defaultOn: true,
+                titleTr: 'Akış Avcısı: Özel Referer & User-Agent',
+                titleEn: 'Sniffer: Custom Referer & User-Agent',
+                descTr:
+                  'Oynatıcıların 403 engeline takılmamak için tarama ve indirmede otomatik veya manuel Referer / User-Agent başlığı gönderir.',
+                descEn:
+                  'Sends automatic or custom Referer and User-Agent headers during sniffing and downloading to avoid 403 blocks.',
+              },
+              {
+                key: 'expSnifferNativeFetch' as const,
+                defaultOn: true,
+                titleTr: 'Akış Avcısı: Android Yerel Tarama',
+                titleEn: 'Sniffer: Native Android Fetch',
+                descTr:
+                  'Android APK içinde tarayıcı CORS kısıtlaması olmadan doğrudan CapacitorHttp ile sayfa ve oynatıcı kaynağını çeker.',
+                descEn:
+                  'Fetches page and player HTML directly via native CapacitorHttp on Android APK, bypassing browser CORS limits.',
+              },
+              {
+                key: 'expSnifferHlsMux' as const,
+                defaultOn: true,
+                titleTr: 'Akış Avcısı: HLS (.m3u8) → Tek MP4',
+                titleEn: 'Sniffer: HLS (.m3u8) → Single MP4',
+                descTr:
+                  'Bulunan şifresiz .m3u8 akışlarının segmentlerini uygun Referer ile indirip FFmpeg üzerinden tek MP4 dosyasına birleştirir.',
+                descEn:
+                  'Downloads unencrypted .m3u8 segments with matching Referer and muxes them into a single MP4 via FFmpeg.',
+              },
             ] as const;
             const activeDlCount = dlExpItems.filter((it) =>
               it.defaultOn ? prefs[it.key] !== false : Boolean(prefs[it.key])

@@ -666,6 +666,14 @@ export interface Prefs {
   expDlErrorAdvisor?: boolean;
   /** Experimental (default false): Show full Pro Link Downloader controls (Queue, Sniffer, Trim, SponsorBlock, Subtitles, Engine Bar) */
   expProDownloader?: boolean;
+  /** Experimental (default true): Auto-follow <iframe> & embedded players up to 2 levels in Stream Sniffer */
+  expSnifferIframeFollow?: boolean;
+  /** Experimental (default true): Send/edit custom Referer & User-Agent headers in Stream Sniffer & Downloader */
+  expSnifferCustomHeaders?: boolean;
+  /** Experimental (default true): Use native CapacitorHttp for CORS-free page/iframe sniffing on Android */
+  expSnifferNativeFetch?: boolean;
+  /** Experimental (default true): Download & mux unencrypted HLS (.m3u8) streams into a single MP4 via FFmpeg */
+  expSnifferHlsMux?: boolean;
   /** Experimental (default true): Mix non-muted V2–V5 PiP clip audio into Video Editor exports using adelay + amix */
   expExportPipAudio?: boolean;
   /** Experimental (default true): Composite overlapping normal V2–V5 clips over V1 during overlap windows when allowVideoLayerOverlap is enabled */

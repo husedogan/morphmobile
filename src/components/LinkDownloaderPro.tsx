@@ -375,6 +375,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
   // Sniffer State
   const [snifferInput, setSnifferInput] = useState('');
+  const [snifferReferer, setSnifferReferer] = useState('');
+  const [snifferUserAgent, setSnifferUserAgent] = useState('');
+  const [snifferStatus, setSnifferStatus] = useState('');
   const [sniffing, setSniffing] = useState(false);
   const [sniffedItems, setSniffedItems] = useState<SniffedMediaItem[]>([]);
   const [snifferNote, setSnifferNote] = useState('');
@@ -607,18 +610,26 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     if (!snifferInput.trim()) return;
     setSniffing(true);
     setSnifferNote('');
+    setSnifferStatus('');
     try {
-      const results = await sniffMediaStreams(snifferInput);
+      const results = await sniffMediaStreams(snifferInput, undefined, {
+        followIframes: prefs?.expSnifferIframeFollow !== false,
+        useNativeFetch: prefs?.expSnifferNativeFetch !== false,
+        referer: prefs?.expSnifferCustomHeaders !== false ? snifferReferer.trim() || undefined : undefined,
+        userAgent: prefs?.expSnifferCustomHeaders !== false ? snifferUserAgent.trim() || undefined : undefined,
+        onStatus: (msg) => setSnifferStatus(msg),
+      });
       setSniffedItems(results);
       if (results.length === 0) {
         setSnifferNote(
           isTr
-            ? 'Doğrudan medya akışı bulunamadı. Sayfa kaynağını yapıştırabilir veya Tekli İndir sekmesini kullanabilirsin.'
-            : 'No direct media streams detected. Try pasting raw page HTML or use Single Download.'
+            ? 'Doğrudan medya akışı bulunamadı. Oynatıcı JS/token veya Cloudflare arkasında olabilir; tarayıcıdan .m3u8/.mp4 adresini ya da sayfa HTML kaynağını buraya yapıştırabilirsin.'
+            : 'No direct media streams detected. The player may use JS tokens or bot protection; paste the .m3u8/.mp4 URL or raw HTML source here.'
         );
       }
     } finally {
       setSniffing(false);
+      setSnifferStatus('');
     }
   };
 
@@ -1881,13 +1892,64 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             </div>
 
+            {/* Active Experimental Capabilities Strip */}
+            <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10px] font-bold">
+              <span
+                className={`rounded-lg px-2 py-0.5 ${
+                  prefs?.expSnifferIframeFollow !== false
+                    ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                    : 'bg-[var(--inset)] text-[var(--muted)] opacity-60'
+                }`}
+              >
+                iframe {prefs?.expSnifferIframeFollow !== false ? 'ON' : 'OFF'}
+              </span>
+              <span
+                className={`rounded-lg px-2 py-0.5 ${
+                  prefs?.expSnifferCustomHeaders !== false
+                    ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                    : 'bg-[var(--inset)] text-[var(--muted)] opacity-60'
+                }`}
+              >
+                Referer/UA {prefs?.expSnifferCustomHeaders !== false ? 'ON' : 'OFF'}
+              </span>
+              <span
+                className={`rounded-lg px-2 py-0.5 ${
+                  prefs?.expSnifferHlsMux !== false
+                    ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                    : 'bg-[var(--inset)] text-[var(--muted)] opacity-60'
+                }`}
+              >
+                HLS→MP4 {prefs?.expSnifferHlsMux !== false ? 'ON' : 'OFF'}
+              </span>
+            </div>
+
             <textarea
               rows={3}
               value={snifferInput}
               onChange={(e) => setSnifferInput(e.target.value)}
               placeholder="https://ornek-site.com/video-sayfasi"
-              className="mt-3 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+              className="mt-2.5 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
             />
+
+            {prefs?.expSnifferCustomHeaders !== false && (
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="url"
+                  value={snifferReferer}
+                  onChange={(e) => setSnifferReferer(e.target.value)}
+                  placeholder={isTr ? 'Özel Referer (isteğe bağlı)' : 'Custom Referer (optional)'}
+                  className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={snifferUserAgent}
+                  onChange={(e) => setSnifferUserAgent(e.target.value)}
+                  placeholder={isTr ? 'Özel User-Agent (isteğe bağlı)' : 'Custom User-Agent (optional)'}
+                  className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                />
+              </div>
+            )}
+
             <button
               type="button"
               disabled={sniffing || !snifferInput.trim()}
@@ -1895,7 +1957,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               className="morph-accent-btn mt-2.5 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl text-xs font-extrabold disabled:opacity-45"
             >
               {sniffing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />}
-              <span>{sniffing ? (isTr ? 'Taranıyor...' : 'Scanning...') : isTr ? 'Sayfadaki Medyaları Tara' : 'Scan Page Media'}</span>
+              <span>
+                {sniffing
+                  ? snifferStatus || (isTr ? 'Taranıyor...' : 'Scanning...')
+                  : isTr
+                    ? 'Sayfa & iframe Medyalarını Tara'
+                    : 'Scan Page & iframe Media'}
+              </span>
             </button>
 
             {snifferNote && (
@@ -1920,7 +1988,14 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       {s.ext}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-[var(--ink)]">{s.label}</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-xs font-semibold text-[var(--ink)]">{s.label}</p>
+                        {s.sourceFrame && (
+                          <span className="shrink-0 rounded bg-[var(--surface)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--muted)]">
+                            {s.sourceFrame}
+                          </span>
+                        )}
+                      </div>
                       <p className="truncate font-mono text-[10px] text-[var(--muted)]">{s.url}</p>
                     </div>
                     <button
@@ -1952,11 +2027,24 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         onRun(s.url, {
                           format: s.kind === 'audio' ? 'audio' : 'video',
                           engine: activeEngine,
+                          referer:
+                            prefs?.expSnifferCustomHeaders !== false
+                              ? snifferReferer.trim() || s.referer || ''
+                              : '',
+                          userAgent:
+                            prefs?.expSnifferCustomHeaders !== false ? snifferUserAgent.trim() : '',
+                          hlsMux: prefs?.expSnifferHlsMux !== false ? '1' : '0',
                         })
                       }
                       className="morph-accent-btn rounded-lg px-2.5 py-1.5 text-[11px] font-bold"
                     >
-                      {isTr ? 'İndir' : 'Get'}
+                      {s.ext === 'M3U8' && prefs?.expSnifferHlsMux !== false
+                        ? isTr
+                          ? 'MP4 Al'
+                          : 'Get MP4'
+                        : isTr
+                          ? 'İndir'
+                          : 'Get'}
                     </button>
                   </div>
                 ))}
