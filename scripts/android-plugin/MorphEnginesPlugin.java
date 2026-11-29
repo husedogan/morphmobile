@@ -2397,7 +2397,7 @@ public class MorphEnginesPlugin extends Plugin {
         }
 
         final AtomicBoolean cancelFlag = new AtomicBoolean(false);
-        newpipeCancelFlags.put(processId, cancelFlag);
+        newPipeJobs.put(processId, cancelFlag);
 
         executor.execute(() -> {
             File stageDir = new File(appCtx.getCacheDir(), "hls-" + processId.replaceAll("[^a-zA-Z0-9_-]", ""));
@@ -2525,7 +2525,7 @@ public class MorphEnginesPlugin extends Plugin {
                 call.reject("HLS indirme hatası: " + e.getMessage(), e);
             } finally {
                 segPool.shutdownNow();
-                newpipeCancelFlags.remove(processId);
+                newPipeJobs.remove(processId);
                 deleteDirRecursive(stageDir);
             }
         });
