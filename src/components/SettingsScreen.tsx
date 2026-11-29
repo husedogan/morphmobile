@@ -121,8 +121,8 @@ import {
   renderWheelInnerCoreSvg,
   renderWheelOuterOutlineSvg,
 } from './wheelShapeGeometry';
-const DevGodModePanel = React.lazy(() =>
-  import('./DevGodModePanel').then((mod) => ({default: mod.DevGodModePanel}))
+const AdminPanel = React.lazy(() =>
+  import('./AdminPanel').then((mod) => ({default: mod.AdminPanel}))
 );
 import {
   SettingsAccordionCard,
@@ -138,7 +138,7 @@ export type SettingsCategory =
   | 'permissions'
   | 'storage'
   | 'experimental'
-  | 'godmode'
+  | 'admin'
   | 'system';
 
 interface SettingsScreenProps {
@@ -397,11 +397,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const expTabVisibleRef = useRef(expTabVisible && expUnlocked);
   expTabVisibleRef.current = expTabVisible && expUnlocked;
 
-  const [godModeOpen, setGodModeOpen] = useState(false);
+  const [adminPanelOpen, setAdminPanelOpen] = useState(false);
 
   const selectCategory = useCallback((nextCat: SettingsCategory) => {
-    if (nextCat !== 'godmode') {
-      setGodModeOpen(false);
+    if (nextCat !== 'admin') {
+      setAdminPanelOpen(false);
     }
     setCategory(nextCat);
   }, []);
@@ -554,23 +554,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     return `${h1.toString(16)}-${h2.toString(16)}` === 'd76a0e7e-3f3532d8';
   };
 
-  const openGodModeFromGate = useCallback(() => {
+  const openAdminPanelFromGate = useCallback(() => {
     setExpGateOpen(false);
     setExpPassInput('');
     setExpPassError(false);
     setExpPassVisible(false);
-    setGodModeOpen(true);
-    setCategory('godmode');
+    setAdminPanelOpen(true);
+    setCategory('admin');
   }, []);
 
   const handleExpUnlockSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!expUnlocked && expPassInput.trim() === '070420') {
-      openGodModeFromGate();
+      openAdminPanelFromGate();
       return;
     }
     if (verifyExpPassphrase(expPassInput)) {
-      setGodModeOpen(false);
+      setAdminPanelOpen(false);
       setExpUnlocked(true);
       setExpTabVisible(true);
       setExpGateOpen(false);
@@ -1002,8 +1002,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     ...(expUnlocked && expTabVisible
       ? [{id: 'experimental' as const, label: lang === 'tr' ? 'Deneysel' : 'Experimental', Icon: FlaskConical}]
       : []),
-    ...(godModeOpen && !expUnlocked
-      ? [{id: 'godmode' as const, label: lang === 'tr' ? 'Yönetici Paneli' : 'Admin Panel', Icon: Cpu}]
+    ...(adminPanelOpen && !expUnlocked
+      ? [{id: 'admin' as const, label: lang === 'tr' ? 'Yönetici Paneli' : 'Admin Panel', Icon: Cpu}]
       : []),
     {id: 'system', label: lang === 'tr' ? 'Sistem' : 'System', Icon: Smartphone},
   ];
@@ -4357,7 +4357,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </div>
       )}
 
-      {category === 'godmode' && godModeOpen && !expUnlocked && (
+      {category === 'admin' && adminPanelOpen && !expUnlocked && (
         <React.Suspense
           fallback={
             <div className="mt-4 flex min-h-[180px] items-center justify-center rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 text-xs text-[var(--muted)]">
@@ -4365,7 +4365,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
           }
         >
-          <DevGodModePanel
+          <AdminPanel
             prefs={prefs}
             lang={lang}
             appVersion={APP_VERSION}
