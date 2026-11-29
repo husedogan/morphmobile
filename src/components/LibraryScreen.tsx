@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {Capacitor} from '@capacitor/core';
 import JSZip from 'jszip';
 import {
   Archive,
@@ -16,6 +17,7 @@ import {
   Compass,
   Cpu,
   Download,
+  ExternalLink,
   Eye,
   FileArchive,
   FileText,
@@ -54,7 +56,8 @@ import {
 } from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {ExportItem, detectFileKind, formatBytes, formatDate} from '../data/models';
-import {saveOrDownloadBlob} from '../engine/nativeBridge';
+import {MorphEnginesNative} from '../engine/morphEnginesBridge';
+import {isNativeApp, saveOrDownloadBlob} from '../engine/nativeBridge';
 import {fileExtLower, isRichDocumentExt} from '../engine/previewParsers';
 import {
   LibraryFolder,
@@ -222,7 +225,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 
   const openPreview = (item: ExportItem) => {
     const hasBlob = Boolean(item.blob && item.blob.size > 0);
-    if (!item.previewUrl && !hasBlob) {
+    const nativePreviewUrl = item.nativeUri && isNativeApp() ? Capacitor.convertFileSrc(item.nativeUri) : '';
+    if (!item.previewUrl && !hasBlob && !nativePreviewUrl) {
       onShowToast?.(
         lang === 'tr'
           ? 'Bu dosya için tarayıcı önizlemesi mevcut değil.'
@@ -244,8 +248,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       URL.revokeObjectURL(ownedPreviewUrlRef.current);
       ownedPreviewUrlRef.current = null;
     }
-    const url = item.previewUrl || URL.createObjectURL(item.blob);
-    if (url !== item.previewUrl) {
+    const url = item.previewUrl || nativePreviewUrl || URL.createObjectURL(item.blob);
+    if (url !== item.previewUrl && url !== nativePreviewUrl) {
       ownedPreviewUrlRef.current = url;
     }
     setPreviewItem({item, url});
@@ -737,6 +741,18 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               <option value="largest">{lang === 'tr' ? 'En Büyük' : 'Largest'}</option>
               <option value="smallest">{lang === 'tr' ? 'En Küçük' : 'Smallest'}</option>
             </select>
+            {isNativeApp() && (
+              <button
+                type="button"
+                onClick={() => void MorphEnginesNative.openDownloadsFolder()}
+                title={lang === 'tr' ? 'İndirilenler Klasörünü Aç' : 'Open Downloads Folder'}
+                aria-label={lang === 'tr' ? 'Klasörü Aç' : 'Open Folder'}
+                className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                <span className="hidden sm:inline">{lang === 'tr' ? 'Klasör' : 'Folder'}</span>
+              </button>
+            )}
           </div>
 
           {/* Multi-Select Batch Actions Bar */}
@@ -823,9 +839,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               const ext = fileExtLower(item.name);
               const isBlobExpired = isExpiredItem(item);
               const hasInMemoryBlob = Boolean(item.blob && item.blob.size > 0);
+              const hasNativeFile = Boolean(item.nativeUri && isNativeApp());
               const canPreview =
                 !isBlobExpired &&
-                (Boolean(item.previewUrl) || hasInMemoryBlob) &&
+                (Boolean(item.previewUrl) || hasInMemoryBlob || hasNativeFile) &&
                 (kind === 'image' ||
                   kind === 'pdf' ||
                   kind === 'video' ||
@@ -937,6 +954,22 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                           className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
                         >
                           <Eye className="h-4 w-4" />
+                        </button>
+                      )}
+                      {hasNativeFile && item.nativeUri && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void MorphEnginesNative.openDownloadedFile({
+                              uriOrPath: item.nativeUri!,
+                              mimeType: item.mime,
+                            })
+                          }
+                          aria-label={lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
+                          title={lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
+                          className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                        >
+                          <ExternalLink className="h-4 w-4" />
                         </button>
                       )}
                       {!isBlobExpired && (
