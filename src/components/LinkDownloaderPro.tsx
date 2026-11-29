@@ -391,6 +391,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [snifferReferer, setSnifferReferer] = useState('');
   const [snifferUserAgent, setSnifferUserAgent] = useState('');
   const [showSnifferHeaders, setShowSnifferHeaders] = useState(false);
+  const [showSnifferHelp, setShowSnifferHelp] = useState(false);
   const [snifferStatus, setSnifferStatus] = useState('');
   const [sniffing, setSniffing] = useState(false);
   const [sniffedItems, setSniffedItems] = useState<SniffedMediaItem[]>(() => {
@@ -1987,17 +1988,56 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
             <div className="flex items-center gap-2">
               <Radar className="h-4.5 w-4.5 text-[var(--accent-text)]" />
-              <div>
-                <p className="text-xs font-bold text-[var(--ink)]">
-                  {isTr ? 'Akış Avcısı' : 'Stream Sniffer'}
-                </p>
-                <p className="text-[11px] text-[var(--muted)]">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-[var(--ink)]">
+                    {isTr ? 'Akış Avcısı' : 'Stream Sniffer'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowSnifferHelp((v) => !v)}
+                    className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 py-0.5 text-[10px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    <span>{isTr ? 'Detaylı Açıklama' : 'Details'}</span>
+                    {showSnifferHelp ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                  </button>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--muted)]">
                   {isTr
-                    ? 'Sayfa linkini yapıştır veya tarayıcıdan yakala'
-                    : 'Paste a page link or capture in browser'}
+                    ? 'Sayfa içindeki gömülü veya JavaScript ile yüklenen .m3u8, .mp4 ve ses akışlarını yakalar.'
+                    : 'Captures embedded or JS-loaded .m3u8, .mp4, and audio streams from webpages.'}
                 </p>
               </div>
             </div>
+
+            {showSnifferHelp && (
+              <div className="mt-2.5 space-y-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 text-[11px] leading-relaxed text-[var(--muted)]">
+                <p>
+                  <strong className="text-[var(--ink)]">
+                    {isTr ? '1. Sayfa & iframe Tara:' : '1. Scan Page & iframe:'}
+                  </strong>{' '}
+                  {isTr
+                    ? 'Sayfa HTML kaynağını ve iç içe <iframe> oynatıcılarını okuyarak doğrudan gömülü medya linklerini çıkarır.'
+                    : 'Scans page HTML and nested <iframe> players to extract directly embedded media URLs.'}
+                </p>
+                <p>
+                  <strong className="text-[var(--ink)]">
+                    {isTr ? '2. Tarayıcıda Aç & Yakala:' : '2. Open Browser & Capture:'}
+                  </strong>{' '}
+                  {isTr
+                    ? 'Tokenlı veya JavaScript ile çalışan dizi/film oynatıcıları için sayfayı dahili tarayıcıda açar. Videoyu başlattığında ağ isteklerini (WebView) ve uzantısız #EXTM3U akışlarını (JS-Spy) canlı yakalar; ardından "Akışları Al" tuşuna bas.'
+                    : 'Opens protected/JS players in an in-app browser. Start playback so WebView & JS-Spy capture live streams and extensionless #EXTM3U playlists, then tap "Capture".'}
+                </p>
+                <p>
+                  <strong className="text-[var(--ink)]">
+                    {isTr ? '3. İndirme, Önizleme & Tam Link:' : '3. Download, Preview & Full URL:'}
+                  </strong>{' '}
+                  {isTr
+                    ? 'Bulunan .m3u8 akışları uygun Referer başlığıyla FFmpeg üzerinden tek MP4 dosyasına birleştirilir. Tam adresi görmek için linkin üstüne basılı tutabilirsin.'
+                    : 'Detected .m3u8 streams are muxed into a single MP4 via FFmpeg using the matching Referer. Long-press any link to inspect or copy the full URL.'}
+                </p>
+              </div>
+            )}
 
             {/* Active Experimental Capabilities Strip */}
             <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10px] font-bold">
