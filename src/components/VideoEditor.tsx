@@ -533,6 +533,8 @@ const NleSlider: React.FC<NleSliderProps> = ({
           step={step}
           value={value}
           onChange={(e) => onChange(Number(e.target.value))}
+          aria-label={label}
+          aria-valuetext={valueText}
           style={{'--nle-pct': `${pct.toFixed(1)}%`} as React.CSSProperties}
           className="morph-nle-range w-full"
         />
@@ -7424,7 +7426,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         vfx: {...prev.vfx, visualFx: 'none'},
                       }))
                     }
-                    className="flex min-h-[36px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:border-rose-400/50 hover:text-rose-300"
+                    aria-label={tr('Efekti Kaldır', 'Clear FX')}
+                    className="flex min-h-[44px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:border-rose-400/50 hover:text-rose-300"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span>{tr('Efekti Kaldır', 'Clear FX')}</span>
@@ -7449,6 +7452,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                           },
                         }))
                       }
+                      aria-label={tr(`Video efekti: ${fxItem.labelTr}`, `Video effect: ${fxItem.labelEn}`)}
+                      aria-pressed={active}
                       className={`group flex flex-col overflow-hidden rounded-xl border transition-all ${
                         active
                           ? 'border-[#F43F5E] bg-[#F43F5E]/15 ring-1 ring-[#F43F5E]'
@@ -7597,7 +7602,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         ),
                       }));
                     }}
-                    className={`font-mono-num rounded-lg border py-1.5 text-xs font-bold transition-colors ${
+                    disabled={!selectedClip}
+                    aria-label={tr(`Klip hızı ${s}×`, `Clip speed ${s}x`)}
+                    aria-pressed={(selectedClip?.speed ?? 1) === s}
+                    className={`font-mono-num rounded-lg border py-1.5 text-xs font-bold transition-colors disabled:opacity-45 ${
                       (selectedClip?.speed ?? 1) === s
                         ? 'morph-accent-solid border-transparent'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
@@ -7631,6 +7639,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         ),
                       }))
                     }
+                    aria-label={tr(`Oynatma efekti: ${ef.label}`, `Playback effect: ${ef.label}`)}
+                    aria-pressed={project.effectMode === ef.id}
                     className={`rounded-lg border py-2 text-xs font-bold transition-colors ${
                       project.effectMode === ef.id
                         ? 'morph-accent-solid border-transparent'

@@ -4,9 +4,14 @@ import path from 'node:path';
 const root = process.cwd();
 const androidDir = path.join(root, 'android');
 
+const checkOnly = process.argv.includes('--check');
+
 if (!fs.existsSync(androidDir)) {
-  console.log('android/ directory not found; run "npx cap add android" first.');
-  process.exit(0);
+  console.error(
+    'HATA: android/ klasörü yok. Önce "npx cap add android" çalıştırın, sonra bu betiği tekrar deneyin.'
+  );
+  // --check mode is used by CI/preflight: a missing android/ project is a hard failure.
+  process.exit(checkOnly ? 1 : 0);
 }
 
 // 1. Write strict network_security_config.xml (HTTPS-only globally; cleartext permitted strictly for local dev loopback)
@@ -26,11 +31,13 @@ if (fs.existsSync(resDirEarly)) {
 `;
   fs.writeFileSync(path.join(xmlResDir, 'network_security_config.xml'), networkSecXml, 'utf8');
 
-  // Ensure FileProvider covers app-private external files, cache, internal files, and external storage
-  // so in-app APK updates work reliably on Android 7 through Android 16 (Scoped Storage).
+  // Ensure FileProvider exposes ONLY the Morph output folder on shared storage,
+  // plus app-private dirs. Sharing the whole external root (path=".") would let any
+  // app on the device read the user's entire SD card via our provider URI.
   const filePathsXml = `<?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="my_images" path="." />
+    <external-path name="morph_documents" path="Documents/Morph/" />
+    <external-path name="morph_downloads" path="Download/Morph/" />
     <external-files-path name="morph_external_files" path="." />
     <cache-path name="my_cache_images" path="." />
     <files-path name="morph_files" path="." />
@@ -367,8 +374,68 @@ public class MainActivity extends BridgeActivity {
   console.log(`Installed and registered MorphEnginesPlugin in ${appPkg}`);
 }
 
-const publicDir = path.join(root, 'public');
-if (fs.existsSync(publicDir) && fs.existsSync(resDir)) {
+// 8. Enable R8 shrinking for release builds and install keep rules for every reflectively-invoked entry point
+//    (Capacitor plugin methods, @JavascriptInterface bridges, NewPipe extractors, youtubedl-android, Media3).
+const proguardRules = `# Morph — keep reflectively-invoked entry points
+-keep @com.getcapacitor.annotation.CapacitorPlugin class * { *; }
+-keep class * extends com.getcapacitor.Plugin { *; }
+-keepclassmembers class * extends com.getcapacitor.Plugin { @com.getcapacitor.PluginMethod <methods>; }
+-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }
+-keep class com.getcapacitor.** { *; }
+-keep class org.schabi.newpipe.** { *; }
+-keep class org.schabi.newpipe.extractor.** { *; }
+-keep class com.yausername.** { *; }
+-keep class io.github.junkfood02.youtubedl.** { *; }
+# Media3 / ExoPlayer resolves renderer factories reflectively
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
+-dontwarn org.schabi.newpipe.**
+-dontwarn javax.annotation.**
+`;
+
+const appGradlePath = path.join(androidDir, 'app', 'build.gradle');
+if (fs.existsSync(appGradlePath)) {
+  let gradle = fs.readFileSync(appGradlePath, 'utf8');
+
+  // Inject minify flags directly after the `release {` opening brace of buildTypes.
+  if (!gradle.includes('minifyEnabled')) {
+    const releaseMatch = gradle.match(/buildTypes\s*\{\s*\n(\s*)release\s*\{/);
+    if (releaseMatch) {
+      const indent = releaseMatch[1];
+      const defaultsFile = 'getDefaultProguardFile("proguard-android-optimize.txt")';
+      const hasProguardLine = /^\s*proguardFiles\s+.*proguard-android-optimize\.txt.*$/m.test(gradle);
+      let inject =
+        `minifyEnabled true\n${indent}    shrinkResources true\n`;
+      if (!hasProguardLine) {
+        inject += `${indent}    proguardFiles ${defaultsFile}, "app/proguard-rules.pro"\n`;
+      }
+      gradle = gradle.replace(/(buildTypes\s*\{\s*\n\s*release\s*\{)\n/, `$1\n${indent}    ${inject}`);
+    }
+  }
+
+  // Media3 (ExoPlayer) for the HLS preview player
+  if (!gradle.includes('androidx.media3')) {
+    gradle = gradle.replace(
+      /dependencies\s*\{\s*\n/,
+      'dependencies {\n' +
+        '    implementation "androidx.media3:media3-exoplayer:1.4.1"\n' +
+        '    implementation "androidx.media3:media3-exoplayer-hls:1.4.1"\n' +
+        '    implementation "androidx.media3:media3-ui:1.4.1"\n'
+    );
+  }
+
+  fs.writeFileSync(appGradlePath, gradle, 'utf8');
+  console.log('Configured R8 (minify) + Media3 ExoPlayer dependencies');
+
+  const proguardPath = path.join(androidDir, 'app', 'proguard-rules.pro');
+  const existing = fs.existsSync(proguardPath) ? fs.readFileSync(proguardPath, 'utf8') : '';
+  if (!existing.includes('Morph — keep reflectively-invoked entry points')) {
+    fs.writeFileSync(proguardPath, `${existing.trimEnd()}\n\n${proguardRules}`, 'utf8');
+    console.log('Installed Morph ProGuard keep rules');
+  }
+}
+
+const publicDir = path.join(root, 'public');if (fs.existsSync(publicDir) && fs.existsSync(resDir)) {
   const outerFg = path.join(publicDir, 'ic_launcher_foreground.png');
   if (fs.existsSync(outerFg)) {
     const drawableNodpi = path.join(resDir, 'drawable-nodpi');

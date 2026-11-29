@@ -60,6 +60,9 @@ export interface DownloadQueueItem {
   selected: boolean;
   status: 'pending' | 'downloading' | 'done' | 'error';
   error?: string;
+  /** Referer/Origin the CDN expects — carried over from the Stream Sniffer capture. */
+  referer?: string;
+  userAgent?: string;
 }
 
 export const DL_HISTORY_KEY = 'morph_dl_history_v1';

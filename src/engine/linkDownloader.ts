@@ -34,6 +34,7 @@ import {
 } from './morphEnginesBridge';
 import {ensureStoragePermission, isNativeApp, writeBlobToNativeChunked} from './nativeBridge';
 import {downloadWithParallelRange} from './rangeChunkDownloader';
+import {sniffMediaStreams} from './linkMetadata';
 
 // Thresholds to prevent 32-bit WASM / mobile WebView Out-Of-Memory crashes on 2-hour videos
 const MAX_FFMPEG_WASM_INPUT_BYTES = 150 * 1024 * 1024; // 150 MB max for in-browser FFmpeg.wasm transcode
@@ -504,6 +505,60 @@ async function downloadNativeHlsStream(
   }
 }
 
+async function downloadNativeDiskWithRanges(
+  fileUrl: string,
+  title: string,
+  prefs: Prefs,
+  extraOptions: {referer?: string; userAgent?: string} | undefined,
+  onProgress: (ratio: number, step: string) => void,
+  signal?: AbortSignal
+): Promise<ExportItem> {
+  await ensureStoragePermission(true);
+  const procId = `morph-range-${Date.now().toString(36)}`;
+  onProgress(0.12, 'Disk indirici hazırlanıyor…');
+
+  let listener: PluginListenerHandle | null = null;
+  const onAbort = () => {
+    MorphEnginesNative.cancelNewPipe({processId: procId}).catch(() => {});
+  };
+  signal?.addEventListener('abort', onAbort, {once: true});
+
+  try {
+    listener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
+      if (ev.processId !== procId || signal?.aborted) return;
+      const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
+      onProgress(Math.min(0.97, 0.14 + (pct / 100) * 0.83), ev.line || `Disk %${Math.round(pct)}`);
+    });
+
+    const res = await MorphEnginesNative.downloadFileWithRanges({
+      url: fileUrl,
+      title,
+      referer: extraOptions?.referer?.trim() || undefined,
+      userAgent: extraOptions?.userAgent?.trim() || undefined,
+      connections: prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4,
+      processId: procId,
+    });
+
+    const finalMime = res.mimeType || mimeFromExt(res.fileName.split('.').pop() || 'mp4');
+    onProgress(0.98, res.fileName);
+    return {
+      id: createId(),
+      name: res.fileName,
+      mime: finalMime,
+      size: res.size,
+      createdAt: Date.now(),
+      tool: title,
+      blob: new Blob([], {type: finalMime}),
+      nativeUri: res.uri,
+      nativePath: `Morph/${res.fileName}`,
+      nativeDirectory: Directory.Documents,
+    };
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    if (listener) await listener.remove().catch(() => {});
+  }
+}
+
 async function finalizeNativeDiskDownload(
   resolved: ResolvedMediaTarget | null,
   fallbackUrl: string,
@@ -524,6 +579,17 @@ async function finalizeNativeDiskDownload(
   const initialGuessMime = mode === 'thumbnail' ? 'image/jpeg' : mode === 'audio' ? 'audio/mp4' : 'video/mp4';
   const initialName = guessFilename(targetUrl, initialGuessMime, resolved?.suggestedName);
   onProgress(0.24, initialName);
+
+  // IDM/1DM+-style direct-to-disk multi-connection downloader on the Android APK.
+  // It writes straight to Documents/Morph with `.part.json` resume, so there is no 80 MB Blob ceiling.
+  if (isNativeApp() && prefs.proDlRangeAccel !== false && !extractYouTubeId(targetUrl)) {
+    try {
+      return await downloadNativeDiskWithRanges(targetUrl, title, prefs, extraOptions, onProgress, signal);
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) throw err;
+      // Range/file download failed (no Content-Length, HTML page, etc.) — continue with the streaming path.
+    }
+  }
 
   // Try parallel HTTP Range chunked accelerator on native Android for direct files <= 80 MB
   if (prefs.proDlRangeAccel !== false && !extractYouTubeId(targetUrl)) {
@@ -620,12 +686,32 @@ async function finalizeNativeDiskDownload(
       }
       return await downloadAndMuxHlsStream(targetUrl, mode, title, extraOptions, lang, onProgress, signal);
     }
-    const extractedUrl = resolveMediaFromHtml(htmlContent, mode, targetUrl);
+    let extractedUrl = resolveMediaFromHtml(htmlContent, mode, targetUrl);
+    if (!extractedUrl) {
+      // Level 2: the page builds its <iframe> player with JavaScript, so a static parse sees nothing.
+      // Re-parse with the full sniffing pipeline (meta tags, JSON-LD, data-src iframes, escaped URLs).
+      onProgress(0.3, 'Oynatıcı aranıyor (2. seviye tarama)…');
+      try {
+        const sniffed = await sniffMediaStreams(htmlContent, signal, {
+          followIframes: false,
+          referer: targetUrl,
+        });
+        const wanted =
+          mode === 'audio'
+            ? sniffed.find((i) => i.kind === 'audio' || i.kind === 'stream')
+            : mode === 'thumbnail'
+              ? sniffed.find((i) => i.kind === 'image')
+              : sniffed.find((i) => i.kind === 'stream' || i.kind === 'video');
+        if (wanted?.url) extractedUrl = wanted.url;
+      } catch {
+        // fall through to the honest error below
+      }
+    }
     if (!extractedUrl) {
       throw new Error(
         isInstagramUrl(targetUrl)
           ? 'Instagram medya akışı doğrulamaya takıldı. Yedek indirici (Cobalt / yt-dlp) veya çerez profili ile deneyebilirsin.'
-          : 'Bu bağlantıdan doğrudan medya akışı çıkarılamadı. Farklı bir indirme motoru (NewPipe / yt-dlp / Cobalt) deneyebilirsin.'
+          : 'Bu sayfa oynatıcısını JavaScript ile kuruyor ya da bot koruması (Cloudflare) kullanıyor; bağlantı doğrudan çıkarılamadı. "Akış Avcısı" ile sayfayı tarayıcıda açıp akışı yakalayabilirsin.'
       );
     }
     finalName = guessFilename(extractedUrl, initialGuessMime, resolved?.suggestedName);
@@ -1346,6 +1432,9 @@ export async function downloadBuiltInLink(
     }
   }
 
+  // Set when the HLS muxer failed but the engine chain still gets a chance (see the catch below).
+  let hlsMuxError: string | null = null;
+
   // HLS (.m3u8) -> Single MP4/MP3 Muxer when enabled
   const looksLikeHls = /\.m3u8(?:[?#&]|$)|\/hls2?\//i.test(normalized);
   if (
@@ -1424,6 +1513,8 @@ export async function downloadBuiltInLink(
         diag.finish('failed', {error: msg});
         throw hlsErr;
       }
+      // Keep the real HLS cause; if every later engine fails, the user must see why — not a generic chain error.
+      hlsMuxError = msg;
       // Fall through to engine chain (yt-dlp / server) if segment mux failed
     }
   }
@@ -1513,7 +1604,15 @@ export async function downloadBuiltInLink(
     }
   }
 
-  const finalError = primaryError || lastError || (lang === 'tr' ? 'Bağlantı indirilemedi.' : 'Download failed.');
+  let finalError = primaryError || lastError || (lang === 'tr' ? 'Bağlantı indirilemedi.' : 'Download failed.');
+  if (hlsMuxError) {
+    // The HLS stream itself is fine — only muxing failed — so point the user at something that actually works.
+    const suggestion =
+      lang === 'tr'
+        ? 'Akış sağlam, birleştirme (mux) başarısız oldu. Motoru "yt-dlp" veya "NewPipe" olarak seçip tekrar dene; Android\'de yt-dlp birleştirmeyi cihazda tamamlar.'
+        : 'The stream is fine but muxing failed. Switch the engine to "yt-dlp" or "NewPipe" and retry; on Android, yt-dlp finishes the mux on-device.';
+    finalError = `${hlsMuxError}\n${suggestion}`;
+  }
   const rep = diag.finish('failed', {error: finalError});
   throw new LinkDownloadError(`${finalError} (Rapor Kodu: ${rep.id})`, {
     triedEngines,

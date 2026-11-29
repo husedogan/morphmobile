@@ -105,7 +105,6 @@ import {
   toolsForSelection,
 } from './data/models';
 import {applyThemeTokens} from './data/themes';
-import {FloatingPerfHud} from './components/FloatingPerfHud';
 import {computeBatchRenamedNames} from './engine/fileInspector';
 import {
   GithubUpdateInfo,
@@ -2545,10 +2544,6 @@ export default function App() {
         uiSoundsEnabled={Boolean(prefs.expUiSounds)}
         uiSoundProfile={prefs.expUiSoundProfile || 'mechanical'}
       />
-
-      {prefs.devPerfHud && (
-        <FloatingPerfHud onClose={() => setPrefs((p) => ({...p, devPerfHud: false}))} />
-      )}
 
       <div>
       {/* Compact 3-Zone Top Bar with Android/iOS Safe-Area Top & Horizontal Insets */}

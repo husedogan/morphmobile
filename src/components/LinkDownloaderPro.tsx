@@ -630,6 +630,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         await Promise.resolve(
           onRun(item.url, {
             ...buildDownloadOptions(item.format, item.quality),
+            // CDN tokens are bound to the page/player that captured the stream — keep them on queue runs too.
+            ...(item.referer ? {referer: item.referer} : {}),
+            ...(item.userAgent ? {userAgent: item.userAgent} : {}),
             queueMode: '1',
           })
         );
@@ -704,9 +707,14 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     }
   };
 
-  const handleInAppBrowserSniff = async () => {
-    const target = snifferInput.trim();
+  const handleInAppBrowserSniff = async (overrideTarget?: string) => {
+    const target = (overrideTarget ?? snifferInput).trim();
     if (!target) return;
+    if (isNativeApp()) {
+      // Route the UI to the Stream Sniffer tab so the captured list slides into view.
+      setActiveTab('sniffer');
+      setSnifferInput(target);
+    }
     if (!isNativeApp()) {
       setSnifferNote(
         isTr
@@ -845,9 +853,28 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <p className="font-bold text-[var(--ink)]">
                   {isTr ? 'İndirme tamamlanamadı' : 'Download could not complete'}
                 </p>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                <p className="mt-0.5 whitespace-pre-line text-[11px] leading-relaxed text-[var(--muted)]">
                   {linkError.message}
                 </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearLinkError?.();
+                    void handleInAppBrowserSniff(linkError.url || url);
+                  }}
+                  className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 text-xs font-extrabold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
+                >
+                  <Radar className="h-4 w-4" />
+                  <span>
+                    {isNativeApp()
+                      ? isTr
+                        ? 'Akış Avcısı ile Aç & Yakala'
+                        : 'Open & Capture with Stream Sniffer'
+                      : isTr
+                        ? 'Akış Avcısı ile Dene'
+                        : 'Try Stream Sniffer'}
+                  </span>
+                </button>
               </div>
               {onClearLinkError && (
                 <button
@@ -1551,7 +1578,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   <p className="text-xs font-bold text-[var(--ink)]">
                     {isTr ? 'İndirme tamamlanamadı' : 'Download could not complete'}
                   </p>
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                  <p className="mt-0.5 whitespace-pre-line text-[11px] leading-relaxed text-[var(--muted)]">
                     {linkError.message}
                   </p>
                 </div>
@@ -2129,7 +2156,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <button
                   type="button"
                   disabled={sniffing || !snifferInput.trim()}
-                  onClick={handleInAppBrowserSniff}
+                  onClick={() => void handleInAppBrowserSniff()}
                   className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 text-xs font-extrabold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
                 >
                   <Globe className="h-4 w-4" />
@@ -2307,6 +2334,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 quality: s.kind === 'audio' ? 'mp3_320' : '1080p',
                                 selected: true,
                                 status: 'pending',
+                                referer: s.referer || undefined,
+                                userAgent:
+                                  Boolean(prefs?.expSnifferCustomHeaders) && snifferUserAgent.trim()
+                                    ? snifferUserAgent.trim()
+                                    : undefined,
                               },
                             ];
                             setQueue(next);
