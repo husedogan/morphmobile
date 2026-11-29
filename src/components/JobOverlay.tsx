@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {Loader2, X} from 'lucide-react';
+import {Loader2, Maximize2, Minimize2, X} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {JobState} from '../data/models';
 
@@ -27,9 +27,13 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({job, lang, onCancel}) => 
   const isRunning = job.status === 'running';
   const [startedAt, setStartedAt] = useState<number>(() => Date.now());
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [minimized, setMinimized] = useState(false);
 
   useEffect(() => {
-    if (!isRunning) return;
+    if (!isRunning) {
+      setMinimized(false);
+      return;
+    }
     const start = Date.now();
     setStartedAt(start);
     setNowMs(start);
@@ -45,6 +49,52 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({job, lang, onCancel}) => 
     job.progress >= 0.08 && job.progress < 0.99 && elapsedSec >= 1.5
       ? (elapsedSec * (1 - job.progress)) / job.progress
       : null;
+
+  if (minimized) {
+    return (
+      <div
+        role="status"
+        aria-label={job.title}
+        className="fixed right-3 bottom-[calc(var(--morph-safe-bottom)+4.5rem)] left-3 z-[98] mx-auto flex max-w-md items-center gap-2.5 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)]/95 px-3.5 py-2.5 text-[var(--ink)] shadow-2xl backdrop-blur-md"
+      >
+        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-text)]" />
+        <button
+          type="button"
+          onClick={() => setMinimized(false)}
+          className="min-w-0 flex-1 text-left"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-xs font-bold">{job.title}</span>
+            <span className="font-mono-num shrink-0 text-xs font-extrabold text-[var(--accent-text)]">%{pct}</span>
+          </div>
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--inset)]">
+            <div
+              className="morph-accent-btn h-full rounded-full transition-[width] duration-150"
+              style={{width: `${Math.max(3, pct)}%`}}
+            />
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMinimized(false)}
+          aria-label={lang === 'tr' ? 'Büyüt' : 'Expand'}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]"
+        >
+          <Maximize2 className="h-3.5 w-3.5" />
+        </button>
+        {job.canCancel && (
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label={t('Cancel', lang)}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -105,16 +155,26 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({job, lang, onCancel}) => 
               </span>
             )}
           </div>
-          {job.canCancel && (
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={onCancel}
-              className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
+              onClick={() => setMinimized(true)}
+              className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
             >
-              <X className="h-3.5 w-3.5" />
-              <span>{t('Cancel', lang)}</span>
+              <Minimize2 className="h-3.5 w-3.5" />
+              <span>{lang === 'tr' ? 'Arka Plan' : 'Minimize'}</span>
             </button>
-          )}
+            {job.canCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>{t('Cancel', lang)}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
