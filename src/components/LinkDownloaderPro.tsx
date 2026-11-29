@@ -11,6 +11,7 @@ import {
   Clipboard,
   Cloud,
   Cookie,
+  Copy,
   Download,
   Eye,
   FileText,
@@ -385,6 +386,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [sniffedItems, setSniffedItems] = useState<SniffedMediaItem[]>([]);
   const [snifferNote, setSnifferNote] = useState('');
   const [previewStreamUrl, setPreviewStreamUrl] = useState<string | null>(null);
+  const [probingSizeUrls, setProbingSizeUrls] = useState<Record<string, boolean>>({});
+  const [fullUrlModalItem, setFullUrlModalItem] = useState<SniffedMediaItem | null>(null);
+  const [copiedFullUrl, setCopiedFullUrl] = useState(false);
+  const urlHoldTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (initialUrl && initialUrl !== url) {
@@ -613,16 +618,25 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const probeDetectedSizes = async (items: SniffedMediaItem[]) => {
     if (!prefs?.expSnifferSizeProbe || items.length === 0) return;
     const targets = items.slice(0, 8);
+    const initialFlags: Record<string, boolean> = {};
+    targets.forEach((t) => {
+      initialFlags[t.url] = true;
+    });
+    setProbingSizeUrls(initialFlags);
     await Promise.all(
       targets.map(async (item) => {
-        const metaInfo = await probeSniffedStreamInfo(item, {
-          userAgent: Boolean(prefs?.expSnifferCustomHeaders) ? snifferUserAgent.trim() || undefined : undefined,
-          useNativeFetch: prefs?.expSnifferNativeFetch !== false,
-        });
-        if (metaInfo.sizeBytes || metaInfo.durationSec || metaInfo.resolution) {
-          setSniffedItems((prev) =>
-            prev.map((p) => (p.url === item.url ? {...p, ...metaInfo} : p))
-          );
+        try {
+          const metaInfo = await probeSniffedStreamInfo(item, {
+            userAgent: Boolean(prefs?.expSnifferCustomHeaders) ? snifferUserAgent.trim() || undefined : undefined,
+            useNativeFetch: prefs?.expSnifferNativeFetch !== false,
+          });
+          if (metaInfo.sizeBytes || metaInfo.durationSec || metaInfo.resolution) {
+            setSniffedItems((prev) =>
+              prev.map((p) => (p.url === item.url ? {...p, ...metaInfo} : p))
+            );
+          }
+        } finally {
+          setProbingSizeUrls((prev) => ({...prev, [item.url]: false}));
         }
       })
     );
@@ -2083,9 +2097,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 {s.resolution}
                               </span>
                             )}
-                            {s.sizeBytes && s.sizeBytes > 0 && (
+                            {s.sizeBytes && s.sizeBytes > 0 ? (
                               <span className="whitespace-nowrap rounded bg-[var(--surface)] px-1.5 py-0.5 text-[var(--ink)]">
                                 {formatBytes(s.sizeBytes)}
+                              </span>
+                            ) : probingSizeUrls[s.url] ? (
+                              <span className="whitespace-nowrap rounded bg-[var(--surface)] px-1.5 py-0.5 text-[var(--muted)]">
+                                {isTr ? 'Ölçülüyor…' : 'Probing…'}
+                              </span>
+                            ) : (
+                              <span className="whitespace-nowrap rounded bg-[var(--surface)] px-1.5 py-0.5 text-[var(--muted)]">
+                                {isTr ? 'Boyut tespit edilemedi' : 'Size unknown'}
                               </span>
                             )}
                             {durLabel && (
@@ -2094,7 +2116,42 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               </span>
                             )}
                           </div>
-                          <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--muted)]">{s.url}</p>
+                          <p
+                            onPointerDown={() => {
+                              if (urlHoldTimerRef.current) window.clearTimeout(urlHoldTimerRef.current);
+                              urlHoldTimerRef.current = window.setTimeout(() => {
+                                setFullUrlModalItem(s);
+                                setCopiedFullUrl(false);
+                              }, 420);
+                            }}
+                            onPointerUp={() => {
+                              if (urlHoldTimerRef.current) {
+                                window.clearTimeout(urlHoldTimerRef.current);
+                                urlHoldTimerRef.current = null;
+                              }
+                            }}
+                            onPointerLeave={() => {
+                              if (urlHoldTimerRef.current) {
+                                window.clearTimeout(urlHoldTimerRef.current);
+                                urlHoldTimerRef.current = null;
+                              }
+                            }}
+                            onPointerCancel={() => {
+                              if (urlHoldTimerRef.current) {
+                                window.clearTimeout(urlHoldTimerRef.current);
+                                urlHoldTimerRef.current = null;
+                              }
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              setFullUrlModalItem(s);
+                              setCopiedFullUrl(false);
+                            }}
+                            title={isTr ? 'Tam bağlantıyı görmek için basılı tut' : 'Long press to view full URL'}
+                            className="mt-0.5 cursor-pointer select-none truncate font-mono text-[10px] text-[var(--muted)] touch-manipulation"
+                          >
+                            {s.url}
+                          </p>
                         </div>
                         {canMiniPreview && (
                           <button
@@ -2199,6 +2256,60 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     </div>
                   );
                 })}
+              </div>
+            </div>
+          )}
+          {fullUrlModalItem && (
+            <div
+              className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 backdrop-blur-[2px] sm:items-center"
+              role="dialog"
+              aria-modal="true"
+              aria-label={isTr ? 'Tam Bağlantı' : 'Full Stream URL'}
+              onClick={() => setFullUrlModalItem(null)}
+            >
+              <div
+                className="w-full max-w-lg rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 rounded-lg bg-[var(--accent)]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent-text)]">
+                      {fullUrlModalItem.ext}
+                    </span>
+                    <span className="truncate text-xs font-bold text-[var(--ink)]">
+                      {isTr ? 'Tam Bağlantı' : 'Full Stream URL'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFullUrlModalItem(null)}
+                    aria-label={isTr ? 'Kapat' : 'Close'}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="max-h-48 overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-[11px] leading-relaxed text-[var(--ink)] select-all break-all">
+                  {fullUrlModalItem.url}
+                </div>
+                {fullUrlModalItem.referer && (
+                  <p className="mt-2 truncate font-mono text-[10px] text-[var(--muted)]">
+                    Referer: {fullUrlModalItem.referer}
+                  </p>
+                )}
+                <div className="mt-3 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(fullUrlModalItem.url);
+                      setCopiedFullUrl(true);
+                    }}
+                    className="morph-accent-btn flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold"
+                  >
+                    {copiedFullUrl ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{copiedFullUrl ? (isTr ? 'Kopyalandı' : 'Copied') : isTr ? 'Kopyala' : 'Copy'}</span>
+                  </button>
+                </div>
               </div>
             </div>
           )}
