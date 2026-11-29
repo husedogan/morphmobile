@@ -22,6 +22,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -1757,6 +1758,38 @@ public class MorphEnginesPlugin extends Plugin {
                 call.resolve(res);
             };
 
+            final class SnifferJsBridge {
+                @JavascriptInterface
+                public void reportStream(String rawStreamUrl, String kindHint, String extHint, String pageRef) {
+                    if (rawStreamUrl == null || !rawStreamUrl.startsWith("http")) return;
+                    String cleanExt = (extHint != null && !extHint.isEmpty()) ? extHint.toUpperCase(Locale.ROOT) : "M3U8";
+                    String cleanKind = (kindHint != null && !kindHint.isEmpty()) ? kindHint : "stream";
+                    String ref = (pageRef != null && pageRef.startsWith("http")) ? pageRef : currentPage[0];
+                    if (!captured.containsKey(rawStreamUrl)) {
+                        JSObject item = new JSObject();
+                        item.put("url", rawStreamUrl);
+                        item.put("kind", cleanKind);
+                        item.put("ext", cleanExt);
+                        String pathPart = Uri.parse(rawStreamUrl).getLastPathSegment();
+                        String label = (pathPart != null && !pathPart.isEmpty()) ? pathPart : cleanExt + " Stream";
+                        item.put("label", label);
+                        item.put("referer", ref);
+                        item.put("sourceFrame", "JS-Spy");
+                        captured.put(rawStreamUrl, item);
+
+                        final int count = captured.size();
+                        final String badge = cleanExt + " • " + label;
+                        activity.runOnUiThread(() -> {
+                            statusText.setText(count + " akış yakalandı");
+                            statusText.setTextColor(Color.parseColor("#34D399"));
+                            bottomFeed.setText("Yakalandı: " + badge);
+                            bottomFeed.setTextColor(Color.parseColor("#E4E4EE"));
+                        });
+                    }
+                }
+            }
+            webView.addJavascriptInterface(new SnifferJsBridge(), "MorphSniffer");
+
             webView.setWebChromeClient(new WebChromeClient() {
                 @Override
                 public void onProgressChanged(WebView view, int newProgress) {
@@ -1792,6 +1825,24 @@ public class MorphEnginesPlugin extends Plugin {
                         } catch (Exception ignored) {
                         }
                     }
+                    // Inject JS spy to catch extensionless HLS (#EXTM3U) from fetch/XHR & <video> src
+                    String spyJs =
+                        "(function(){" +
+                        "if(window.__morphSpyLoaded)return;window.__morphSpyLoaded=true;" +
+                        "var rep=function(u,k,e){try{if(u&&typeof u==='string'&&u.indexOf('http')===0&&window.MorphSniffer){window.MorphSniffer.reportStream(u,k,e,location.href);}}catch(x){}};" +
+                        "var origFetch=window.fetch;" +
+                        "if(origFetch){window.fetch=function(){var arg=arguments[0];var u=(typeof arg==='string')?arg:(arg&&arg.url?arg.url:'');" +
+                        "return origFetch.apply(this,arguments).then(function(r){try{var ct=(r.headers&&r.headers.get('content-type'))||'';" +
+                        "if(ct.indexOf('mpegurl')!==-1||ct.indexOf('dash+xml')!==-1){rep(r.url||u,'stream',ct.indexOf('dash')!==-1?'MPD':'M3U8');}" +
+                        "else if(u&&u.indexOf('.ts')===-1&&u.indexOf('.m4s')===-1&&(ct.indexOf('text')!==-1||ct.indexOf('octet-stream')!==-1||u.indexOf('master')!==-1||u.indexOf('playlist')!==-1)){" +
+                        "r.clone().text().then(function(t){if(t&&t.trim().indexOf('#EXTM3U')===0)rep(r.url||u,'stream','M3U8');}).catch(function(){});}}catch(x){}return r;});};}" +
+                        "var origOpen=XMLHttpRequest.prototype.open;var origSend=XMLHttpRequest.prototype.send;" +
+                        "XMLHttpRequest.prototype.open=function(m,u){this.__mUrl=u;return origOpen.apply(this,arguments);};" +
+                        "XMLHttpRequest.prototype.send=function(){this.addEventListener('load',function(){try{var ru=this.responseURL||this.__mUrl||'';" +
+                        "if(typeof this.responseText==='string'&&this.responseText.trim().indexOf('#EXTM3U')===0){rep(ru,'stream','M3U8');}}catch(x){}});return origSend.apply(this,arguments);};" +
+                        "setInterval(function(){try{document.querySelectorAll('video,source').forEach(function(el){var s=el.currentSrc||el.src;if(s&&s.indexOf('http')===0)rep(s,'video','MP4');});}catch(x){}},1500);" +
+                        "})();";
+                    view.evaluateJavascript(spyJs, null);
                     super.onPageFinished(view, url);
                 }
 
@@ -1833,13 +1884,19 @@ public class MorphEnginesPlugin extends Plugin {
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     try {
                         String reqUrl = request.getUrl() != null ? request.getUrl().toString() : "";
+                        String fullLower = reqUrl.toLowerCase(Locale.ROOT);
                         String lower = reqUrl.split("\\?")[0].toLowerCase(Locale.ROOT);
+                        boolean excludedAsset =
+                            lower.endsWith(".ts") || lower.endsWith(".m4s") || lower.endsWith(".key") ||
+                            lower.endsWith(".js") || lower.endsWith(".css") || lower.endsWith(".png") ||
+                            lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp") ||
+                            lower.endsWith(".gif") || lower.endsWith(".svg") || lower.endsWith(".woff") ||
+                            lower.endsWith(".woff2") || lower.endsWith(".vtt") || lower.endsWith(".srt");
                         if (
                             reqUrl.startsWith("http") &&
-                            !lower.endsWith(".ts") &&
-                            !lower.endsWith(".m4s") &&
-                            !lower.endsWith(".key") &&
+                            !excludedAsset &&
                             (lower.endsWith(".m3u8") ||
+                                lower.endsWith(".m3u") ||
                                 lower.endsWith(".mpd") ||
                                 lower.endsWith(".mp4") ||
                                 lower.endsWith(".webm") ||
@@ -1849,22 +1906,26 @@ public class MorphEnginesPlugin extends Plugin {
                                 lower.endsWith(".m4a") ||
                                 lower.endsWith(".aac") ||
                                 lower.endsWith(".ogg") ||
-                                reqUrl.toLowerCase(Locale.ROOT).contains(".m3u8?") ||
-                                reqUrl.toLowerCase(Locale.ROOT).contains(".mp4?"))
+                                fullLower.contains(".m3u8") ||
+                                fullLower.contains(".mp4?") ||
+                                fullLower.contains("/hls/") ||
+                                fullLower.contains("master.txt") ||
+                                fullLower.contains("videoplayback"))
                         ) {
                             String ext = "MP4";
                             String kind = "video";
-                            if (lower.contains(".m3u8")) {
+                            if (fullLower.contains("m3u8") || lower.endsWith(".m3u") || fullLower.contains("/hls/") || fullLower.contains("master.txt")) {
                                 ext = "M3U8";
                                 kind = "stream";
-                            } else if (lower.contains(".mpd")) {
+                            } else if (fullLower.contains(".mpd")) {
                                 ext = "MPD";
                                 kind = "stream";
                             } else if (lower.endsWith(".mp3") || lower.endsWith(".m4a") || lower.endsWith(".aac") || lower.endsWith(".ogg")) {
                                 ext = lower.substring(lower.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT);
                                 kind = "audio";
                             } else if (lower.contains(".")) {
-                                ext = lower.substring(lower.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT);
+                                String tail = lower.substring(lower.lastIndexOf('.') + 1);
+                                if (tail.length() <= 5) ext = tail.toUpperCase(Locale.ROOT);
                             }
 
                             String referer = currentPage[0];

@@ -4555,6 +4555,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Adds a compact inline video/audio mini preview player on detected stream cards before downloading.',
               },
+              {
+                key: 'expSnifferKeepResults' as const,
+                defaultOn: false,
+                titleTr: 'Akış Avcısı: Yakalanan Akışları Koru',
+                titleEn: 'Sniffer: Keep Captured Streams on Return',
+                descTr:
+                  'İndirme başlattıktan sonra geri dönüldüğünde bulunan akış listesini korur; başarısız olursa baştan taramak gerekmez.',
+                descEn:
+                  'Preserves the captured stream list when returning from a download or error so you do not have to re-capture.',
+              },
             ] as const;
             const activeDlCount = dlExpItems.filter((it) =>
               it.defaultOn ? prefs[it.key] !== false : Boolean(prefs[it.key])
