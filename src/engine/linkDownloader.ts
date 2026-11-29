@@ -1253,7 +1253,7 @@ export async function downloadBuiltInLink(
   // HLS (.m3u8) -> Single MP4/MP3 Muxer when enabled
   if (
     /\.m3u8(?:\?|$)/i.test(normalized) &&
-    effectivePrefs.expSnifferHlsMux !== false &&
+    (Boolean(effectivePrefs.expSnifferHlsMux) || extraOptions?.hlsMux === true) &&
     extraOptions?.hlsMux !== false
   ) {
     try {

@@ -4487,7 +4487,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expSnifferIframeFollow' as const,
-                defaultOn: true,
+                defaultOn: false,
                 titleTr: 'Akış Avcısı: Otomatik iframe Takibi',
                 titleEn: 'Sniffer: Auto <iframe> Follow',
                 descTr:
@@ -4497,7 +4497,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expSnifferCustomHeaders' as const,
-                defaultOn: true,
+                defaultOn: false,
                 titleTr: 'Akış Avcısı: Özel Referer & User-Agent',
                 titleEn: 'Sniffer: Custom Referer & User-Agent',
                 descTr:
@@ -4507,7 +4507,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expSnifferNativeFetch' as const,
-                defaultOn: true,
+                defaultOn: false,
                 titleTr: 'Akış Avcısı: Android Yerel Tarama',
                 titleEn: 'Sniffer: Native Android Fetch',
                 descTr:
@@ -4517,7 +4517,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expSnifferHlsMux' as const,
-                defaultOn: true,
+                defaultOn: false,
                 titleTr: 'Akış Avcısı: HLS (.m3u8) → Tek MP4',
                 titleEn: 'Sniffer: HLS (.m3u8) → Single MP4',
                 descTr:
@@ -4527,7 +4527,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expSnifferInAppBrowser' as const,
-                defaultOn: true,
+                defaultOn: false,
                 titleTr: 'Akış Avcısı: Uygulama İçi Tarayıcı',
                 titleEn: 'Sniffer: In-App Browser Capture',
                 descTr:
@@ -4537,7 +4537,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expSnifferSizeProbe' as const,
-                defaultOn: true,
+                defaultOn: false,
                 titleTr: 'Akış Avcısı: Boyut & Kalite Ölçer',
                 titleEn: 'Sniffer: Stream Size & Quality Probe',
                 descTr:
@@ -4547,7 +4547,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expSnifferMiniPreview' as const,
-                defaultOn: true,
+                defaultOn: false,
                 titleTr: 'Akış Avcısı: Küçük Akış Önizleme',
                 titleEn: 'Sniffer: Compact Stream Mini Preview',
                 descTr:
