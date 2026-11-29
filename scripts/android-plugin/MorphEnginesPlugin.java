@@ -22,6 +22,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.WebChromeClient;
@@ -935,6 +936,13 @@ public class MorphEnginesPlugin extends Plugin {
                 req.addOption("--fragment-retries", "10");
                 if (referer != null && !referer.trim().isEmpty()) {
                     req.addOption("--referer", referer.trim());
+                }
+                try {
+                    String ck = CookieManager.getInstance().getCookie(trimmedUrl);
+                    if (ck != null && !ck.isEmpty()) {
+                        req.addOption("--add-header", "Cookie:" + ck);
+                    }
+                } catch (Exception ignored) {
                 }
                 if (customUa != null && !customUa.trim().isEmpty()) {
                     req.addOption("--user-agent", customUa.trim());
@@ -2242,6 +2250,34 @@ public class MorphEnginesPlugin extends Plugin {
         }
     }
 
+    private static void applyCommonHttpHeaders(HttpURLConnection conn, String urlStr, String referer, String ua) {
+        conn.setRequestProperty("User-Agent", (ua != null && !ua.isEmpty()) ? ua : USER_AGENT);
+        conn.setRequestProperty("Accept", "*/*");
+        if (referer != null && !referer.isEmpty()) {
+            conn.setRequestProperty("Referer", referer);
+            try {
+                URL refU = new URL(referer);
+                conn.setRequestProperty("Origin", refU.getProtocol() + "://" + refU.getAuthority());
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            String cookies = CookieManager.getInstance().getCookie(urlStr);
+            if (cookies != null && !cookies.isEmpty()) {
+                conn.setRequestProperty("Cookie", cookies);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String resolveRelativeUrl(String baseUrl, String rel) throws IOException {
+        try {
+            return new URL(new URL(baseUrl), rel).toString();
+        } catch (Exception e) {
+            return URI.create(baseUrl).resolve(rel).toString();
+        }
+    }
+
     private String fetchTextHttp(String urlStr, String referer, String ua) throws IOException {
         HttpURLConnection conn = null;
         try {
@@ -2251,10 +2287,7 @@ public class MorphEnginesPlugin extends Plugin {
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(30000);
             conn.setRequestMethod("GET");
-            conn.setRequestProperty("User-Agent", (ua != null && !ua.isEmpty()) ? ua : USER_AGENT);
-            if (referer != null && !referer.isEmpty()) {
-                conn.setRequestProperty("Referer", referer);
-            }
+            applyCommonHttpHeaders(conn, urlStr, referer, ua);
             int code = conn.getResponseCode();
             if (code < 200 || code >= 400) {
                 throw new IOException("HTTP " + code);
@@ -2282,10 +2315,7 @@ public class MorphEnginesPlugin extends Plugin {
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(45000);
                 conn.setRequestMethod("GET");
-                conn.setRequestProperty("User-Agent", (ua != null && !ua.isEmpty()) ? ua : USER_AGENT);
-                if (referer != null && !referer.isEmpty()) {
-                    conn.setRequestProperty("Referer", referer);
-                }
+                applyCommonHttpHeaders(conn, urlStr, referer, ua);
                 int code = conn.getResponseCode();
                 if (code < 200 || code >= 400) {
                     throw new IOException("HTTP " + code);
@@ -2434,7 +2464,7 @@ public class MorphEnginesPlugin extends Plugin {
                         }
                     }
                     if (!bestRel.isEmpty()) {
-                        activeUrl = URI.create(activeUrl).resolve(bestRel).toString();
+                        activeUrl = resolveRelativeUrl(activeUrl, bestRel);
                         manifest = fetchTextHttp(activeUrl, ref, ua);
                         if (manifest.toUpperCase(Locale.ROOT).contains("#EXT-X-KEY") && !manifest.toUpperCase(Locale.ROOT).contains("METHOD=NONE")) {
                             throw new IOException("Şifreli veya DRM korumalı HLS akışı desteklenmiyor.");
@@ -2443,11 +2473,10 @@ public class MorphEnginesPlugin extends Plugin {
                 }
 
                 List<String> segUrls = new ArrayList<>();
-                URI baseUri = URI.create(activeUrl);
                 for (String rawLine : manifest.split("\\r?\\n")) {
                     String l = rawLine.trim();
                     if (l.isEmpty() || l.startsWith("#")) continue;
-                    segUrls.add(baseUri.resolve(l).toString());
+                    segUrls.add(resolveRelativeUrl(activeUrl, l));
                 }
                 if (segUrls.isEmpty()) {
                     throw new IOException("HLS listesinde indirilebilir segment bulunamadı.");
