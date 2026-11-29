@@ -1809,8 +1809,9 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                     // If a third-party redirect/ad host failed (e.g. plseo.com ERR_CONNECTION_REFUSED), stay on main site
                     if (!startHost.isEmpty() && !failHost.isEmpty() && !failHost.endsWith(startHost) && !startHost.endsWith(failHost)) {
+                        final String blockedHost = failHost;
                         activity.runOnUiThread(() -> {
-                            bottomFeed.setText("Engellenen yönlendirme atlandı: " + failHost);
+                            bottomFeed.setText("Engellenen yönlendirme atlandı: " + blockedHost);
                             if (view.canGoBack()) {
                                 view.goBack();
                             } else {
