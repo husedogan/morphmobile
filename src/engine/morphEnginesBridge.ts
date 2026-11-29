@@ -89,6 +89,14 @@ export interface MorphEnginesPlugin {
     referer?: string;
     userAgent?: string;
   }): Promise<NativeYtDlpDownloadResult>;
+  downloadHlsToMp4(options: {
+    url: string;
+    title?: string;
+    referer?: string;
+    userAgent?: string;
+    concurrentFragments?: number;
+    processId: string;
+  }): Promise<NativeNewPipeDownloadResult>;
   cancelYtDlp(options: {processId: string}): Promise<{cancelled: boolean}>;
   checkDownloadedApk(options: {
     fileName: string;
