@@ -678,8 +678,10 @@ export interface Prefs {
   expSnifferInAppBrowser?: boolean;
   /** Experimental (default true): Probe detected stream size (MB), duration & resolution in Stream Sniffer */
   expSnifferSizeProbe?: boolean;
-  /** Experimental (default true): Show compact inline video/audio mini preview player for detected streams */
+  /** Experimental (default false): Show compact inline video/audio mini preview player for detected streams */
   expSnifferMiniPreview?: boolean;
+  /** Experimental (default false): Keep captured sniffer stream list across navigation/retries until cleared */
+  expSnifferKeepResults?: boolean;
   /** Experimental (default true): Mix non-muted V2–V5 PiP clip audio into Video Editor exports using adelay + amix */
   expExportPipAudio?: boolean;
   /** Experimental (default true): Composite overlapping normal V2–V5 clips over V1 during overlap windows when allowVideoLayerOverlap is enabled */

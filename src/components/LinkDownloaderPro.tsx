@@ -377,19 +377,50 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const queuePausedRef = useRef(false);
   const [queuePaused, setQueuePaused] = useState(false);
 
-  // Sniffer State
-  const [snifferInput, setSnifferInput] = useState('');
+  // Sniffer State (optionally persisted when expSnifferKeepResults is enabled)
+  const SNIFFER_CACHE_KEY = 'morph_sniffer_cache_v1';
+  const [snifferInput, setSnifferInput] = useState(() => {
+    if (!prefs?.expSnifferKeepResults) return '';
+    try {
+      const raw = window.sessionStorage.getItem(SNIFFER_CACHE_KEY);
+      return raw ? JSON.parse(raw).input || '' : '';
+    } catch {
+      return '';
+    }
+  });
   const [snifferReferer, setSnifferReferer] = useState('');
   const [snifferUserAgent, setSnifferUserAgent] = useState('');
+  const [showSnifferHeaders, setShowSnifferHeaders] = useState(false);
   const [snifferStatus, setSnifferStatus] = useState('');
   const [sniffing, setSniffing] = useState(false);
-  const [sniffedItems, setSniffedItems] = useState<SniffedMediaItem[]>([]);
+  const [sniffedItems, setSniffedItems] = useState<SniffedMediaItem[]>(() => {
+    if (!prefs?.expSnifferKeepResults) return [];
+    try {
+      const raw = window.sessionStorage.getItem(SNIFFER_CACHE_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed?.items) ? parsed.items : [];
+    } catch {
+      return [];
+    }
+  });
   const [snifferNote, setSnifferNote] = useState('');
   const [previewStreamUrl, setPreviewStreamUrl] = useState<string | null>(null);
   const [probingSizeUrls, setProbingSizeUrls] = useState<Record<string, boolean>>({});
   const [fullUrlModalItem, setFullUrlModalItem] = useState<SniffedMediaItem | null>(null);
   const [copiedFullUrl, setCopiedFullUrl] = useState(false);
   const urlHoldTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!prefs?.expSnifferKeepResults) return;
+    try {
+      window.sessionStorage.setItem(
+        SNIFFER_CACHE_KEY,
+        JSON.stringify({input: snifferInput, items: sniffedItems})
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [prefs?.expSnifferKeepResults, snifferInput, sniffedItems]);
 
   useEffect(() => {
     if (initialUrl && initialUrl !== url) {
@@ -2008,21 +2039,33 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             />
 
             {Boolean(prefs?.expSnifferCustomHeaders) && (
-              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <input
-                  type="url"
-                  value={snifferReferer}
-                  onChange={(e) => setSnifferReferer(e.target.value)}
-                  placeholder={isTr ? 'Özel Referer (isteğe bağlı)' : 'Custom Referer (optional)'}
-                  className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={snifferUserAgent}
-                  onChange={(e) => setSnifferUserAgent(e.target.value)}
-                  placeholder={isTr ? 'Özel User-Agent (isteğe bağlı)' : 'Custom User-Agent (optional)'}
-                  className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-                />
+              <div className="mt-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowSnifferHeaders((v) => !v)}
+                  className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  {showSnifferHeaders ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  <span>{isTr ? 'Özel Başlıklar (Referer / User-Agent)' : 'Custom Headers (Referer / User-Agent)'}</span>
+                </button>
+                {showSnifferHeaders && (
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="url"
+                      value={snifferReferer}
+                      onChange={(e) => setSnifferReferer(e.target.value)}
+                      placeholder={isTr ? 'Özel Referer (isteğe bağlı)' : 'Custom Referer (optional)'}
+                      className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={snifferUserAgent}
+                      onChange={(e) => setSnifferUserAgent(e.target.value)}
+                      placeholder={isTr ? 'Özel User-Agent (isteğe bağlı)' : 'Custom User-Agent (optional)'}
+                      className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                )}
               </div>
             )}
 
@@ -2064,10 +2107,32 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
           {sniffedItems.length > 0 && (
             <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
-              <p className="mb-2.5 text-xs font-bold text-[var(--ink)]">
-                {isTr ? `Bulunan Akışlar (${sniffedItems.length})` : `Detected Streams (${sniffedItems.length})`}
-              </p>
-              <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-extrabold text-[var(--ink)]">
+                    {isTr ? `Bulunan Akışlar (${sniffedItems.length})` : `Detected Streams (${sniffedItems.length})`}
+                  </p>
+                  <p className="text-[10px] text-[var(--muted)]">
+                    {isTr ? 'Tam bağlantı için linke basılı tut' : 'Long-press any link to view full URL'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSniffedItems([]);
+                    setPreviewStreamUrl(null);
+                    try {
+                      window.sessionStorage.removeItem(SNIFFER_CACHE_KEY);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  {isTr ? 'Temizle' : 'Clear'}
+                </button>
+              </div>
+              <div className="space-y-2.5">
                 {sniffedItems.map((s, idx) => {
                   const isPreviewOpen = previewStreamUrl === s.url;
                   const canMiniPreview = Boolean(prefs?.expSnifferMiniPreview);
@@ -2080,38 +2145,38 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   return (
                     <div
                       key={idx}
-                      className="rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5"
+                      className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3"
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="shrink-0 rounded-lg bg-[var(--accent)]/15 px-2 py-1 font-mono text-[10px] font-bold text-[var(--accent-text)]">
+                      <div className="flex items-start gap-2.5">
+                        <span className="mt-0.5 shrink-0 rounded-lg bg-[var(--accent)]/15 px-2 py-1 font-mono text-[10px] font-extrabold text-[var(--accent-text)]">
                           {s.ext}
                         </span>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-semibold text-[var(--ink)]">{s.label}</p>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-semibold text-[var(--muted)]">
+                          <p className="truncate text-xs font-bold text-[var(--ink)]">{s.label}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-[var(--muted)]">
                             {s.sourceFrame && (
-                              <span className="rounded bg-[var(--surface)] px-1.5 py-0.5">{s.sourceFrame}</span>
+                              <span className="rounded-md bg-[var(--surface)] px-1.5 py-0.5">{s.sourceFrame}</span>
                             )}
                             {s.resolution && (
-                              <span className="rounded bg-[var(--accent)]/12 px-1.5 py-0.5 text-[var(--accent-text)]">
+                              <span className="rounded-md bg-[var(--accent)]/12 px-1.5 py-0.5 text-[var(--accent-text)]">
                                 {s.resolution}
                               </span>
                             )}
                             {s.sizeBytes && s.sizeBytes > 0 ? (
-                              <span className="whitespace-nowrap rounded bg-[var(--surface)] px-1.5 py-0.5 text-[var(--ink)]">
+                              <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[var(--ink)]">
                                 {formatBytes(s.sizeBytes)}
                               </span>
                             ) : probingSizeUrls[s.url] ? (
-                              <span className="whitespace-nowrap rounded bg-[var(--surface)] px-1.5 py-0.5 text-[var(--muted)]">
+                              <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[var(--muted)]">
                                 {isTr ? 'Ölçülüyor…' : 'Probing…'}
                               </span>
                             ) : (
-                              <span className="whitespace-nowrap rounded bg-[var(--surface)] px-1.5 py-0.5 text-[var(--muted)]">
+                              <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[var(--muted)]">
                                 {isTr ? 'Boyut tespit edilemedi' : 'Size unknown'}
                               </span>
                             )}
                             {durLabel && (
-                              <span className="whitespace-nowrap rounded bg-[var(--surface)] px-1.5 py-0.5">
+                              <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5">
                                 {durLabel}
                               </span>
                             )}
@@ -2148,11 +2213,14 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               setCopiedFullUrl(false);
                             }}
                             title={isTr ? 'Tam bağlantıyı görmek için basılı tut' : 'Long press to view full URL'}
-                            className="mt-0.5 cursor-pointer select-none truncate font-mono text-[10px] text-[var(--muted)] touch-manipulation"
+                            className="mt-1.5 cursor-pointer select-none truncate rounded-lg bg-[var(--surface)]/70 px-2 py-1 font-mono text-[10px] text-[var(--muted)] touch-manipulation"
                           >
                             {s.url}
                           </p>
                         </div>
+                      </div>
+
+                      <div className="mt-2.5 flex items-center gap-2">
                         {canMiniPreview && (
                           <button
                             type="button"
@@ -2176,14 +2244,14 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 setPreviewStreamUrl(isPreviewOpen ? null : s.url);
                               }
                             }}
-                            aria-label={isTr ? 'Küçük Önizleme' : 'Mini Preview'}
-                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                            className={`flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors ${
                               isPreviewOpen
                                 ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                                : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                                : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]'
                             }`}
                           >
                             <Eye className="h-3.5 w-3.5" />
+                            <span>{isTr ? 'Önizle' : 'Preview'}</span>
                           </button>
                         )}
                         <button
@@ -2204,10 +2272,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             setQueue(next);
                             saveDownloadQueue(next);
                           }}
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
-                          title={isTr ? 'Kuyruğa Ekle' : 'Add to Queue'}
+                          className="flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
                         >
                           <Plus className="h-3.5 w-3.5" />
+                          <span>{isTr ? 'Kuyruk' : 'Queue'}</span>
                         </button>
                         <button
                           type="button"
@@ -2224,15 +2292,18 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               hlsMux: Boolean(prefs?.expSnifferHlsMux) ? '1' : '0',
                             })
                           }
-                          className="morph-accent-btn shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold"
+                          className="morph-accent-btn flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-[11px] font-bold"
                         >
-                          {s.ext === 'M3U8' && Boolean(prefs?.expSnifferHlsMux)
-                            ? isTr
-                              ? 'MP4 Al'
-                              : 'Get MP4'
-                            : isTr
-                              ? 'İndir'
-                              : 'Get'}
+                          <Download className="h-3.5 w-3.5" />
+                          <span>
+                            {s.ext === 'M3U8' && Boolean(prefs?.expSnifferHlsMux)
+                              ? isTr
+                                ? 'MP4 Al'
+                                : 'Get MP4'
+                              : isTr
+                                ? 'İndir'
+                                : 'Get'}
+                          </span>
                         </button>
                       </div>
 
