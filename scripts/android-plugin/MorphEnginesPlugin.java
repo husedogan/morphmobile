@@ -75,6 +75,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import javax.annotation.Nonnull;
 import kotlin.Unit;
 import org.schabi.newpipe.extractor.Image;
@@ -2278,20 +2281,39 @@ public class MorphEnginesPlugin extends Plugin {
         }
     }
 
+    private HttpURLConnection openFollowingRedirects(String urlStr, String referer, String ua, int readTimeoutMs) throws IOException {
+        String cur = urlStr;
+        for (int hop = 0; hop < 6; hop++) {
+            URL url = new URL(cur);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setRequestMethod("GET");
+            applyCommonHttpHeaders(conn, cur, referer, ua);
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.trim().isEmpty()) {
+                    throw new IOException("Redirect without Location (HTTP " + code + ")");
+                }
+                cur = resolveRelativeUrl(cur, loc.trim());
+                continue;
+            }
+            if (code < 200 || code >= 400) {
+                conn.disconnect();
+                throw new IOException("HTTP " + code);
+            }
+            return conn;
+        }
+        throw new IOException("Too many redirects");
+    }
+
     private String fetchTextHttp(String urlStr, String referer, String ua) throws IOException {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(urlStr);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(20000);
-            conn.setReadTimeout(30000);
-            conn.setRequestMethod("GET");
-            applyCommonHttpHeaders(conn, urlStr, referer, ua);
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 400) {
-                throw new IOException("HTTP " + code);
-            }
+            conn = openFollowingRedirects(urlStr, referer, ua, 30000);
             try (InputStream in = conn.getInputStream(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
                 byte[] buf = new byte[16 * 1024];
                 int n;
@@ -2303,35 +2325,91 @@ public class MorphEnginesPlugin extends Plugin {
         }
     }
 
-    private long downloadBinaryToFileWithRetry(String urlStr, File outFile, String referer, String ua, AtomicBoolean cancelFlag) throws IOException, InterruptedException {
+    private byte[] fetchBytesHttp(String urlStr, String referer, String ua) throws IOException {
+        HttpURLConnection conn = null;
+        try {
+            conn = openFollowingRedirects(urlStr, referer, ua, 30000);
+            try (InputStream in = conn.getInputStream(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                return bos.toByteArray();
+            }
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static byte[] parseHexIv(String hex, int seqNum) {
+        if (hex != null && !hex.isEmpty()) {
+            String clean = hex.startsWith("0x") || hex.startsWith("0X") ? hex.substring(2) : hex;
+            while (clean.length() < 32) clean = "0" + clean;
+            byte[] out = new byte[16];
+            for (int i = 0; i < 16; i++) {
+                out[i] = (byte) Integer.parseInt(clean.substring(i * 2, i * 2 + 2), 16);
+            }
+            return out;
+        }
+        byte[] iv = new byte[16];
+        iv[12] = (byte) ((seqNum >> 24) & 0xFF);
+        iv[13] = (byte) ((seqNum >> 16) & 0xFF);
+        iv[14] = (byte) ((seqNum >> 8) & 0xFF);
+        iv[15] = (byte) (seqNum & 0xFF);
+        return iv;
+    }
+
+    private long downloadBinaryToFileWithRetry(
+        String urlStr,
+        File outFile,
+        String referer,
+        String ua,
+        byte[] aesKey,
+        byte[] aesIv,
+        AtomicBoolean cancelFlag
+    ) throws IOException, InterruptedException {
         IOException lastErr = null;
         for (int attempt = 0; attempt < 5; attempt++) {
             if (cancelFlag.get()) throw new InterruptedException("Cancelled");
             HttpURLConnection conn = null;
             try {
-                URL url = new URL(urlStr);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setInstanceFollowRedirects(true);
-                conn.setConnectTimeout(20000);
-                conn.setReadTimeout(45000);
-                conn.setRequestMethod("GET");
-                applyCommonHttpHeaders(conn, urlStr, referer, ua);
-                int code = conn.getResponseCode();
-                if (code < 200 || code >= 400) {
-                    throw new IOException("HTTP " + code);
-                }
-                long written = 0;
-                try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(outFile)) {
-                    byte[] buf = new byte[64 * 1024];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        if (cancelFlag.get()) throw new InterruptedException("Cancelled");
-                        fos.write(buf, 0, n);
-                        written += n;
+                conn = openFollowingRedirects(urlStr, referer, ua, 45000);
+                if (aesKey != null && aesKey.length == 16) {
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    try (InputStream in = conn.getInputStream()) {
+                        byte[] buf = new byte[64 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                            bos.write(buf, 0, n);
+                        }
                     }
+                    byte[] enc = bos.toByteArray();
+                    if (enc.length == 0) throw new IOException("Empty encrypted segment");
+                    try {
+                        Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+                        cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(aesKey, "AES"), new IvParameterSpec(aesIv));
+                        byte[] dec = cipher.doFinal(enc);
+                        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                            fos.write(dec);
+                        }
+                        return dec.length;
+                    } catch (Exception ce) {
+                        throw new IOException("AES-128 decrypt failed: " + ce.getMessage(), ce);
+                    }
+                } else {
+                    long written = 0;
+                    try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(outFile)) {
+                        byte[] buf = new byte[64 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                            fos.write(buf, 0, n);
+                            written += n;
+                        }
+                    }
+                    if (written > 0) return written;
+                    throw new IOException("Empty segment (0 B)");
                 }
-                if (written > 0) return written;
-                throw new IOException("Empty segment (0 B)");
             } catch (IOException e) {
                 lastErr = e;
                 if (attempt < 4) Thread.sleep(600L * (attempt + 1));
@@ -2439,9 +2517,6 @@ public class MorphEnginesPlugin extends Plugin {
                 String ref = (referer != null) ? referer.trim() : "";
 
                 String manifest = fetchTextHttp(activeUrl, ref, ua);
-                if (manifest.toUpperCase(Locale.ROOT).contains("#EXT-X-KEY") && !manifest.toUpperCase(Locale.ROOT).contains("METHOD=NONE")) {
-                    throw new IOException("Şifreli veya DRM korumalı HLS akışı desteklenmiyor.");
-                }
 
                 // Follow Master Playlist to highest bandwidth variant
                 if (manifest.toUpperCase(Locale.ROOT).contains("#EXT-X-STREAM-INF")) {
@@ -2466,17 +2541,64 @@ public class MorphEnginesPlugin extends Plugin {
                     if (!bestRel.isEmpty()) {
                         activeUrl = resolveRelativeUrl(activeUrl, bestRel);
                         manifest = fetchTextHttp(activeUrl, ref, ua);
-                        if (manifest.toUpperCase(Locale.ROOT).contains("#EXT-X-KEY") && !manifest.toUpperCase(Locale.ROOT).contains("METHOD=NONE")) {
-                            throw new IOException("Şifreli veya DRM korumalı HLS akışı desteklenmiyor.");
-                        }
                     }
                 }
 
+                // Parse segments, optional AES-128 key, and optional #EXT-X-MAP init segment
                 List<String> segUrls = new ArrayList<>();
+                List<byte[]> segKeys = new ArrayList<>();
+                List<byte[]> segIvs = new ArrayList<>();
+                byte[] currentKey = null;
+                String currentIvHex = "";
+                int mediaSeq = 0;
+                String mapInitUrl = null;
+
                 for (String rawLine : manifest.split("\\r?\\n")) {
                     String l = rawLine.trim();
-                    if (l.isEmpty() || l.startsWith("#")) continue;
+                    if (l.isEmpty()) continue;
+                    String upperL = l.toUpperCase(Locale.ROOT);
+                    if (upperL.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                        try { mediaSeq = Integer.parseInt(l.substring(22).trim()); } catch (Exception ignored) {}
+                        continue;
+                    }
+                    if (upperL.startsWith("#EXT-X-MAP:")) {
+                        int uIdx = l.indexOf("URI=\"");
+                        if (uIdx >= 0) {
+                            int endQ = l.indexOf('"', uIdx + 5);
+                            if (endQ > uIdx + 5) {
+                                mapInitUrl = resolveRelativeUrl(activeUrl, l.substring(uIdx + 5, endQ));
+                            }
+                        }
+                        continue;
+                    }
+                    if (upperL.startsWith("#EXT-X-KEY:")) {
+                        if (upperL.contains("METHOD=NONE")) {
+                            currentKey = null;
+                            currentIvHex = "";
+                        } else if (upperL.contains("METHOD=AES-128")) {
+                            int uIdx = l.indexOf("URI=\"");
+                            if (uIdx >= 0) {
+                                int endQ = l.indexOf('"', uIdx + 5);
+                                if (endQ > uIdx + 5) {
+                                    String keyUrl = resolveRelativeUrl(activeUrl, l.substring(uIdx + 5, endQ));
+                                    currentKey = fetchBytesHttp(keyUrl, ref, ua);
+                                }
+                            }
+                            int ivIdx = upperL.indexOf("IV=");
+                            if (ivIdx >= 0) {
+                                currentIvHex = l.substring(ivIdx + 3).split("[,\\s]")[0].trim();
+                            } else {
+                                currentIvHex = "";
+                            }
+                        } else {
+                            throw new IOException("DRM korumalı HLS akışı desteklenmiyor.");
+                        }
+                        continue;
+                    }
+                    if (l.startsWith("#")) continue;
                     segUrls.add(resolveRelativeUrl(activeUrl, l));
+                    segKeys.add(currentKey);
+                    segIvs.add(currentKey != null ? parseHexIv(currentIvHex, mediaSeq + segUrls.size() - 1) : null);
                 }
                 if (segUrls.isEmpty()) {
                     throw new IOException("HLS listesinde indirilebilir segment bulunamadı.");
@@ -2485,16 +2607,23 @@ public class MorphEnginesPlugin extends Plugin {
                 final int totalSegs = segUrls.size();
                 final AtomicInteger doneSegs = new AtomicInteger(0);
                 final AtomicLong totalBytes = new AtomicLong(0);
-                final List<File> segFiles = new ArrayList<>(totalSegs);
+                final List<File> segFiles = new ArrayList<>(totalSegs + 1);
                 List<Future<?>> futures = new ArrayList<>(totalSegs);
 
+                if (mapInitUrl != null) {
+                    File initFile = new File(stageDir, "seg_init.mp4");
+                    downloadBinaryToFileWithRetry(mapInitUrl, initFile, ref, ua, null, null, cancelFlag);
+                    segFiles.add(initFile);
+                }
+
                 for (int i = 0; i < totalSegs; i++) {
-                    final int idx = i;
                     final String segUrl = segUrls.get(i);
+                    final byte[] sKey = segKeys.get(i);
+                    final byte[] sIv = segIvs.get(i);
                     final File segFile = new File(stageDir, String.format(Locale.ROOT, "seg_%05d.ts", i));
                     segFiles.add(segFile);
                     futures.add(segPool.submit(() -> {
-                        long b = downloadBinaryToFileWithRetry(segUrl, segFile, ref, ua, cancelFlag);
+                        long b = downloadBinaryToFileWithRetry(segUrl, segFile, ref, ua, sKey, sIv, cancelFlag);
                         long curBytes = totalBytes.addAndGet(b);
                         int done = doneSegs.incrementAndGet();
                         float pct = (done * 90f) / totalSegs;
