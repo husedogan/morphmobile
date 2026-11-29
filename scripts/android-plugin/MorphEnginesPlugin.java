@@ -70,7 +70,10 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.annotation.Nonnull;
 import kotlin.Unit;
 import org.schabi.newpipe.extractor.Image;
@@ -2237,6 +2240,295 @@ public class MorphEnginesPlugin extends Plugin {
                 call.reject("Klasör açılamadı: " + e.getMessage(), e);
             }
         }
+    }
+
+    private String fetchTextHttp(String urlStr, String referer, String ua) throws IOException {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(30000);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("User-Agent", (ua != null && !ua.isEmpty()) ? ua : USER_AGENT);
+            if (referer != null && !referer.isEmpty()) {
+                conn.setRequestProperty("Referer", referer);
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 400) {
+                throw new IOException("HTTP " + code);
+            }
+            try (InputStream in = conn.getInputStream(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private long downloadBinaryToFileWithRetry(String urlStr, File outFile, String referer, String ua, AtomicBoolean cancelFlag) throws IOException, InterruptedException {
+        IOException lastErr = null;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(urlStr);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(45000);
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("User-Agent", (ua != null && !ua.isEmpty()) ? ua : USER_AGENT);
+                if (referer != null && !referer.isEmpty()) {
+                    conn.setRequestProperty("Referer", referer);
+                }
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 400) {
+                    throw new IOException("HTTP " + code);
+                }
+                long written = 0;
+                try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(outFile)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                        fos.write(buf, 0, n);
+                        written += n;
+                    }
+                }
+                if (written > 0) return written;
+                throw new IOException("Empty segment (0 B)");
+            } catch (IOException e) {
+                lastErr = e;
+                if (attempt < 4) Thread.sleep(600L * (attempt + 1));
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        throw lastErr != null ? lastErr : new IOException("Segment download failed");
+    }
+
+    private void remuxTsToMp4(File tsFile, File mp4File, AtomicBoolean cancelFlag) throws IOException, InterruptedException {
+        MediaExtractor extractor = new MediaExtractor();
+        MediaMuxer muxer = null;
+        try {
+            extractor.setDataSource(tsFile.getAbsolutePath());
+            int vIdx = selectTrackByPrefix(extractor, "video/");
+            int aIdx = selectTrackByPrefix(extractor, "audio/");
+            if (vIdx < 0 && aIdx < 0) {
+                throw new IOException("No video/audio tracks in TS");
+            }
+            muxer = new MediaMuxer(mp4File.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            int dstV = -1;
+            int dstA = -1;
+            if (vIdx >= 0) {
+                extractor.selectTrack(vIdx);
+                dstV = muxer.addTrack(extractor.getTrackFormat(vIdx));
+            }
+            if (aIdx >= 0) {
+                extractor.selectTrack(aIdx);
+                dstA = muxer.addTrack(extractor.getTrackFormat(aIdx));
+            }
+            muxer.start();
+
+            ByteBuffer buffer = ByteBuffer.allocate(1024 * 1024);
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            long lastV = -1L;
+            long lastA = -1L;
+            while (true) {
+                if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                int trackIdx = extractor.getSampleTrackIndex();
+                if (trackIdx < 0) break;
+                info.offset = 0;
+                info.size = extractor.readSampleData(buffer, 0);
+                if (info.size < 0) break;
+                long pts = extractor.getSampleTime();
+                if (pts < 0) break;
+                int dstTrack;
+                if (trackIdx == vIdx) {
+                    if (pts <= lastV) pts = lastV + 1L;
+                    lastV = pts;
+                    dstTrack = dstV;
+                } else if (trackIdx == aIdx) {
+                    if (pts <= lastA) pts = lastA + 1L;
+                    lastA = pts;
+                    dstTrack = dstA;
+                } else {
+                    extractor.advance();
+                    continue;
+                }
+                info.presentationTimeUs = pts;
+                int exFlags = extractor.getSampleFlags();
+                info.flags = ((exFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0) ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0;
+                muxer.writeSampleData(dstTrack, buffer, info);
+                extractor.advance();
+            }
+            muxer.stop();
+        } finally {
+            if (muxer != null) {
+                try { muxer.release(); } catch (Exception ignored) {}
+            }
+            try { extractor.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    @PluginMethod
+    public void downloadHlsToMp4(PluginCall call) {
+        final String url = call.getString("url", "");
+        final String referer = call.getString("referer", "");
+        final String customUa = call.getString("userAgent", "");
+        final String titleHint = call.getString("title", "morph-hls");
+        final Integer fragsObj = call.getInt("concurrentFragments", 4);
+        final int threads = fragsObj != null ? Math.max(1, Math.min(8, fragsObj)) : 4;
+        final String processId = call.getString("processId", "hls-" + System.currentTimeMillis());
+
+        if (url == null || !url.trim().matches("(?i)^https?://.+")) {
+            call.reject("Geçerli bir http/https bağlantısı girin.");
+            return;
+        }
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx == null) {
+            call.reject("Uygulama bağlamı hazır değil.");
+            return;
+        }
+
+        final AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        newpipeCancelFlags.put(processId, cancelFlag);
+
+        executor.execute(() -> {
+            File stageDir = new File(appCtx.getCacheDir(), "hls-" + processId.replaceAll("[^a-zA-Z0-9_-]", ""));
+            if (!stageDir.exists()) stageDir.mkdirs();
+            ExecutorService segPool = Executors.newFixedThreadPool(threads);
+            try {
+                String activeUrl = url.trim();
+                String ua = (customUa != null && !customUa.trim().isEmpty()) ? customUa.trim() : USER_AGENT;
+                String ref = (referer != null) ? referer.trim() : "";
+
+                String manifest = fetchTextHttp(activeUrl, ref, ua);
+                if (manifest.toUpperCase(Locale.ROOT).contains("#EXT-X-KEY") && !manifest.toUpperCase(Locale.ROOT).contains("METHOD=NONE")) {
+                    throw new IOException("Şifreli veya DRM korumalı HLS akışı desteklenmiyor.");
+                }
+
+                // Follow Master Playlist to highest bandwidth variant
+                if (manifest.toUpperCase(Locale.ROOT).contains("#EXT-X-STREAM-INF")) {
+                    String[] lines = manifest.split("\\r?\\n");
+                    long bestBw = -1;
+                    String bestRel = "";
+                    for (int i = 0; i < lines.length; i++) {
+                        String l = lines[i].trim();
+                        if (!l.startsWith("#EXT-X-STREAM-INF")) continue;
+                        long bw = 0;
+                        int bwPos = l.toUpperCase(Locale.ROOT).indexOf("BANDWIDTH=");
+                        if (bwPos >= 0) {
+                            String sub = l.substring(bwPos + 10).split("[,\\s]")[0];
+                            try { bw = Long.parseLong(sub); } catch (Exception ignored) {}
+                        }
+                        String nextLine = (i + 1 < lines.length) ? lines[i + 1].trim() : "";
+                        if (!nextLine.isEmpty() && !nextLine.startsWith("#") && bw >= bestBw) {
+                            bestBw = bw;
+                            bestRel = nextLine;
+                        }
+                    }
+                    if (!bestRel.isEmpty()) {
+                        activeUrl = URI.create(activeUrl).resolve(bestRel).toString();
+                        manifest = fetchTextHttp(activeUrl, ref, ua);
+                        if (manifest.toUpperCase(Locale.ROOT).contains("#EXT-X-KEY") && !manifest.toUpperCase(Locale.ROOT).contains("METHOD=NONE")) {
+                            throw new IOException("Şifreli veya DRM korumalı HLS akışı desteklenmiyor.");
+                        }
+                    }
+                }
+
+                List<String> segUrls = new ArrayList<>();
+                URI baseUri = URI.create(activeUrl);
+                for (String rawLine : manifest.split("\\r?\\n")) {
+                    String l = rawLine.trim();
+                    if (l.isEmpty() || l.startsWith("#")) continue;
+                    segUrls.add(baseUri.resolve(l).toString());
+                }
+                if (segUrls.isEmpty()) {
+                    throw new IOException("HLS listesinde indirilebilir segment bulunamadı.");
+                }
+
+                final int totalSegs = segUrls.size();
+                final AtomicInteger doneSegs = new AtomicInteger(0);
+                final AtomicLong totalBytes = new AtomicLong(0);
+                final List<File> segFiles = new ArrayList<>(totalSegs);
+                List<Future<?>> futures = new ArrayList<>(totalSegs);
+
+                for (int i = 0; i < totalSegs; i++) {
+                    final int idx = i;
+                    final String segUrl = segUrls.get(i);
+                    final File segFile = new File(stageDir, String.format(Locale.ROOT, "seg_%05d.ts", i));
+                    segFiles.add(segFile);
+                    futures.add(segPool.submit(() -> {
+                        long b = downloadBinaryToFileWithRetry(segUrl, segFile, ref, ua, cancelFlag);
+                        long curBytes = totalBytes.addAndGet(b);
+                        int done = doneSegs.incrementAndGet();
+                        float pct = (done * 90f) / totalSegs;
+                        JSObject ev = new JSObject();
+                        ev.put("processId", processId);
+                        ev.put("progress", pct);
+                        ev.put("line", "HLS " + done + "/" + totalSegs + " (" + (curBytes / (1024 * 1024)) + " MB)");
+                        notifyListeners("newpipeProgress", ev);
+                        return null;
+                    }));
+                }
+
+                for (Future<?> f : futures) {
+                    f.get();
+                }
+
+                JSObject muxEv = new JSObject();
+                muxEv.put("processId", processId);
+                muxEv.put("progress", 94f);
+                muxEv.put("line", "MP4 birleştiriliyor…");
+                notifyListeners("newpipeProgress", muxEv);
+
+                File combinedTs = new File(stageDir, "combined.ts");
+                try (FileOutputStream fos = new FileOutputStream(combinedTs)) {
+                    byte[] buf = new byte[64 * 1024];
+                    for (File sf : segFiles) {
+                        try (FileInputStream fis = new FileInputStream(sf)) {
+                            int n;
+                            while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                        }
+                        //noinspection ResultOfMethodCallIgnored
+                        sf.delete();
+                    }
+                }
+
+                File docsMorph = getPublicMorphDir(appCtx);
+                String baseClean = sanitizeFileName(titleHint.replaceAll("\\.[a-zA-Z0-9]{2,5}$", ""));
+                File outFile = uniqueDestinationFile(docsMorph, baseClean + ".mp4");
+                try {
+                    remuxTsToMp4(combinedTs, outFile, cancelFlag);
+                } catch (Exception muxErr) {
+                    // Fallback: keep TS stream intact rather than losing downloaded video
+                    outFile = uniqueDestinationFile(docsMorph, baseClean + ".ts");
+                    moveOrCopyFile(combinedTs, outFile);
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("filePath", outFile.getAbsolutePath());
+                ret.put("fileName", outFile.getName());
+                ret.put("mimeType", guessMimeFromFile(outFile.getName()));
+                ret.put("size", outFile.length());
+                ret.put("uri", Uri.fromFile(outFile).toString());
+                call.resolve(ret);
+            } catch (InterruptedException ie) {
+                call.reject("Cancelled", ie);
+            } catch (Exception e) {
+                call.reject("HLS indirme hatası: " + e.getMessage(), e);
+            } finally {
+                segPool.shutdownNow();
+                newpipeCancelFlags.remove(processId);
+                deleteDirRecursive(stageDir);
+            }
+        });
     }
 
     @Override

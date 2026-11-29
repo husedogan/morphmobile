@@ -449,6 +449,61 @@ async function readResponseWithProgress(
   return new Blob(chunks, {type: contentType.split(';')[0].trim() || 'application/octet-stream'});
 }
 
+async function downloadNativeHlsStream(
+  playlistUrl: string,
+  title: string,
+  prefs: Prefs,
+  extraOptions: {referer?: string; userAgent?: string} | undefined,
+  onProgress: (ratio: number, step: string) => void,
+  signal?: AbortSignal
+): Promise<ExportItem> {
+  await ensureStoragePermission(true);
+  const procId = `morph-hls-${Date.now().toString(36)}`;
+  onProgress(0.14, 'HLS akışı indiriliyor…');
+
+  let listener: PluginListenerHandle | null = null;
+  const onAbort = () => {
+    MorphEnginesNative.cancelNewPipe({processId: procId}).catch(() => {});
+  };
+  signal?.addEventListener('abort', onAbort, {once: true});
+
+  try {
+    listener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
+      if (ev.processId !== procId || signal?.aborted) return;
+      const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
+      const ratio = Math.min(0.97, 0.16 + (pct / 100) * 0.81);
+      onProgress(ratio, ev.line || `HLS %${Math.round(pct)}`);
+    });
+
+    const res = await MorphEnginesNative.downloadHlsToMp4({
+      url: playlistUrl,
+      title,
+      referer: extraOptions?.referer?.trim() || undefined,
+      userAgent: extraOptions?.userAgent?.trim() || undefined,
+      concurrentFragments: prefs.concurrentFragments ?? 4,
+      processId: procId,
+    });
+
+    const finalMime = res.mimeType || mimeFromExt(res.fileName.split('.').pop() || 'mp4');
+    onProgress(0.98, res.fileName);
+    return {
+      id: createId(),
+      name: res.fileName,
+      mime: finalMime,
+      size: res.size,
+      createdAt: Date.now(),
+      tool: title,
+      blob: new Blob([], {type: finalMime}),
+      nativeUri: res.uri,
+      nativePath: `Morph/${res.fileName}`,
+      nativeDirectory: Directory.Documents,
+    };
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    if (listener) await listener.remove().catch(() => {});
+  }
+}
+
 async function finalizeNativeDiskDownload(
   resolved: ResolvedMediaTarget | null,
   fallbackUrl: string,
@@ -457,7 +512,8 @@ async function finalizeNativeDiskDownload(
   net: MorphNetworkStatus,
   prefs: Prefs,
   onProgress: (ratio: number, step: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  extraOptions?: {referer?: string; userAgent?: string; hlsMux?: boolean}
 ): Promise<ExportItem> {
   const lang = prefs.lang || 'tr';
   if (resolved?.expectedBytes) {
@@ -559,11 +615,10 @@ async function finalizeNativeDiskDownload(
   if (htmlContent !== null) {
     await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
     if (htmlContent.trimStart().toUpperCase().startsWith('#EXTM3U')) {
-      throw new Error(
-        lang === 'tr'
-          ? 'Bu bağlantı doğrudan MP4 değil bir HLS (.m3u8) akış listesi döndürdü. Ayarlar → Deneysel içinde "HLS (.m3u8) → Tek MP4" seçeneğini açıp veya yt-dlp motorunu kullanın.'
-          : 'This URL returned an HLS (.m3u8) playlist instead of direct MP4. Enable "HLS → Single MP4" or use yt-dlp.'
-      );
+      if (isNativeApp()) {
+        return await downloadNativeHlsStream(targetUrl, title, prefs, extraOptions, onProgress, signal);
+      }
+      return await downloadAndMuxHlsStream(targetUrl, mode, title, extraOptions, lang, onProgress, signal);
     }
     const extractedUrl = resolveMediaFromHtml(htmlContent, mode, targetUrl);
     if (!extractedUrl) {
@@ -916,7 +971,7 @@ async function runSingleEngineAttempt(
           ? {url: normalized, headers: extraHeaders}
           : null;
 
-    return finalizeNativeDiskDownload(mergedTarget, normalized, mode, title, net, prefs, onProgress, signal);
+    return finalizeNativeDiskDownload(mergedTarget, normalized, mode, title, net, prefs, onProgress, signal, extraOptions);
   }
 
   // Built-in Web mode: try Parallel HTTP Range Chunked Accelerator ONLY for direct non-social files (>= 1.5 MB)
@@ -1298,8 +1353,32 @@ export async function downloadBuiltInLink(
     (Boolean(effectivePrefs.expSnifferHlsMux) || extraOptions?.hlsMux === true) &&
     extraOptions?.hlsMux !== false
   ) {
-    // On Android APK, prefer native yt-dlp + FFmpeg first so >150 MB episodes stream directly to disk without RAM/WASM limits
+    // On Android APK, use native parallel HLS -> MediaMuxer first (zero 150 MB limit, handles .m3u8 & #EXTM3U cleanly)
     if (isNativeApp()) {
+      try {
+        const nativeHls = await downloadNativeHlsStream(
+          normalized,
+          title,
+          effectivePrefs,
+          extraOptions,
+          onProgress,
+          signal
+        );
+        diag.step('builtin', `Native HLS -> MP4 birleştirildi (${formatBytes(nativeHls.size)})`);
+        diag.finish('success', {outputBytes: nativeHls.size});
+        return nativeHls;
+      } catch (nativeMuxErr) {
+        if (signal?.aborted || (nativeMuxErr instanceof Error && nativeMuxErr.message === 'Cancelled')) {
+          throw nativeMuxErr;
+        }
+        const mMsg = nativeMuxErr instanceof Error ? nativeMuxErr.message : String(nativeMuxErr);
+        diag.step('builtin', `Native HLS uyarısı: ${mMsg}`);
+        if (/şifreli|DRM/i.test(mMsg)) {
+          diag.finish('failed', {error: mMsg});
+          throw nativeMuxErr;
+        }
+      }
+
       try {
         await ensureStoragePermission(true);
         const ytdlpHls = await runSingleEngineAttempt(
@@ -1321,7 +1400,7 @@ export async function downloadBuiltInLink(
           throw nativeHlsErr;
         }
         const nMsg = nativeHlsErr instanceof Error ? nativeHlsErr.message : String(nativeHlsErr);
-        diag.step('ytdlp_native', `Native HLS yedek uyarısı: ${nMsg}`);
+        diag.step('ytdlp_native', `Native yt-dlp HLS uyarısı: ${nMsg}`);
       }
     }
 
