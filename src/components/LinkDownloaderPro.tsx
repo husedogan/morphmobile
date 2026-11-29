@@ -617,7 +617,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       targets.map(async (item) => {
         const metaInfo = await probeSniffedStreamInfo(item, {
           userAgent: Boolean(prefs?.expSnifferCustomHeaders) ? snifferUserAgent.trim() || undefined : undefined,
-          useNativeFetch: Boolean(prefs?.expSnifferNativeFetch),
+          useNativeFetch: prefs?.expSnifferNativeFetch !== false,
         });
         if (metaInfo.sizeBytes || metaInfo.durationSec || metaInfo.resolution) {
           setSniffedItems((prev) =>
@@ -2099,7 +2099,26 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         {canMiniPreview && (
                           <button
                             type="button"
-                            onClick={() => setPreviewStreamUrl(isPreviewOpen ? null : s.url)}
+                            onClick={() => {
+                              if (isNativeApp() && (s.kind === 'video' || s.kind === 'stream')) {
+                                void MorphEnginesNative.previewMediaStream({
+                                  url: s.url,
+                                  title: s.label,
+                                  referer:
+                                    Boolean(prefs?.expSnifferCustomHeaders)
+                                      ? snifferReferer.trim() || s.referer || undefined
+                                      : s.referer || undefined,
+                                  userAgent:
+                                    Boolean(prefs?.expSnifferCustomHeaders)
+                                      ? snifferUserAgent.trim() || undefined
+                                      : undefined,
+                                }).catch(() => {
+                                  setPreviewStreamUrl(isPreviewOpen ? null : s.url);
+                                });
+                              } else {
+                                setPreviewStreamUrl(isPreviewOpen ? null : s.url);
+                              }
+                            }}
                             aria-label={isTr ? 'Küçük Önizleme' : 'Mini Preview'}
                             className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
                               isPreviewOpen
