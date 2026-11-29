@@ -177,19 +177,21 @@ jobs:
           path: release-assets/
           retention-days: 30
 
+      # prerelease korunur: kararlı (çift yama) yapılar da Latest bayrağını almaz.
+      # Beta (tek yama) = prerelease, kararlı (çift yama) = tam sürüm.
       - name: Publish GitHub Release
         if: steps.guard.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: Morph ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.channel }})
-          prerelease: true
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           make_latest: 'false'
           generate_release_notes: true
           body: |
             ### Morph ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.channel }})
 
-            > Bu bir **Beta** yapısıdır. Uygulama içi güncelleme yalnızca **Tam sürümler** (çift yama) kurar; bu sürümü elle kurup deneyebilirsin. Beğenmezsen kararlı sürümü yeniden kurabilirsin.
+            > Bu bir **${{ steps.meta.outputs.channel }}** yapısıdır. Uygulama içi güncelleme yalnızca **Tam sürümler** (çift yama) kurar; bu sürümü elle kurup deneyebilirsin. Beğenmezsen kararlı sürümü yeniden kurabilirsin.
 
             - **Android Kurulum Paketi (APK):** `Morph-${{ steps.meta.outputs.tag }}.apk`
             - **Canlı Web & PWA (Tarayıcı / iOS / Masaüstü / Android):** [morphmobile.vercel.app](https://morphmobile.vercel.app)
