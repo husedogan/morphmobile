@@ -40,14 +40,20 @@ jobs:
           echo "prerelease=$PRERELEASE" >> $GITHUB_OUTPUT
           echo "channel=$CHANNEL" >> $GITHUB_OUTPUT
 
+      # Yayın koruması: aynı sürüm etiketi ikinci kez yayınlanmaz.
+      # Zaten yayınlanmışsa iş akışı hata vermez; yalnızca yayın adımını atlar
+      # (böylece düzeltme push'ları web/deploy hattını kırmaz).
       - name: Guard against re-publishing an existing release
+        id: guard
         run: |
           if git rev-parse -q --verify "refs/tags/v${{ steps.meta.outputs.version }}" >/dev/null \
              || git ls-remote --exit-code --tags origin "refs/tags/v${{ steps.meta.outputs.version }}" >/dev/null 2>&1; then
-            echo "::error::v${{ steps.meta.outputs.version }} zaten yayınlanmış. Kararlı sürüm etiketleri geriye dönük değiştirilmez; test için package.json sürümünü (tek yama = Beta) bump'la."
-            exit 1
+            echo "publish=false" >> $GITHUB_OUTPUT
+            echo "::notice::v${{ steps.meta.outputs.version }} zaten yayınlanmış — yayın adımı atlanıyor. Yeni test yapısı için package.json sürümünü (tek yama = Beta) bump'la."
+          else
+            echo "publish=true" >> $GITHUB_OUTPUT
+            echo "v${{ steps.meta.outputs.version }} yayınlanmamış — derleme devam ediyor."
           fi
-          echo "v${{ steps.meta.outputs.version }} yayınlanmamış — derleme devam ediyor."
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -172,6 +178,7 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
+        if: steps.guard.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
