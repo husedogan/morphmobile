@@ -77,6 +77,17 @@ export const DEFAULT_PREFS: Prefs = {
   proShowPinnedRecentStrip: false,
   proShowResultChainBar: false,
   proShowClipboardBanner: false,
+  expDlSmartDetect: true,
+  expDlQualitySheet: true,
+  expDlErrorAdvisor: true,
+  expProDownloader: false,
+  expSnifferIframeFollow: false,
+  expSnifferCustomHeaders: false,
+  expSnifferNativeFetch: false,
+  expSnifferHlsMux: false,
+  expSnifferInAppBrowser: false,
+  expSnifferSizeProbe: false,
+  expSnifferMiniPreview: false,
 };
 
 export function loadPrefs(): Prefs {

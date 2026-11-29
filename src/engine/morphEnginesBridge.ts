@@ -138,6 +138,12 @@ export interface MorphEnginesPlugin {
       sourceFrame?: string;
     }>;
   }>;
+  previewMediaStream(options: {
+    url: string;
+    title?: string;
+    referer?: string;
+    userAgent?: string;
+  }): Promise<{opened: boolean}>;
   addListener(
     eventName: 'ytdlpProgress',
     listenerFunc: (event: {processId: string; progress: number; etaSec: number; line: string}) => void

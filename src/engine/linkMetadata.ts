@@ -966,7 +966,77 @@ export async function sniffMediaStreams(
   return Array.from(collected.values()).sort((a, b) => order[a.kind] - order[b.kind]);
 }
 
-/** Probe actual byte size (Content-Length) for direct media or duration/resolution for HLS (.m3u8). */
+async function probeDirectContentLength(
+  url: string,
+  headers: Record<string, string>,
+  opts?: {useNativeFetch?: boolean; signal?: AbortSignal}
+): Promise<number> {
+  const parseRangeOrLength = (hdrs?: Record<string, string> | Headers | null): number => {
+    if (!hdrs) return 0;
+    const getH = (k: string): string => {
+      if (typeof (hdrs as Headers).get === 'function') {
+        return (hdrs as Headers).get(k) || '';
+      }
+      const rec = hdrs as Record<string, string>;
+      return rec[k] || rec[k.toLowerCase()] || rec[k.toUpperCase()] || '';
+    };
+    const contentRange = getH('Content-Range') || getH('content-range');
+    const crMatch = contentRange.match(/\/(\d+)\s*$/);
+    if (crMatch) {
+      const total = Number(crMatch[1]);
+      if (Number.isFinite(total) && total > 0) return total;
+    }
+    const lenStr = getH('Content-Length') || getH('content-length');
+    const len = lenStr ? Number(lenStr) : 0;
+    return Number.isFinite(len) && len > 0 ? len : 0;
+  };
+
+  if (isNativeApp() && opts?.useNativeFetch !== false) {
+    try {
+      const headRes = await CapacitorHttp.request({
+        method: 'HEAD',
+        url,
+        headers,
+        connectTimeout: 7000,
+        readTimeout: 7000,
+      });
+      if (headRes.status >= 200 && headRes.status < 400) {
+        const len = parseRangeOrLength(headRes.headers);
+        if (len > 0) return len;
+      }
+    } catch {
+      // Fall through to ranged GET
+    }
+    try {
+      const rangeRes = await CapacitorHttp.request({
+        method: 'GET',
+        url,
+        headers: {...headers, Range: 'bytes=0-0'},
+        connectTimeout: 7000,
+        readTimeout: 7000,
+      });
+      return parseRangeOrLength(rangeRes.headers);
+    } catch {
+      return 0;
+    }
+  }
+
+  try {
+    const res = await fetch(url, {method: 'HEAD', signal: opts?.signal});
+    const len = parseRangeOrLength(res.headers);
+    if (len > 0) return len;
+  } catch {
+    // Fall through to ranged GET
+  }
+  try {
+    const res = await fetch(url, {method: 'GET', headers: {Range: 'bytes=0-0'}, signal: opts?.signal});
+    return parseRangeOrLength(res.headers);
+  } catch {
+    return 0;
+  }
+}
+
+/** Probe actual byte size (Content-Length/Range) for direct media or duration/resolution/estimated size for HLS (.m3u8). */
 export async function probeSniffedStreamInfo(
   item: SniffedMediaItem,
   opts?: {userAgent?: string; useNativeFetch?: boolean; signal?: AbortSignal}
@@ -985,37 +1055,87 @@ export async function probeSniffedStreamInfo(
         signal: opts?.signal,
       });
       if (!manifest) return {};
+
       let resolution: string | undefined;
       const resMatches = Array.from(manifest.matchAll(/RESOLUTION=\d+x(\d+)/gi)).map((m) => Number(m[1]));
       if (resMatches.length > 0) {
         resolution = `${Math.max(...resMatches)}p`;
       }
-      let durationSec = 0;
-      for (const m of manifest.matchAll(/#EXTINF:([\d.]+)/gi)) {
-        durationSec += Number(m[1]) || 0;
+
+      let mediaPlaylist = manifest;
+      let mediaUrl = item.url;
+      let bestBandwidth = 0;
+
+      // If master playlist, pick highest-bandwidth variant to probe duration & estimated size
+      if (/#EXT-X-STREAM-INF/i.test(manifest)) {
+        const lines = manifest.split(/\r?\n/);
+        let bestVariantRel = '';
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
+          const bwMatch = line.match(/(?:AVERAGE-)?BANDWIDTH=(\d+)/i);
+          const bw = bwMatch ? Number(bwMatch[1]) : 0;
+          const nextLine = (lines[i + 1] || '').trim();
+          if (nextLine && !nextLine.startsWith('#') && bw >= bestBandwidth) {
+            bestBandwidth = bw;
+            bestVariantRel = nextLine;
+          }
+        }
+        if (bestVariantRel) {
+          try {
+            mediaUrl = new URL(bestVariantRel, item.url).toString();
+            const subManifest = await fetchHtmlForSniffer(mediaUrl, {
+              referer: item.referer,
+              userAgent: opts?.userAgent,
+              useNativeFetch: opts?.useNativeFetch,
+              signal: opts?.signal,
+            });
+            if (subManifest) mediaPlaylist = subManifest;
+          } catch {
+            // ignore bad variant URL
+          }
+        }
       }
+
+      let durationSec = 0;
+      let segmentCount = 0;
+      let firstSegmentRel = '';
+      for (const rawLine of mediaPlaylist.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        const extinf = line.match(/^#EXTINF:([\d.]+)/i);
+        if (extinf) {
+          durationSec += Number(extinf[1]) || 0;
+          segmentCount += 1;
+          continue;
+        }
+        if (!firstSegmentRel && line && !line.startsWith('#')) {
+          firstSegmentRel = line;
+        }
+      }
+
+      let sizeBytes: number | undefined;
+      if (bestBandwidth > 0 && durationSec > 0) {
+        sizeBytes = Math.round((bestBandwidth * durationSec) / 8);
+      } else if (firstSegmentRel && segmentCount > 0) {
+        try {
+          const segUrl = new URL(firstSegmentRel, mediaUrl).toString();
+          const segBytes = await probeDirectContentLength(segUrl, headers, opts);
+          if (segBytes > 0) {
+            sizeBytes = segBytes * segmentCount;
+          }
+        } catch {
+          // ignore
+        }
+      }
+
       return {
         resolution,
         durationSec: durationSec > 0 ? Math.round(durationSec) : undefined,
+        sizeBytes: sizeBytes && sizeBytes > 0 ? sizeBytes : undefined,
       };
     }
 
-    if (isNativeApp() && opts?.useNativeFetch !== false) {
-      const res = await CapacitorHttp.request({
-        method: 'HEAD',
-        url: item.url,
-        headers,
-        connectTimeout: 7000,
-        readTimeout: 7000,
-      });
-      const lenStr = res.headers?.['Content-Length'] || res.headers?.['content-length'];
-      const len = lenStr ? Number(lenStr) : 0;
-      return len > 0 ? {sizeBytes: len} : {};
-    }
-
-    const res = await fetch(item.url, {method: 'HEAD', signal: opts?.signal});
-    const lenStr = res.headers.get('content-length');
-    const len = lenStr ? Number(lenStr) : 0;
+    const len = await probeDirectContentLength(item.url, headers, opts);
     return len > 0 ? {sizeBytes: len} : {};
   } catch {
     return {};

@@ -5,6 +5,7 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaMuxer;
@@ -12,19 +13,30 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Environment;
+import android.os.Message;
+import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.webkit.MimeTypeMap;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.MediaController;
+import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.VideoView;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -49,6 +61,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -1493,6 +1506,46 @@ public class MorphEnginesPlugin extends Plugin {
         f.delete();
     }
 
+    private static int dp(Context ctx, int value) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, ctx.getResources().getDisplayMetrics()));
+    }
+
+    private static int getStatusBarHeightPx(Context ctx) {
+        int resId = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return resId > 0 ? ctx.getResources().getDimensionPixelSize(resId) : dp(ctx, 24);
+    }
+
+    private static GradientDrawable makeRoundedBg(int color, int radiusPx, int strokeColor, int strokePx) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(radiusPx);
+        if (strokePx > 0) d.setStroke(strokePx, strokeColor);
+        return d;
+    }
+
+    private static boolean isLikelyAdOrRedirectUrl(String rawUrl) {
+        if (rawUrl == null) return false;
+        String lower = rawUrl.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return true;
+        String host = "";
+        try {
+            String h = Uri.parse(rawUrl).getHost();
+            if (h != null) host = h.toLowerCase(Locale.ROOT);
+        } catch (Exception ignored) {
+        }
+        String[] adTokens = new String[]{
+            "plseo.com", "popads", "popcash", "propellerads", "adsterra",
+            "doubleclick.net", "googlesyndication", "juicyads", "exoclick",
+            "clickadu", "hilltopads", "monetag", "trafficjunky", "adsco.re",
+            "onclkds", "tsyndicate", "yandex.ru/metrika", "mc.yandex",
+            "reklam", "bet", "casino", "1xbet", "mostbet"
+        };
+        for (String tok : adTokens) {
+            if (host.contains(tok) || lower.contains("://" + tok)) return true;
+        }
+        return false;
+    }
+
     @PluginMethod
     public void openMediaSnifferBrowser(PluginCall call) {
         String rawUrl = call.getString("url", "");
@@ -1501,6 +1554,13 @@ public class MorphEnginesPlugin extends Plugin {
             return;
         }
         final String startUrl = rawUrl.trim().startsWith("http") ? rawUrl.trim() : ("https://" + rawUrl.trim());
+        String parsedStartHost = "";
+        try {
+            String h = Uri.parse(startUrl).getHost();
+            if (h != null) parsedStartHost = h.toLowerCase(Locale.ROOT);
+        } catch (Exception ignored) {
+        }
+        final String startHost = parsedStartHost;
         final String customUa = call.getString("userAgent", "");
         final Activity activity = getActivity();
         if (activity == null) {
@@ -1514,47 +1574,164 @@ public class MorphEnginesPlugin extends Plugin {
             final String[] currentPage = new String[]{startUrl};
 
             final Dialog dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            Window win = dialog.getWindow();
+            if (win != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                win.setStatusBarColor(Color.parseColor("#0D0D16"));
+                win.setNavigationBarColor(Color.parseColor("#090910"));
+            }
+
             LinearLayout root = new LinearLayout(activity);
             root.setOrientation(LinearLayout.VERTICAL);
-            root.setBackgroundColor(Color.parseColor("#0B0B12"));
+            root.setBackgroundColor(Color.parseColor("#090910"));
 
+            // Modern Top Glass Toolbar with safe-area status bar padding
             LinearLayout bar = new LinearLayout(activity);
             bar.setOrientation(LinearLayout.HORIZONTAL);
             bar.setGravity(Gravity.CENTER_VERTICAL);
-            bar.setPadding(24, 24, 24, 24);
-            bar.setBackgroundColor(Color.parseColor("#131320"));
+            int topPad = getStatusBarHeightPx(activity) + dp(activity, 8);
+            bar.setPadding(dp(activity, 12), topPad, dp(activity, 12), dp(activity, 10));
+            bar.setBackgroundColor(Color.parseColor("#0D0D16"));
+
+            Button backBtn = new Button(activity);
+            backBtn.setText("‹");
+            backBtn.setTextSize(18f);
+            backBtn.setTextColor(Color.parseColor("#D4D4E4"));
+            backBtn.setBackground(makeRoundedBg(Color.parseColor("#181826"), dp(activity, 18), Color.parseColor("#2A2A3E"), dp(activity, 1)));
+            backBtn.setPadding(0, 0, 0, 0);
+            LinearLayout.LayoutParams navBtnLp = new LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34));
+            navBtnLp.setMargins(0, 0, dp(activity, 6), 0);
+            backBtn.setLayoutParams(navBtnLp);
+
+            Button reloadBtn = new Button(activity);
+            reloadBtn.setText("↻");
+            reloadBtn.setTextSize(15f);
+            reloadBtn.setTextColor(Color.parseColor("#D4D4E4"));
+            reloadBtn.setBackground(makeRoundedBg(Color.parseColor("#181826"), dp(activity, 18), Color.parseColor("#2A2A3E"), dp(activity, 1)));
+            reloadBtn.setPadding(0, 0, 0, 0);
+            LinearLayout.LayoutParams reloadLp = new LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34));
+            reloadLp.setMargins(0, 0, dp(activity, 10), 0);
+            reloadBtn.setLayoutParams(reloadLp);
+
+            LinearLayout infoCol = new LinearLayout(activity);
+            infoCol.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            infoLp.setMargins(0, 0, dp(activity, 8), 0);
+            infoCol.setLayoutParams(infoLp);
+
+            final TextView hostText = new TextView(activity);
+            hostText.setText(!startHost.isEmpty() ? startHost : "Tarayıcı");
+            hostText.setTextColor(Color.parseColor("#F4F4FA"));
+            hostText.setTextSize(12.5f);
+            hostText.setSingleLine(true);
+            hostText.setEllipsize(TextUtils.TruncateAt.END);
 
             final TextView statusText = new TextView(activity);
-            statusText.setText("0 akış yakalandı");
-            statusText.setTextColor(Color.parseColor("#E4E4EE"));
-            statusText.setTextSize(13f);
-            LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            statusText.setLayoutParams(tvLp);
+            statusText.setText("0 akış • oynatıcıyı aç");
+            statusText.setTextColor(Color.parseColor("#A78BFA"));
+            statusText.setTextSize(11f);
+            statusText.setSingleLine(true);
+            statusText.setEllipsize(TextUtils.TruncateAt.END);
+
+            infoCol.addView(hostText);
+            infoCol.addView(statusText);
 
             Button doneBtn = new Button(activity);
             doneBtn.setText("Akışları Al");
             doneBtn.setAllCaps(false);
+            doneBtn.setTextSize(12.5f);
             doneBtn.setTextColor(Color.WHITE);
-            doneBtn.setBackgroundColor(Color.parseColor("#8B5CF6"));
-            doneBtn.setPadding(28, 12, 28, 12);
+            GradientDrawable gradDone = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#EC4899"), Color.parseColor("#8B5CF6")}
+            );
+            gradDone.setCornerRadius(dp(activity, 20));
+            doneBtn.setBackground(gradDone);
+            doneBtn.setPadding(dp(activity, 14), 0, dp(activity, 14), 0);
+            LinearLayout.LayoutParams doneLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 34));
+            doneLp.setMargins(0, 0, dp(activity, 6), 0);
+            doneBtn.setLayoutParams(doneLp);
 
             Button closeBtn = new Button(activity);
             closeBtn.setText("✕");
+            closeBtn.setTextSize(13f);
             closeBtn.setTextColor(Color.parseColor("#A1A1B5"));
-            closeBtn.setBackgroundColor(Color.TRANSPARENT);
+            closeBtn.setBackground(makeRoundedBg(Color.parseColor("#181826"), dp(activity, 17), Color.parseColor("#2A2A3E"), dp(activity, 1)));
+            closeBtn.setPadding(0, 0, 0, 0);
+            closeBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34)));
 
-            bar.addView(statusText);
+            bar.addView(backBtn);
+            bar.addView(reloadBtn);
+            bar.addView(infoCol);
             bar.addView(doneBtn);
             bar.addView(closeBtn);
+
+            final ProgressBar loadBar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+            loadBar.setMax(100);
+            loadBar.setProgress(10);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                loadBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#A855F7")));
+                loadBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#181826")));
+            }
 
             final WebView webView = new WebView(activity);
             WebSettings ws = webView.getSettings();
             ws.setJavaScriptEnabled(true);
             ws.setDomStorageEnabled(true);
             ws.setMediaPlaybackRequiresUserGesture(false);
+            ws.setSupportMultipleWindows(true);
+            ws.setJavaScriptCanOpenWindowsAutomatically(false);
             ws.setUserAgentString(
                 (customUa != null && !customUa.trim().isEmpty()) ? customUa.trim() : USER_AGENT
             );
+
+            // Bottom live capture feedback strip
+            final TextView bottomFeed = new TextView(activity);
+            bottomFeed.setText("Sayfadaki videoyu oynat; M3U8 / MP4 akışları otomatik yakalanır.");
+            bottomFeed.setTextColor(Color.parseColor("#9CA3AF"));
+            bottomFeed.setTextSize(11f);
+            bottomFeed.setSingleLine(true);
+            bottomFeed.setEllipsize(TextUtils.TruncateAt.END);
+            bottomFeed.setBackgroundColor(Color.parseColor("#0D0D16"));
+            bottomFeed.setPadding(dp(activity, 14), dp(activity, 8), dp(activity, 14), dp(activity, 10));
+
+            // Error recovery card (replaces ugly white Android error page)
+            final LinearLayout errorCard = new LinearLayout(activity);
+            errorCard.setOrientation(LinearLayout.VERTICAL);
+            errorCard.setGravity(Gravity.CENTER);
+            errorCard.setBackgroundColor(Color.parseColor("#0B0B14"));
+            errorCard.setPadding(dp(activity, 24), dp(activity, 24), dp(activity, 24), dp(activity, 24));
+            errorCard.setVisibility(View.GONE);
+
+            final TextView errorTitle = new TextView(activity);
+            errorTitle.setText("Sayfa yüklenemedi");
+            errorTitle.setTextColor(Color.WHITE);
+            errorTitle.setTextSize(15f);
+            errorTitle.setGravity(Gravity.CENTER);
+
+            final TextView errorDetail = new TextView(activity);
+            errorDetail.setTextColor(Color.parseColor("#9CA3AF"));
+            errorDetail.setTextSize(12f);
+            errorDetail.setGravity(Gravity.CENTER);
+            errorDetail.setPadding(0, dp(activity, 6), 0, dp(activity, 16));
+
+            Button retryPageBtn = new Button(activity);
+            retryPageBtn.setText("Tekrar Dene");
+            retryPageBtn.setAllCaps(false);
+            retryPageBtn.setTextColor(Color.WHITE);
+            retryPageBtn.setBackground(gradDone);
+            retryPageBtn.setPadding(dp(activity, 20), dp(activity, 8), dp(activity, 20), dp(activity, 8));
+            retryPageBtn.setOnClickListener(v -> {
+                errorCard.setVisibility(View.GONE);
+                webView.loadUrl(currentPage[0]);
+            });
+
+            errorCard.addView(errorTitle);
+            errorCard.addView(errorDetail);
+            errorCard.addView(retryPageBtn);
+
+            FrameLayout webContainer = new FrameLayout(activity);
+            webContainer.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            webContainer.addView(errorCard, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             final Runnable finishCapture = () -> {
                 if (!resolved.compareAndSet(false, true)) return;
@@ -1580,14 +1757,75 @@ public class MorphEnginesPlugin extends Plugin {
                 call.resolve(res);
             };
 
-            webView.setWebChromeClient(new WebChromeClient());
+            webView.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public void onProgressChanged(WebView view, int newProgress) {
+                    loadBar.setProgress(newProgress);
+                    loadBar.setVisibility(newProgress >= 100 ? View.INVISIBLE : View.VISIBLE);
+                }
+
+                @Override
+                public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                    // Block pop-up / popunder ad windows
+                    return false;
+                }
+            });
+
             webView.setWebViewClient(new WebViewClient() {
                 @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    String reqUrl = request != null && request.getUrl() != null ? request.getUrl().toString() : "";
+                    if (isLikelyAdOrRedirectUrl(reqUrl)) {
+                        activity.runOnUiThread(() -> bottomFeed.setText("Reklam/yönlendirme engellendi"));
+                        return true;
+                    }
+                    return false;
+                }
+
+                @Override
                 public void onPageFinished(WebView view, String url) {
-                    if (url != null && url.startsWith("http")) {
+                    if (url != null && url.startsWith("http") && !isLikelyAdOrRedirectUrl(url)) {
                         currentPage[0] = url;
+                        try {
+                            String h = Uri.parse(url).getHost();
+                            if (h != null) activity.runOnUiThread(() -> hostText.setText(h));
+                        } catch (Exception ignored) {
+                        }
                     }
                     super.onPageFinished(view, url);
+                }
+
+                @Override
+                public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                    if (request == null || !request.isForMainFrame()) {
+                        return;
+                    }
+                    String failingUrl = request.getUrl() != null ? request.getUrl().toString() : "";
+                    String failHost = "";
+                    try {
+                        String h = Uri.parse(failingUrl).getHost();
+                        if (h != null) failHost = h.toLowerCase(Locale.ROOT);
+                    } catch (Exception ignored) {
+                    }
+                    // If a third-party redirect/ad host failed (e.g. plseo.com ERR_CONNECTION_REFUSED), stay on main site
+                    if (!startHost.isEmpty() && !failHost.isEmpty() && !failHost.endsWith(startHost) && !startHost.endsWith(failHost)) {
+                        activity.runOnUiThread(() -> {
+                            bottomFeed.setText("Engellenen yönlendirme atlandı: " + failHost);
+                            if (view.canGoBack()) {
+                                view.goBack();
+                            } else {
+                                view.loadUrl(startUrl);
+                            }
+                        });
+                        return;
+                    }
+                    CharSequence desc = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && error != null)
+                        ? error.getDescription()
+                        : "Bağlantı hatası";
+                    activity.runOnUiThread(() -> {
+                        errorDetail.setText(String.valueOf(desc));
+                        errorCard.setVisibility(View.VISIBLE);
+                    });
                 }
 
                 @Override
@@ -1640,13 +1878,20 @@ public class MorphEnginesPlugin extends Plugin {
                                 item.put("kind", kind);
                                 item.put("ext", ext);
                                 String pathPart = Uri.parse(reqUrl).getLastPathSegment();
-                                item.put("label", (pathPart != null && !pathPart.isEmpty()) ? pathPart : ext + " Stream");
+                                String label = (pathPart != null && !pathPart.isEmpty()) ? pathPart : ext + " Stream";
+                                item.put("label", label);
                                 item.put("referer", referer);
                                 item.put("sourceFrame", "WebView");
                                 captured.put(reqUrl, item);
 
                                 final int count = captured.size();
-                                activity.runOnUiThread(() -> statusText.setText(count + " akış yakalandı · oynatıcıyı aç"));
+                                final String badge = ext + " • " + label;
+                                activity.runOnUiThread(() -> {
+                                    statusText.setText(count + " akış yakalandı");
+                                    statusText.setTextColor(Color.parseColor("#34D399"));
+                                    bottomFeed.setText("Yakalandı: " + badge);
+                                    bottomFeed.setTextColor(Color.parseColor("#E4E4EE"));
+                                });
                             }
                         }
                     } catch (Exception ignored) {
@@ -1655,15 +1900,150 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             });
 
+            backBtn.setOnClickListener(v -> {
+                errorCard.setVisibility(View.GONE);
+                if (webView.canGoBack()) webView.goBack();
+            });
+            reloadBtn.setOnClickListener(v -> {
+                errorCard.setVisibility(View.GONE);
+                webView.reload();
+            });
             doneBtn.setOnClickListener(v -> finishCapture.run());
             closeBtn.setOnClickListener(v -> finishCapture.run());
             dialog.setOnCancelListener(d -> finishCapture.run());
 
             root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            root.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            root.addView(loadBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 3)));
+            root.addView(webContainer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            root.addView(bottomFeed, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             dialog.setContentView(root);
             dialog.show();
             webView.loadUrl(startUrl);
+        });
+    }
+
+    @PluginMethod
+    public void previewMediaStream(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || url.trim().isEmpty()) {
+            call.reject("URL is required");
+            return;
+        }
+        final String streamUrl = url.trim();
+        final String title = call.getString("title", "Önizleme");
+        final String referer = call.getString("referer", "");
+        final String ua = call.getString("userAgent", "");
+        final Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity unavailable");
+            return;
+        }
+
+        activity.runOnUiThread(() -> {
+            final Dialog dialog = new Dialog(activity);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            }
+
+            LinearLayout card = new LinearLayout(activity);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(makeRoundedBg(Color.parseColor("#0D0D16"), dp(activity, 18), Color.parseColor("#2A2A3E"), dp(activity, 1)));
+            card.setPadding(dp(activity, 12), dp(activity, 12), dp(activity, 12), dp(activity, 12));
+
+            LinearLayout header = new LinearLayout(activity);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(dp(activity, 4), 0, 0, dp(activity, 10));
+
+            TextView titleTv = new TextView(activity);
+            titleTv.setText(title);
+            titleTv.setTextColor(Color.WHITE);
+            titleTv.setTextSize(13f);
+            titleTv.setSingleLine(true);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            titleTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button closeBtn = new Button(activity);
+            closeBtn.setText("✕");
+            closeBtn.setTextColor(Color.parseColor("#A1A1B5"));
+            closeBtn.setBackground(makeRoundedBg(Color.parseColor("#181826"), dp(activity, 15), Color.parseColor("#2A2A3E"), dp(activity, 1)));
+            closeBtn.setPadding(0, 0, 0, 0);
+            closeBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 30), dp(activity, 30)));
+
+            header.addView(titleTv);
+            header.addView(closeBtn);
+
+            FrameLayout playerBox = new FrameLayout(activity);
+            playerBox.setBackgroundColor(Color.BLACK);
+
+            final VideoView videoView = new VideoView(activity);
+            final ProgressBar spinner = new ProgressBar(activity);
+            final TextView errText = new TextView(activity);
+            errText.setTextColor(Color.parseColor("#FDA4AF"));
+            errText.setTextSize(12f);
+            errText.setGravity(Gravity.CENTER);
+            errText.setPadding(dp(activity, 16), dp(activity, 16), dp(activity, 16), dp(activity, 16));
+            errText.setVisibility(View.GONE);
+
+            FrameLayout.LayoutParams vLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 230));
+            vLp.gravity = Gravity.CENTER;
+            FrameLayout.LayoutParams sLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sLp.gravity = Gravity.CENTER;
+
+            playerBox.addView(videoView, vLp);
+            playerBox.addView(spinner, sLp);
+            playerBox.addView(errText, vLp);
+
+            MediaController mc = new MediaController(activity);
+            mc.setAnchorView(videoView);
+            videoView.setMediaController(mc);
+
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", (ua != null && !ua.trim().isEmpty()) ? ua.trim() : USER_AGENT);
+            if (referer != null && !referer.trim().isEmpty()) {
+                headers.put("Referer", referer.trim());
+            }
+
+            videoView.setOnPreparedListener(mp -> {
+                spinner.setVisibility(View.GONE);
+                videoView.start();
+            });
+            videoView.setOnErrorListener((mp, what, extra) -> {
+                spinner.setVisibility(View.GONE);
+                errText.setText("Akış önizlemesi oynatılamadı (format/DRM veya bağlantı hatası).");
+                errText.setVisibility(View.VISIBLE);
+                return true;
+            });
+
+            closeBtn.setOnClickListener(v -> dialog.dismiss());
+            dialog.setOnDismissListener(d -> {
+                try {
+                    videoView.stopPlayback();
+                } catch (Exception ignored) {
+                }
+            });
+
+            card.addView(header);
+            card.addView(playerBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 230)));
+
+            dialog.setContentView(card);
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setLayout(
+                    Math.round(activity.getResources().getDisplayMetrics().widthPixels * 0.92f),
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+            }
+            dialog.show();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                videoView.setVideoURI(Uri.parse(streamUrl), headers);
+            } else {
+                videoView.setVideoURI(Uri.parse(streamUrl));
+            }
+
+            JSObject res = new JSObject();
+            res.put("opened", true);
+            call.resolve(res);
         });
     }
 

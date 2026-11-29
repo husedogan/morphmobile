@@ -378,12 +378,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [serverExpanded, setServerExpanded] = useState(false);
   const [wheelExpanded, setWheelExpanded] = useState(false);
 
-  // Experimental tab visibility (hidden by default; revealed via 7 taps on Permissions shield icon) + password gate (session-scoped)
+  // Experimental tab visibility (persisted until user taps Lock/Hide) + password gate
   const EXP_UNLOCK_KEY = 'morph_exp_unlocked_v1';
   const EXP_TAB_VISIBLE_KEY = 'morph_exp_tab_visible_v1';
   const [expUnlocked, setExpUnlocked] = useState<boolean>(() => {
     try {
-      return typeof window !== 'undefined' && window.sessionStorage.getItem(EXP_UNLOCK_KEY) === '1';
+      return typeof window !== 'undefined' && window.localStorage.getItem(EXP_UNLOCK_KEY) === '1';
     } catch {
       return false;
     }
@@ -392,8 +392,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     try {
       return (
         typeof window !== 'undefined' &&
-        (window.sessionStorage.getItem(EXP_TAB_VISIBLE_KEY) === '1' ||
-          window.sessionStorage.getItem(EXP_UNLOCK_KEY) === '1')
+        (window.localStorage.getItem(EXP_TAB_VISIBLE_KEY) === '1' ||
+          window.localStorage.getItem(EXP_UNLOCK_KEY) === '1')
       );
     } catch {
       return false;
@@ -583,8 +583,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       setExpPassError(false);
       setCategory('experimental');
       try {
-        window.sessionStorage.setItem(EXP_UNLOCK_KEY, '1');
-        window.sessionStorage.setItem(EXP_TAB_VISIBLE_KEY, '1');
+        window.localStorage.setItem(EXP_UNLOCK_KEY, '1');
+        window.localStorage.setItem(EXP_TAB_VISIBLE_KEY, '1');
       } catch {
         // Ignore storage restrictions
       }
@@ -596,8 +596,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       setExpUnlocked(false);
       setExpTabVisible(false);
       try {
-        window.sessionStorage.removeItem(EXP_UNLOCK_KEY);
-        window.sessionStorage.removeItem(EXP_TAB_VISIBLE_KEY);
+        window.localStorage.removeItem(EXP_UNLOCK_KEY);
+        window.localStorage.removeItem(EXP_TAB_VISIBLE_KEY);
       } catch {
         // Ignore storage restrictions
       }
@@ -613,8 +613,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     setExpPassError(false);
     setCategory('permissions');
     try {
-      window.sessionStorage.removeItem(EXP_UNLOCK_KEY);
-      window.sessionStorage.removeItem(EXP_TAB_VISIBLE_KEY);
+      window.localStorage.removeItem(EXP_UNLOCK_KEY);
+      window.localStorage.removeItem(EXP_TAB_VISIBLE_KEY);
     } catch {
       // Ignore storage restrictions
     }
