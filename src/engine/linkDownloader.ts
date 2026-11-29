@@ -360,7 +360,12 @@ async function sniffSmallHtmlOnDisk(directory: Directory, relPath: string, size:
     });
     const text = typeof read.data === 'string' ? read.data : '';
     const head = text.slice(0, 512).trimStart().toLowerCase();
-    if (head.startsWith('<!doctype html') || head.startsWith('<html') || head.includes('<meta property="og:')) {
+    if (
+      head.startsWith('<!doctype html') ||
+      head.startsWith('<html') ||
+      head.includes('<meta property="og:') ||
+      head.startsWith('#extm3u')
+    ) {
       return text;
     }
   } catch {
@@ -553,6 +558,13 @@ async function finalizeNativeDiskDownload(
   let finalName = initialName;
   if (htmlContent !== null) {
     await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
+    if (htmlContent.trimStart().toUpperCase().startsWith('#EXTM3U')) {
+      throw new Error(
+        lang === 'tr'
+          ? 'Bu bağlantı doğrudan MP4 değil bir HLS (.m3u8) akış listesi döndürdü. Ayarlar → Deneysel içinde "HLS (.m3u8) → Tek MP4" seçeneğini açıp veya yt-dlp motorunu kullanın.'
+          : 'This URL returned an HLS (.m3u8) playlist instead of direct MP4. Enable "HLS → Single MP4" or use yt-dlp.'
+      );
+    }
     const extractedUrl = resolveMediaFromHtml(htmlContent, mode, targetUrl);
     if (!extractedUrl) {
       throw new Error(
@@ -656,7 +668,8 @@ async function runSingleEngineAttempt(
   net: MorphNetworkStatus,
   diag: DiagnosticSession,
   onProgress: (ratio: number, step: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  extraOptions?: {referer?: string; userAgent?: string; hlsMux?: boolean}
 ): Promise<ExportItem> {
   const quality: VideoQualityPref = prefs.preferredVideoQuality || '720p';
   const lang = prefs.lang || 'tr';
@@ -697,6 +710,8 @@ async function runSingleEngineAttempt(
         quality,
         concurrentFragments: prefs.concurrentFragments ?? 4,
         processId: procId,
+        referer: extraOptions?.referer?.trim() || undefined,
+        userAgent: extraOptions?.userAgent?.trim() || undefined,
       });
 
       diag.setEffectiveEngine('ytdlp_native', res.ytdlpVersion || '0.18.1');
@@ -888,7 +903,20 @@ async function runSingleEngineAttempt(
         ? `Platform akışı hazır (${resolvedPlatform.suggestedName || 'stream'}${resolvedPlatform.expectedBytes ? `, ~${formatBytes(resolvedPlatform.expectedBytes)}` : ''})`
         : 'Doğrudan bağlantı akışı başlatılıyor'
     );
-    return finalizeNativeDiskDownload(resolvedPlatform, normalized, mode, title, net, prefs, onProgress, signal);
+    const extraHeaders: Record<string, string> = {};
+    if (extraOptions?.referer?.trim()) extraHeaders['Referer'] = extraOptions.referer.trim();
+    if (extraOptions?.userAgent?.trim()) extraHeaders['User-Agent'] = extraOptions.userAgent.trim();
+    const mergedTarget: ResolvedMediaTarget | null =
+      resolvedPlatform
+        ? {
+            ...resolvedPlatform,
+            headers: {...extraHeaders, ...(resolvedPlatform.headers || {})},
+          }
+        : Object.keys(extraHeaders).length > 0
+          ? {url: normalized, headers: extraHeaders}
+          : null;
+
+    return finalizeNativeDiskDownload(mergedTarget, normalized, mode, title, net, prefs, onProgress, signal);
   }
 
   // Built-in Web mode: try Parallel HTTP Range Chunked Accelerator ONLY for direct non-social files (>= 1.5 MB)
@@ -1024,29 +1052,42 @@ async function fetchBinaryWithHeaders(
   headers: Record<string, string>,
   signal?: AbortSignal
 ): Promise<Uint8Array> {
-  if (isNativeApp()) {
-    const res = await CapacitorHttp.get({
-      url: targetUrl,
-      headers,
-      connectTimeout: 15_000,
-      readTimeout: 25_000,
-      responseType: 'arraybuffer',
-    });
-    if (res.status < 200 || res.status >= 400) {
-      throw new Error(`HTTP ${res.status}`);
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (signal?.aborted) throw new Error('Cancelled');
+    try {
+      if (isNativeApp()) {
+        const res = await CapacitorHttp.get({
+          url: targetUrl,
+          headers,
+          connectTimeout: 15_000,
+          readTimeout: 25_000,
+          responseType: 'arraybuffer',
+        });
+        if (res.status < 200 || res.status >= 400) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        if (typeof res.data === 'string') {
+          const bin = atob(res.data);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+          return bytes;
+        }
+        if (res.data instanceof ArrayBuffer) return new Uint8Array(res.data);
+        return new Uint8Array(res.data as ArrayLike<number>);
+      }
+      const res = await fetch(targetUrl, {signal, headers});
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) throw err;
+      lastErr = err;
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+      }
     }
-    if (typeof res.data === 'string') {
-      const bin = atob(res.data);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-      return bytes;
-    }
-    if (res.data instanceof ArrayBuffer) return new Uint8Array(res.data);
-    return new Uint8Array(res.data as ArrayLike<number>);
   }
-  const res = await fetch(targetUrl, {signal, headers});
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return new Uint8Array(await res.arrayBuffer());
+  throw lastErr instanceof Error ? lastErr : new Error('Segment indirilemedi');
 }
 
 async function downloadAndMuxHlsStream(
@@ -1251,11 +1292,39 @@ export async function downloadBuiltInLink(
   }
 
   // HLS (.m3u8) -> Single MP4/MP3 Muxer when enabled
+  const looksLikeHls = /\.m3u8(?:[?#&]|$)|\/hls2?\//i.test(normalized);
   if (
-    /\.m3u8(?:\?|$)/i.test(normalized) &&
+    looksLikeHls &&
     (Boolean(effectivePrefs.expSnifferHlsMux) || extraOptions?.hlsMux === true) &&
     extraOptions?.hlsMux !== false
   ) {
+    // On Android APK, prefer native yt-dlp + FFmpeg first so >150 MB episodes stream directly to disk without RAM/WASM limits
+    if (isNativeApp()) {
+      try {
+        await ensureStoragePermission(true);
+        const ytdlpHls = await runSingleEngineAttempt(
+          'ytdlp_native',
+          normalized,
+          mode,
+          title,
+          effectivePrefs,
+          net,
+          diag,
+          onProgress,
+          signal,
+          extraOptions
+        );
+        diag.finish('success', {outputBytes: ytdlpHls.size});
+        return ytdlpHls;
+      } catch (nativeHlsErr) {
+        if (signal?.aborted || (nativeHlsErr instanceof Error && nativeHlsErr.message === 'Cancelled')) {
+          throw nativeHlsErr;
+        }
+        const nMsg = nativeHlsErr instanceof Error ? nativeHlsErr.message : String(nativeHlsErr);
+        diag.step('ytdlp_native', `Native HLS yedek uyarısı: ${nMsg}`);
+      }
+    }
+
     try {
       const hlsItem = await downloadAndMuxHlsStream(
         normalized,
@@ -1334,7 +1403,8 @@ export async function downloadBuiltInLink(
         net,
         diag,
         onProgress,
-        signal
+        signal,
+        extraOptions
       );
       if (i > 0) {
         const nextLabel = getDownloadEngineLabel(engine, lang);
