@@ -1366,7 +1366,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   onChangePrefs((p) => ({...p, showQuickWheel: true}));
                   onShowToast?.(t('QuickWheelEnabledToast', lang));
                 }}
-                className="morph-accent-btn flex min-h-[36px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold whitespace-nowrap sm:w-auto"
+                className="morph-accent-btn flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold whitespace-nowrap sm:w-auto"
               >
                 <Eye className="h-3.5 w-3.5" />
                 <span>{t('QuickWheelEnableNow', lang)}</span>
@@ -1389,7 +1389,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   aria-pressed={prefs.theme === 'system'}
                   title={t('ThemeModeSystem', lang)}
                   aria-label={t('ThemeModeSystem', lang)}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-all active:scale-95 ${
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-all active:scale-95 ${
                     prefs.theme === 'system'
                       ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
                       : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1404,7 +1404,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   aria-pressed={dayNightSelected}
                   title={dayNightActionLabel}
                   aria-label={dayNightActionLabel}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-all active:scale-95 ${
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-all active:scale-95 ${
                     dayNightSelected
                       ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
                       : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1416,7 +1416,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAllThemes((v) => !v)}
-                  className="min-h-[36px] rounded-full border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] whitespace-nowrap"
+                  className="min-h-[44px] rounded-full border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] whitespace-nowrap"
                 >
                   {showAllThemes
                     ? lang === 'tr' ? 'Daralt' : 'Less'
@@ -1510,6 +1510,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
           {/* 2. Quick Wheel Appearance — Live Preview, Segmented Position, 16 Outer Shapes (4x4) & 16 Inner Icons (4x4) */}
           {!simpleMode && (() => {
+            // Live mapping (not a migration): when the user picks a retired circular outer id, pair it with
+            // the matching inner core so the wheel still looks intentional instead of falling back to a dot.
             const legacyRoundInnerMap: Partial<Record<WheelIconStylePref, WheelInnerStylePref>> = {
               morph: 'morph_m',
               gear: 'gear_hub',
@@ -1646,7 +1648,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     aria-expanded={wheelExpanded}
                     aria-label={t('WheelFabSectionTitle', lang)}
                     onClick={() => setWheelExpanded((v) => !v)}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
                   >
                     <ChevronDown
                       className={`h-4 w-4 transition-transform duration-200 ${
@@ -1712,7 +1714,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   wheelSide: s,
                                 }))
                               }
-                              className={`flex min-h-[36px] items-center justify-center rounded-lg px-2 transition-colors ${
+                              className={`flex min-h-[44px] items-center justify-center rounded-lg px-2 transition-colors ${
                                 i === idx
                                   ? 'bg-[var(--surface)] text-[var(--accent-text)] ring-1 ring-[var(--accent)]/60 shadow-sm'
                                   : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -2894,7 +2896,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           ? 'Şifreyi göster'
                           : 'Show password'
                     }
-                    className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
+                    className="absolute right-2 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
                   >
                     {expPassVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -2951,7 +2953,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       lang === 'tr' ? 'Kitaplık tamamen temizlendi.' : 'Library completely cleared.'
                     );
                   }}
-                  className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-95"
+                  className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-95"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>{lang === 'tr' ? 'Tümünü Sil' : 'Clear All'}</span>
@@ -3231,7 +3233,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         : 'Experimental settings restored to defaults.'
                     );
                   }}
-                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+                  className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
                 >
                   <RotateCcw className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                   <span>{lang === 'tr' ? 'Sıfırla' : 'Reset'}</span>
@@ -3241,7 +3243,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <button
                 type="button"
                 onClick={handleExpLock}
-                className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
               >
                 <Lock className="h-3.5 w-3.5 text-[var(--accent)]" />
                 <span>{lang === 'tr' ? 'Kilitle' : 'Lock'}</span>
@@ -4983,7 +4985,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 setExpPassError(false);
               }}
               aria-label={lang === 'tr' ? 'Kapat' : 'Close'}
-              className="absolute right-3.5 top-3.5 flex h-8 w-8 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+              className="absolute right-3.5 top-3.5 flex h-11 w-11 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -5042,7 +5044,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           ? 'Şifreyi göster'
                           : 'Show password'
                     }
-                    className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
+                    className="absolute right-1.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
                   >
                     {expPassVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>

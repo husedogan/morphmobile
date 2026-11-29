@@ -29,7 +29,7 @@ async function decodeViaHtmlImage(file: Blob, maxDim?: number): Promise<ImageBit
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Image decode failed'));
+      el.onerror = () => reject(new Error('Görsel açılamadı: dosya bozuk, desteklenmeyen bir format (HEIC/AVIF olabilir) veya çok büyük.'));
       el.src = url;
     });
     const rawW = Math.max(1, img.naturalWidth || img.width || 1024);
