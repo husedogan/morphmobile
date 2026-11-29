@@ -2047,6 +2047,118 @@ public class MorphEnginesPlugin extends Plugin {
         });
     }
 
+    @PluginMethod
+    public void openDownloadedFile(PluginCall call) {
+        String rawUri = call.getString("uriOrPath", "");
+        String mimeHint = call.getString("mimeType", "");
+        if (rawUri == null || rawUri.trim().isEmpty()) {
+            call.reject("uriOrPath is required");
+            return;
+        }
+        Context appCtx = getContext().getApplicationContext();
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity unavailable");
+            return;
+        }
+        try {
+            String trimmed = rawUri.trim();
+            Uri targetUri;
+            String resolvedMime = (mimeHint != null && !mimeHint.trim().isEmpty()) ? mimeHint.trim() : null;
+
+            if (trimmed.startsWith("content://")) {
+                targetUri = Uri.parse(trimmed);
+                if (resolvedMime == null) {
+                    resolvedMime = appCtx.getContentResolver().getType(targetUri);
+                }
+            } else {
+                String fsPath = trimmed.startsWith("file://") ? Uri.parse(trimmed).getPath() : trimmed;
+                if (fsPath == null || fsPath.isEmpty()) {
+                    call.reject("Invalid file path");
+                    return;
+                }
+                File f = new File(fsPath);
+                if (!f.exists()) {
+                    call.reject("Dosya bulunamadı: " + f.getName());
+                    return;
+                }
+                if (resolvedMime == null) {
+                    resolvedMime = guessMimeFromFile(f.getName());
+                }
+                try {
+                    targetUri = androidx.core.content.FileProvider.getUriForFile(
+                        appCtx,
+                        appCtx.getPackageName() + ".fileprovider",
+                        f
+                    );
+                } catch (IllegalArgumentException notCovered) {
+                    File openDir = new File(appCtx.getCacheDir(), "morph-open");
+                    if (!openDir.exists()) openDir.mkdirs();
+                    File staged = new File(openDir, f.getName());
+                    try (InputStream in = new FileInputStream(f); OutputStream out = new FileOutputStream(staged)) {
+                        byte[] buf = new byte[64 * 1024];
+                        int len;
+                        while ((len = in.read(buf)) > 0) out.write(buf, 0, len);
+                    }
+                    targetUri = androidx.core.content.FileProvider.getUriForFile(
+                        appCtx,
+                        appCtx.getPackageName() + ".fileprovider",
+                        staged
+                    );
+                }
+            }
+
+            if (resolvedMime == null || resolvedMime.isEmpty()) {
+                resolvedMime = "*/*";
+            }
+
+            android.content.Intent viewIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            viewIntent.setDataAndType(targetUri, resolvedMime);
+            viewIntent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            android.content.Intent chooser = android.content.Intent.createChooser(viewIntent, "Dosyayı Aç");
+            chooser.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(chooser);
+
+            JSObject res = new JSObject();
+            res.put("opened", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Dosya açılamadı: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void openDownloadsFolder(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity unavailable");
+            return;
+        }
+        try {
+            android.content.Intent dlIntent = new android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS);
+            dlIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(dlIntent);
+            JSObject res = new JSObject();
+            res.put("opened", true);
+            call.resolve(res);
+        } catch (Exception primaryErr) {
+            try {
+                File pubDl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                File morphDir = new File(pubDl, "Morph");
+                File target = morphDir.exists() ? morphDir : pubDl;
+                android.content.Intent fallback = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                fallback.setDataAndType(Uri.parse(target.getAbsolutePath()), "resource/folder");
+                fallback.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(fallback);
+                JSObject res = new JSObject();
+                res.put("opened", true);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("Klasör açılamadı: " + e.getMessage(), e);
+            }
+        }
+    }
+
     @Override
     protected void handleOnDestroy() {
         try {

@@ -1,7 +1,9 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, Eye, Grid, Music, Share2, Sparkles, X} from 'lucide-react';
+import {Capacitor} from '@capacitor/core';
+import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, ExternalLink, Eye, FolderOpen, Grid, Music, Share2, Sparkles, X} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {ExportItem, ExportResult, detectFileKind, formatBytes} from '../data/models';
+import {MorphEnginesNative} from '../engine/morphEnginesBridge';
 import {isNativeApp} from '../engine/nativeBridge';
 import {FileThumb} from './FileThumb';
 import {PdfCanvasViewer} from './PdfCanvasViewer';
@@ -56,6 +58,8 @@ export const ResultView: React.FC<ResultViewProps> = ({
       ownedPreviewUrlRef.current = url;
     } else if (item.previewUrl) {
       url = item.previewUrl;
+    } else if (item.nativeUri && isNativeApp()) {
+      url = Capacitor.convertFileSrc(item.nativeUri);
     }
     if (!url) return;
     setPreviewItem({item, url});
@@ -201,7 +205,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
         {visibleItems.map((item) => {
           const kind = detectFileKind(item.name, item.mime);
           const canPreview =
-            Boolean(item.blob && item.blob.size > 0) &&
+            Boolean((item.blob && item.blob.size > 0) || item.previewUrl || (item.nativeUri && isNativeApp())) &&
             (kind === 'image' || kind === 'pdf' || kind === 'video' || kind === 'audio');
           const ext = (item.name.split('.').pop() || '').toUpperCase().slice(0, 6);
           return (
@@ -244,6 +248,22 @@ export const ResultView: React.FC<ResultViewProps> = ({
                     className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
                   >
                     <Eye className="h-4 w-4" />
+                  </button>
+                )}
+                {isNativeApp() && item.nativeUri && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void MorphEnginesNative.openDownloadedFile({
+                        uriOrPath: item.nativeUri!,
+                        mimeType: item.mime,
+                      })
+                    }
+                    aria-label={lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
+                    title={lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                  >
+                    <ExternalLink className="h-4 w-4" />
                   </button>
                 )}
                 <button
@@ -370,14 +390,26 @@ export const ResultView: React.FC<ResultViewProps> = ({
           <Download className="h-4.5 w-4.5" />
           <span>{downloadAllLabel}</span>
         </button>
-        <button
-          type="button"
-          onClick={onOpenLibrary}
-          className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-        >
-          <Grid className="h-4 w-4 text-[var(--accent-text)]" />
-          <span>{t('OpenLibrary', lang)}</span>
-        </button>
+        <div className={isNativeApp() ? 'grid grid-cols-2 gap-2.5' : ''}>
+          <button
+            type="button"
+            onClick={onOpenLibrary}
+            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+          >
+            <Grid className="h-4 w-4 text-[var(--accent-text)]" />
+            <span>{t('OpenLibrary', lang)}</span>
+          </button>
+          {isNativeApp() && (
+            <button
+              type="button"
+              onClick={() => void MorphEnginesNative.openDownloadsFolder()}
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+            >
+              <FolderOpen className="h-4 w-4 text-[var(--accent-text)]" />
+              <span>{lang === 'tr' ? 'Klasörü Aç' : 'Open Folder'}</span>
+            </button>
+          )}
+        </div>
         <div className={onKeepFiles ? 'grid grid-cols-2 gap-2.5 pt-0.5' : 'pt-0.5'}>
           {onKeepFiles && (
             <button

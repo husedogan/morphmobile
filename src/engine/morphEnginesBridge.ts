@@ -144,6 +144,8 @@ export interface MorphEnginesPlugin {
     referer?: string;
     userAgent?: string;
   }): Promise<{opened: boolean}>;
+  openDownloadedFile(options: {uriOrPath: string; mimeType?: string}): Promise<{opened: boolean}>;
+  openDownloadsFolder(): Promise<{opened: boolean}>;
   addListener(
     eventName: 'ytdlpProgress',
     listenerFunc: (event: {processId: string; progress: number; etaSec: number; line: string}) => void
