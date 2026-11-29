@@ -996,13 +996,182 @@ async function runSingleEngineAttempt(
   };
 }
 
+async function fetchTextWithHeaders(
+  targetUrl: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal
+): Promise<string> {
+  if (isNativeApp()) {
+    const res = await CapacitorHttp.get({
+      url: targetUrl,
+      headers,
+      connectTimeout: 12_000,
+      readTimeout: 15_000,
+      responseType: 'text',
+    });
+    if (res.status < 200 || res.status >= 400 || typeof res.data !== 'string') {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return res.data;
+  }
+  const res = await fetch(targetUrl, {signal, headers});
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.text();
+}
+
+async function fetchBinaryWithHeaders(
+  targetUrl: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal
+): Promise<Uint8Array> {
+  if (isNativeApp()) {
+    const res = await CapacitorHttp.get({
+      url: targetUrl,
+      headers,
+      connectTimeout: 15_000,
+      readTimeout: 25_000,
+      responseType: 'arraybuffer',
+    });
+    if (res.status < 200 || res.status >= 400) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    if (typeof res.data === 'string') {
+      const bin = atob(res.data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      return bytes;
+    }
+    if (res.data instanceof ArrayBuffer) return new Uint8Array(res.data);
+    return new Uint8Array(res.data as ArrayLike<number>);
+  }
+  const res = await fetch(targetUrl, {signal, headers});
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+async function downloadAndMuxHlsStream(
+  playlistUrl: string,
+  mode: string,
+  title: string,
+  extraOptions: {referer?: string; userAgent?: string} | undefined,
+  lang: 'tr' | 'en',
+  onProgress: (ratio: number, step: string) => void,
+  signal?: AbortSignal
+): Promise<ExportItem> {
+  const headers: Record<string, string> = {
+    'User-Agent': extraOptions?.userAgent?.trim() || BROWSER_USER_AGENT,
+  };
+  if (extraOptions?.referer?.trim()) {
+    headers['Referer'] = extraOptions.referer.trim();
+  }
+
+  onProgress(0.14, lang === 'tr' ? 'HLS (.m3u8) listesi okunuyor…' : 'Reading HLS (.m3u8) playlist…');
+  let activeUrl = playlistUrl;
+  let manifest = await fetchTextWithHeaders(activeUrl, headers, signal);
+
+  if (/#EXT-X-KEY:[^\r\n]*METHOD=(?!NONE)/i.test(manifest)) {
+    throw new Error(
+      lang === 'tr'
+        ? 'Şifreli veya DRM korumalı HLS akışı (.m3u8) doğrudan birleştirilemez.'
+        : 'Encrypted or DRM-protected HLS (.m3u8) streams cannot be muxed.'
+    );
+  }
+
+  // If Master Playlist, pick highest bandwidth stream
+  if (/#EXT-X-STREAM-INF:/i.test(manifest)) {
+    const lines = manifest.split(/\r?\n/);
+    let bestBw = -1;
+    let bestUri = '';
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i].trim();
+      if (line.startsWith('#EXT-X-STREAM-INF:')) {
+        const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+        const bw = bwMatch ? Number(bwMatch[1]) : 0;
+        const nextUri = (lines[i + 1] || '').trim();
+        if (nextUri && !nextUri.startsWith('#') && bw >= bestBw) {
+          bestBw = bw;
+          bestUri = nextUri;
+        }
+      }
+    }
+    if (bestUri) {
+      activeUrl = new URL(bestUri, activeUrl).href;
+      manifest = await fetchTextWithHeaders(activeUrl, headers, signal);
+      if (/#EXT-X-KEY:[^\r\n]*METHOD=(?!NONE)/i.test(manifest)) {
+        throw new Error(
+          lang === 'tr'
+            ? 'Şifreli veya DRM korumalı HLS akışı (.m3u8) doğrudan birleştirilemez.'
+            : 'Encrypted or DRM-protected HLS (.m3u8) streams cannot be muxed.'
+        );
+      }
+    }
+  }
+
+  const segUrls: string[] = [];
+  for (const rawLine of manifest.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    segUrls.push(new URL(line, activeUrl).href);
+  }
+  if (segUrls.length === 0) {
+    throw new Error(lang === 'tr' ? 'HLS listesinde indirilebilir segment bulunamadı.' : 'No media segments in HLS playlist.');
+  }
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  for (let i = 0; i < segUrls.length; i += 1) {
+    if (signal?.aborted) throw new Error('Cancelled');
+    const bytes = await fetchBinaryWithHeaders(segUrls[i], headers, signal);
+    totalBytes += bytes.byteLength;
+    if (totalBytes > MAX_FFMPEG_WASM_INPUT_BYTES) {
+      throw new Error(
+        lang === 'tr'
+          ? 'HLS akışı 150 MB cihaz içi FFmpeg sınırını aştı; büyük akışlar için yt-dlp veya sunucu kullanın.'
+          : 'HLS stream exceeds 150 MB on-device FFmpeg limit; use yt-dlp or server for large streams.'
+      );
+    }
+    chunks.push(bytes);
+    const ratio = 0.18 + ((i + 1) / segUrls.length) * 0.56;
+    onProgress(ratio, `HLS ${i + 1}/${segUrls.length} (${formatBytes(totalBytes)})`);
+  }
+
+  const tsBlob = new Blob(chunks as unknown as BlobPart[], {type: 'video/mp2t'});
+  const tsFile = new File([tsBlob], 'hls-stream.ts', {type: 'video/mp2t'});
+  const picked = buildPickedFile(tsFile);
+  const targetFmt = mode === 'audio' ? 'mp3' : 'mp4';
+
+  onProgress(0.78, lang === 'tr' ? `FFmpeg ile .${targetFmt} birleştiriliyor…` : `Muxing .${targetFmt} via FFmpeg…`);
+  const outputs = await runLocalFfmpegTool(
+    'convert',
+    [picked],
+    {targetFormat: targetFmt},
+    (r, s) => onProgress(0.78 + r * 0.2, s),
+    signal
+  );
+  const out = outputs[0];
+  if (!out) throw new Error('FFmpeg HLS mux produced no output');
+
+  const mime = out.blob.type || mimeFromExt(targetFmt);
+  return {
+    id: createId(),
+    name: out.name || `morph-hls-${Date.now()}.${targetFmt}`,
+    mime,
+    size: out.blob.size,
+    createdAt: Date.now(),
+    tool: title,
+    blob: out.blob,
+    previewUrl: undefined,
+  };
+}
+
 export async function downloadBuiltInLink(
   rawUrl: string,
   format: string,
   title: string,
   onProgress: (ratio: number, step: string) => void,
   signal?: AbortSignal,
-  prefs?: Prefs
+  prefs?: Prefs,
+  extraOptions?: {referer?: string; userAgent?: string; hlsMux?: boolean}
 ): Promise<ExportItem> {
   const effectivePrefs: Prefs = prefs ?? {
     theme: 'dark',
@@ -1078,6 +1247,36 @@ export async function downloadBuiltInLink(
       }
     } catch {
       // Continue into engine chain if direct fetch fails
+    }
+  }
+
+  // HLS (.m3u8) -> Single MP4/MP3 Muxer when enabled
+  if (
+    /\.m3u8(?:\?|$)/i.test(normalized) &&
+    effectivePrefs.expSnifferHlsMux !== false &&
+    extraOptions?.hlsMux !== false
+  ) {
+    try {
+      const hlsItem = await downloadAndMuxHlsStream(
+        normalized,
+        mode,
+        title,
+        extraOptions,
+        lang,
+        onProgress,
+        signal
+      );
+      diag.step('builtin', `HLS -> MP4 birleştirildi (${formatBytes(hlsItem.size)})`);
+      diag.finish('success', {outputBytes: hlsItem.size});
+      return hlsItem;
+    } catch (hlsErr) {
+      const msg = hlsErr instanceof Error ? hlsErr.message : String(hlsErr);
+      diag.step('builtin', `HLS muxer uyarısı: ${msg}`);
+      if (/DRM|şifreli|150 MB/i.test(msg)) {
+        diag.finish('failed', {error: msg});
+        throw hlsErr;
+      }
+      // Fall through to engine chain (yt-dlp / server) if segment mux failed
     }
   }
 
