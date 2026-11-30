@@ -682,6 +682,14 @@ export interface Prefs {
   expSnifferMiniPreview?: boolean;
   /** Experimental (default false): Keep captured sniffer stream list across navigation/retries until cleared */
   expSnifferKeepResults?: boolean;
+  /** Experimental (default false): Show PC/Mobile User-Agent toggle button in the in-app capture browser toolbar */
+  expSnifferShowUaToggle?: boolean;
+  /** Experimental (default false): Show cURL / M3U8 quick import button in the in-app capture browser toolbar */
+  expSnifferShowCurlTool?: boolean;
+  /** Experimental (default true): Show bottom live capture status bar inside the in-app capture browser */
+  expSnifferShowStatusBar?: boolean;
+  /** Experimental (default 'mobile'): Default User-Agent mode for the in-app capture browser */
+  expSnifferBrowserMode?: 'mobile' | 'desktop';
   /** Experimental (default true): Mix non-muted V2–V5 PiP clip audio into Video Editor exports using adelay + amix */
   expExportPipAudio?: boolean;
   /** Experimental (default true): Composite overlapping normal V2–V5 clips over V1 during overlap windows when allowVideoLayerOverlap is enabled */

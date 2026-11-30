@@ -358,6 +358,27 @@ async function startServer() {
     const rawUrl = String(req.body?.url || '').trim();
     const mode = String(req.body?.format || 'video').toLowerCase();
     const preferredQuality = String(req.body?.quality || '').trim() || undefined;
+    const forceHls = req.body?.forceHls === true || req.body?.forceHls === '1';
+    const sanitizeHeaderVal = (val: unknown, maxLen = 1024): string => {
+      if (typeof val !== 'string') return '';
+      return val.replace(/[\r\n\0]+/g, ' ').trim().slice(0, maxLen);
+    };
+    const sanitizeHttpHeaderUrl = (val: unknown): string => {
+      const cleaned = sanitizeHeaderVal(val, 2048);
+      if (!cleaned) return '';
+      try {
+        const u = new URL(cleaned);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+        return u.toString();
+      } catch {
+        return '';
+      }
+    };
+    const reqReferer = sanitizeHttpHeaderUrl(req.body?.referer);
+    const reqOrigin = sanitizeHttpHeaderUrl(req.body?.origin);
+    const reqUa = sanitizeHeaderVal(req.body?.userAgent, 512);
+    const reqCookie = sanitizeHeaderVal(req.body?.cookie, 4096);
+
     if (!rawUrl) {
       res.status(400).json({detail: 'Bağlantı adresi boş olamaz.'});
       return;
@@ -483,30 +504,30 @@ async function startServer() {
         return;
       }
 
-      const upstream = await safeFetch(initialUrlObj.toString(), {
-        signal: streamAbort.signal,
-        headers: {
-          'User-Agent': BROWSER_USER_AGENT,
-          Accept: '*/*',
-          'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
-          ...(resolvedPlatform?.headers || {}),
-        },
-      });
-      if (!upstream.ok) {
-        res.status(isSocial ? 422 : 502).json({
-          detail: isSocial ? buildBlockedSocialDetail() : `Uzak sunucu yanıt vermedi (HTTP ${upstream.status}).`,
-        });
-        return;
-      }
+      const mergedUpstreamHeaders: Record<string, string> = {
+        'User-Agent': reqUa || BROWSER_USER_AGENT,
+        Accept: '*/*',
+        'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+        ...(resolvedPlatform?.headers || {}),
+      };
+      if (reqReferer && !mergedUpstreamHeaders.Referer) mergedUpstreamHeaders.Referer = reqReferer;
+      if (reqOrigin && !mergedUpstreamHeaders.Origin) mergedUpstreamHeaders.Origin = reqOrigin;
+      if (reqCookie && !mergedUpstreamHeaders.Cookie) mergedUpstreamHeaders.Cookie = reqCookie;
+
       const isHlsTarget = (targetUrlStr: string, contentType: string): boolean => {
         const lowerCt = (contentType || '').toLowerCase();
         return (
+          forceHls ||
           lowerCt.includes('mpegurl') ||
-          /\.m3u8(?:[?#]|$)/i.test(targetUrlStr)
+          /\.m3u8(?:[?#]|$)|\/hls2?\//i.test(targetUrlStr)
         );
       };
 
-      const tryServerHlsMux = async (hlsUrl: string, filenameBase: string): Promise<boolean> => {
+      const tryServerHlsMux = async (
+        hlsUrl: string,
+        filenameBase: string,
+        overrideReferer?: string
+      ): Promise<boolean> => {
         const parsedHls = parseExternalHttpUrl(hlsUrl, true);
         if (!parsedHls) {
           res.status(400).json({detail: 'Geçersiz HLS adresi.'});
@@ -525,6 +546,15 @@ async function startServer() {
         res.setHeader('Content-Type', 'video/mp4');
         res.setHeader('X-Morph-Filename', encodeURIComponent(cleanName));
 
+        const effRef = overrideReferer || mergedUpstreamHeaders.Referer || '';
+        const effOrigin = mergedUpstreamHeaders.Origin || '';
+        const effCookie = mergedUpstreamHeaders.Cookie || '';
+        const effUa = mergedUpstreamHeaders['User-Agent'] || BROWSER_USER_AGENT;
+        const ffmpegHeaderLines: string[] = [];
+        if (effRef) ffmpegHeaderLines.push(`Referer: ${effRef}`);
+        if (effOrigin) ffmpegHeaderLines.push(`Origin: ${effOrigin}`);
+        if (effCookie) ffmpegHeaderLines.push(`Cookie: ${effCookie}`);
+
         await new Promise<void>((resolveMux) => {
           const args = [
             '-y',
@@ -532,7 +562,12 @@ async function startServer() {
             '-loglevel',
             'error',
             '-user_agent',
-            BROWSER_USER_AGENT,
+            effUa,
+          ];
+          if (ffmpegHeaderLines.length > 0) {
+            args.push('-headers', `${ffmpegHeaderLines.join('\r\n')}\r\n`);
+          }
+          args.push(
             '-protocol_whitelist',
             'file,http,https,tcp,tls,crypto',
             '-i',
@@ -545,8 +580,8 @@ async function startServer() {
             'mp4',
             '-movflags',
             'frag_keyframe+empty_moov',
-            'pipe:1',
-          ];
+            'pipe:1'
+          );
           const child = spawn('ffmpeg', args, {stdio: ['ignore', 'pipe', 'pipe']});
           let sentBytes = 0;
           let stderrText = '';
@@ -594,11 +629,44 @@ async function startServer() {
         return true;
       };
 
+      if (forceHls) {
+        const baseName =
+          resolvedPlatform?.suggestedName ||
+          path.basename(initialUrlObj.pathname) ||
+          'morph-hls';
+        await tryServerHlsMux(initialUrlObj.toString(), baseName);
+        return;
+      }
+
+      const upstream = await safeFetch(initialUrlObj.toString(), {
+        signal: streamAbort.signal,
+        headers: mergedUpstreamHeaders,
+      });
+      if (!upstream.ok) {
+        res.status(isSocial ? 422 : 502).json({
+          detail: isSocial ? buildBlockedSocialDetail() : `Uzak sunucu yanıt vermedi (HTTP ${upstream.status}).`,
+        });
+        return;
+      }
+
       const ct = (upstream.headers.get('content-type') || '').toLowerCase();
       if (isHlsTarget(upstream.url || initialUrlObj.toString(), ct)) {
         await upstream.body?.cancel().catch(() => {});
         const baseName = resolvedPlatform?.suggestedName || path.basename(new URL(upstream.url || initialUrlObj.toString()).pathname) || 'morph-hls';
         await tryServerHlsMux(upstream.url || initialUrlObj.toString(), baseName);
+        return;
+      }
+
+      if (ct.includes('text/plain')) {
+        const previewText = await readTextWithLimit(upstream, 65_536);
+        if (previewText.trimStart().startsWith('#EXTM3U')) {
+          const baseName = resolvedPlatform?.suggestedName || path.basename(new URL(upstream.url || initialUrlObj.toString()).pathname) || 'morph-hls';
+          await tryServerHlsMux(upstream.url || initialUrlObj.toString(), baseName);
+          return;
+        }
+        res.status(422).json({
+          detail: 'Bağlantı medya yerine metin belgesi döndürdü. Doğrudan medya bağlantısı veya Akış Avcısı kullan.',
+        });
         return;
       }
 
@@ -618,15 +686,20 @@ async function startServer() {
           return;
         }
         if (isHlsTarget(resolved.toString(), '')) {
-          await tryServerHlsMux(resolved.toString(), resolvedPlatform?.suggestedName || 'morph-hls');
+          await tryServerHlsMux(
+            resolved.toString(),
+            resolvedPlatform?.suggestedName || 'morph-hls',
+            nestedResolved?.referer || pageUrl
+          );
           return;
         }
         const mediaRes = await safeFetch(resolved.toString(), {
           signal: streamAbort.signal,
           headers: {
-            'User-Agent': BROWSER_USER_AGENT,
+            'User-Agent': mergedUpstreamHeaders['User-Agent'] || BROWSER_USER_AGENT,
             Accept: '*/*',
-            ...(nestedResolved?.referer ? {Referer: nestedResolved.referer} : {}),
+            Referer: nestedResolved?.referer || mergedUpstreamHeaders.Referer || pageUrl,
+            ...(mergedUpstreamHeaders.Cookie ? {Cookie: mergedUpstreamHeaders.Cookie} : {}),
           },
         });
         if (!mediaRes.ok || !mediaRes.body) {
@@ -636,7 +709,11 @@ async function startServer() {
         const mCt = (mediaRes.headers.get('content-type') || 'application/octet-stream').toLowerCase();
         if (isHlsTarget(mediaRes.url || resolved.toString(), mCt)) {
           await mediaRes.body.cancel().catch(() => {});
-          await tryServerHlsMux(mediaRes.url || resolved.toString(), resolvedPlatform?.suggestedName || 'morph-hls');
+          await tryServerHlsMux(
+            mediaRes.url || resolved.toString(),
+            resolvedPlatform?.suggestedName || 'morph-hls',
+            nestedResolved?.referer || pageUrl
+          );
           return;
         }
         if (isNonMediaCt(mCt)) {
@@ -706,13 +783,19 @@ async function startServer() {
       return;
     }
 
+    const cleanHdrVal = (v: unknown, max = 1024) =>
+      typeof v === 'string' ? v.replace(/[\r\n\0]+/g, ' ').trim().slice(0, max) : '';
     const safeForwardHeaders: Record<string, string> = {
-      'User-Agent': BROWSER_USER_AGENT,
+      'User-Agent': cleanHdrVal(extraHeaders['User-Agent'] || extraHeaders['user-agent'], 512) || BROWSER_USER_AGENT,
       Accept: '*/*',
       'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
     };
-    if (typeof extraHeaders.Referer === 'string') safeForwardHeaders.Referer = extraHeaders.Referer;
-    if (typeof extraHeaders.Origin === 'string') safeForwardHeaders.Origin = extraHeaders.Origin;
+    const safeRef = cleanHdrVal(extraHeaders.Referer || extraHeaders.referer, 2048);
+    const safeOrig = cleanHdrVal(extraHeaders.Origin || extraHeaders.origin, 512);
+    const safeCk = cleanHdrVal(extraHeaders.Cookie || extraHeaders.cookie, 4096);
+    if (safeRef && /^https?:\/\//i.test(safeRef)) safeForwardHeaders.Referer = safeRef;
+    if (safeOrig && /^https?:\/\//i.test(safeOrig)) safeForwardHeaders.Origin = safeOrig;
+    if (safeCk) safeForwardHeaders.Cookie = safeCk;
 
     const extractDispName = (disp: string | null): string => {
       if (!disp) return '';
@@ -794,6 +877,692 @@ async function startServer() {
     }
   });
 
+  // SSRF-safe server-side Page + 2-Level Iframe Media Sniffer for Web/PWA
+  app.post('/api/sniff-page', proxyApiLimiter, express.json({limit: '16kb'}), async (req, res) => {
+    const rawUrl = String(req.body?.url || '').trim();
+    const followIframes = req.body?.followIframes !== false;
+    const cleanHdr = (v: unknown, max = 1024) =>
+      typeof v === 'string' ? v.replace(/[\r\n\0]+/g, ' ').trim().slice(0, max) : '';
+    const parsed = parseExternalHttpUrl(rawUrl, true);
+    if (!parsed) {
+      res.status(400).json({ok: false, detail: 'Geçersiz veya engellenen URL.'});
+      return;
+    }
+
+    const ua = cleanHdr(req.body?.userAgent, 512) || BROWSER_USER_AGENT;
+    const reqRef = cleanHdr(req.body?.referer, 2048);
+    const reqCookie = cleanHdr(req.body?.cookie, 4096);
+
+    const isChallengeBody = (status: number, body: string) =>
+      (status === 403 || status === 503) &&
+      /cf-browser-verification|challenge-platform|just a moment|__cf_chl_|turnstile/i.test(body);
+
+    const extractIframesFromHtml = (html: string, baseUrl: string, seen: Set<string>, limit: number): string[] => {
+      const out: string[] = [];
+      const pushUrl = (raw: string) => {
+        if (out.length >= limit) return;
+        const cleaned = raw
+          .replace(/&amp;/gi, '&')
+          .replace(/\\u002F/gi, '/')
+          .replace(/\\\//g, '/')
+          .trim();
+        if (!cleaned || cleaned.startsWith('javascript:') || cleaned.startsWith('about:') || cleaned.startsWith('data:')) {
+          return;
+        }
+        try {
+          const abs = new URL(cleaned.startsWith('//') ? `https:${cleaned}` : cleaned, baseUrl).toString();
+          if (!/^https?:\/\//i.test(abs) || seen.has(abs)) return;
+          if (/doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|recaptcha|hcaptcha|turnstile|challenges\.cloudflare|disqus\.com/i.test(abs)) {
+            return;
+          }
+          seen.add(abs);
+          out.push(abs);
+        } catch {
+          // ignore bad iframe url
+        }
+      };
+
+      for (const m of html.matchAll(/<iframe[^>]+(?:src|data-src|data-lazy-src|data-embed)\s*=\s*["']([^"']+)["']/gi)) {
+        if (m[1]) pushUrl(m[1]);
+      }
+      for (const m of html.matchAll(/(?:embedUrl|player_url|iframeSrc|iframe_url|embed_url)\s*[:=]\s*["']((?:https?:)?\\?\/\\?\/[^"']+)["']/gi)) {
+        if (m[1]) pushUrl(m[1]);
+      }
+      for (const m of html.matchAll(/atob\(\s*["']([A-Za-z0-9+/=]{16,420})["']\s*\)/gi)) {
+        try {
+          const dec = Buffer.from(m[1], 'base64').toString('utf8').trim();
+          if (/^https?:\/\//i.test(dec)) pushUrl(dec);
+        } catch {
+          // ignore invalid base64
+        }
+      }
+      return out;
+    };
+
+    const fetchPageHtml = async (
+      target: string,
+      referer?: string
+    ): Promise<{html: string; finalUrl: string; contentType: string; challenge: boolean}> => {
+      const targetParsed = parseExternalHttpUrl(target, true);
+      if (!targetParsed) return {html: '', finalUrl: target, contentType: '', challenge: false};
+      const hdrs: Record<string, string> = {
+        'User-Agent': ua,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+        'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+        'Upgrade-Insecure-Requests': '1',
+      };
+      if (referer && /^https?:\/\//i.test(referer)) hdrs.Referer = referer;
+      if (reqCookie) hdrs.Cookie = reqCookie;
+      const r = await safeFetch(targetParsed.toString(), {
+        headers: hdrs,
+        signal: AbortSignal.timeout(12_000),
+      });
+      const ct = (r.headers.get('content-type') || '').toLowerCase();
+      if (!r.ok) {
+        const errBody = ct.includes('html') || ct.includes('text') ? await readTextWithLimit(r, 64_000).catch(() => '') : '';
+        if (!errBody) await r.body?.cancel().catch(() => {});
+        return {
+          html: '',
+          finalUrl: r.url || targetParsed.toString(),
+          contentType: ct,
+          challenge: isChallengeBody(r.status, errBody),
+        };
+      }
+      if (!ct.includes('html') && !ct.includes('xml') && !ct.includes('text') && !ct.includes('json') && !ct.includes('mpegurl')) {
+        await r.body?.cancel().catch(() => {});
+        return {html: '', finalUrl: r.url || targetParsed.toString(), contentType: ct, challenge: false};
+      }
+      const html = await readTextWithLimit(r, 1_500_000);
+      return {
+        html,
+        finalUrl: r.url || targetParsed.toString(),
+        contentType: ct,
+        challenge: isChallengeBody(r.status, html),
+      };
+    };
+
+    try {
+      const main = await fetchPageHtml(parsed.toString(), reqRef || undefined);
+      const frames: Array<{url: string; referer: string; html: string; label: string}> = [];
+      let blockedByChallenge = main.challenge;
+      if (main.html) {
+        frames.push({
+          url: main.finalUrl,
+          referer: reqRef || main.finalUrl,
+          html: main.html,
+          label: 'Ana Sayfa',
+        });
+      }
+
+      if (followIframes && main.html) {
+        const seenFrames = new Set<string>([main.finalUrl]);
+        const level1Urls = extractIframesFromHtml(main.html, main.finalUrl, seenFrames, 5);
+        const level1Pages = await Promise.all(
+          level1Urls.map((iframeUrl) =>
+            fetchPageHtml(iframeUrl, main.finalUrl)
+              .then((resSub) => ({iframeUrl, ...resSub}))
+              .catch(() => ({iframeUrl, html: '', finalUrl: iframeUrl, contentType: '', challenge: false}))
+          )
+        );
+        const level2Tasks: Array<{url: string; referer: string}> = [];
+        for (const sub of level1Pages) {
+          if (sub.challenge) blockedByChallenge = true;
+          if (sub.html) {
+            let subHost = 'iframe';
+            try {
+              subHost = new URL(sub.finalUrl).hostname;
+            } catch {
+              // ignore
+            }
+            frames.push({
+              url: sub.finalUrl,
+              referer: main.finalUrl,
+              html: sub.html,
+              label: `iframe (${subHost})`,
+            });
+            const nested = extractIframesFromHtml(sub.html, sub.finalUrl, seenFrames, 2);
+            for (const nUrl of nested) {
+              if (level2Tasks.length < 4) {
+                level2Tasks.push({url: nUrl, referer: sub.finalUrl});
+              }
+            }
+          }
+        }
+        if (level2Tasks.length > 0) {
+          const level2Pages = await Promise.all(
+            level2Tasks.map((t) =>
+              fetchPageHtml(t.url, t.referer)
+                .then((resSub) => ({...t, ...resSub}))
+                .catch(() => ({...t, html: '', finalUrl: t.url, contentType: '', challenge: false}))
+            )
+          );
+          for (const sub2 of level2Pages) {
+            if (sub2.challenge) blockedByChallenge = true;
+            if (sub2.html) {
+              let subHost = 'embed';
+              try {
+                subHost = new URL(sub2.finalUrl).hostname;
+              } catch {
+                // ignore
+              }
+              frames.push({
+                url: sub2.finalUrl,
+                referer: sub2.referer,
+                html: sub2.html,
+                label: `embed (${subHost})`,
+              });
+            }
+          }
+        }
+      }
+
+      const titleMatch = main.html.match(/<title[^>]*>([^<]{1,180})<\/title>/i);
+      const pageTitle = titleMatch?.[1]?.replace(/\s+/g, ' ').trim() || '';
+
+      res.json({
+        ok: true,
+        finalUrl: main.finalUrl,
+        contentType: main.contentType,
+        title: pageTitle,
+        blockedByChallenge,
+        frames: frames.map((f) => ({
+          url: f.url,
+          referer: f.referer,
+          label: f.label,
+          html: f.html.slice(0, 650_000),
+        })),
+      });
+    } catch (error) {
+      res.status(502).json({
+        ok: false,
+        detail: error instanceof Error ? error.message : 'Sayfa taranamadı.',
+      });
+    }
+  });
+
+  // SSRF-safe Live IDM Browser Proxy for Web/Desktop (strips X-Frame-Options/CSP & injects read-only IDM Spy)
+  app.get('/api/idm-proxy', proxyApiLimiter, async (req, res) => {
+    const rawUrl = String(req.query.url || '').trim();
+    const rawRef = String(req.query.ref || '').trim();
+    const mode = String(req.query.mode || 'desktop').toLowerCase() === 'mobile' ? 'mobile' : 'desktop';
+    const parsed = parseExternalHttpUrl(rawUrl, true);
+    if (!parsed) {
+      res.status(400).type('text/plain').send('Geçersiz veya engellenen adres.');
+      return;
+    }
+
+    const desktopUa =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    const mobileUa =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+    const effUa = mode === 'mobile' ? mobileUa : desktopUa;
+    const hdrs: Record<string, string> = {
+      'User-Agent': effUa,
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+      'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+      'Upgrade-Insecure-Requests': '1',
+      'Sec-Fetch-Dest': 'document',
+      'Sec-Fetch-Mode': 'navigate',
+      'Sec-Fetch-Site': 'none',
+      'Sec-Fetch-User': '?1',
+    };
+    const cleanRef = rawRef.replace(/[\r\n\0]+/g, '').trim().slice(0, 2048);
+    if (cleanRef && /^https?:\/\//i.test(cleanRef)) {
+      hdrs.Referer = cleanRef;
+      hdrs['Sec-Fetch-Site'] = 'cross-site';
+    }
+
+    try {
+      const upstream = await safeFetch(parsed.toString(), {
+        headers: hdrs,
+        signal: AbortSignal.timeout(15_000),
+      });
+      const finalUrl = upstream.url || parsed.toString();
+      const finalObj = new URL(finalUrl);
+      const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+
+      // Direct media link opened in Capture Browser: report directly to parent modal
+      if (
+        ct.startsWith('video/') ||
+        ct.startsWith('audio/') ||
+        ct.includes('mpegurl') ||
+        ct.includes('dash+xml') ||
+        /\.m3u8(?:[?#]|$)|\.mp4(?:[?#]|$)|\.webm(?:[?#]|$)/i.test(finalUrl)
+      ) {
+        await upstream.body?.cancel().catch(() => {});
+        const isHls = ct.includes('mpegurl') || /\.m3u8(?:[?#]|$)/i.test(finalUrl);
+        const payloadJson = JSON.stringify({
+          __morphIdm: 1,
+          type: 'stream',
+          url: finalUrl,
+          kind: isHls ? 'stream' : ct.startsWith('audio/') ? 'audio' : 'video',
+          ext: isHls ? 'M3U8' : ct.startsWith('audio/') ? 'MP3' : 'MP4',
+          referer: cleanRef || finalUrl,
+          origin: finalObj.origin,
+          userAgent: effUa,
+          sourceFrame: 'Doğrudan',
+        }).replace(/</g, '\\u003c');
+        res.status(200).type('text/html; charset=utf-8').send(
+          `<!doctype html><html><body style="margin:0;background:#0b0b14;color:#e5e7eb;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center">` +
+            `<div><p style="font-weight:700;font-size:15px;color:#34d399">Medya Akışı Yakalandı!</p><p style="font-size:12px;opacity:.75">Sağ alttaki indir düğmesinden hemen indirebilirsiniz.</p></div>` +
+            `<script>try{window.top.postMessage(${payloadJson},'*');}catch(e){}</script></body></html>`
+        );
+        return;
+      }
+
+      if (!ct.includes('html') && !ct.includes('xhtml') && !ct.includes('xml')) {
+        await upstream.body?.cancel().catch(() => {});
+        res.status(upstream.status || 502).type('text/html; charset=utf-8').send(
+          `<!doctype html><html><body style="margin:0;background:#0b0b14;color:#cbd5e1;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center">` +
+            `<div><p style="font-weight:700">Bu adres HTML sayfası değil (HTTP ${upstream.status}).</p></div></body></html>`
+        );
+        return;
+      }
+
+      let html = await readTextWithLimit(upstream, 2_000_000);
+
+      // Handle Google /sorry/ or reCAPTCHA anti-bot pages gracefully (Google blocks server-proxy IPs)
+      const isGoogleBlocked =
+        /(?:^|\.)google\.[a-z.]+$/i.test(finalObj.hostname) &&
+        (finalObj.pathname.startsWith('/sorry') ||
+          /g-recaptcha|unusual traffic|sıra dışı bir trafik|Site anahtarı için geçersiz alan/i.test(html));
+      if (isGoogleBlocked) {
+        const origQ =
+          parsed.searchParams.get('q') ||
+          finalObj.searchParams.get('q') ||
+          (() => {
+            try {
+              const cont = finalObj.searchParams.get('continue');
+              return cont ? new URL(cont).searchParams.get('q') || '' : '';
+            } catch {
+              return '';
+            }
+          })();
+        const ddgUrl = origQ
+          ? `https://html.duckduckgo.com/html/?q=${encodeURIComponent(origQ)}`
+          : 'https://html.duckduckgo.com/html/';
+        const ddgJson = JSON.stringify({__morphIdm: 1, type: 'navigate', url: ddgUrl}).replace(/</g, '\\u003c');
+        res.status(200).type('text/html; charset=utf-8').send(
+          `<!doctype html><html><body style="margin:0;background:#0b0b14;color:#e5e7eb;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center">` +
+            `<div style="max-width:360px;background:#131320;border:1px solid #26263a;border-radius:18px;padding:20px">` +
+            `<p style="margin:0 0 8px;font-weight:700;font-size:15px;color:#f8fafc">Google Vekil Aramayı Engelledi</p>` +
+            `<p style="margin:0 0 16px;font-size:12px;line-height:1.5;color:#94a3b8">Google, sunucu bağlantılarından gelen aramalara reCAPTCHA doğrulaması zorunlu tutar. Aramaya DuckDuckGo ile kesintisiz devam edebilirsin.</p>` +
+            `<button id="ddgBtn" style="min-height:42px;padding:0 16px;border-radius:12px;border:1px solid rgba(168,85,247,.5);background:linear-gradient(90deg,#ec4899,#8b5cf6);color:#fff;font-weight:700;font-size:12px;cursor:pointer">DuckDuckGo ile Ara</button>` +
+            `</div><script>document.getElementById('ddgBtn').onclick=function(){try{window.top.postMessage(${ddgJson},'*');}catch(e){}};try{window.top.postMessage({__morphIdm:1,type:'nav',url:${JSON.stringify(finalUrl).replace(/</g, '\\u003c')},challenge:false},'*');}catch(e){}</script></body></html>`
+        );
+        return;
+      }
+
+      const isCompactChallengeHtml = html.length < 60_000;
+      const hasChallengeTitle =
+        /<title[^>]*>[^<]*(?:just a moment|attention required|checking your browser|verify you are human|human verification|security check|doğrulama|erişim doğrul|bir dakika|ddos-guard)[^<]*<\/title>/i.test(
+          html
+        );
+      const hasChallengeBody =
+        /cf-browser-verification|challenge-platform|__cf_chl_|challenges\.cloudflare\.com\/turnstile|ddos-guard|erişim doğrulanıyor|insan olduğunuzu doğruluyoruz|verifying you are human|checking if the site connection is secure/i.test(
+          html
+        );
+      const isCfBlocked =
+        ((upstream.status === 403 || upstream.status === 503) && hasChallengeBody) ||
+        (isCompactChallengeHtml && (hasChallengeTitle || hasChallengeBody));
+
+      // Strip meta CSP / X-Frame-Options tags so player can render inside our isolated sandbox
+      html = html.replace(/<meta[^>]+http-equiv\s*=\s*["']?(?:content-security-policy|x-frame-options)[^"']*["']?[^>]*>/gi, '');
+
+      // Rewrite static nested player iframes through /api/idm-proxy so nested video players are also spied on
+      html = html.replace(
+        /(<iframe\b[^>]*?\b(?:src|data-src)\s*=\s*)(["'])([^"']+)\2/gi,
+        (full, prefix, quote, rawSrc) => {
+          const decoded = String(rawSrc || '').replace(/&amp;/gi, '&').trim();
+          if (
+            !decoded ||
+            decoded.startsWith('about:') ||
+            decoded.startsWith('javascript:') ||
+            decoded.startsWith('data:') ||
+            decoded.startsWith('/api/idm-proxy')
+          ) {
+            return full;
+          }
+          if (/doubleclick|googlesyndication|recaptcha|hcaptcha|turnstile|challenges\.cloudflare|facebook\.com\/plugins/i.test(decoded)) {
+            return full;
+          }
+          try {
+            const abs = new URL(decoded.startsWith('//') ? `https:${decoded}` : decoded, finalUrl).toString();
+            if (!/^https?:\/\//i.test(abs)) return full;
+            const proxied = `/api/idm-proxy?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(finalUrl)}&mode=${mode}`;
+            return `${prefix}${quote}${proxied}${quote}`;
+          } catch {
+            return full;
+          }
+        }
+      );
+
+      const safePageUrlJson = JSON.stringify(finalUrl).replace(/</g, '\\u003c');
+      const safeOriginJson = JSON.stringify(finalObj.origin).replace(/</g, '\\u003c');
+      const safeUaJson = JSON.stringify(effUa).replace(/</g, '\\u003c');
+      const safeHostJson = JSON.stringify(finalObj.hostname).replace(/</g, '\\u003c');
+      const safeModeJson = JSON.stringify(mode);
+      const safeBaseHref = finalUrl.replace(/["<>]/g, '');
+
+      const spyBootstrap = `<base href="${safeBaseHref}">
+<script>(function(){
+  var PAGE_URL=${safePageUrlJson};
+  var PAGE_ORIGIN=${safeOriginJson};
+  var PAGE_UA=${safeUaJson};
+  var PAGE_HOST=${safeHostJson};
+  var PAGE_MODE=${safeModeJson};
+  try{
+    var _ls=window.localStorage;
+    void _ls.length;
+  }catch(_e){
+    try{
+      var _m={};
+      var _s={getItem:function(k){return Object.prototype.hasOwnProperty.call(_m,k)?_m[k]:null;},setItem:function(k,v){_m[k]=String(v);},removeItem:function(k){delete _m[k];},clear:function(){_m={};},key:function(i){return Object.keys(_m)[i]||null;},get length(){return Object.keys(_m).length;}};
+      Object.defineProperty(window,'localStorage',{value:_s,configurable:true});
+      Object.defineProperty(window,'sessionStorage',{value:_s,configurable:true});
+    }catch(_e2){}
+  }
+  var sent={};
+  var post=function(msg){try{window.top.postMessage(msg,'*');}catch(e){}};
+  post({__morphIdm:1,type:'nav',url:PAGE_URL,challenge:${isCfBlocked ? 'true' : 'false'}});
+  var resolveAbs=function(u){
+    try{
+      if(!u||typeof u!=='string')return '';
+      u=u.trim().replace(/&amp;/g,'&');
+      if(u.indexOf('blob:')===0||u.indexOf('data:')===0||u.indexOf('javascript:')===0||u.indexOf('mailto:')===0||u.indexOf('tel:')===0)return '';
+      if(u.indexOf('//')===0)u='https:'+u;
+      return new URL(u,PAGE_URL).href;
+    }catch(e){return '';}
+  };
+  var unwrapSearchRedirect=function(abs){
+    try{
+      var u=new URL(abs);
+      if(/(?:^|\\.)duckduckgo\\.com$/i.test(u.hostname)&&u.pathname.indexOf('/l/')===0){
+        var uddg=u.searchParams.get('uddg');
+        if(uddg&&/^https?:\\/\\//i.test(uddg))return uddg;
+      }
+      if(/(?:^|\\.)google\\.[a-z.]+$/i.test(u.hostname)&&u.pathname==='/url'){
+        var gq=u.searchParams.get('q')||u.searchParams.get('url');
+        if(gq&&/^https?:\\/\\//i.test(gq))return gq;
+      }
+    }catch(e){}
+    return abs;
+  };
+  var isTopProxied=(function(){try{return window.parent===window.top;}catch(e){return true;}})();
+  if(isTopProxied){
+    document.addEventListener('click',function(ev){
+      try{
+        if(ev.defaultPrevented)return;
+        var el=ev.target;
+        while(el&&el.tagName!=='A'){el=el.parentElement;}
+        if(!el)return;
+        var rawHref=el.getAttribute('href');
+        if(!rawHref||rawHref.charAt(0)==='#'||/^javascript:/i.test(rawHref)||/^mailto:/i.test(rawHref)||/^tel:/i.test(rawHref))return;
+        var abs=resolveAbs(rawHref);
+        if(!abs||abs.indexOf('http')!==0)return;
+        var target=unwrapSearchRedirect(abs);
+        if(target&&target.indexOf('http')===0){
+          ev.preventDefault();
+          ev.stopPropagation();
+          post({__morphIdm:1,type:'navigate',url:target});
+        }
+      }catch(x){}
+    },true);
+    document.addEventListener('submit',function(ev){
+      try{
+        var form=ev.target;
+        if(!form||form.tagName!=='FORM')return;
+        var method=(form.getAttribute('method')||'get').toLowerCase();
+        var action=resolveAbs(form.getAttribute('action')||PAGE_URL)||PAGE_URL;
+        var isDdgForm=/duckduckgo\\.com\\/html/i.test(action)||/duckduckgo\\.com$/i.test(PAGE_HOST);
+        if(method==='get'||isDdgForm){
+          var fd=new FormData(form);
+          var dest=new URL(isDdgForm?'https://html.duckduckgo.com/html/':action);
+          dest.search='';
+          fd.forEach(function(val,key){
+            if(typeof val==='string')dest.searchParams.append(key,val);
+          });
+          ev.preventDefault();
+          ev.stopPropagation();
+          post({__morphIdm:1,type:'navigate',url:dest.toString()});
+        }
+      }catch(x){}
+    },true);
+  }
+  var report=function(rawUrl,kind,ext,srcTag){
+    var abs=resolveAbs(rawUrl);
+    if(!abs||abs.indexOf('http')!==0)return;
+    var low=abs.split('?')[0].toLowerCase();
+    if(/\\.(ts|m4s|key|js|css|woff2?|ttf|svg|ico|vtt|srt)$/.test(low))return;
+    if(sent[abs])return;
+    sent[abs]=1;
+    var isHls=(ext==='M3U8')||/\\.m3u8([?#&]|$)|\\/hls2?\\/|master\\.txt|chunklist/i.test(abs);
+    post({
+      __morphIdm:1,
+      type:'stream',
+      url:abs,
+      kind:isHls?'stream':(kind||'video'),
+      ext:isHls?'M3U8':(ext||'MP4'),
+      isHls:isHls,
+      referer:PAGE_URL,
+      origin:PAGE_ORIGIN,
+      userAgent:PAGE_UA,
+      sourceFrame:(srcTag||'Canlı')+' ('+PAGE_HOST+')'
+    });
+  };
+  var inspectUrl=function(u,ct,tag){
+    var abs=resolveAbs(u);
+    if(!abs)return;
+    var low=abs.toLowerCase();
+    var c=(ct||'').toLowerCase();
+    if(c.indexOf('mpegurl')!==-1||/\\.m3u8([?#&]|$)|\\/hls2?\\/|playlist\\.m3u|master\\.txt|chunklist/i.test(low)){
+      report(abs,'stream','M3U8',tag);
+    }else if(c.indexOf('dash+xml')!==-1||/\\.mpd([?#&]|$)/i.test(low)){
+      report(abs,'stream','MPD',tag);
+    }else if(c.indexOf('video/')===0||/\\.(mp4|webm|mov|mkv)([?#]|$)|videoplayback|mime=video/i.test(low)){
+      report(abs,'video','MP4',tag);
+    }else if(c.indexOf('audio/')===0||/\\.(mp3|m4a|ogg|aac|flac)([?#]|$)|mime=audio/i.test(low)){
+      report(abs,'audio','MP3',tag);
+    }
+  };
+  var origFetch=window.fetch;
+  if(origFetch){
+    window.fetch=function(){
+      var arg=arguments[0];
+      var reqU=(typeof arg==='string')?arg:(arg&&arg.url?arg.url:'');
+      inspectUrl(reqU,'','Canlı-Fetch');
+      return origFetch.apply(this,arguments).then(function(r){
+        try{
+          var ct=(r.headers&&r.headers.get('content-type'))||'';
+          var ru=r.url||reqU||'';
+          inspectUrl(ru,ct,'Canlı-Fetch');
+          if(ru&&!/\\.(ts|m4s|js|css)([?#]|$)/i.test(ru)&&(ct.indexOf('text')!==-1||ct.indexOf('octet-stream')!==-1||ru.indexOf('master')!==-1||ru.indexOf('playlist')!==-1)){
+            r.clone().text().then(function(t){if(t&&t.trim().indexOf('#EXTM3U')===0)report(ru,'stream','M3U8','Canlı-Fetch');}).catch(function(){});
+          }
+        }catch(x){}
+        return r;
+      });
+    };
+  }
+  var origOpen=XMLHttpRequest.prototype.open;
+  var origSend=XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open=function(m,u){this.__mU=u;inspectUrl(u,'','Canlı-XHR');return origOpen.apply(this,arguments);};
+  XMLHttpRequest.prototype.send=function(){
+    this.addEventListener('load',function(){
+      try{
+        var ru=this.responseURL||this.__mU||'';
+        var ct=(this.getResponseHeader&&this.getResponseHeader('content-type'))||'';
+        inspectUrl(ru,ct,'Canlı-XHR');
+        if(typeof this.responseText==='string'&&this.responseText.trim().indexOf('#EXTM3U')===0){
+          report(ru,'stream','M3U8','Canlı-XHR');
+        }
+      }catch(x){}
+    });
+    return origSend.apply(this,arguments);
+  };
+  var scanDom=function(){
+    try{
+      document.querySelectorAll('video,audio,source').forEach(function(el){
+        var s=el.currentSrc||el.src||el.getAttribute('src')||el.getAttribute('data-src');
+        if(s)inspectUrl(s,el.tagName==='AUDIO'?'audio/mpeg':'video/mp4','Canlı-DOM');
+      });
+      document.querySelectorAll('iframe').forEach(function(fr){
+        if(fr.dataset&&fr.dataset.morphProxied)return;
+        var s=fr.getAttribute('src')||fr.getAttribute('data-src');
+        if(!s||s.indexOf('/api/idm-proxy')===0||s.indexOf('about:')===0||s.indexOf('javascript:')===0)return;
+        if(/doubleclick|googlesyndication|recaptcha|hcaptcha|turnstile|cloudflare/i.test(s))return;
+        var abs=resolveAbs(s);
+        if(abs&&abs.indexOf('http')===0){
+          fr.dataset.morphProxied='1';
+          fr.src='/api/idm-proxy?url='+encodeURIComponent(abs)+'&ref='+encodeURIComponent(PAGE_URL)+'&mode='+PAGE_MODE;
+        }
+      });
+    }catch(x){}
+  };
+  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',scanDom);}else{scanDom();}
+  setInterval(scanDom,900);
+})();</script>`;
+
+      if (/<head[^>]*>/i.test(html)) {
+        html = html.replace(/<head[^>]*>/i, (m) => `${m}\n${spyBootstrap}`);
+      } else {
+        html = `${spyBootstrap}\n${html}`;
+      }
+
+      res.status(200).type('text/html; charset=utf-8').send(html);
+    } catch (error) {
+      res.status(502).type('text/html; charset=utf-8').send(
+        `<!doctype html><html><body style="margin:0;background:#0b0b14;color:#fca5a5;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center">` +
+          `<div><p style="font-weight:700;font-size:15px">Sayfa vekil tarayıcıda açılamadı</p><p style="font-size:12px;color:#94a3b8">${
+            (error instanceof Error ? error.message : 'Bağlantı hatası').replace(/[<>&"]/g, '')
+          }</p></div></body></html>`
+      );
+    }
+  });
+
+  // SSRF-safe IDM Media & HLS Variant Prober (returns real size, MIME, Range support & HLS quality list)
+  app.post('/api/probe-media', proxyApiLimiter, express.json({limit: '16kb'}), async (req, res) => {
+    const rawUrl = String(req.body?.url || '').trim();
+    const parsed = parseExternalHttpUrl(rawUrl, true);
+    if (!parsed) {
+      res.status(400).json({ok: false, detail: 'Invalid or blocked URL'});
+      return;
+    }
+    const cleanHdr = (v: unknown, max = 1024) =>
+      typeof v === 'string' ? v.replace(/[\r\n\0]+/g, ' ').trim().slice(0, max) : '';
+
+    const hdrs: Record<string, string> = {
+      'User-Agent': cleanHdr(req.body?.userAgent, 512) || BROWSER_USER_AGENT,
+      Accept: '*/*',
+    };
+    const ref = cleanHdr(req.body?.referer, 2048);
+    const origin = cleanHdr(req.body?.origin, 512);
+    const cookie = cleanHdr(req.body?.cookie, 4096);
+    if (ref && /^https?:\/\//i.test(ref)) hdrs.Referer = ref;
+    if (origin && /^https?:\/\//i.test(origin)) hdrs.Origin = origin;
+    if (cookie) hdrs.Cookie = cookie;
+
+    try {
+      const looksHlsByUrl = /\.m3u8(?:[?#&]|$)|\/hls2?\/|playlist|master\.txt|chunklist/i.test(parsed.toString());
+      const probeRes = await safeFetch(parsed.toString(), {
+        method: 'GET',
+        headers: looksHlsByUrl ? hdrs : {...hdrs, Range: 'bytes=0-1023'},
+        signal: AbortSignal.timeout(12_000),
+      });
+      const ct = (probeRes.headers.get('content-type') || 'application/octet-stream')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const finalUrl = probeRes.url || parsed.toString();
+
+      if (!probeRes.ok && probeRes.status !== 206) {
+        await probeRes.body?.cancel().catch(() => {});
+        res.json({ok: false, status: probeRes.status, contentType: ct});
+        return;
+      }
+
+      const isHtml = ct.includes('text/html') || ct.includes('application/xhtml');
+      let sizeBytes = 0;
+      let acceptRanges = false;
+      const cr = probeRes.headers.get('content-range') || '';
+      const crMatch = cr.match(/bytes\s+\d+-\d+\/(\d+)/i);
+      if (probeRes.status === 206 && crMatch?.[1]) {
+        sizeBytes = Number(crMatch[1]) || 0;
+        acceptRanges = sizeBytes > 0;
+      } else {
+        sizeBytes = Number(probeRes.headers.get('content-length') || 0) || 0;
+        acceptRanges = (probeRes.headers.get('accept-ranges') || '').toLowerCase().includes('bytes');
+      }
+
+      const isHlsCt = ct.includes('mpegurl') || looksHlsByUrl || ct.includes('text/plain');
+      let isHls = ct.includes('mpegurl');
+      let durationSec = 0;
+      const variants: Array<{label: string; url: string; bandwidth?: number; resolution?: string}> = [];
+
+      if (!isHtml && isHlsCt) {
+        const text = await readTextWithLimit(probeRes, 256_000);
+        if (text.trimStart().startsWith('#EXTM3U')) {
+          isHls = true;
+          const lines = text.split(/\r?\n/);
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].trim();
+            if (line.startsWith('#EXTINF:')) {
+              const sec = parseFloat(line.slice(8).split(',')[0]);
+              if (Number.isFinite(sec) && sec > 0) durationSec += sec;
+            } else if (line.startsWith('#EXT-X-STREAM-INF:')) {
+              const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+              const resMatch = line.match(/RESOLUTION=(\d+x\d+)/i);
+              const nextUrlLine = (lines[i + 1] || '').trim();
+              if (nextUrlLine && !nextUrlLine.startsWith('#')) {
+                try {
+                  const absVariant = new URL(nextUrlLine, finalUrl).toString();
+                  const height = resMatch?.[1] ? resMatch[1].split('x')[1] : '';
+                  const bw = bwMatch?.[1] ? Number(bwMatch[1]) : undefined;
+                  const label = height
+                    ? `${height}p`
+                    : bw
+                      ? `${Math.round(bw / 1000)} kbps`
+                      : `Akış ${variants.length + 1}`;
+                  variants.push({
+                    label,
+                    url: absVariant,
+                    bandwidth: bw,
+                    resolution: resMatch?.[1],
+                  });
+                } catch {
+                  // ignore bad variant url
+                }
+              }
+            }
+          }
+          variants.sort((a, b) => (b.bandwidth || 0) - (a.bandwidth || 0));
+        }
+      } else {
+        await probeRes.body?.cancel().catch(() => {});
+      }
+
+      res.json({
+        ok: true,
+        finalUrl,
+        contentType: ct,
+        sizeBytes,
+        acceptRanges: !isHtml && acceptRanges,
+        isHtml,
+        isHls,
+        durationSec: Math.round(durationSec),
+        variants: variants.slice(0, 8),
+      });
+    } catch (error) {
+      res.json({
+        ok: false,
+        detail: error instanceof Error ? error.message : 'Probe failed',
+      });
+    }
+  });
+
   // SSRF-safe single HTTP Range chunk proxy (max 16 MB per chunk) for parallel chunked accelerator
   app.post('/api/download-range', rangeApiLimiter, express.json({limit: '16kb'}), async (req, res) => {
     const rawUrl = String(req.body?.url || '').trim();
@@ -827,13 +1596,19 @@ async function startServer() {
       if (!res.writableEnded) abort.abort();
     });
 
+    const cleanHdrVal = (v: unknown, max = 1024) =>
+      typeof v === 'string' ? v.replace(/[\r\n\0]+/g, ' ').trim().slice(0, max) : '';
     const safeForwardHeaders: Record<string, string> = {
-      'User-Agent': BROWSER_USER_AGENT,
+      'User-Agent': cleanHdrVal(extraHeaders['User-Agent'] || extraHeaders['user-agent'], 512) || BROWSER_USER_AGENT,
       Accept: '*/*',
       Range: `bytes=${start}-${end}`,
     };
-    if (typeof extraHeaders.Referer === 'string') safeForwardHeaders.Referer = extraHeaders.Referer;
-    if (typeof extraHeaders.Origin === 'string') safeForwardHeaders.Origin = extraHeaders.Origin;
+    const safeRef = cleanHdrVal(extraHeaders.Referer || extraHeaders.referer, 2048);
+    const safeOrig = cleanHdrVal(extraHeaders.Origin || extraHeaders.origin, 512);
+    const safeCk = cleanHdrVal(extraHeaders.Cookie || extraHeaders.cookie, 4096);
+    if (safeRef && /^https?:\/\//i.test(safeRef)) safeForwardHeaders.Referer = safeRef;
+    if (safeOrig && /^https?:\/\//i.test(safeOrig)) safeForwardHeaders.Origin = safeOrig;
+    if (safeCk) safeForwardHeaders.Cookie = safeCk;
 
     try {
       const upstream = await safeFetch(parsed.toString(), {

@@ -1,5 +1,9 @@
 # Sürüm Geçmişi
 
+## [1.2.67] — Beta
+- **Bağlantı İndirici Baştan Sona Yenilemesi (`LinkDownloaderPro.tsx`):** Birleşik bağlantı girişi + yapıştır çubuğu, basıldığında tam etiketle genişleyip diğerlerini kırpılmasız simgeye daraltan mod/format/araç şeritleri, ilk ekranda ana **İndir** ve Video Editör/Ses Stüdyosu geçiş düğmeleri, taşmasız 4 sütunlu motor seçici (`Morph`, `NewPipe`, `yt-dlp`, `Cobalt`) ve dengeli Hızlandırıcı / Oto-Kategori kutuları eklendi.
+- **Canlı Akış Yakalama Tarayıcısı & Doğrulama Yönetimi (`WebIdmBrowserModal.tsx`, `server.ts`, `linkMetadata.ts`, `SettingsScreen.tsx`):** Adres çubuğunda DuckDuckGo arama ve form yönlendirmesi, satır içi yenile/git düğmesi, HTTP 200/403/503 insan doğrulaması uyarı ekranı (**Akış / cURL Yapıştır**, **Tarayıcıda Aç**, **Tekrar Dene**), tek satırlı simgeli **Yakalanan Medya** penceresi, `&quot;` HTML kaçışlı reklam URL temizliği ve **Deneysel** içinden genişleyen/daralan tarayıcı araç çubuğu özelleştirme seçenekleri eklendi.
+
 ## [1.2.65] — Beta
 - **Kitaplık Simge Boyutu Ayar Barı (`LibraryScreen.tsx`):** Kitaplık klasör veya `Tümü` simgesine **3 saniye** basılı tutulduğunda açılan düzenleyici açılır kartının içine aktif Morph temasıyla (`--accent` / `--accent-end`) uyumlu **Simge Boyutu (`28px`–`52px`, varsayılan `36px`)** kaydırma barı, `-`/`+` ince ayar düğmeleri ve tek dokunuşta **Sıfırla** düğmesi eklendi; klasör düğmeleri ile `+` ekleme düğmesi canlı ölçeklenerek `localStorage` üzerinde kalıcı kaydedilir.
 

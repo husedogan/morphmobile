@@ -93,6 +93,8 @@ export interface MorphEnginesPlugin {
     url: string;
     title?: string;
     referer?: string;
+    origin?: string;
+    cookie?: string;
     userAgent?: string;
     concurrentFragments?: number;
     processId: string;
@@ -102,6 +104,8 @@ export interface MorphEnginesPlugin {
     url: string;
     fileName?: string;
     referer?: string;
+    origin?: string;
+    cookie?: string;
     userAgent?: string;
     connections?: number;
     processId: string;
@@ -154,16 +158,46 @@ export interface MorphEnginesPlugin {
   setScreenOrientation(options: {
     orientation: ScreenOrientationPref;
   }): Promise<{applied: boolean; orientation: string}>;
-  openMediaSnifferBrowser(options: {url: string; userAgent?: string}): Promise<{
+  openMediaSnifferBrowser(options: {
+    url: string;
+    userAgent?: string;
+    showUaToggle?: boolean;
+    showStatusBar?: boolean;
+    defaultDesktop?: boolean;
+  }): Promise<{
     streams: Array<{
       url: string;
       kind: 'video' | 'audio' | 'stream' | 'image';
       ext: string;
       label: string;
       referer?: string;
+      origin?: string;
+      cookie?: string;
+      userAgent?: string;
+      mimeType?: string;
+      isHls?: boolean;
+      sizeBytes?: number;
+      durationSec?: number;
       frameUrl?: string;
       sourceFrame?: string;
+      variants?: Array<{label: string; url: string; bandwidth?: number; resolution?: string}>;
     }>;
+    autoDownloadStream?: {
+      url: string;
+      kind: 'video' | 'audio' | 'stream' | 'image';
+      ext: string;
+      label: string;
+      referer?: string;
+      origin?: string;
+      cookie?: string;
+      userAgent?: string;
+      mimeType?: string;
+      isHls?: boolean;
+      sizeBytes?: number;
+      durationSec?: number;
+      frameUrl?: string;
+      sourceFrame?: string;
+    };
   }>;
   previewMediaStream(options: {
     url: string;

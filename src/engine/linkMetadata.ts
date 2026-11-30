@@ -20,17 +20,31 @@ export interface SponsorBlockSegment {
   endSec: number;
 }
 
+export interface SniffedStreamVariant {
+  label: string;
+  url: string;
+  bandwidth?: number;
+  resolution?: string;
+}
+
 export interface SniffedMediaItem {
   url: string;
   kind: 'video' | 'audio' | 'stream' | 'image';
   ext: string;
   label: string;
   referer?: string;
+  origin?: string;
+  cookie?: string;
+  userAgent?: string;
+  mimeType?: string;
+  isHls?: boolean;
   frameUrl?: string;
   sourceFrame?: string;
   sizeBytes?: number;
   durationSec?: number;
   resolution?: string;
+  variants?: SniffedStreamVariant[];
+  isHtmlJunk?: boolean;
 }
 
 export interface SniffMediaOptions {
@@ -61,6 +75,11 @@ export interface DownloadQueueItem {
   selected: boolean;
   status: 'pending' | 'downloading' | 'done' | 'error';
   error?: string;
+  referer?: string;
+  origin?: string;
+  cookie?: string;
+  userAgent?: string;
+  isHls?: boolean;
 }
 
 export const DL_HISTORY_KEY = 'morph_dl_history_v1';
@@ -727,41 +746,224 @@ export async function fetchSponsorBlockSegments(
   }
 }
 
+const UI_IMAGE_NOISE_RE =
+  /(?:favicon|apple-touch-icon|logo|sprite|avatar|emoji|icon[-_.]|badge|placeholder|blank\.|spacer|pixel\.|1x1|gravatar|banner-ad)/i;
+
 export function extractMediaUrlsFromText(rawText: string, baseUrl?: string): SniffedMediaItem[] {
   const found = new Map<string, SniffedMediaItem>();
-  const pattern =
-    /(?:https?:\/\/|\/\/|\/)[^\s"'<>`()\\]+?\.(?:m3u8|mpd|mp4|webm|mov|mkv|mp3|m4a|ogg|wav|flac|aac|opus|webp|jpg|jpeg|png)(?:\?[^\s"'<>`()\\]*)?/gi;
+  // Decode escaped HTML/JS URL separators and HTML quote entities before scanning
+  const normalizedText = rawText
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;|&#0*34;/gi, '"')
+    .replace(/&apos;|&#0*39;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\\u0026/gi, '&')
+    .replace(/\\u002F/gi, '/')
+    .replace(/\\\//g, '/');
 
-  const matches = rawText.match(pattern) ?? [];
-  for (const raw of matches) {
-    let resolved = raw.replace(/\\u002F/gi, '/').replace(/\\\//g, '/');
+  const addCandidate = (raw: string, forceKind?: SniffedMediaItem['kind'], forceExt?: string) => {
+    let resolved = raw.trim().replace(/[),.;'"]+$/, '');
+    if (!resolved || resolved.startsWith('data:') || resolved.startsWith('blob:') || resolved.startsWith('javascript:')) {
+      return;
+    }
     try {
       if (resolved.startsWith('//')) resolved = `https:${resolved}`;
       else if (resolved.startsWith('/') && baseUrl) resolved = new URL(resolved, baseUrl).href;
-      if (!/^https?:\/\//i.test(resolved)) continue;
+      if (!/^https?:\/\//i.test(resolved)) return;
       const cleanPath = resolved.split('?')[0].toLowerCase();
-      const ext = cleanPath.split('.').pop() || 'bin';
-      let kind: SniffedMediaItem['kind'] = 'video';
-      if (ext === 'm3u8' || ext === 'mpd') kind = 'stream';
-      else if (['mp3', 'm4a', 'ogg', 'wav', 'flac', 'aac', 'opus'].includes(ext)) kind = 'audio';
-      else if (['jpg', 'jpeg', 'png', 'webp'].includes(ext)) kind = 'image';
+      // Skip HLS/DASH segment files and scripts/styles
+      if (/\.(?:ts|m4s|key|vtt|srt|js|css|svg|ico|woff2?)$/i.test(cleanPath)) return;
+
+      const pathExt = cleanPath.includes('.') ? cleanPath.split('.').pop() || '' : '';
+      let ext = forceExt || pathExt || 'mp4';
+      let kind: SniffedMediaItem['kind'] = forceKind || 'video';
+      const isHlsUrl =
+        ext === 'm3u8' ||
+        /\.m3u8(?:[?#&]|$)|\/hls2?\/|master\.txt|chunklist|playlist\.m3u/i.test(resolved);
+
+      if (isHlsUrl) {
+        kind = 'stream';
+        ext = 'm3u8';
+      } else if (ext === 'mpd' || /\.mpd(?:[?#&]|$)/i.test(resolved)) {
+        kind = 'stream';
+        ext = 'mpd';
+      } else if (['mp3', 'm4a', 'ogg', 'wav', 'flac', 'aac', 'opus'].includes(ext)) {
+        kind = 'audio';
+      } else if (['jpg', 'jpeg', 'png', 'webp'].includes(ext)) {
+        if (UI_IMAGE_NOISE_RE.test(resolved)) return;
+        kind = 'image';
+      }
       const filePart = decodeURIComponent(resolved.split('?')[0].split('/').pop() || resolved);
       if (!found.has(resolved)) {
         found.set(resolved, {
           url: resolved,
           kind,
           ext: ext.toUpperCase(),
-          label: filePart.slice(0, 64),
+          isHls: kind === 'stream' && ext.toLowerCase() === 'm3u8',
+          label: filePart.slice(0, 64) || `${ext.toUpperCase()} Stream`,
         });
       }
     } catch {
       // ignore invalid URL fragment
     }
+  };
+
+  // 0. Safely unpack Dean Edwards packed JS blocks (eval(function(p,a,c,k,e,d)...)) WITHOUT eval/Function
+  const unpackedChunks: string[] = [];
+  const packerRe =
+    /\}\(\s*(['"])((?:\\.|(?!\1)[^\\]){20,120000})\1\s*,\s*(\d{1,2})\s*,\s*(\d{1,5})\s*,\s*(['"])((?:\\.|(?!\5)[^\\])+?)\5\.split\(\s*['"]\|['"]\s*\)/g;
+  let pkMatch: RegExpExecArray | null;
+  while ((pkMatch = packerRe.exec(normalizedText)) !== null) {
+    try {
+      const payload = pkMatch[2]
+        .replace(/\\'/g, "'")
+        .replace(/\\"/g, '"')
+        .replace(/\\\\/g, '\\');
+      const radix = Math.max(2, Math.min(62, Number(pkMatch[3]) || 36));
+      const count = Math.min(8000, Number(pkMatch[4]) || 0);
+      const symtab = pkMatch[6].split('|');
+      const encodeBase = (n: number): string => {
+        const chars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        if (n < radix) return chars[n] || '';
+        return encodeBase(Math.floor(n / radix)) + (chars[n % radix] || '');
+      };
+      let unpacked = payload;
+      const dict = new Map<string, string>();
+      for (let idx = 0; idx < count && idx < symtab.length; idx++) {
+        const word = symtab[idx];
+        if (word) dict.set(encodeBase(idx), word);
+      }
+      if (dict.size > 0) {
+        unpacked = unpacked.replace(/\b[0-9a-zA-Z]+\b/g, (tok) => dict.get(tok) || tok);
+        unpackedChunks.push(unpacked);
+      }
+    } catch {
+      // ignore malformed packer block
+    }
   }
 
-  // Sort streams/videos/audio before images
+  // 0b. Safely decode Base64-encoded https:// URLs ("aHR0cHM6Ly...")
+  const b64Decoded: string[] = [];
+  const b64UrlRe = /aHR0cHM6Ly[A-Za-z0-9+/_=-]{12,420}/g;
+  let b64m: RegExpExecArray | null;
+  while ((b64m = b64UrlRe.exec(normalizedText)) !== null) {
+    try {
+      const std = b64m[0].replace(/-/g, '+').replace(/_/g, '/');
+      const padded = std + '='.repeat((4 - (std.length % 4)) % 4);
+      const dec = atob(padded);
+      if (/^https?:\/\/[^\s"'<>]{10,}$/i.test(dec)) {
+        b64Decoded.push(dec);
+      }
+    } catch {
+      // ignore invalid base64
+    }
+  }
+
+  const scanCorpus = [normalizedText, ...unpackedChunks, ...b64Decoded].join('\n');
+
+  // 1. Standard media URLs with known extensions
+  const pattern =
+    /(?:https?:\/\/|\/\/|\/)[^\s"'<>`()\\]+?\.(?:m3u8|mpd|mp4|webm|mov|mkv|mp3|m4a|ogg|wav|flac|aac|opus|webp|jpg|jpeg|png)(?:\?[^\s"'<>`()\\]*)?/gi;
+  const matches = scanCorpus.match(pattern) ?? [];
+  for (const raw of matches) {
+    addCandidate(raw);
+  }
+
+  // 2. Player JSON/JS config keys (JWPlayer, Video.js, Plyr, Artplayer, HLS.js) including extensionless HLS/MP4 URLs
+  const playerKeyRe =
+    /(?:["']?(?:file|source|hls|hlsUrl|streamUrl|videoUrl|playbackUrl|manifestUrl|m3u8|mp4)["']?\s*[:=]\s*["'])(https?:\/\/[^"'\\s<>]{12,})["']/gi;
+  let pm: RegExpExecArray | null;
+  while ((pm = playerKeyRe.exec(scanCorpus)) !== null) {
+    const candidate = pm[1];
+    if (/\.m3u8|\/hls|playlist|master|manifest/i.test(candidate)) {
+      addCandidate(candidate, 'stream', 'm3u8');
+    } else if (/\.mp4|\.webm|\.mov|videoplayback|mime=video/i.test(candidate)) {
+      addCandidate(candidate, 'video', 'mp4');
+    } else if (/\.mp3|\.m4a|\.ogg|mime=audio/i.test(candidate)) {
+      addCandidate(candidate, 'audio', 'm4a');
+    }
+  }
+
+  // 3. <video> / <audio> / <source> tags
+  const mediaTagRe = /<(?:video|audio|source)\b[^>]*\bsrc=["']([^"']+)["']/gi;
+  while ((pm = mediaTagRe.exec(scanCorpus)) !== null) {
+    const candidate = pm[1];
+    if (candidate) {
+      addCandidate(candidate, /\.m3u8/i.test(candidate) ? 'stream' : 'video');
+    }
+  }
+
+  // Sort streams/videos/audio before images (cap images at 8 so real video streams always stay front and center)
   const order: Record<SniffedMediaItem['kind'], number> = {stream: 0, video: 1, audio: 2, image: 3};
-  return Array.from(found.values()).sort((a, b) => order[a.kind] - order[b.kind]);
+  const all = Array.from(found.values()).sort((a, b) => order[a.kind] - order[b.kind]);
+  let imgCount = 0;
+  return all.filter((item) => {
+    if (item.kind !== 'image') return true;
+    imgCount += 1;
+    return imgCount <= 8;
+  });
+}
+
+/** Parse a pasted browser DevTools "Copy as cURL" command into a ready-to-download SniffedMediaItem with all headers. */
+export function parseCurlSniffInput(rawText: string): SniffedMediaItem | null {
+  const trimmed = rawText.trim();
+  if (!/^curl\s+/i.test(trimmed)) return null;
+  const cleaned = trimmed.replace(/\\\r?\n/g, ' ').replace(/\^\r?\n/g, ' ');
+  const urlMatch =
+    cleaned.match(/curl\s+(?:-[a-zA-Z]+\s+(?:'[^']*'|"[^"]*"|\S+)\s+)*['"]?(https?:\/\/[^'"\s]+)['"]?/i) ||
+    cleaned.match(/['"](https?:\/\/[^'"\s]+)['"]/i) ||
+    cleaned.match(/(https?:\/\/[^\s'"]+)/i);
+  const url = urlMatch?.[1]?.trim();
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+
+  let referer = '';
+  let origin = '';
+  let cookie = '';
+  let userAgent = '';
+
+  const headerRe = /(?:-H|--header)\s+(['"])([^'"]+)\1/gi;
+  let hm: RegExpExecArray | null;
+  while ((hm = headerRe.exec(cleaned)) !== null) {
+    const line = hm[2];
+    const colon = line.indexOf(':');
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon).trim().toLowerCase();
+    const val = line.slice(colon + 1).trim();
+    if (key === 'referer') referer = val;
+    else if (key === 'origin') origin = val;
+    else if (key === 'cookie') cookie = val;
+    else if (key === 'user-agent') userAgent = val;
+  }
+  const cookieFlag = cleaned.match(/(?:-b|--cookie)\s+(['"])([^'"]+)\1/i);
+  if (!cookie && cookieFlag?.[2]) cookie = cookieFlag[2].trim();
+  const uaFlag = cleaned.match(/(?:-A|--user-agent)\s+(['"])([^'"]+)\1/i);
+  if (!userAgent && uaFlag?.[2]) userAgent = uaFlag[2].trim();
+
+  const lower = url.split('?')[0].toLowerCase();
+  const isHls = /\.m3u8(?:[?#&]|$)|\/hls2?\/|master\.txt|chunklist|playlist/i.test(url);
+  const isAudio = /\.(?:mp3|m4a|ogg|aac|flac|wav)$/i.test(lower);
+  const ext = isHls
+    ? 'M3U8'
+    : isAudio
+      ? (lower.split('.').pop() || 'MP3').toUpperCase()
+      : /\.(?:mp4|webm|mov|mkv)$/i.test(lower)
+        ? (lower.split('.').pop() || 'MP4').toUpperCase()
+        : 'MP4';
+  const filePart = decodeURIComponent(url.split('?')[0].split('/').pop() || 'cURL Stream');
+
+  return {
+    url,
+    kind: isHls ? 'stream' : isAudio ? 'audio' : 'video',
+    ext,
+    isHls,
+    label: filePart.slice(0, 64) || `${ext} Stream`,
+    referer: referer || undefined,
+    origin: origin || undefined,
+    cookie: cookie || undefined,
+    userAgent: userAgent || undefined,
+    sourceFrame: 'cURL',
+  };
 }
 
 const IFRAME_SKIP_RE =
@@ -836,7 +1038,7 @@ async function fetchHtmlForSniffer(
       });
       const text = typeof res.data === 'string' ? res.data : '';
       if (isCf(res.status, text)) {
-        opts.onStatus?.('Cloudflare doğrulaması algılandı — "Tarayıcıda Aç & Yakala" gerekli.');
+        opts.onStatus?.('Cloudflare doğrulaması algılandı — "Tarayıcıda Aç & Yakala" ile canlı açın.');
         return '';
       }
       if (res.status >= 200 && res.status < 400 && text.length > 40) {
@@ -862,7 +1064,7 @@ async function fetchHtmlForSniffer(
       });
       const text = await res.text().catch(() => '');
       if (isCf(res.status, text)) {
-        opts.onStatus?.('Cloudflare doğrulaması algılandı — "Tarayıcıda Aç & Yakala" gerekli.');
+        opts.onStatus?.('Cloudflare doğrulaması algılandı — "Tarayıcıda Aç & Yakala" ile canlı açın.');
         return '';
       }
       if (res.ok && text && text.length > 40) {
@@ -882,6 +1084,18 @@ export async function sniffMediaStreams(
 ): Promise<SniffedMediaItem[]> {
   const trimmed = input.trim();
   if (!trimmed) return [];
+
+  // 0. If user pasted a browser DevTools "Copy as cURL" command, extract stream + full headers immediately
+  const curlParsed = parseCurlSniffInput(trimmed);
+  if (curlParsed) {
+    return [
+      {
+        ...curlParsed,
+        referer: options?.referer?.trim() || curlParsed.referer,
+        userAgent: options?.userAgent?.trim() || curlParsed.userAgent,
+      },
+    ];
+  }
 
   // If user pasted HTML or multiple lines, parse directly first
   if (!/^https?:\/\/\S+$/i.test(trimmed)) {
@@ -914,6 +1128,51 @@ export async function sniffMediaStreams(
 
   const visited = new Set<string>([trimmed]);
   options?.onStatus?.('Ana sayfa taranıyor…');
+
+  // Web/PWA: prefer our own SSRF-safe Express /api/sniff-page endpoint (2-level iframes, zero CORS issues)
+  if (!isNativeApp()) {
+    try {
+      const apiRes = await fetch('/api/sniff-page', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          url: trimmed,
+          referer: options?.referer?.trim() || undefined,
+          userAgent: options?.userAgent?.trim() || undefined,
+          followIframes,
+        }),
+        signal,
+      });
+      if (apiRes.ok) {
+        const data = (await apiRes.json()) as {
+          ok?: boolean;
+          blockedByChallenge?: boolean;
+          frames?: Array<{url: string; referer: string; label: string; html: string}>;
+        };
+        if (data?.ok) {
+          if (Array.isArray(data.frames)) {
+            for (const fr of data.frames) {
+              if (!fr.html) continue;
+              addItems(extractMediaUrlsFromText(fr.html, fr.url), fr.referer || fr.url, fr.label);
+            }
+          }
+          if (collected.size > 0) {
+            const order: Record<SniffedMediaItem['kind'], number> = {stream: 0, video: 1, audio: 2, image: 3};
+            return Array.from(collected.values()).sort((a, b) => order[a.kind] - order[b.kind]);
+          }
+          if (data.blockedByChallenge) {
+            options?.onStatus?.(
+              'Site Cloudflare / bot koruması uyguluyor. "Tarayıcıda Aç & Yakala" penceresinden açın veya tarayıcı Ağ (F12) sekmesinden Copy as cURL yapıştırın.'
+            );
+            return [];
+          }
+        }
+      }
+    } catch {
+      // Fall through to client-side fetch/proxies if backend is unavailable
+    }
+  }
+
   const rootHtml = await fetchHtmlForSniffer(trimmed, {
     referer: options?.referer,
     userAgent: options?.userAgent,
@@ -1050,21 +1309,70 @@ async function probeDirectContentLength(
   }
 }
 
-/** Probe actual byte size (Content-Length/Range) for direct media or duration/resolution/estimated size for HLS (.m3u8). */
+/** Probe actual byte size (Content-Length/Range) for direct media or duration/resolution/variants for HLS (.m3u8). */
 export async function probeSniffedStreamInfo(
   item: SniffedMediaItem,
   opts?: {userAgent?: string; useNativeFetch?: boolean; signal?: AbortSignal}
 ): Promise<Partial<SniffedMediaItem>> {
   const headers: Record<string, string> = {
-    'User-Agent': opts?.userAgent?.trim() || BROWSER_USER_AGENT,
+    'User-Agent': opts?.userAgent?.trim() || item.userAgent?.trim() || BROWSER_USER_AGENT,
   };
   if (item.referer?.trim()) headers['Referer'] = item.referer.trim();
+  if (item.origin?.trim()) headers['Origin'] = item.origin.trim();
+  if (item.cookie?.trim()) headers['Cookie'] = item.cookie.trim();
+
+  // Web/PWA: use our own SSRF-safe Express /api/probe-media route (zero CORS issues, parses HLS variants)
+  if (!isNativeApp()) {
+    try {
+      const apiRes = await fetch('/api/probe-media', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          url: item.url,
+          referer: item.referer,
+          origin: item.origin,
+          cookie: item.cookie,
+          userAgent: opts?.userAgent?.trim() || item.userAgent,
+        }),
+        signal: opts?.signal,
+      });
+      if (apiRes.ok) {
+        const p = (await apiRes.json()) as {
+          ok?: boolean;
+          isHtml?: boolean;
+          isHls?: boolean;
+          sizeBytes?: number;
+          contentType?: string;
+          durationSec?: number;
+          variants?: SniffedStreamVariant[];
+        };
+        if (p?.ok) {
+          if (p.isHtml) {
+            return {isHtmlJunk: true};
+          }
+          const topRes = p.variants?.[0]?.label;
+          return {
+            sizeBytes: p.sizeBytes && p.sizeBytes > 0 ? p.sizeBytes : undefined,
+            mimeType: p.contentType || undefined,
+            isHls: p.isHls ? true : item.isHls,
+            ext: p.isHls ? 'M3U8' : item.ext,
+            kind: p.isHls ? 'stream' : item.kind,
+            durationSec: p.durationSec && p.durationSec > 0 ? p.durationSec : undefined,
+            resolution: topRes || item.resolution,
+            variants: p.variants && p.variants.length > 0 ? p.variants : undefined,
+          };
+        }
+      }
+    } catch {
+      // Fall through to direct browser/native probe
+    }
+  }
 
   try {
-    if (item.ext === 'M3U8' || /\.m3u8(?:\?|$)/i.test(item.url)) {
+    if (item.isHls || item.ext === 'M3U8' || /\.m3u8(?:\?|$)/i.test(item.url)) {
       const manifest = await fetchHtmlForSniffer(item.url, {
         referer: item.referer,
-        userAgent: opts?.userAgent,
+        userAgent: opts?.userAgent || item.userAgent,
         useNativeFetch: opts?.useNativeFetch,
         signal: opts?.signal,
       });
@@ -1079,8 +1387,9 @@ export async function probeSniffedStreamInfo(
       let mediaPlaylist = manifest;
       let mediaUrl = item.url;
       let bestBandwidth = 0;
+      const variants: SniffedStreamVariant[] = [];
 
-      // If master playlist, pick highest-bandwidth variant to probe duration & estimated size
+      // If master playlist, collect all quality variants & pick highest-bandwidth variant to probe duration
       if (/#EXT-X-STREAM-INF/i.test(manifest)) {
         const lines = manifest.split(/\r?\n/);
         let bestVariantRel = '';
@@ -1088,19 +1397,35 @@ export async function probeSniffedStreamInfo(
           const line = lines[i].trim();
           if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
           const bwMatch = line.match(/(?:AVERAGE-)?BANDWIDTH=(\d+)/i);
+          const rMatch = line.match(/RESOLUTION=(\d+x\d+)/i);
           const bw = bwMatch ? Number(bwMatch[1]) : 0;
           const nextLine = (lines[i + 1] || '').trim();
-          if (nextLine && !nextLine.startsWith('#') && bw >= bestBandwidth) {
-            bestBandwidth = bw;
-            bestVariantRel = nextLine;
+          if (nextLine && !nextLine.startsWith('#')) {
+            try {
+              const absUrl = new URL(nextLine, item.url).toString();
+              const height = rMatch?.[1] ? rMatch[1].split('x')[1] : '';
+              variants.push({
+                label: height ? `${height}p` : bw > 0 ? `${Math.round(bw / 1000)}k` : `Akış ${variants.length + 1}`,
+                url: absUrl,
+                bandwidth: bw || undefined,
+                resolution: rMatch?.[1],
+              });
+            } catch {
+              // ignore bad variant url
+            }
+            if (bw >= bestBandwidth) {
+              bestBandwidth = bw;
+              bestVariantRel = nextLine;
+            }
           }
         }
+        variants.sort((a, b) => (b.bandwidth || 0) - (a.bandwidth || 0));
         if (bestVariantRel) {
           try {
             mediaUrl = new URL(bestVariantRel, item.url).toString();
             const subManifest = await fetchHtmlForSniffer(mediaUrl, {
               referer: item.referer,
-              userAgent: opts?.userAgent,
+              userAgent: opts?.userAgent || item.userAgent,
               useNativeFetch: opts?.useNativeFetch,
               signal: opts?.signal,
             });
@@ -1143,9 +1468,11 @@ export async function probeSniffedStreamInfo(
       }
 
       return {
+        isHls: true,
         resolution,
         durationSec: durationSec > 0 ? Math.round(durationSec) : undefined,
         sizeBytes: sizeBytes && sizeBytes > 0 ? sizeBytes : undefined,
+        variants: variants.length > 0 ? variants.slice(0, 8) : undefined,
       };
     }
 

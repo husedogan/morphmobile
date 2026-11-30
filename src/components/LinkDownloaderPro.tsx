@@ -20,6 +20,7 @@ import {
   Globe,
   History,
   Image as ImageIcon,
+  Link2,
   ListVideo,
   Loader2,
   Music,
@@ -68,6 +69,7 @@ import {
 } from '../engine/linkMetadata';
 import {MorphEnginesNative} from '../engine/morphEnginesBridge';
 import {isNativeApp} from '../engine/nativeBridge';
+import {WebIdmBrowserModal} from './WebIdmBrowserModal';
 import {resolveAutoCategoryForFile} from '../engine/workspaceProStore';
 
 export interface LinkDownloadFailureState {
@@ -361,6 +363,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [sbSegments, setSbSegments] = useState<SponsorBlockSegment[]>([]);
 
   // Pro Options (Subtitles, Chapters, ID3, Cookies, Post-Action)
+  const [focusedProTool, setFocusedProTool] = useState<'trim' | 'sponsorblock' | 'meta'>('trim');
   const [showProOptions, setShowProOptions] = useState(false);
   const [embedSubtitles, setEmbedSubtitles] = useState<'off' | 'tr' | 'en' | 'auto'>(
     () => prefs?.proDlDefaultSubtitles ?? 'off'
@@ -408,10 +411,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     }
   });
   const [snifferNote, setSnifferNote] = useState('');
+  const [snifferFilter, setSnifferFilter] = useState<'all' | 'hls' | 'video' | 'audio'>('all');
   const [previewStreamUrl, setPreviewStreamUrl] = useState<string | null>(null);
   const [probingSizeUrls, setProbingSizeUrls] = useState<Record<string, boolean>>({});
   const [fullUrlModalItem, setFullUrlModalItem] = useState<SniffedMediaItem | null>(null);
   const [copiedFullUrl, setCopiedFullUrl] = useState(false);
+  const [webIdmBrowserUrl, setWebIdmBrowserUrl] = useState<string | null>(null);
   const urlHoldTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -633,6 +638,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         await Promise.resolve(
           onRun(item.url, {
             ...buildDownloadOptions(item.format, item.quality),
+            ...(item.referer || item.isHls ? {engine: 'builtin'} : {}),
+            ...(item.referer ? {referer: item.referer} : {}),
+            ...(item.origin ? {origin: item.origin} : {}),
+            ...(item.cookie ? {cookie: item.cookie} : {}),
+            ...(item.userAgent ? {userAgent: item.userAgent} : {}),
+            ...(item.isHls ? {hlsMux: '1', forceHls: '1'} : {}),
             queueMode: '1',
           })
         );
@@ -650,9 +661,36 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     setQueueRunning(false);
   };
 
+  const runSniffedStreamDownload = (
+    s: SniffedMediaItem,
+    overrideUrl?: string,
+    forceHlsOverride?: boolean
+  ) => {
+    const targetUrl = (overrideUrl || s.url).trim();
+    if (!targetUrl) return;
+    const isHlsStream =
+      typeof forceHlsOverride === 'boolean'
+        ? forceHlsOverride
+        : Boolean(s.isHls || s.ext === 'M3U8' || /\.m3u8(?:[?#&]|$)/i.test(targetUrl));
+    onRun(targetUrl, {
+      format: s.kind === 'audio' ? 'audio' : 'video',
+      // Always route captured direct/HLS streams through builtin IDM disk/HLS engine first
+      engine: 'builtin',
+      referer: snifferReferer.trim() || s.referer || s.frameUrl || '',
+      origin: s.origin || '',
+      cookie: s.cookie || '',
+      userAgent: snifferUserAgent.trim() || s.userAgent || '',
+      hlsMux: isHlsStream || prefs?.expSnifferHlsMux !== false ? '1' : '0',
+      forceHls: isHlsStream ? '1' : '0',
+    });
+  };
+
   const probeDetectedSizes = async (items: SniffedMediaItem[]) => {
-    if (!prefs?.expSnifferSizeProbe || items.length === 0) return;
-    const targets = items.slice(0, 8);
+    if (prefs?.expSnifferSizeProbe === false || items.length === 0) return;
+    const targets = items
+      .filter((t) => !t.sizeBytes && !(t.variants && t.variants.length > 0))
+      .slice(0, 10);
+    if (targets.length === 0) return;
     const initialFlags: Record<string, boolean> = {};
     targets.forEach((t) => {
       initialFlags[t.url] = true;
@@ -662,10 +700,20 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       targets.map(async (item) => {
         try {
           const metaInfo = await probeSniffedStreamInfo(item, {
-            userAgent: Boolean(prefs?.expSnifferCustomHeaders) ? snifferUserAgent.trim() || undefined : undefined,
+            userAgent: snifferUserAgent.trim() || item.userAgent || undefined,
             useNativeFetch: prefs?.expSnifferNativeFetch !== false,
           });
-          if (metaInfo.sizeBytes || metaInfo.durationSec || metaInfo.resolution) {
+          if (metaInfo.isHtmlJunk) {
+            setSniffedItems((prev) => prev.filter((p) => p.url !== item.url));
+            return;
+          }
+          if (
+            metaInfo.sizeBytes ||
+            metaInfo.durationSec ||
+            metaInfo.resolution ||
+            metaInfo.isHls ||
+            (metaInfo.variants && metaInfo.variants.length > 0)
+          ) {
             setSniffedItems((prev) =>
               prev.map((p) => (p.url === item.url ? {...p, ...metaInfo} : p))
             );
@@ -683,13 +731,14 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     setSniffing(true);
     setSnifferNote('');
     setSnifferStatus('');
+    setSnifferFilter('all');
     setPreviewStreamUrl(null);
     let lastStatus = '';
     try {
       const effectiveReferer = (overrideReferer ?? snifferReferer).trim() || undefined;
       const results = await sniffMediaStreams(target, undefined, {
         followIframes: prefs?.expSnifferIframeFollow !== false,
-        useNativeFetch: isNativeApp() || Boolean(prefs?.expSnifferNativeFetch),
+        useNativeFetch: isNativeApp() || prefs?.expSnifferNativeFetch !== false,
         referer: effectiveReferer,
         userAgent: snifferUserAgent.trim() || undefined,
         onStatus: (msg) => {
@@ -704,8 +753,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         } else {
           setSnifferNote(
             isTr
-              ? 'Doğrudan HTML/iframe taramasında akış bulunamadı (oynatıcı JS/Cloudflare kullanıyor olabilir). "Tarayıcıda Aç & Yakala" ile canlı yakalamayı dene.'
-              : 'No direct streams found in HTML/iframe scan (player may use JS/Cloudflare). Try "Open Browser & Capture".'
+              ? 'Doğrudan HTML/iframe taramasında akış bulunamadı (oynatıcı JS veya koruma kullanıyor olabilir). "Tarayıcıda Aç & Yakala" ile videoyu oynatarak canlı yakala.'
+              : 'No direct streams found in HTML/iframe scan (player may use JS/protection). Use "Open Browser & Capture" and play the video to grab streams live.'
           );
         }
       } else {
@@ -719,30 +768,36 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
   const handleInAppBrowserSniff = async (overrideUrl?: string) => {
     const target = (overrideUrl ?? snifferInput).trim();
-    if (!target) return;
     if (!isNativeApp()) {
-      setSnifferNote(
-        isTr
-          ? 'Canlı Uygulama İçi Tarayıcı yakalayıcı Android APK içinde çalışır; Web/PWA ortamında ağ sekmesinden .m3u8/.mp4 linkini kopyalayıp yapıştırabilirsin.'
-          : 'Live In-App Browser capture runs inside the Android APK; on Web/PWA, paste the .m3u8/.mp4 URL here.'
-      );
+      // Web/Desktop/PWA: open the full-screen Live Capture Browser modal
+      setSnifferNote('');
+      setWebIdmBrowserUrl(target);
       return;
     }
+    if (!target) return;
     setSniffing(true);
     setSnifferNote('');
+    setSnifferFilter('all');
     setPreviewStreamUrl(null);
     try {
       const res = await MorphEnginesNative.openMediaSnifferBrowser({
         url: target,
         userAgent: snifferUserAgent.trim() || undefined,
+        showUaToggle: Boolean(prefs?.expSnifferShowUaToggle),
+        showStatusBar: prefs?.expSnifferShowStatusBar !== false,
+        defaultDesktop: prefs?.expSnifferBrowserMode === 'desktop',
       });
       const captured: SniffedMediaItem[] = Array.isArray(res?.streams) ? res.streams : [];
       setSniffedItems(captured);
+      if (res?.autoDownloadStream?.url) {
+        runSniffedStreamDownload(res.autoDownloadStream);
+        return;
+      }
       if (captured.length === 0) {
         setSnifferNote(
           isTr
-            ? 'Tarayıcıda hiçbir medya akışı yakalanamadı. Oynatıcıyı başlatıp videonun 2-3 saniye yüklenmesini bekledikten sonra "Akışları Al" düğmesine dokun.'
-            : 'No streams captured in browser. Start playback for 2-3 seconds before tapping "Capture".'
+            ? 'Tarayıcıda medya akışı yakalanmadı. Sayfadaki videoyu oynatıp sağ alttaki yeşil "⬇ Medya" düğmesine dokunabilirsin.'
+            : 'No media captured in browser. Play the video on the page, then tap the green "⬇ Media" button at bottom-right.'
         );
       } else {
         void probeDetectedSizes(captured);
@@ -761,11 +816,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     if (initialReferer) setSnifferReferer(initialReferer);
     setAdvisorSnifferActive(true);
     setActiveTab('sniffer');
-    if (isNativeApp()) {
-      void handleInAppBrowserSniff(trimmed);
-    } else {
-      void handleSniff(trimmed, initialReferer);
-    }
+    void handleInAppBrowserSniff(trimmed);
   };
 
   if (simpleMode && !(advisorSnifferActive && activeTab === 'sniffer')) {
@@ -791,7 +842,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             <label className="text-xs font-bold text-[var(--muted)]">
               {isTr ? 'Bağlantı' : 'Link'}
             </label>
-            <div className="mt-2 flex items-center gap-2">
+            <div className="mt-2 flex min-h-[52px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-3.5 pr-1.5 transition-all focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/15">
+              <Link2 className="h-4 w-4 shrink-0 text-[var(--muted)]" />
               <input
                 type="url"
                 value={url}
@@ -799,15 +851,15 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   setUrl(e.target.value);
                   if (linkError) onClearLinkError?.();
                 }}
-                placeholder="https://..."
-                className="min-h-[48px] min-w-0 flex-1 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                placeholder={isTr ? 'Bağlantı adresi' : 'Media URL'}
+                className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
               />
               <button
                 type="button"
                 onClick={handlePasteSingle}
-                className="flex h-[48px] shrink-0 items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
               >
-                <Clipboard className="h-4 w-4 text-[var(--accent-text)]" />
+                <Clipboard className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                 <span>{isTr ? 'Yapıştır' : 'Paste'}</span>
               </button>
             </div>
@@ -952,35 +1004,54 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             <Download className="h-4.5 w-4.5" />
             <span>{isTr ? 'İndir' : 'Download'}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const target = url.trim();
+              if (target) setSnifferInput(target);
+              setAdvisorSnifferActive(true);
+              setActiveTab('sniffer');
+              if (target || !isNativeApp()) {
+                void handleInAppBrowserSniff(target);
+              }
+            }}
+            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
+          >
+            <Radar className="h-4 w-4 text-[var(--accent-text)]" />
+            <span className="break-normal">
+              {isTr ? 'Tarayıcıda Aç & Video Yakala' : 'Open Browser & Grab Video'}
+            </span>
+          </button>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-4 pb-28 pt-5 sm:px-6 lg:pb-12">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3">
+    <div className="mx-auto w-full max-w-2xl px-4 pb-28 pt-4 sm:px-6 lg:pb-12">
+      {/* Compact Header */}
+      <div className="flex items-center justify-between gap-2.5">
         <button
           type="button"
           onClick={onBack}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
+          className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
           aria-label={t('Back', lang)}
         >
-          <ArrowLeft className="h-4.5 w-4.5" />
+          <ArrowLeft className="h-4 w-4" />
         </button>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-lg font-extrabold text-[var(--ink)]">
+          <h2 className="truncate text-[17px] font-extrabold tracking-tight text-[var(--ink)]">
             {isTr ? 'Bağlantı İndirici' : 'Link Downloader'}
           </h2>
-          <p className="text-xs text-[var(--muted)]">
+          <p className="truncate text-[11px] font-medium text-[var(--muted)]">
             {isProDownloader
               ? isTr
                 ? 'Gelişmiş mod'
                 : 'Advanced mode'
               : isTr
-                ? 'Video, ses ve kapak indir'
-                : 'Download video, audio & cover'}
+                ? 'Video, ses ve kapak'
+                : 'Video, audio & cover'}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -988,16 +1059,18 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             <button
               type="button"
               onClick={() => setShowHistory((v) => !v)}
-              className={`flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+              className={`flex h-[42px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
                 showHistory
-                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                   : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]'
               }`}
               aria-label={isTr ? 'Geçmiş' : 'History'}
             >
-              <History className="h-3.5 w-3.5" />
+              <History className="h-4 w-4" />
               <span className="hidden sm:inline">{isTr ? 'Geçmiş' : 'History'}</span>
-              {history.length > 0 && <span className="font-mono-num text-[10px] opacity-80">({history.length})</span>}
+              {history.length > 0 && (
+                <span className="font-mono-num text-[11px] opacity-80">{history.length}</span>
+              )}
             </button>
           )}
           {onOpenSettings && (
@@ -1006,7 +1079,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               onClick={onOpenSettings}
               aria-label={t('Settings', lang)}
               title={isTr ? 'İndirme Ayarları' : 'Download Settings'}
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+              className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
             >
               <Settings className="h-4 w-4" />
             </button>
@@ -1014,31 +1087,65 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         </div>
       </div>
 
-      {/* Mode Tabs — Only shown when Experimental Advanced Link Downloader is enabled */}
+      {/* Expanding Mode Rail — Active tab glides wide with full label, inactive tabs collapse to clean icons (zero ellipsis) */}
       {isProDownloader && (
-        <div className="mt-4 grid grid-cols-3 gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1">
+        <div className="mt-3.5 flex w-full items-stretch gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1">
           {(
             [
-              {id: 'single' as const, icon: Download, tr: 'Tekli İndir', en: 'Single'},
-              {id: 'queue' as const, icon: ListVideo, tr: `Kuyruk (${queue.length})`, en: `Queue (${queue.length})`},
-              {id: 'sniffer' as const, icon: Radar, tr: 'Akış Avcısı', en: 'Sniffer'},
+              {
+                id: 'single' as const,
+                icon: Download,
+                fullTr: 'Tekli İndir',
+                fullEn: 'Single Download',
+                count: 0,
+              },
+              {
+                id: 'queue' as const,
+                icon: ListVideo,
+                fullTr: queue.length > 0 ? `Kuyruk · ${queue.length}` : 'Kuyruk',
+                fullEn: queue.length > 0 ? `Queue · ${queue.length}` : 'Queue',
+                count: queue.length,
+              },
+              {
+                id: 'sniffer' as const,
+                icon: Radar,
+                fullTr: 'Akış Avcısı',
+                fullEn: 'Stream Sniffer',
+                count: 0,
+              },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
+            const fullLabel = isTr ? tab.fullTr : tab.fullEn;
             return (
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={active}
+                aria-label={fullLabel}
+                title={fullLabel}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold transition-all ${
+                className={`relative flex min-h-[42px] min-w-[46px] basis-0 items-center justify-center overflow-hidden rounded-xl border text-xs font-bold transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] active:scale-[0.98] ${
                   active
-                    ? 'morph-accent-btn shadow-sm'
-                    : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    ? 'grow-[3.8] gap-2 border-[var(--accent)]/60 bg-[var(--surface)] px-3 text-[var(--ink)] shadow-sm'
+                    : 'grow-[0.85] border-transparent bg-transparent px-1.5 text-[var(--muted)] hover:bg-[var(--surface)]/50 hover:text-[var(--ink)]'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span className="truncate">{isTr ? tab.tr : tab.en}</span>
+                <Icon
+                  className={`h-4 w-4 shrink-0 transition-colors ${
+                    active ? 'text-[var(--accent)]' : ''
+                  }`}
+                />
+                {active ? (
+                  <span className="font-mono-num whitespace-nowrap break-normal">
+                    {fullLabel}
+                  </span>
+                ) : tab.count > 0 ? (
+                  <span className="font-mono-num ml-1 text-[10.5px] font-extrabold text-[var(--accent-text)]">
+                    {tab.count}
+                  </span>
+                ) : null}
               </button>
             );
           })}
@@ -1061,7 +1168,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 }}
                 className="text-[11px] font-semibold text-[var(--danger)] hover:underline"
               >
-                {isTr ? 'Geçmişi Temizle' : 'Clear'}
+                {isTr ? 'Temizle' : 'Clear'}
               </button>
             )}
           </div>
@@ -1077,7 +1184,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   className="flex items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2"
                 >
                   {h.thumbnailUrl ? (
-                    <img src={h.thumbnailUrl} alt="" className="h-9 w-14 shrink-0 rounded-lg object-cover" />
+                    <img
+                      src={h.thumbnailUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="h-9 w-14 shrink-0 rounded-lg object-cover"
+                    />
                   ) : (
                     <div className="flex h-9 w-14 shrink-0 items-center justify-center rounded-lg bg-[var(--surface)] text-[var(--muted)]">
                       <Globe className="h-4 w-4" />
@@ -1096,7 +1208,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       setActiveTab('single');
                       setShowHistory(false);
                     }}
-                    className="rounded-lg border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 py-1.5 text-[11px] font-bold text-[var(--accent-text)]"
+                    className="min-h-[36px] rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 text-[11px] font-bold text-[var(--accent-text)]"
                   >
                     {isTr ? 'Yükle' : 'Load'}
                   </button>
@@ -1109,69 +1221,66 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
       {/* ==================== TAB 1: SINGLE DOWNLOADER ==================== */}
       {activeTab === 'single' && (
-        <div className="mt-4 space-y-3.5">
-          {/* Clean Everyday URL + Smart Detection Card */}
+        <div className="mt-3.5 space-y-3.5">
+          {/* Primary Hero Download Deck — Input + Format + Quality + CTA all above the fold */}
           <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
-            <label htmlFor="morph-link-input" className="block text-xs font-bold text-[var(--muted)]">
+            {/* Unified Address Input Bar */}
+            <label htmlFor="morph-link-input" className="sr-only">
               {isTr ? 'Medya bağlantısı' : 'Media link'}
             </label>
-
-            <div className="mt-2 flex items-center gap-2">
-              <div className="relative flex min-w-0 flex-1 items-center">
-                <input
-                  id="morph-link-input"
-                  type="url"
-                  value={url}
-                  onChange={(e) => {
-                    setUrl(e.target.value);
-                    if (linkError) onClearLinkError?.();
+            <div className="flex min-h-[52px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-3.5 pr-1.5 transition-all focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/15">
+              <Link2 className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+              <input
+                id="morph-link-input"
+                type="url"
+                value={url}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  if (linkError) onClearLinkError?.();
+                }}
+                placeholder={isTr ? 'Bağlantı adresi' : 'Media URL'}
+                className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
+              />
+              {url.trim().length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUrl('');
+                    onClearLinkError?.();
                   }}
-                  placeholder={isTr ? 'Bağlantı yapıştır (https://...)' : 'Paste a link (https://...)'}
-                  className="min-h-[48px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-3.5 pr-9 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-                />
-                {url.trim().length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUrl('');
-                      onClearLinkError?.();
-                    }}
-                    aria-label={isTr ? 'Temizle' : 'Clear'}
-                    className="absolute right-2 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
+                  aria-label={isTr ? 'Temizle' : 'Clear'}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handlePasteSingle}
-                className="flex h-[48px] shrink-0 items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
                 title={isTr ? 'Panodan Yapıştır' : 'Paste'}
               >
-                <Clipboard className="h-4 w-4 text-[var(--accent-text)]" />
-                <span className="hidden sm:inline">{isTr ? 'Yapıştır' : 'Paste'}</span>
+                <Clipboard className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                <span>{isTr ? 'Yapıştır' : 'Paste'}</span>
               </button>
             </div>
 
-            {/* Quiet supported platform icon strip when input is empty */}
+            {/* Quiet monochrome platform icons when input is empty */}
             {!url.trim() && smartDetectEnabled && (
-              <div className="mt-3 flex items-center justify-around px-1 text-[var(--muted)] opacity-65">
+              <div className="mt-2.5 flex items-center justify-around px-2 text-[var(--muted)] opacity-55">
                 {SUPPORTED_PREVIEW_PLATFORMS.map((p) => (
                   <span key={p.id} title={p.label} className="inline-flex items-center">
-                    <SmartPlatformIcon platformId={p.id} className="h-4 w-4" />
+                    <SmartPlatformIcon platformId={p.id} className="h-3.5 w-3.5" />
                   </span>
                 ))}
               </div>
             )}
 
-            {/* Smart Platform & Content Detection Strip (zero-pill, unified with live metadata) */}
+            {/* Smart Platform & Content Preview (clean unboxed metadata, zero pills) */}
             {smartAnalysis && (
               <div
                 className="mt-3 rounded-2xl border bg-[var(--inset)] p-3 transition-colors"
-                style={{
-                  borderColor: `${smartAnalysis.accentHex}38`,
-                }}
+                style={{borderColor: `${smartAnalysis.accentHex}38`}}
               >
                 <div className="flex items-center gap-3">
                   {meta?.thumbnailUrl && !thumbFailed ? (
@@ -1195,7 +1304,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     </div>
                   ) : (
                     <div
-                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
                       style={{
                         backgroundColor: `${smartAnalysis.accentHex}1C`,
                         color: smartAnalysis.accentHex,
@@ -1211,10 +1320,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="font-extrabold text-[var(--ink)]">
-                        {smartAnalysis.platformName}
-                      </span>
-                      <span className="text-[var(--muted)]">·</span>
+                      <span className="font-extrabold text-[var(--ink)]">{smartAnalysis.platformName}</span>
+                      <span className="text-[var(--muted)]" aria-hidden="true">·</span>
                       <span
                         className="inline-flex items-center gap-1 font-semibold"
                         style={{color: smartAnalysis.accentHex}}
@@ -1254,55 +1361,63 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             )}
 
-            {/* Format Picker */}
-            <div className="mt-3.5 grid grid-cols-3 gap-2">
+            {/* Expanding Format Selector Rail — Active expands with full label, inactive collapses to crisp icon (zero ellipsis) */}
+            <div className="mt-3 flex w-full items-stretch gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1">
               {(
                 [
-                  {id: 'video' as const, icon: Film, tr: 'Video', en: 'Video'},
-                  {id: 'audio' as const, icon: Music, tr: 'Ses / MP3', en: 'Audio'},
-                  {id: 'thumbnail' as const, icon: ImageIcon, tr: 'Kapak', en: 'Cover'},
+                  {id: 'video' as const, icon: Film, fullTr: 'Video', fullEn: 'Video'},
+                  {id: 'audio' as const, icon: Music, fullTr: 'Ses / MP3', fullEn: 'Audio / MP3'},
+                  {id: 'thumbnail' as const, icon: ImageIcon, fullTr: 'Kapak Görseli', fullEn: 'Cover Art'},
                 ] as const
               ).map((f) => {
                 const Icon = f.icon;
                 const active = format === f.id;
+                const fullLabel = isTr ? f.fullTr : f.fullEn;
                 return (
                   <button
                     key={f.id}
                     type="button"
+                    aria-pressed={active}
+                    aria-label={fullLabel}
+                    title={fullLabel}
                     onClick={() => setFormat(f.id)}
-                    className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border text-xs font-bold transition-all ${
+                    className={`flex min-h-[42px] min-w-[46px] basis-0 items-center justify-center overflow-hidden rounded-xl border text-xs font-bold transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] active:scale-[0.98] ${
                       active
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--accent-text)]'
-                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                        ? 'grow-[3.8] gap-2 border-[var(--accent)]/70 bg-[var(--accent-soft)] px-3 text-[var(--ink)] shadow-sm'
+                        : 'grow-[0.85] border-transparent bg-transparent px-1.5 text-[var(--muted)] hover:bg-[var(--surface)]/50 hover:text-[var(--ink)]'
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{isTr ? f.tr : f.en}</span>
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${active ? 'text-[var(--accent)]' : ''}`}
+                    />
+                    {active && (
+                      <span className="whitespace-nowrap break-normal">{fullLabel}</span>
+                    )}
                   </button>
                 );
               })}
             </div>
 
-            {/* Quality & Estimated Size: Bottom Sheet Trigger OR Classic Inline Grid */}
+            {/* Quality & Estimated Size Selector */}
             {format !== 'thumbnail' &&
               (qualitySheetEnabled ? (
                 <button
                   type="button"
                   onClick={() => setQualitySheetOpen(true)}
-                  className="mt-3 flex min-h-[56px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 py-2.5 text-left transition-colors hover:border-[var(--accent)]/60 active:scale-[0.99]"
+                  className="mt-2.5 flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2 text-left transition-colors hover:border-[var(--accent)]/60 active:scale-[0.99]"
                 >
                   <div className="min-w-0">
                     <p className="text-[11px] font-medium text-[var(--muted)]">
-                      {isTr ? 'Kalite ve boyut' : 'Quality & size'}
+                      {isTr ? 'Kalite ve tahmini boyut' : 'Quality & estimated size'}
                     </p>
-                    <p className="mt-0.5 truncate text-sm font-bold text-[var(--ink)]">
+                    <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
                       {selectedQualityInfo.label}
-                      <span className="ml-1.5 text-xs font-normal text-[var(--muted)]">
+                      <span className="ml-1.5 font-normal text-[var(--muted)]">
                         · {selectedQualityInfo.codec}
                       </span>
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <span className="font-mono-num text-xs font-bold text-[var(--accent-text)]">
                       ~{formatBytes(estimatedBytes)}
                     </span>
@@ -1310,139 +1425,78 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   </div>
                 </button>
               ) : (
-                <div className="mt-3">
-                  <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
-                    {isTr ? 'Kalite ve tahmini boyut' : 'Quality & estimated size'}
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {qualityChoices.map((q) => {
-                      const active = quality === q.id;
-                      const est = estimateSizeByQuality(q.id, meta?.durationSec ?? 210);
-                      return (
-                        <button
-                          key={q.id}
-                          type="button"
-                          onClick={() => setQuality(q.id)}
-                          className={`flex min-h-[48px] flex-col justify-center rounded-2xl border px-3 py-2 text-left transition-colors ${
-                            active
-                              ? 'border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--ink)]'
-                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
-                          }`}
-                        >
-                          <span className="truncate text-xs font-bold">{q.label}</span>
-                          <span className="font-mono-num truncate text-[11px] text-[var(--muted)]">
-                            {q.codec} · ~{formatBytes(est)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                  {qualityChoices.map((q) => {
+                    const active = quality === q.id;
+                    const est = estimateSizeByQuality(q.id, meta?.durationSec ?? 210);
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => setQuality(q.id)}
+                        className={`flex min-h-[46px] flex-col justify-center rounded-xl border px-3 py-1.5 text-left transition-colors ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
+                        }`}
+                      >
+                        <span className="truncate text-xs font-bold">{q.label}</span>
+                        <span className="font-mono-num truncate text-[10.5px] text-[var(--muted)]">
+                          {q.codec} · ~{formatBytes(est)}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               ))}
 
-            {/* Pro-Only Controls: Engine Bar, Range Boost & Auto-Category (hidden by default; unlock in Experimental) */}
-            {isProDownloader && onChangePrefs && (
-              <div className="mt-3.5 space-y-2 border-t border-[var(--line)]/70 pt-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 text-[11px] font-semibold text-[var(--muted)]">
-                    {isTr ? 'Motor:' : 'Engine:'}
-                  </span>
-                  {(
-                    [
-                      {id: 'builtin' as const, label: 'Morph'},
-                      {id: 'newpipe' as const, label: 'NewPipe'},
-                      {id: 'ytdlp_native' as const, label: 'yt-dlp'},
-                      {id: 'cobalt' as const, label: 'Cobalt'},
-                    ] as const
-                  ).map((eng) => (
-                    <button
-                      key={eng.id}
-                      type="button"
-                      onClick={() => onChangePrefs((p) => ({...p, downloadEngine: eng.id}))}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                        activeEngine === eng.id
-                          ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {eng.label}
-                    </button>
-                  ))}
-                </div>
+            {/* Primary Focal CTA — Always Visible Above the Fold */}
+            <div className="mt-3.5 space-y-2">
+              <button
+                type="button"
+                disabled={!url.trim()}
+                onClick={() => triggerSingleDownload('none')}
+                className="morph-accent-btn flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl text-sm font-extrabold shadow-md transition-transform active:scale-[0.99] disabled:opacity-45"
+              >
+                <Download className="h-4.5 w-4.5" />
+                <span className="break-normal">
+                  {format === 'thumbnail'
+                    ? isTr
+                      ? 'Kapak İndir'
+                      : 'Download Cover'
+                    : isTr
+                      ? `İndir · ${selectedQualityInfo.shortLabel}`
+                      : `Download · ${selectedQualityInfo.shortLabel}`}
+                </span>
+              </button>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+              {isProDownloader && (
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      const enabled = prefs?.proDlRangeAccel !== false;
-                      if (!enabled) {
-                        onChangePrefs((p) => ({
-                          ...p,
-                          proDlRangeAccel: true,
-                          proDlRangeConnections: 4,
-                          concurrentFragments: 4,
-                        }));
-                      } else {
-                        const steps: Array<2 | 4 | 6 | 8> = [2, 4, 6, 8];
-                        const cur = prefs?.proDlRangeConnections ?? 4;
-                        const idx = steps.indexOf(cur);
-                        if (idx === steps.length - 1) {
-                          onChangePrefs((p) => ({...p, proDlRangeAccel: false}));
-                        } else {
-                          const nextConn = steps[idx + 1];
-                          onChangePrefs((p) => ({
-                            ...p,
-                            proDlRangeConnections: nextConn,
-                            concurrentFragments: nextConn,
-                          }));
-                        }
-                      }
-                    }}
-                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                      prefs?.proDlRangeAccel !== false
-                        ? 'border-amber-500/50 bg-amber-500/12 text-amber-400'
-                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                    }`}
+                    disabled={!url.trim()}
+                    onClick={() => triggerSingleDownload('video_editor')}
+                    className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 text-[11.5px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                   >
-                    <Zap className="h-3 w-3" />
-                    <span>
-                      {prefs?.proDlRangeAccel !== false
-                        ? isTr
-                          ? `${prefs?.proDlRangeConnections ?? 4}× Hızlandırıcı`
-                          : `${prefs?.proDlRangeConnections ?? 4}× Range Boost`
-                        : isTr
-                          ? 'Hızlandırıcı Kapalı'
-                          : 'Range Boost Off'}
+                    <Wand2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                    <span className="whitespace-nowrap break-normal">
+                      {isTr ? 'Video Editöre' : 'To Video Editor'}
                     </span>
                   </button>
-
                   <button
                     type="button"
-                    onClick={() =>
-                      onChangePrefs((p) => ({...p, proDlAutoCategorize: p.proDlAutoCategorize === false}))
-                    }
-                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                      prefs?.proDlAutoCategorize !== false
-                        ? 'border-[var(--accent)]/45 bg-[var(--accent)]/12 text-[var(--accent-text)]'
-                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                    }`}
+                    disabled={!url.trim()}
+                    onClick={() => triggerSingleDownload('audio_studio')}
+                    className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 text-[11.5px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                   >
-                    <FolderOpen className="h-3 w-3" />
-                    <span>
-                      {prefs?.proDlAutoCategorize !== false
-                        ? predictedCategory
-                          ? `${isTr ? 'Oto-Klasör' : 'Auto-Folder'} → ${predictedCategory.folderName}`
-                          : isTr
-                            ? 'Oto-Kategori Açık'
-                            : 'Auto-Category On'
-                        : isTr
-                          ? 'Oto-Kategori Kapalı'
-                          : 'Auto-Category Off'}
+                    <Music className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    <span className="whitespace-nowrap break-normal">
+                      {isTr ? 'Ses Stüdyosuna' : 'To Audio Studio'}
                     </span>
                   </button>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           {/* Smart Error & Backup Engine Suggestion Card (shown ONLY when a download fails) */}
@@ -1466,7 +1520,6 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       ? 'İndirme tamamlanamadı'
                       : 'Download could not complete';
 
-                // Platform-ranked untried engine order
                 const nativeOrder: Array<{id: DownloadEngineId; tr: string; en: string}> = isYouTubeErr
                   ? [
                       {id: 'newpipe', tr: 'NewPipe ile Dene', en: 'Try with NewPipe'},
@@ -1599,6 +1652,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             type="button"
                             onClick={() => {
                               onChangePrefs((p) => ({...p, expProDownloader: true}));
+                              setFocusedProTool('meta');
                               setShowProOptions(true);
                             }}
                             className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
@@ -1671,7 +1725,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   <button
                     type="button"
                     onClick={() => triggerSingleDownload('none', linkError.format, linkError.quality)}
-                    className="flex h-8 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)]"
+                    className="flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)]"
                   >
                     <RefreshCw className="h-3 w-3" />
                     <span>{isTr ? 'Tekrar' : 'Retry'}</span>
@@ -1690,269 +1744,420 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             ))}
 
-          {/* Trim Before Download + SponsorBlock Card (Experimental Pro Mode only) */}
+          {/* Unified Advanced Controls Dock (Pro Mode Only — Balanced 4-col Engine + 2-col Boost/Folder + Expanding Tools) */}
           {isProDownloader && (
-          <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3">
-            {/* Trim Range */}
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Scissors className="h-4 w-4 text-[var(--accent-text)]" />
+            <div className="space-y-3.5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
+              {/* 1. Balanced 4-Column Engine Selector (zero orphan wrapping) */}
+              {onChangePrefs && (
                 <div>
-                  <p className="text-xs font-bold text-[var(--ink)]">
-                    {isTr ? 'İndirmeden Önce Kesit Seç' : 'Trim Range Before Download'}
-                  </p>
-                  <p className="text-[11px] text-[var(--muted)]">
-                    {isTr ? 'Sadece belirli saniye aralığını indir' : 'Download only a specific time range'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTrimEnabled((v) => !v)}
-                className={`h-6 w-11 rounded-full transition-colors ${
-                  trimEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--line)]'
-                }`}
-                aria-pressed={trimEnabled}
-              >
-                <span
-                  className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                    trimEnabled ? 'translate-x-5.5' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
-            </div>
-            {trimEnabled && (
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-[var(--muted)]">
-                    {isTr ? 'Başlangıç (dk:sn)' : 'Start (mm:ss)'}
-                  </label>
-                  <input
-                    type="text"
-                    value={trimStart}
-                    onChange={(e) => setTrimStart(e.target.value)}
-                    placeholder="00:15"
-                    className="font-mono-num mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs text-[var(--ink)]"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-[var(--muted)]">
-                    {isTr ? 'Bitiş (dk:sn)' : 'End (mm:ss)'}
-                  </label>
-                  <input
-                    type="text"
-                    value={trimEnd}
-                    onChange={(e) => setTrimEnd(e.target.value)}
-                    placeholder="01:45"
-                    className="font-mono-num mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs text-[var(--ink)]"
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="border-t border-[var(--line)] pt-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Shield className="h-4 w-4 text-emerald-400" />
-                  <div>
-                    <p className="text-xs font-bold text-[var(--ink)]">SponsorBlock</p>
-                    <p className="text-[11px] text-[var(--muted)]">
-                      {sbSegments.length > 0
-                        ? isTr
-                          ? `${sbSegments.length} atlanabilir bölüm tespit edildi`
-                          : `${sbSegments.length} skippable segments detected`
-                        : isTr
-                          ? 'Sponsor, giriş ve çıkış bölümlerini otomatik atla'
-                          : 'Auto-skip sponsor, intro & outro segments'}
-                    </p>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[var(--muted)]">
+                      {isTr ? 'İndirme motoru' : 'Download engine'}
+                    </span>
+                    <span className="font-mono-num text-[11px] font-semibold text-[var(--ink)]">
+                      {activeEngine === 'builtin'
+                        ? 'Morph'
+                        : activeEngine === 'newpipe'
+                          ? 'NewPipe'
+                          : activeEngine === 'ytdlp_native'
+                            ? 'yt-dlp'
+                            : 'Cobalt'}
+                    </span>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSbEnabled((v) => !v)}
-                  className={`h-6 w-11 rounded-full transition-colors ${
-                    sbEnabled ? 'bg-emerald-500' : 'bg-[var(--line)]'
-                  }`}
-                  aria-pressed={sbEnabled}
-                >
-                  <span
-                    className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                      sbEnabled ? 'translate-x-5.5' : 'translate-x-0.5'
-                    }`}
-                  />
-                </button>
-              </div>
-              {sbEnabled && (
-                <div className="mt-2.5 space-y-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    {SB_CATEGORIES.map((c) => {
-                      const on = sbCats.includes(c.id);
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        {id: 'builtin' as const, label: 'Morph'},
+                        {id: 'newpipe' as const, label: 'NewPipe'},
+                        {id: 'ytdlp_native' as const, label: 'yt-dlp'},
+                        {id: 'cobalt' as const, label: 'Cobalt'},
+                      ] as const
+                    ).map((eng) => {
+                      const active = activeEngine === eng.id;
                       return (
                         <button
-                          key={c.id}
+                          key={eng.id}
                           type="button"
-                          onClick={() =>
-                            setSbCats((prev) =>
-                              prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id]
-                            )
-                          }
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
-                            on
-                              ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400'
-                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                          aria-pressed={active}
+                          onClick={() => onChangePrefs((p) => ({...p, downloadEngine: eng.id}))}
+                          className={`min-h-[42px] rounded-xl border px-1.5 text-[11px] font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                           }`}
                         >
-                          {isTr ? c.labelTr : c.labelEn}
+                          {eng.label}
                         </button>
                       );
                     })}
                   </div>
-                  {sbSegments.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 rounded-xl bg-[var(--inset)] p-2">
-                      {sbSegments.slice(0, 6).map((seg, i) => (
-                        <span
-                          key={i}
-                          className="font-mono-num rounded-md bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-400"
-                        >
-                          {seg.category}: {fmtSec(seg.startSec)}–{fmtSec(seg.endSec)}
+
+                  {/* 2. Matched 2-Column Boost & Auto-Category Controls (no candy pills) */}
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const enabled = prefs?.proDlRangeAccel !== false;
+                        if (!enabled) {
+                          onChangePrefs((p) => ({
+                            ...p,
+                            proDlRangeAccel: true,
+                            proDlRangeConnections: 4,
+                            concurrentFragments: 4,
+                          }));
+                        } else {
+                          const steps: Array<2 | 4 | 6 | 8> = [2, 4, 6, 8];
+                          const cur = prefs?.proDlRangeConnections ?? 4;
+                          const idx = steps.indexOf(cur);
+                          if (idx === steps.length - 1) {
+                            onChangePrefs((p) => ({...p, proDlRangeAccel: false}));
+                          } else {
+                            const nextConn = steps[idx + 1];
+                            onChangePrefs((p) => ({
+                              ...p,
+                              proDlRangeConnections: nextConn,
+                              concurrentFragments: nextConn,
+                            }));
+                          }
+                        }
+                      }}
+                      className={`flex min-h-[48px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.98] ${
+                        prefs?.proDlRangeAccel !== false
+                          ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)]/70 text-[var(--ink)]'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40'
+                      }`}
+                    >
+                      <Zap
+                        className={`h-4 w-4 shrink-0 ${
+                          prefs?.proDlRangeAccel !== false ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                        }`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <span className="block truncate text-[11px] font-bold text-[var(--ink)]">
+                          {isTr ? 'Hızlandırıcı' : 'Accelerator'}
                         </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+                        <span className="font-mono-num block truncate text-[10px] text-[var(--muted)]">
+                          {prefs?.proDlRangeAccel !== false
+                            ? isTr
+                              ? `${prefs?.proDlRangeConnections ?? 4}× Çoklu Parça`
+                              : `${prefs?.proDlRangeConnections ?? 4}× Multi-Part`
+                            : isTr
+                              ? 'Kapalı'
+                              : 'Off'}
+                        </span>
+                      </div>
+                    </button>
 
-            {/* Expandable Pro Metadata, Subtitles & Cookies */}
-            <div className="border-t border-[var(--line)] pt-2">
-              <button
-                type="button"
-                onClick={() => setShowProOptions((v) => !v)}
-                className="flex w-full items-center justify-between py-1 text-xs font-bold text-[var(--ink)]"
-              >
-                <span className="flex items-center gap-2">
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                  {isTr ? 'Altyazı, Bölüm, ID3 Etiketi & Çerezler' : 'Subtitles, Chapters, ID3 & Cookies'}
-                </span>
-                {showProOptions ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-              </button>
-
-              {showProOptions && (
-                <div className="mt-3 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--muted)]">
-                      <Subtitles className="h-3.5 w-3.5" />
-                      {isTr ? 'Altyazı Göm' : 'Embed Subtitles'}
-                    </span>
-                    <div className="flex gap-1">
-                      {(['off', 'tr', 'en', 'auto'] as const).map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          onClick={() => setEmbedSubtitles(s)}
-                          className={`rounded-lg border px-2 py-1 text-[11px] font-bold uppercase ${
-                            embedSubtitles === s
-                              ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                          }`}
-                        >
-                          {s === 'off' ? (isTr ? 'Kapalı' : 'Off') : s}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => setEmbedChapters((v) => !v)}
-                      className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
-                        embedChapters
-                          ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--ink)]'
-                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                      onClick={() =>
+                        onChangePrefs((p) => ({...p, proDlAutoCategorize: p.proDlAutoCategorize === false}))
+                      }
+                      className={`flex min-h-[48px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.98] ${
+                        prefs?.proDlAutoCategorize !== false
+                          ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)]/70 text-[var(--ink)]'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40'
                       }`}
                     >
-                      <Check className={`h-3.5 w-3.5 ${embedChapters ? 'opacity-100' : 'opacity-25'}`} />
-                      {isTr ? 'Bölümleri (Chapters) Göm' : 'Embed Chapters'}
+                      <FolderOpen
+                        className={`h-4 w-4 shrink-0 ${
+                          prefs?.proDlAutoCategorize !== false ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                        }`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <span className="block truncate text-[11px] font-bold text-[var(--ink)]">
+                          {isTr ? 'Oto-Kategori' : 'Auto-Folder'}
+                        </span>
+                        <span className="block truncate text-[10px] text-[var(--muted)]">
+                          {prefs?.proDlAutoCategorize !== false
+                            ? predictedCategory
+                              ? predictedCategory.folderName
+                              : isTr
+                                ? 'Açık'
+                                : 'On'
+                            : isTr
+                              ? 'Kapalı'
+                              : 'Off'}
+                        </span>
+                      </div>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setEmbedMetadata((v) => !v)}
-                      className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
-                        embedMetadata
-                          ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--ink)]'
-                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                      }`}
-                    >
-                      <Check className={`h-3.5 w-3.5 ${embedMetadata ? 'opacity-100' : 'opacity-25'}`} />
-                      {isTr ? 'Kapak & ID3 Etiketi Göm' : 'Embed Cover & ID3 Tags'}
-                    </button>
-                  </div>
-
-                  <div>
-                    <label className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--muted)]">
-                      <Cookie className="h-3.5 w-3.5" />
-                      {isTr
-                        ? 'Çerez (Cookie) Profili — Yaş sınırlı / özel bağlantılar için (isteğe bağlı)'
-                        : 'Cookie Profile — For age-gated / private links (optional)'}
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={cookieText}
-                      onChange={(e) => setCookieText(e.target.value)}
-                      placeholder="sessionid=...; csrftoken=... (veya Netscape cookies.txt satırı)"
-                      className="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-                    />
                   </div>
                 </div>
               )}
-            </div>
-          </div>
-          )}
 
-          {/* Primary Download + Pro-only Chain Actions */}
-          <div className="space-y-2">
-            <button
-              type="button"
-              disabled={!url.trim()}
-              onClick={() => triggerSingleDownload('none')}
-              className="morph-accent-btn flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl text-sm font-extrabold shadow-md disabled:opacity-45"
-            >
-              <Download className="h-4.5 w-4.5" />
-              <span>
-                {format === 'thumbnail'
-                  ? isTr
-                    ? 'Kapak İndir'
-                    : 'Download Cover'
-                  : isTr
-                    ? `İndir · ${selectedQualityInfo.shortLabel}`
-                    : `Download · ${selectedQualityInfo.shortLabel}`}
-              </span>
-            </button>
+              {/* 3. Expanding / Shrinking Pro Tools Strip (Kesit Seç, SponsorBlock, Altyazı & Çerez) */}
+              <div className="border-t border-[var(--line)]/70 pt-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[var(--muted)]">
+                    {isTr ? 'İndirme araçları' : 'Download tools'}
+                  </span>
+                  <span className="text-[10px] font-medium text-[var(--muted)]">
+                    {isTr ? 'Seç & ayarla' : 'Select & configure'}
+                  </span>
+                </div>
 
-            {isProDownloader && (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={!url.trim()}
-                  onClick={() => triggerSingleDownload('video_editor')}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
-                >
-                  <Wand2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                  <span>{isTr ? 'İndir → Video Editör' : 'Download → Video Editor'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!url.trim()}
-                  onClick={() => triggerSingleDownload('audio_studio')}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
-                >
-                  <Music className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>{isTr ? 'İndir → Ses Stüdyosu' : 'Download → Audio Studio'}</span>
-                </button>
+                <div className="flex w-full items-stretch gap-1.5">
+                  {(
+                    [
+                      {
+                        id: 'trim' as const,
+                        Icon: Scissors,
+                        titleTr: 'Kesit Seç',
+                        titleEn: 'Trim Range',
+                        isOn: trimEnabled,
+                        toggle: () => setTrimEnabled((v) => !v),
+                        isSwitch: true,
+                      },
+                      {
+                        id: 'sponsorblock' as const,
+                        Icon: Shield,
+                        titleTr: 'SponsorBlock',
+                        titleEn: 'SponsorBlock',
+                        isOn: sbEnabled,
+                        toggle: () => setSbEnabled((v) => !v),
+                        isSwitch: true,
+                      },
+                      {
+                        id: 'meta' as const,
+                        Icon: SlidersHorizontal,
+                        titleTr: 'Altyazı & Çerez',
+                        titleEn: 'Subtitles & Cookie',
+                        isOn: showProOptions || embedSubtitles !== 'off' || Boolean(cookieText.trim()),
+                        toggle: () => setShowProOptions((v) => !v),
+                        isSwitch: false,
+                      },
+                    ] as const
+                  ).map((tool) => {
+                    const isExpanded = focusedProTool === tool.id;
+                    const ToolIcon = tool.Icon;
+                    const label = isTr ? tool.titleTr : tool.titleEn;
+                    return (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        aria-expanded={isExpanded}
+                        aria-label={label}
+                        title={label}
+                        onClick={() => {
+                          if (!isExpanded) {
+                            setFocusedProTool(tool.id);
+                            if (tool.id === 'meta') setShowProOptions(true);
+                          } else {
+                            tool.toggle();
+                          }
+                        }}
+                        className={`relative flex min-h-[46px] min-w-[44px] basis-0 items-center overflow-hidden rounded-xl border transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] active:scale-[0.98] ${
+                          isExpanded
+                            ? 'grow-[3.8] justify-between gap-2 px-3 py-1.5 text-left'
+                            : 'grow-[0.8] justify-center p-1.5'
+                        } ${
+                          tool.isOn
+                            ? isExpanded
+                              ? 'border-[var(--accent)]/65 bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                              : 'border-[var(--accent)]/45 bg-[var(--inset)] text-[var(--accent-text)]'
+                            : isExpanded
+                              ? 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] shadow-sm'
+                              : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {isExpanded ? (
+                          <>
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <ToolIcon
+                                className={`h-4 w-4 shrink-0 ${
+                                  tool.isOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                                }`}
+                              />
+                              <span className="whitespace-nowrap break-normal text-[11px] font-bold text-[var(--ink)]">
+                                {label}
+                              </span>
+                            </div>
+                            {tool.isSwitch ? (
+                              <span className="inline-flex w-[36px] shrink-0 items-center justify-end">
+                                <span
+                                  className="morph-switch origin-right scale-[0.76]"
+                                  data-checked={tool.isOn ? 'true' : 'false'}
+                                >
+                                  <span className="morph-switch-thumb" />
+                                </span>
+                              </span>
+                            ) : showProOptions ? (
+                              <ChevronUp className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <ToolIcon className="h-4 w-4 shrink-0" />
+                            {tool.isOn && (
+                              <Check className="absolute right-1 top-1 h-2.5 w-2.5 text-[var(--accent)]" />
+                            )}
+                          </>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Contextual Panel for the Focused Tool */}
+                {focusedProTool === 'trim' && (
+                  <div className="mt-2.5">
+                    {trimEnabled ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[11px] font-semibold text-[var(--muted)]">
+                            {isTr ? 'Başlangıç (dk:sn)' : 'Start (mm:ss)'}
+                          </label>
+                          <input
+                            type="text"
+                            value={trimStart}
+                            onChange={(e) => setTrimStart(e.target.value)}
+                            placeholder="00:15"
+                            className="font-mono-num mt-1 min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-semibold text-[var(--muted)]">
+                            {isTr ? 'Bitiş (dk:sn)' : 'End (mm:ss)'}
+                          </label>
+                          <input
+                            type="text"
+                            value={trimEnd}
+                            onChange={(e) => setTrimEnd(e.target.value)}
+                            placeholder="01:45"
+                            className="font-mono-num mt-1 min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[var(--muted)]">
+                        {isTr
+                          ? 'Sadece belirli saniye aralığını indirmek için Kesit Seç düğmesine tekrar dokun.'
+                          : 'Tap Trim Range again to download only a specific time slice.'}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {focusedProTool === 'sponsorblock' && (
+                  <div className="mt-2.5">
+                    {sbEnabled ? (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {SB_CATEGORIES.map((c) => {
+                            const on = sbCats.includes(c.id);
+                            return (
+                              <button
+                                key={c.id}
+                                type="button"
+                                onClick={() =>
+                                  setSbCats((prev) =>
+                                    prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id]
+                                  )
+                                }
+                                className={`min-h-[38px] rounded-xl border px-3 text-[11px] font-bold transition-colors ${
+                                  on
+                                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400'
+                                    : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                {isTr ? c.labelTr : c.labelEn}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {sbSegments.length > 0 && (
+                          <p className="font-mono-num text-[11px] text-emerald-400">
+                            {sbSegments
+                              .slice(0, 4)
+                              .map((seg) => `${seg.category} ${fmtSec(seg.startSec)}–${fmtSec(seg.endSec)}`)
+                              .join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[var(--muted)]">
+                        {isTr
+                          ? 'Sponsor, giriş ve çıkış bölümlerini otomatik atlamak için tekrar dokun.'
+                          : 'Tap SponsorBlock again to auto-skip sponsor, intro & outro segments.'}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {focusedProTool === 'meta' && showProOptions && (
+                  <div className="mt-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--muted)]">
+                        <Subtitles className="h-3.5 w-3.5" />
+                        {isTr ? 'Altyazı Göm' : 'Embed Subtitles'}
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {(['off', 'tr', 'en', 'auto'] as const).map((s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => setEmbedSubtitles(s)}
+                            className={`min-h-[36px] rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+                              embedSubtitles === s
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            {s === 'off' ? (isTr ? 'Kapalı' : 'Off') : s.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEmbedChapters((v) => !v)}
+                        className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                          embedChapters
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                        }`}
+                      >
+                        <Check className={`h-3.5 w-3.5 shrink-0 ${embedChapters ? 'text-[var(--accent)]' : 'opacity-25'}`} />
+                        <span className="truncate">{isTr ? 'Bölümler' : 'Chapters'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEmbedMetadata((v) => !v)}
+                        className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                          embedMetadata
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                        }`}
+                      >
+                        <Check className={`h-3.5 w-3.5 shrink-0 ${embedMetadata ? 'text-[var(--accent)]' : 'opacity-25'}`} />
+                        <span className="truncate">{isTr ? 'Kapak & ID3' : 'Cover & ID3'}</span>
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)]">
+                        <Cookie className="h-3.5 w-3.5" />
+                        {isTr
+                          ? 'Çerez (Cookie) Profili (isteğe bağlı)'
+                          : 'Cookie Profile (optional)'}
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={cookieText}
+                        onChange={(e) => setCookieText(e.target.value)}
+                        placeholder="sessionid=...; csrftoken=..."
+                        className="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -2169,37 +2374,6 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             )}
 
-            {/* Active Experimental Capabilities Strip */}
-            <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10px] font-bold">
-              <span
-                className={`rounded-lg px-2 py-0.5 ${
-                  Boolean(prefs?.expSnifferIframeFollow)
-                    ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                    : 'bg-[var(--inset)] text-[var(--muted)] opacity-60'
-                }`}
-              >
-                iframe {Boolean(prefs?.expSnifferIframeFollow) ? 'ON' : 'OFF'}
-              </span>
-              <span
-                className={`rounded-lg px-2 py-0.5 ${
-                  Boolean(prefs?.expSnifferCustomHeaders)
-                    ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                    : 'bg-[var(--inset)] text-[var(--muted)] opacity-60'
-                }`}
-              >
-                Referer/UA {Boolean(prefs?.expSnifferCustomHeaders) ? 'ON' : 'OFF'}
-              </span>
-              <span
-                className={`rounded-lg px-2 py-0.5 ${
-                  Boolean(prefs?.expSnifferHlsMux)
-                    ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                    : 'bg-[var(--inset)] text-[var(--muted)] opacity-60'
-                }`}
-              >
-                HLS→MP4 {Boolean(prefs?.expSnifferHlsMux) ? 'ON' : 'OFF'}
-              </span>
-            </div>
-
             <textarea
               rows={3}
               value={snifferInput}
@@ -2208,64 +2382,62 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               className="mt-2.5 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
             />
 
-            {Boolean(prefs?.expSnifferCustomHeaders) && (
-              <div className="mt-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShowSnifferHeaders((v) => !v)}
-                  className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
-                >
-                  {showSnifferHeaders ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                  <span>{isTr ? 'Özel Başlıklar (Referer / User-Agent)' : 'Custom Headers (Referer / User-Agent)'}</span>
-                </button>
-                {showSnifferHeaders && (
-                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <input
-                      type="url"
-                      value={snifferReferer}
-                      onChange={(e) => setSnifferReferer(e.target.value)}
-                      placeholder={isTr ? 'Özel Referer (isteğe bağlı)' : 'Custom Referer (optional)'}
-                      className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={snifferUserAgent}
-                      onChange={(e) => setSnifferUserAgent(e.target.value)}
-                      placeholder={isTr ? 'Özel User-Agent (isteğe bağlı)' : 'Custom User-Agent (optional)'}
-                      className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
+            <div className="mt-2.5">
+              <button
+                type="button"
+                onClick={() => setShowSnifferHeaders((v) => !v)}
+                className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                {showSnifferHeaders ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                <span>{isTr ? 'Özel Başlıklar (Referer / User-Agent)' : 'Custom Headers (Referer / User-Agent)'}</span>
+              </button>
+              {showSnifferHeaders && (
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="url"
+                    value={snifferReferer}
+                    onChange={(e) => setSnifferReferer(e.target.value)}
+                    placeholder={isTr ? 'Özel Referer (isteğe bağlı)' : 'Custom Referer (optional)'}
+                    className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={snifferUserAgent}
+                    onChange={(e) => setSnifferUserAgent(e.target.value)}
+                    placeholder={isTr ? 'Özel User-Agent (isteğe bağlı)' : 'Custom User-Agent (optional)'}
+                    className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
 
-            <div className={`mt-2.5 grid gap-2 ${(Boolean(prefs?.expSnifferInAppBrowser) || isNativeApp() || advisorSnifferActive) ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+            <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={sniffing}
+                onClick={() => void handleInAppBrowserSniff()}
+                className="morph-accent-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-3 text-xs font-extrabold disabled:opacity-45"
+              >
+                <Globe className="h-4 w-4" />
+                <span className="break-normal">
+                  {isTr ? 'Tarayıcıda Aç & Yakala' : 'Open Browser & Capture'}
+                </span>
+              </button>
               <button
                 type="button"
                 disabled={sniffing || !snifferInput.trim()}
                 onClick={() => void handleSniff()}
-                className="morph-accent-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-3 text-xs font-extrabold disabled:opacity-45"
+                className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 text-xs font-extrabold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
               >
                 {sniffing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />}
-                <span>
+                <span className="break-normal">
                   {sniffing
                     ? snifferStatus || (isTr ? 'Taranıyor...' : 'Scanning...')
                     : isTr
-                      ? 'Sayfa & iframe Tara'
-                      : 'Scan Page & iframe'}
+                      ? 'Hızlı Sayfa & iframe Tara'
+                      : 'Quick Page & iframe Scan'}
                 </span>
               </button>
-              {(Boolean(prefs?.expSnifferInAppBrowser) || isNativeApp() || advisorSnifferActive) && (
-                <button
-                  type="button"
-                  disabled={sniffing || !snifferInput.trim()}
-                  onClick={() => void handleInAppBrowserSniff()}
-                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 text-xs font-extrabold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
-                >
-                  <Globe className="h-4 w-4" />
-                  <span>{isTr ? 'Tarayıcıda Aç & Yakala' : 'Open Browser & Capture'}</span>
-                </button>
-              )}
             </div>
 
             {snifferNote && (
@@ -2275,123 +2447,196 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             )}
           </div>
 
-          {sniffedItems.length > 0 && (
-            <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-extrabold text-[var(--ink)]">
-                    {isTr ? `Bulunan Akışlar (${sniffedItems.length})` : `Detected Streams (${sniffedItems.length})`}
-                  </p>
-                  <p className="text-[10px] text-[var(--muted)]">
-                    {isTr ? 'Tam bağlantı için linke basılı tut' : 'Long-press any link to view full URL'}
-                  </p>
+          {sniffedItems.length > 0 && (() => {
+            const hlsCount = sniffedItems.filter((i) => i.isHls || i.ext === 'M3U8' || i.kind === 'stream').length;
+            const videoCount = sniffedItems.filter((i) => i.kind === 'video').length;
+            const audioCount = sniffedItems.filter((i) => i.kind === 'audio').length;
+            const filteredStreams = sniffedItems.filter((item) => {
+              if (snifferFilter === 'all') return true;
+              if (snifferFilter === 'hls') return Boolean(item.isHls || item.ext === 'M3U8' || item.kind === 'stream');
+              if (snifferFilter === 'video') return item.kind === 'video';
+              if (snifferFilter === 'audio') return item.kind === 'audio';
+              return true;
+            });
+            const dlConns = prefs?.proDlRangeConnections ?? prefs?.concurrentFragments ?? 4;
+
+            return (
+              <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-extrabold text-[var(--ink)]">
+                      {isTr
+                        ? `Yakalanan Akışlar (${filteredStreams.length}/${sniffedItems.length})`
+                        : `Captured Streams (${filteredStreams.length}/${sniffedItems.length})`}
+                    </p>
+                    <p className="text-[10px] text-[var(--muted)]">
+                      {isTr
+                        ? `Çoklu Parça (${dlConns}×) + Oturum/Referer korumalı`
+                        : `Multi-Part (${dlConns}×) + Session/Referer preserved`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSniffedItems([]);
+                      setPreviewStreamUrl(null);
+                      setSnifferFilter('all');
+                      try {
+                        window.sessionStorage.removeItem(SNIFFER_CACHE_KEY);
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="min-h-[34px] rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    {isTr ? 'Temizle' : 'Clear'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSniffedItems([]);
-                    setPreviewStreamUrl(null);
-                    try {
-                      window.sessionStorage.removeItem(SNIFFER_CACHE_KEY);
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                  className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
-                >
-                  {isTr ? 'Temizle' : 'Clear'}
-                </button>
-              </div>
-              <div className="space-y-2.5">
-                {sniffedItems.map((s, idx) => {
-                  const isPreviewOpen = previewStreamUrl === s.url;
-                  const canMiniPreview = Boolean(prefs?.expSnifferMiniPreview);
-                  const durLabel =
-                    s.durationSec && s.durationSec > 0
-                      ? s.durationSec >= 60
-                        ? `${Math.round(s.durationSec / 60)} dk`
-                        : `${s.durationSec} sn`
-                      : null;
-                  return (
-                    <div
-                      key={idx}
-                      className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3"
+
+                {/* Responsive flex-wrap filter bar (never clipped) */}
+                <div className="mb-3 flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      {id: 'all', label: isTr ? `Tümü (${sniffedItems.length})` : `All (${sniffedItems.length})`},
+                      ...(hlsCount > 0 ? [{id: 'hls', label: `HLS (${hlsCount})`}] : []),
+                      ...(videoCount > 0 ? [{id: 'video', label: `Video (${videoCount})`}] : []),
+                      ...(audioCount > 0 ? [{id: 'audio', label: isTr ? `Ses (${audioCount})` : `Audio (${audioCount})`}] : []),
+                    ] as Array<{id: 'all' | 'hls' | 'video' | 'audio'; label: string}>
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setSnifferFilter(f.id)}
+                      className={`font-mono-num min-h-[34px] rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+                        snifferFilter === f.id
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
                     >
-                      <div className="flex items-start gap-2.5">
-                        <span className="mt-0.5 shrink-0 rounded-lg bg-[var(--accent)]/15 px-2 py-1 font-mono text-[10px] font-extrabold text-[var(--accent-text)]">
-                          {s.ext}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-bold text-[var(--ink)]">{s.label}</p>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-[var(--muted)]">
-                            {s.sourceFrame && (
-                              <span className="rounded-md bg-[var(--surface)] px-1.5 py-0.5">{s.sourceFrame}</span>
-                            )}
-                            {s.resolution && (
-                              <span className="rounded-md bg-[var(--accent)]/12 px-1.5 py-0.5 text-[var(--accent-text)]">
-                                {s.resolution}
-                              </span>
-                            )}
-                            {s.sizeBytes && s.sizeBytes > 0 ? (
-                              <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[var(--ink)]">
-                                {formatBytes(s.sizeBytes)}
-                              </span>
-                            ) : probingSizeUrls[s.url] ? (
-                              <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[var(--muted)]">
-                                {isTr ? 'Ölçülüyor…' : 'Probing…'}
-                              </span>
-                            ) : (
-                              <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[var(--muted)]">
-                                {isTr ? 'Boyut tespit edilemedi' : 'Size unknown'}
-                              </span>
-                            )}
-                            {durLabel && (
-                              <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5">
-                                {durLabel}
-                              </span>
-                            )}
-                          </div>
-                          <p
-                            onPointerDown={() => {
-                              if (urlHoldTimerRef.current) window.clearTimeout(urlHoldTimerRef.current);
-                              urlHoldTimerRef.current = window.setTimeout(() => {
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-2.5">
+                  {filteredStreams.map((s, idx) => {
+                    const isPreviewOpen = previewStreamUrl === s.url;
+                    const isHlsStream = Boolean(s.isHls || s.ext === 'M3U8');
+                    const durLabel =
+                      s.durationSec && s.durationSec > 0
+                        ? s.durationSec >= 60
+                          ? `${Math.floor(s.durationSec / 60)}:${String(s.durationSec % 60).padStart(2, '0')}`
+                          : `${s.durationSec} sn`
+                        : null;
+                    return (
+                      <div
+                        key={`${s.url}-${idx}`}
+                        className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <span
+                            className={`mt-0.5 shrink-0 rounded-lg border px-2 py-1 font-mono text-[10px] font-extrabold ${
+                              isHlsStream
+                                ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-400'
+                                : 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]'
+                            }`}
+                          >
+                            {isHlsStream ? 'HLS' : s.ext}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-bold text-[var(--ink)]">{s.label}</p>
+                            <div className="font-mono-num mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-[var(--muted)]">
+                              {s.sourceFrame && (
+                                <span className="rounded-md bg-[var(--surface)] px-1.5 py-0.5">{s.sourceFrame}</span>
+                              )}
+                              {s.resolution && (
+                                <span className="rounded-md bg-[var(--accent)]/12 px-1.5 py-0.5 text-[var(--accent-text)]">
+                                  {s.resolution}
+                                </span>
+                              )}
+                              {s.sizeBytes && s.sizeBytes > 0 ? (
+                                <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[var(--ink)]">
+                                  {formatBytes(s.sizeBytes)}
+                                </span>
+                              ) : probingSizeUrls[s.url] ? (
+                                <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[var(--muted)]">
+                                  {isTr ? 'Ölçülüyor…' : 'Probing…'}
+                                </span>
+                              ) : isHlsStream ? (
+                                <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-emerald-400/90">
+                                  HLS→MP4
+                                </span>
+                              ) : (
+                                <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[var(--muted)]">
+                                  {isTr ? 'Akış hazır' : 'Stream ready'}
+                                </span>
+                              )}
+                              {durLabel && (
+                                <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5">
+                                  {durLabel}
+                                </span>
+                              )}
+                            </div>
+                            <p
+                              onPointerDown={() => {
+                                if (urlHoldTimerRef.current) window.clearTimeout(urlHoldTimerRef.current);
+                                urlHoldTimerRef.current = window.setTimeout(() => {
+                                  setFullUrlModalItem(s);
+                                  setCopiedFullUrl(false);
+                                }, 420);
+                              }}
+                              onPointerUp={() => {
+                                if (urlHoldTimerRef.current) {
+                                  window.clearTimeout(urlHoldTimerRef.current);
+                                  urlHoldTimerRef.current = null;
+                                }
+                              }}
+                              onPointerLeave={() => {
+                                if (urlHoldTimerRef.current) {
+                                  window.clearTimeout(urlHoldTimerRef.current);
+                                  urlHoldTimerRef.current = null;
+                                }
+                              }}
+                              onPointerCancel={() => {
+                                if (urlHoldTimerRef.current) {
+                                  window.clearTimeout(urlHoldTimerRef.current);
+                                  urlHoldTimerRef.current = null;
+                                }
+                              }}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
                                 setFullUrlModalItem(s);
                                 setCopiedFullUrl(false);
-                              }, 420);
-                            }}
-                            onPointerUp={() => {
-                              if (urlHoldTimerRef.current) {
-                                window.clearTimeout(urlHoldTimerRef.current);
-                                urlHoldTimerRef.current = null;
-                              }
-                            }}
-                            onPointerLeave={() => {
-                              if (urlHoldTimerRef.current) {
-                                window.clearTimeout(urlHoldTimerRef.current);
-                                urlHoldTimerRef.current = null;
-                              }
-                            }}
-                            onPointerCancel={() => {
-                              if (urlHoldTimerRef.current) {
-                                window.clearTimeout(urlHoldTimerRef.current);
-                                urlHoldTimerRef.current = null;
-                              }
-                            }}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              setFullUrlModalItem(s);
-                              setCopiedFullUrl(false);
-                            }}
-                            title={isTr ? 'Tam bağlantıyı görmek için basılı tut' : 'Long press to view full URL'}
-                            className="mt-1.5 cursor-pointer select-none truncate rounded-lg bg-[var(--surface)]/70 px-2 py-1 font-mono text-[10px] text-[var(--muted)] touch-manipulation"
-                          >
-                            {s.url}
-                          </p>
+                              }}
+                              title={isTr ? 'Tam bağlantıyı görmek için basılı tut' : 'Long press to view full URL'}
+                              className="mt-1.5 cursor-pointer select-none truncate rounded-lg bg-[var(--surface)]/70 px-2 py-1 font-mono text-[10px] text-[var(--muted)] touch-manipulation"
+                            >
+                              {s.url}
+                            </p>
+                          </div>
                         </div>
-                      </div>
 
-                      <div className="mt-2.5 flex items-center gap-2">
-                        {canMiniPreview && (
+                        {/* IDM HLS Quality Variant Picker (if master playlist exposed multiple resolutions) */}
+                        {s.variants && s.variants.length > 0 && (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-bold text-[var(--muted)]">
+                              {isTr ? 'Kalite seç:' : 'Quality:'}
+                            </span>
+                            {s.variants.slice(0, 6).map((v, vIdx) => (
+                              <button
+                                key={`${v.url}-${vIdx}`}
+                                type="button"
+                                onClick={() => runSniffedStreamDownload(s, v.url, true)}
+                                className="font-mono-num flex min-h-[34px] items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span>{v.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
                           <button
                             type="button"
                             onClick={() => {
@@ -2400,7 +2645,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                   url: s.url,
                                   title: s.label,
                                   referer: snifferReferer.trim() || s.referer || s.frameUrl || undefined,
-                                  userAgent: snifferUserAgent.trim() || undefined,
+                                  userAgent: snifferUserAgent.trim() || s.userAgent || undefined,
                                 }).catch(() => {
                                   setPreviewStreamUrl(isPreviewOpen ? null : s.url);
                                 });
@@ -2408,7 +2653,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 setPreviewStreamUrl(isPreviewOpen ? null : s.url);
                               }
                             }}
-                            className={`flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors ${
+                            className={`flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors ${
                               isPreviewOpen
                                 ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                                 : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]'
@@ -2417,79 +2662,76 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             <Eye className="h-3.5 w-3.5" />
                             <span>{isTr ? 'Önizle' : 'Preview'}</span>
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next: DownloadQueueItem[] = [
-                              ...queue,
-                              {
-                                id: `q_${Date.now()}_${idx}`,
-                                url: s.url,
-                                title: s.label,
-                                format: s.kind === 'audio' ? 'audio' : 'video',
-                                quality: s.kind === 'audio' ? 'mp3_320' : '1080p',
-                                selected: true,
-                                status: 'pending',
-                              },
-                            ];
-                            setQueue(next);
-                            saveDownloadQueue(next);
-                          }}
-                          className="flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          <span>{isTr ? 'Kuyruk' : 'Queue'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onRun(s.url, {
-                              format: s.kind === 'audio' ? 'audio' : 'video',
-                              engine: activeEngine,
-                              referer: snifferReferer.trim() || s.referer || s.frameUrl || '',
-                              userAgent: snifferUserAgent.trim(),
-                              hlsMux: s.ext === 'M3U8' || Boolean(prefs?.expSnifferHlsMux) ? '1' : '0',
-                            })
-                          }
-                          className="morph-accent-btn flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-[11px] font-bold"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          <span>
-                            {s.ext === 'M3U8'
-                              ? isTr
-                                ? 'MP4 Al'
-                                : 'Get MP4'
-                              : isTr
-                                ? 'İndir'
-                                : 'Get'}
-                          </span>
-                        </button>
-                      </div>
-
-                      {canMiniPreview && isPreviewOpen && (
-                        <div className="mt-2.5 overflow-hidden rounded-xl border border-[var(--line)] bg-black/80 p-1.5">
-                          {s.kind === 'image' ? (
-                            <img src={s.url} alt={s.label} className="mx-auto max-h-40 rounded-lg object-contain" />
-                          ) : s.kind === 'audio' ? (
-                            <audio src={s.url} controls className="w-full" />
-                          ) : (
-                            <video
-                              src={s.url}
-                              controls
-                              playsInline
-                              muted
-                              className="max-h-44 w-full rounded-lg bg-black"
-                            />
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next: DownloadQueueItem[] = [
+                                ...queue,
+                                {
+                                  id: `q_${Date.now()}_${idx}`,
+                                  url: s.url,
+                                  title: s.label,
+                                  format: s.kind === 'audio' ? 'audio' : 'video',
+                                  quality: s.kind === 'audio' ? 'mp3_320' : '1080p',
+                                  selected: true,
+                                  status: 'pending',
+                                  referer: snifferReferer.trim() || s.referer || s.frameUrl || undefined,
+                                  origin: s.origin || undefined,
+                                  cookie: s.cookie || undefined,
+                                  userAgent: snifferUserAgent.trim() || s.userAgent || undefined,
+                                  isHls: isHlsStream,
+                                },
+                              ];
+                              setQueue(next);
+                              saveDownloadQueue(next);
+                            }}
+                            className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>{isTr ? 'Kuyruk' : 'Queue'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => runSniffedStreamDownload(s)}
+                            className="morph-accent-btn flex min-h-[42px] flex-[1.4] items-center justify-center gap-1.5 rounded-xl px-3 text-[11px] font-bold"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>
+                              {isHlsStream
+                                ? isTr
+                                  ? 'MP4 İndir'
+                                  : 'Get MP4'
+                                : isTr
+                                  ? `İndir (${dlConns}×)`
+                                  : `Download (${dlConns}×)`}
+                            </span>
+                          </button>
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
+
+                        {isPreviewOpen && (
+                          <div className="mt-2.5 overflow-hidden rounded-xl border border-[var(--line)] bg-black/80 p-1.5">
+                            {s.kind === 'image' ? (
+                              <img src={s.url} alt={s.label} className="mx-auto max-h-40 rounded-lg object-contain" />
+                            ) : s.kind === 'audio' ? (
+                              <audio src={s.url} controls className="w-full" />
+                            ) : (
+                              <video
+                                src={s.url}
+                                controls
+                                playsInline
+                                muted
+                                className="max-h-44 w-full rounded-lg bg-black"
+                              />
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
           {fullUrlModalItem && (
             <div
               className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 backdrop-blur-[2px] sm:items-center"
@@ -2632,6 +2874,35 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* Web/Desktop Full-Screen Live Capture Browser */}
+      {webIdmBrowserUrl !== null && (
+        <WebIdmBrowserModal
+          initialUrl={webIdmBrowserUrl}
+          lang={lang}
+          customReferer={snifferReferer.trim() || undefined}
+          customUserAgent={snifferUserAgent.trim() || undefined}
+          showUaToggle={Boolean(prefs?.expSnifferShowUaToggle)}
+          showCurlTool={Boolean(prefs?.expSnifferShowCurlTool)}
+          showStatusBar={prefs?.expSnifferShowStatusBar !== false}
+          defaultBrowserMode={prefs?.expSnifferBrowserMode || 'mobile'}
+          onClose={() => setWebIdmBrowserUrl(null)}
+          onExportAll={(captured) => {
+            if (captured.length > 0) {
+              setSniffedItems((prev) => {
+                const map = new Map<string, SniffedMediaItem>();
+                for (const item of [...captured, ...prev]) {
+                  if (!map.has(item.url)) map.set(item.url, item);
+                }
+                return Array.from(map.values());
+              });
+              setSnifferNote('');
+            }
+          }}
+          onQuickDownload={(stream, overrideUrl, forceHls) => {
+            runSniffedStreamDownload(stream, overrideUrl, forceHls);
+          }}
+        />
       )}
     </div>
   );

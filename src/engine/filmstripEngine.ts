@@ -1,10 +1,9 @@
 /**
  * Real Multi-Frame Filmstrip / Video Thumbnail Engine for Morph Mobile NLE.
  *
- * Replaces single-frame / repeated-thumbnail timeline bars with genuine, aspect-preserving,
- * zoom-responsive video frame strips sampled directly across each clip's active
- * `[sourceStart, sourceEnd]` interval — for primary V1 clips, split/trimmed clips,
- * secondary media assets, and V2–V5 PiP overlay clips.
+ * Renders aspect-preserving, fixed-tile-width, zoom-responsive video frame strips
+ * sampled across each clip's `[sourceStart, sourceEnd]` interval with horizontal
+ * viewport virtualization and sub-second ("saliselik") frame granularity when zoomed in.
  */
 
 export interface FilmstripSourceDescriptor {
@@ -18,6 +17,8 @@ export interface FilmstripSourceDescriptor {
 
 export interface FilmstripFrameSlot {
   slotIndex: number;
+  leftPx: number;
+  widthPx: number;
   targetTimeSec: number;
   quantizedMs: number;
   cacheKey: string;
@@ -29,6 +30,13 @@ export interface FilmstripLayoutMetrics {
   aspectRatio: number;
 }
 
+export interface FilmstripVisiblePlan {
+  totalSlots: number;
+  slotWidthPx: number;
+  slotDurationSec: number;
+  visibleSlots: FilmstripFrameSlot[];
+}
+
 export interface FilmstripClipSpan {
   id: string;
   sourceStart: number;
@@ -37,14 +45,14 @@ export interface FilmstripClipSpan {
   reversed?: boolean;
 }
 
-const MAX_CACHE_ENTRIES = 240;
-const MAX_SLOTS_PER_CLIP = 44;
-const THUMB_TARGET_HEIGHT_PX = 56;
-const NOTIFY_DEBOUNCE_MS = 75;
+const MAX_CACHE_ENTRIES = 360;
+const THUMB_TARGET_HEIGHT_PX = 64;
+const NOTIFY_DEBOUNCE_MS = 65;
+const MAX_RETRY_ATTEMPTS = 2;
 
 const frameCache = new Map<string, string>(); // cacheKey -> JPEG dataUrl (LRU order)
 const pendingKeys = new Set<string>();
-const failedKeys = new Set<string>();
+const failedAttempts = new Map<string, number>();
 const listeners = new Set<() => void>();
 
 interface DecodeJob {
@@ -84,17 +92,35 @@ export function subscribeFilmstripUpdates(cb: () => void): () => void {
 }
 
 /**
- * Quantizes a timestamp to a stable millisecond grid so small trim nudges and
- * cache lookups share nearby decoded frames without redundant video seeks.
+ * Quantizes a timestamp to a zoom-responsive millisecond grid.
+ * When zoomed in (small `slotDurationSec`), granularity drops to 15–40ms
+ * ("saliselik" sub-second frames) so every adjacent tile decodes a distinct frame.
  */
-export function quantizeFilmstripTimeMs(timeSec: number, durationSec = 60): number {
+export function quantizeFilmstripTimeMs(
+  timeSec: number,
+  durationSec = 60,
+  slotDurationSec?: number
+): number {
   const safeTime = Math.max(0, Number.isFinite(timeSec) ? timeSec : 0);
   const clampedTime =
-    Number.isFinite(durationSec) && durationSec > 0.08
-      ? Math.min(Math.max(0.02, durationSec - 0.04), safeTime)
+    Number.isFinite(durationSec) && durationSec > 0.04
+      ? Math.min(Math.max(0.015, durationSec - 0.02), safeTime)
       : safeTime;
-  const stepMs = durationSec > 180 ? 250 : durationSec > 60 ? 150 : 100;
-  return Math.max(20, Math.round((clampedTime * 1000) / stepMs) * stepMs);
+
+  let stepMs: number;
+  if (Number.isFinite(slotDurationSec) && (slotDurationSec as number) > 0) {
+    const sd = slotDurationSec as number;
+    if (sd <= 0.045) stepMs = 15;
+    else if (sd <= 0.09) stepMs = 25;
+    else if (sd <= 0.18) stepMs = 40;
+    else if (sd <= 0.4) stepMs = 80;
+    else if (sd <= 1.0) stepMs = 120;
+    else stepMs = 200;
+  } else {
+    stepMs = durationSec > 180 ? 200 : durationSec > 60 ? 120 : 80;
+  }
+
+  return Math.max(15, Math.round((clampedTime * 1000) / stepMs) * stepMs);
 }
 
 export function buildFilmstripCacheKey(versionKey: string, quantizedMs: number): string {
@@ -107,15 +133,14 @@ export function computeFilmstripLayout(
   aspectRatio = 16 / 9
 ): FilmstripLayoutMetrics {
   const safeAspect = Number.isFinite(aspectRatio)
-    ? Math.max(0.56, Math.min(1.9, aspectRatio))
+    ? Math.max(0.5, Math.min(1.85, aspectRatio))
     : 16 / 9;
   const safeHeight = Math.max(26, laneHeightPx || 48);
   const safeWidth = Math.max(24, clipWidthPx || 64);
 
-  // Ideal thumbnail frame width preserves natural video aspect ratio at lane height
-  const slotWidthPx = Math.max(28, Math.min(76, Math.round(safeHeight * safeAspect)));
-  const rawCount = Math.ceil(safeWidth / slotWidthPx);
-  const slotCount = Math.max(1, Math.min(MAX_SLOTS_PER_CLIP, rawCount));
+  // Fixed aspect-preserving tile width — never stretches horizontally as timeline zooms in
+  const slotWidthPx = Math.max(28, Math.min(72, Math.round(safeHeight * safeAspect)));
+  const slotCount = Math.max(1, Math.ceil(safeWidth / slotWidthPx));
 
   return {
     slotCount,
@@ -125,9 +150,85 @@ export function computeFilmstripLayout(
 }
 
 /**
- * Computes exact source timestamps across `[clip.sourceStart, clip.sourceEnd]`
- * proportional to actual clip pixel width (adapting cleanly to timeline zoom 1x..8x,
- * trim handles, split segments, freeze frames, reversed clips, and clip duration).
+ * Computes ONLY the fixed-width filmstrip slots intersecting the visible horizontal
+ * viewport `[visibleStartPx, visibleEndPx]` (plus overscan). Because `slotWidthPx` stays
+ * constant as `clipWidthPx` grows on zoom, thumbnails never stretch — instead, additional
+ * sub-second ("saliselik") sequential frames pack side-by-side cleanly.
+ */
+export function computeVisibleClipFilmstripPlan(
+  clip: FilmstripClipSpan,
+  clipWidthPx: number,
+  laneHeightPx: number,
+  source: Pick<FilmstripSourceDescriptor, 'versionKey' | 'durationSec' | 'width' | 'height'>,
+  visibleStartPx = 0,
+  visibleEndPx = clipWidthPx,
+  overscanPx = 220
+): FilmstripVisiblePlan {
+  const aspectRatio =
+    source.width > 0 && source.height > 0 ? source.width / source.height : 16 / 9;
+  const {slotCount: totalSlots, slotWidthPx} = computeFilmstripLayout(
+    clipWidthPx,
+    laneHeightPx,
+    aspectRatio
+  );
+
+  const rawStart = Math.max(0, Number.isFinite(clip.sourceStart) ? clip.sourceStart : 0);
+  const rawEnd = Math.max(
+    rawStart + 0.06,
+    Number.isFinite(clip.sourceEnd) ? clip.sourceEnd : rawStart + 1
+  );
+  const span = rawEnd - rawStart;
+  const slotDurationSec = span / Math.max(1, totalSlots);
+
+  const safeStartPx = Math.max(0, visibleStartPx - overscanPx);
+  const safeEndPx = Math.min(clipWidthPx, visibleEndPx + overscanPx);
+
+  if (safeEndPx <= 0 || safeStartPx >= clipWidthPx) {
+    return {
+      totalSlots,
+      slotWidthPx,
+      slotDurationSec,
+      visibleSlots: [],
+    };
+  }
+
+  const firstIdx = Math.max(0, Math.floor(safeStartPx / slotWidthPx));
+  const lastIdx = Math.min(totalSlots - 1, Math.ceil(safeEndPx / slotWidthPx));
+  const visibleSlots: FilmstripFrameSlot[] = [];
+
+  for (let i = firstIdx; i <= lastIdx; i++) {
+    const leftPx = i * slotWidthPx;
+    const frac = totalSlots === 1 ? 0.5 : (i + 0.5) / totalSlots;
+    const targetTimeSec = clip.isFreezeFrame
+      ? rawStart
+      : clip.reversed
+        ? rawEnd - frac * span
+        : rawStart + frac * span;
+    const quantizedMs = quantizeFilmstripTimeMs(
+      targetTimeSec,
+      source.durationSec || rawEnd,
+      slotDurationSec
+    );
+    visibleSlots.push({
+      slotIndex: i,
+      leftPx,
+      widthPx: slotWidthPx,
+      targetTimeSec,
+      quantizedMs,
+      cacheKey: buildFilmstripCacheKey(source.versionKey, quantizedMs),
+    });
+  }
+
+  return {
+    totalSlots,
+    slotWidthPx,
+    slotDurationSec,
+    visibleSlots,
+  };
+}
+
+/**
+ * Legacy helper returning all slots (capped safely if called without viewport bounds).
  */
 export function computeClipFilmstripPlan(
   clip: FilmstripClipSpan,
@@ -135,33 +236,15 @@ export function computeClipFilmstripPlan(
   laneHeightPx: number,
   source: Pick<FilmstripSourceDescriptor, 'versionKey' | 'durationSec' | 'width' | 'height'>
 ): FilmstripFrameSlot[] {
-  const aspectRatio =
-    source.width > 0 && source.height > 0 ? source.width / source.height : 16 / 9;
-  const {slotCount} = computeFilmstripLayout(clipWidthPx, laneHeightPx, aspectRatio);
-  const rawStart = Math.max(0, Number.isFinite(clip.sourceStart) ? clip.sourceStart : 0);
-  const rawEnd = Math.max(
-    rawStart + 0.08,
-    Number.isFinite(clip.sourceEnd) ? clip.sourceEnd : rawStart + 1
-  );
-  const span = rawEnd - rawStart;
-
-  const slots: FilmstripFrameSlot[] = [];
-  for (let i = 0; i < slotCount; i++) {
-    const frac = slotCount === 1 ? 0.5 : (i + 0.5) / slotCount;
-    const targetTimeSec = clip.isFreezeFrame
-      ? rawStart
-      : clip.reversed
-        ? rawEnd - frac * span
-        : rawStart + frac * span;
-    const quantizedMs = quantizeFilmstripTimeMs(targetTimeSec, source.durationSec || rawEnd);
-    slots.push({
-      slotIndex: i,
-      targetTimeSec,
-      quantizedMs,
-      cacheKey: buildFilmstripCacheKey(source.versionKey, quantizedMs),
-    });
-  }
-  return slots;
+  return computeVisibleClipFilmstripPlan(
+    clip,
+    clipWidthPx,
+    laneHeightPx,
+    source,
+    0,
+    Math.min(clipWidthPx, 4000),
+    0
+  ).visibleSlots;
 }
 
 export function getCachedFilmstripFrame(cacheKey: string): string | undefined {
@@ -218,20 +301,35 @@ export function requestFilmstripFrames(
   if (typeof document === 'undefined' || !source.url || slots.length === 0) return;
   const aspectRatio =
     source.width > 0 && source.height > 0
-      ? Math.max(0.56, Math.min(1.9, source.width / source.height))
+      ? Math.max(0.5, Math.min(1.85, source.width / source.height))
       : 16 / 9;
 
+  // Keep queue bounded & responsive during rapid scroll/zoom
+  const activeKeySet = new Set(slots.map((s) => s.cacheKey));
+  if (jobQueue.length > 90) {
+    for (let i = jobQueue.length - 1; i >= 0; i--) {
+      if (jobQueue[i].versionKey === source.versionKey && !activeKeySet.has(jobQueue[i].cacheKey)) {
+        pendingKeys.delete(jobQueue[i].cacheKey);
+        jobQueue.splice(i, 1);
+      }
+    }
+  }
+
+  const centerIdx = (slots.length - 1) / 2;
   let added = false;
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
     if (
       frameCache.has(slot.cacheKey) ||
       pendingKeys.has(slot.cacheKey) ||
-      failedKeys.has(slot.cacheKey)
+      (failedAttempts.get(slot.cacheKey) || 0) >= MAX_RETRY_ATTEMPTS
     ) {
       continue;
     }
     pendingKeys.add(slot.cacheKey);
+    // Prioritize center-of-viewport tiles + anchor edge tiles first
+    const distFromCenter = Math.abs(i - centerIdx);
+    const centerBoost = Math.max(0, 8 - Math.round(distFromCenter));
     jobQueue.push({
       cacheKey: slot.cacheKey,
       mediaId: source.mediaId,
@@ -239,8 +337,7 @@ export function requestFilmstripFrames(
       versionKey: source.versionKey,
       timeSec: slot.quantizedMs / 1000,
       aspectRatio,
-      // Give first/last anchor frames + lower indices crisp priority
-      priority: priorityBase + (i === 0 || i === slots.length - 1 ? 5 : 0),
+      priority: priorityBase + centerBoost + (i === 0 || i === slots.length - 1 ? 3 : 0),
     });
     added = true;
   }
@@ -320,23 +417,23 @@ async function processAssetQueue(versionKey: string): Promise<void> {
 
       if (!vid || !Number.isFinite(vid.duration) || vid.duration <= 0 || vid.videoWidth <= 0) {
         pendingKeys.delete(job.cacheKey);
-        failedKeys.add(job.cacheKey);
+        failedAttempts.set(job.cacheKey, (failedAttempts.get(job.cacheKey) || 0) + 1);
         continue;
       }
 
       if (!canvas) {
         const naturalAspect =
           vid.videoWidth > 0 && vid.videoHeight > 0
-            ? Math.max(0.56, Math.min(1.9, vid.videoWidth / vid.videoHeight))
+            ? Math.max(0.5, Math.min(1.85, vid.videoWidth / vid.videoHeight))
             : job.aspectRatio;
         canvas = document.createElement('canvas');
         canvas.height = THUMB_TARGET_HEIGHT_PX;
-        canvas.width = Math.max(36, Math.min(116, Math.round(THUMB_TARGET_HEIGHT_PX * naturalAspect)));
+        canvas.width = Math.max(36, Math.min(124, Math.round(THUMB_TARGET_HEIGHT_PX * naturalAspect)));
       }
 
       const safeTarget = Math.min(
-        Math.max(0.02, vid.duration - 0.04),
-        Math.max(0.02, job.timeSec)
+        Math.max(0.015, vid.duration - 0.02),
+        Math.max(0.015, job.timeSec)
       );
 
       try {
@@ -355,14 +452,15 @@ async function processAssetQueue(versionKey: string): Promise<void> {
         const ctx = canvas.getContext('2d');
         if (ctx && vid.readyState >= 2) {
           ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.58);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
           setCachedFrame(job.cacheKey, dataUrl);
+          failedAttempts.delete(job.cacheKey);
           scheduleNotify();
         } else {
-          failedKeys.add(job.cacheKey);
+          failedAttempts.set(job.cacheKey, (failedAttempts.get(job.cacheKey) || 0) + 1);
         }
       } catch {
-        failedKeys.add(job.cacheKey);
+        failedAttempts.set(job.cacheKey, (failedAttempts.get(job.cacheKey) || 0) + 1);
       } finally {
         pendingKeys.delete(job.cacheKey);
       }
@@ -404,8 +502,8 @@ export function invalidateFilmstripAsset(versionKey?: string): void {
   for (const k of Array.from(pendingKeys)) {
     if (k.startsWith(prefix)) pendingKeys.delete(k);
   }
-  for (const k of Array.from(failedKeys)) {
-    if (k.startsWith(prefix)) failedKeys.delete(k);
+  for (const k of Array.from(failedAttempts.keys())) {
+    if (k.startsWith(prefix)) failedAttempts.delete(k);
   }
   for (let i = jobQueue.length - 1; i >= 0; i--) {
     if (jobQueue[i].versionKey === versionKey) {
@@ -419,7 +517,7 @@ export function clearFilmstripCache(): void {
   sessionGeneration++;
   jobQueue.length = 0;
   pendingKeys.clear();
-  failedKeys.clear();
+  failedAttempts.clear();
   frameCache.clear();
   if (notifyTimer !== null) {
     clearTimeout(notifyTimer);

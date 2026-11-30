@@ -53,7 +53,7 @@ import {
 import {PRIMARY_MEDIA_ID} from '../../engine/mediaLibraryEngine';
 import {
   FilmstripSourceDescriptor,
-  computeClipFilmstripPlan,
+  computeVisibleClipFilmstripPlan,
   getCachedFilmstripFrame,
   getNearestCachedFilmstripFrame,
   requestFilmstripFrames,
@@ -603,8 +603,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   );
   const assetNameMap = new Map((project.mediaAssets || []).map((a) => [a.id, a.name]));
 
-  // Live filmstrip track width measurement + decoded frame subscription
+  // Live filmstrip track width + visible horizontal scroll viewport measurement + decoded frame subscription
   const [trackWidthPx, setTrackWidthPx] = useState<number>(360);
+  const [viewportWindow, setViewportWindow] = useState<{scrollLeft: number; width: number}>({
+    scrollLeft: 0,
+    width: 420,
+  });
   const [, setFilmstripRevision] = useState<number>(0);
 
   useEffect(() => {
@@ -614,26 +618,58 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   }, []);
 
   useEffect(() => {
-    const el = timelineTrackRef.current;
-    if (!el) return;
+    const trackEl = timelineTrackRef.current;
+    const scrollEl = timelineScrollRef.current;
+    if (!trackEl && !scrollEl) return;
+
+    let rafId: number | null = null;
     const measure = () => {
-      const w = el.clientWidth;
-      if (w > 0) setTrackWidthPx(w);
+      if (trackEl && trackEl.clientWidth > 0) {
+        setTrackWidthPx(trackEl.clientWidth);
+      }
+      if (scrollEl) {
+        const nextLeft = scrollEl.scrollLeft;
+        const nextWidth = scrollEl.clientWidth || 420;
+        setViewportWindow((prev) =>
+          Math.abs(prev.scrollLeft - nextLeft) >= 12 || Math.abs(prev.width - nextWidth) >= 8
+            ? {scrollLeft: nextLeft, width: nextWidth}
+            : prev
+        );
+      }
     };
+
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    };
+
     measure();
+    scrollEl?.addEventListener('scroll', onScroll, {passive: true});
+
+    let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(measure);
-      ro.observe(el);
-      return () => ro.disconnect();
+      ro = new ResizeObserver(measure);
+      if (trackEl) ro.observe(trackEl);
+      if (scrollEl) ro.observe(scrollEl);
+    } else {
+      window.addEventListener('resize', measure);
     }
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [timelineTrackRef, timelineZoom, isPortraitMode, isCompactLandscape]);
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scrollEl?.removeEventListener('scroll', onScroll);
+      if (ro) ro.disconnect();
+      else window.removeEventListener('resize', measure);
+    };
+  }, [timelineTrackRef, timelineScrollRef, timelineZoom, isPortraitMode, isCompactLandscape]);
 
   const v1LaneHeightPx = isCompactLandscape ? 36 : 52;
   const pipLaneHeightPx = isCompactLandscape ? 26 : 38;
 
-  // Request clip-specific multi-frame filmstrip tiles responsive to trim, split, zoom & media source
+  // Request clip-specific visible multi-frame filmstrip tiles responsive to trim, split, zoom, scroll & media source
   useEffect(() => {
     if (!mediaSources || mediaSources.size === 0) return;
 
@@ -644,14 +680,31 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         if (!source?.url) continue;
 
         const dur = clipTimelineDuration(clip);
-        const leftPct = (clip.timelineStart / safeCanvasDur) * 100;
+        const leftPct = Math.min(94, Math.max(0, (clip.timelineStart / safeCanvasDur) * 100));
         const widthPct = Math.max(5.5, (dur / safeCanvasDur) * 100);
-        const renderedWidthPct = Math.min(100 - Math.max(0, leftPct), widthPct);
+        const renderedWidthPct = Math.min(100 - leftPct, widthPct);
+        const clipLeftPx = (leftPct / 100) * trackWidthPx;
         const clipWidthPx = Math.max(24, (renderedWidthPct / 100) * trackWidthPx);
 
-        const slots = computeClipFilmstripPlan(clip, clipWidthPx, laneHeightPx, source);
+        const localVisStart = Math.max(0, viewportWindow.scrollLeft - clipLeftPx);
+        const localVisEnd = Math.min(
+          clipWidthPx,
+          viewportWindow.scrollLeft + viewportWindow.width - clipLeftPx
+        );
+
+        const plan = computeVisibleClipFilmstripPlan(
+          clip,
+          clipWidthPx,
+          laneHeightPx,
+          source,
+          localVisStart,
+          localVisEnd,
+          240
+        );
+        if (plan.visibleSlots.length === 0) continue;
+
         const isSelected = selectedLayerType === 'video' && selectedClip?.id === clip.id;
-        requestFilmstripFrames(source, slots, isSelected ? 20 : 10);
+        requestFilmstripFrames(source, plan.visibleSlots, isSelected ? 20 : 10);
       }
     };
 
@@ -662,6 +715,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     allPipClips,
     mediaSources,
     trackWidthPx,
+    viewportWindow,
     safeCanvasDur,
     v1LaneHeightPx,
     pipLaneHeightPx,
@@ -671,6 +725,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
   const renderVideoFilmstripCells = (
     clip: TimelineVideoClip,
+    leftPct: number,
     renderedWidthPct: number,
     laneHeightPx: number,
     isPip: boolean,
@@ -678,25 +733,44 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   ) => {
     const mediaId = getClipMediaId(clip);
     const source = mediaSources?.get(mediaId);
+    const clipLeftPx = (Math.max(0, leftPct) / 100) * trackWidthPx;
     const clipWidthPx = Math.max(24, (renderedWidthPct / 100) * trackWidthPx);
 
+    const localVisStart = Math.max(0, viewportWindow.scrollLeft - clipLeftPx);
+    const localVisEnd = Math.min(
+      clipWidthPx,
+      viewportWindow.scrollLeft + viewportWindow.width - clipLeftPx
+    );
+
     if (source?.url) {
-      const slots = computeClipFilmstripPlan(clip, clipWidthPx, laneHeightPx, source);
-      return slots.map((slot) => {
+      const plan = computeVisibleClipFilmstripPlan(
+        clip,
+        clipWidthPx,
+        laneHeightPx,
+        source,
+        localVisStart,
+        localVisEnd,
+        240
+      );
+      return plan.visibleSlots.map((slot) => {
         const frameSrc =
           getCachedFilmstripFrame(slot.cacheKey) ??
           getNearestCachedFilmstripFrame(source.versionKey, slot.quantizedMs, 1500);
         return (
           <div
             key={slot.slotIndex}
-            className="relative h-full min-w-0 flex-1 overflow-hidden border-r border-black/35 last:border-r-0"
+            style={{
+              left: `${slot.leftPx}px`,
+              width: `${slot.widthPx}px`,
+            }}
+            className="absolute inset-y-0 overflow-hidden border-r border-black/45"
           >
             {frameSrc ? (
               <img
                 src={frameSrc}
                 alt=""
                 draggable={false}
-                className={`h-full w-full object-cover ${isPip ? 'opacity-75' : 'opacity-90'}`}
+                className={`h-full w-full object-cover ${isPip ? 'opacity-78' : 'opacity-92'}`}
               />
             ) : fallbackImgSrc ? (
               <img
@@ -713,27 +787,35 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       });
     }
 
-    if (fallbackImgSrc) {
-      return (
-        <img
-          src={fallbackImgSrc}
-          alt=""
-          draggable={false}
-          className={`h-full w-full object-cover ${isPip ? 'opacity-55' : 'opacity-75'}`}
-        />
-      );
-    }
-
-    if (!isPip && thumbnails.length > 0) {
-      return thumbnails.map((src, i) => (
-        <img
-          key={i}
-          src={src}
-          alt=""
-          draggable={false}
-          className="h-full flex-1 object-cover opacity-80"
-        />
-      ));
+    // Fallback when media source metadata is still initializing — repeat fixed-width tiles, never stretch!
+    const fallbackTileW = Math.max(30, Math.round(laneHeightPx * (isPip ? 1.0 : 0.72)));
+    const fallbackTiles = !isPip && thumbnails.length > 0 ? thumbnails : fallbackImgSrc ? [fallbackImgSrc] : [];
+    if (fallbackTiles.length > 0) {
+      const totalFallbackSlots = Math.max(1, Math.ceil(clipWidthPx / fallbackTileW));
+      const firstIdx = Math.max(0, Math.floor((localVisStart - 160) / fallbackTileW));
+      const lastIdx = Math.min(totalFallbackSlots - 1, Math.ceil((localVisEnd + 160) / fallbackTileW));
+      const nodes: React.ReactNode[] = [];
+      for (let i = firstIdx; i <= lastIdx; i++) {
+        const srcIdx = Math.min(
+          fallbackTiles.length - 1,
+          Math.floor((i / Math.max(1, totalFallbackSlots)) * fallbackTiles.length)
+        );
+        nodes.push(
+          <div
+            key={i}
+            style={{left: `${i * fallbackTileW}px`, width: `${fallbackTileW}px`}}
+            className="absolute inset-y-0 overflow-hidden border-r border-black/45"
+          >
+            <img
+              src={fallbackTiles[srcIdx]}
+              alt=""
+              draggable={false}
+              className={`h-full w-full object-cover ${isPip ? 'opacity-58' : 'opacity-78'}`}
+            />
+          </div>
+        );
+      }
+      return nodes;
     }
 
     return (
@@ -769,12 +851,24 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     .filter(Boolean)
     .join(' · ');
 
-  const rulerTickCount = Math.min(18, Math.max(6, timelineZoom * 4 + 2));
+  const rulerTickCount = Math.min(48, Math.max(6, Math.round(trackWidthPx / 72)));
+  const tickStepSec = safeCanvasDur / Math.max(1, rulerTickCount - 1);
+  const showCentiseconds = tickStepSec < 1.25 || timelineZoom >= 3;
+  const formatRulerTime = (sec: number): string => {
+    const clamped = Math.max(0, sec);
+    if (!showCentiseconds) {
+      return formatSmpteTimecode(clamped, project.fps).slice(0, 5);
+    }
+    const mins = Math.floor(clamped / 60);
+    const secs = Math.floor(clamped % 60);
+    const cs = Math.floor((clamped - Math.floor(clamped)) * 100);
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+  };
   const rulerTicks = Array.from({length: rulerTickCount}, (_, i) => {
     const ratio = i / Math.max(1, rulerTickCount - 1);
     return {
       ratio,
-      label: formatSmpteTimecode(ratio * safeCanvasDur, project.fps).slice(0, 5),
+      label: formatRulerTime(ratio * safeCanvasDur),
     };
   });
 
@@ -2092,10 +2186,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           : 'cursor-grab ring-1 ring-white/15 hover:ring-white/35'
                     }`}
                   >
-                    {/* Filmstrip Frames (Real multi-frame [sourceStart..sourceEnd] tiles) */}
-                    <div className="flex h-full w-full overflow-hidden bg-[#141418]">
+                    {/* Filmstrip Frames (Fixed-width aspect-preserving sub-second tiles, zero stretching) */}
+                    <div className="relative h-full w-full overflow-hidden bg-[#141418]">
                       {renderVideoFilmstripCells(
                         clip,
+                        Math.min(94, Math.max(0, leftPct)),
                         Math.min(100 - Math.max(0, leftPct), widthPct),
                         v1LaneHeightPx,
                         false,
@@ -2319,12 +2414,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         }`}
                       >
                         <div
-                          className={`flex h-full w-full items-center overflow-hidden ${
+                          className={`relative h-full w-full overflow-hidden ${
                             isPip ? 'bg-[#2B1B46]' : 'bg-[#17171E]'
                           }`}
                         >
                           {renderVideoFilmstripCells(
                             clip,
+                            Math.min(94, Math.max(0, leftPct)),
                             Math.min(100 - Math.max(0, leftPct), widthPct),
                             pipLaneHeightPx,
                             true,

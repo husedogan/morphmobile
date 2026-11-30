@@ -1211,8 +1211,11 @@ export default function App() {
           effectivePrefs,
           {
             referer: options.referer,
+            origin: options.origin,
+            cookie: options.cookie,
             userAgent: options.userAgent,
             hlsMux: options.hlsMux !== '0',
+            forceHls: options.forceHls === '1',
           }
         );
         await saveExportItems([item]);

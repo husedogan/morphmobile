@@ -27,9 +27,11 @@ import {
   Layers,
   Lock,
   Monitor,
+  MonitorSmartphone,
   Moon,
   Music,
   Palette,
+  PanelBottom,
   Play,
   RefreshCw,
   RotateCcw,
@@ -40,6 +42,7 @@ import {
   Smartphone,
   Sparkles,
   Sun,
+  Terminal,
   Trash2,
   Volume2,
   Wifi,
@@ -442,6 +445,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [expLauncherFocusedScope, setExpLauncherFocusedScope] = useState<
     'expAltLauncherForMenus' | 'expAltLauncherForMain' | 'expAltLauncherForVideo'
   >('expAltLauncherForMenus');
+  const [expSnifferFocusedTool, setExpSnifferFocusedTool] = useState<
+    'expSnifferShowUaToggle' | 'expSnifferShowCurlTool' | 'expSnifferShowStatusBar'
+  >('expSnifferShowStatusBar');
 
   const showShieldToast = useCallback((msg: string) => {
     if (shieldToastTimerRef.current !== null) {
@@ -4612,6 +4618,193 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       </button>
                     );
                   })}
+                  {/* Expanding/shrinking experimental Capture Browser toolbar controls */}
+                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)]/65 p-3">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[var(--ink)]">
+                        {lang === 'tr' ? 'Akış Tarayıcısı Araç Çubuğu' : 'Capture Browser Toolbar'}
+                      </span>
+                      <span className="text-[10px] font-medium text-[var(--muted)]">
+                        {lang === 'tr' ? 'Göster / Gizle' : 'Show / Hide'}
+                      </span>
+                    </div>
+                    <p className="mb-2 text-[10px] leading-snug text-[var(--muted)]">
+                      {lang === 'tr'
+                        ? 'Bir simgeye dokunup genişlet, tekrar dokunarak görünürlüğünü aç veya kapat.'
+                        : 'Tap an icon to expand it, then tap again to show or hide it in the browser.'}
+                    </p>
+                    <div className="flex w-full items-stretch gap-1.5">
+                      {(
+                        [
+                          {
+                            key: 'expSnifferShowUaToggle' as const,
+                            defaultOn: false,
+                            Icon: MonitorSmartphone,
+                            labelTr: 'Mobil / PC',
+                            labelEn: 'Mobile / PC',
+                          },
+                          {
+                            key: 'expSnifferShowCurlTool' as const,
+                            defaultOn: false,
+                            Icon: Terminal,
+                            labelTr: 'cURL / M3U8',
+                            labelEn: 'cURL / M3U8',
+                          },
+                          {
+                            key: 'expSnifferShowStatusBar' as const,
+                            defaultOn: true,
+                            Icon: PanelBottom,
+                            labelTr: 'Alt Durum',
+                            labelEn: 'Status Bar',
+                          },
+                        ] as const
+                      ).map((btn) => {
+                        const isOn = btn.defaultOn ? prefs[btn.key] !== false : Boolean(prefs[btn.key]);
+                        const isExpanded = expSnifferFocusedTool === btn.key;
+                        const BtnIcon = btn.Icon;
+                        const label = lang === 'tr' ? btn.labelTr : btn.labelEn;
+                        return (
+                          <button
+                            key={btn.key}
+                            type="button"
+                            aria-expanded={isExpanded}
+                            aria-pressed={isOn}
+                            aria-label={`${label}: ${
+                              isOn ? (lang === 'tr' ? 'Görünür' : 'Shown') : lang === 'tr' ? 'Gizli' : 'Hidden'
+                            }`}
+                            title={label}
+                            onClick={() => {
+                              if (!isExpanded) {
+                                setExpSnifferFocusedTool(btn.key);
+                              } else {
+                                onChangePrefs((p) => ({
+                                  ...p,
+                                  [btn.key]: !isOn,
+                                }));
+                              }
+                            }}
+                            className={`relative flex min-h-[46px] min-w-[44px] basis-0 items-center overflow-hidden rounded-xl border transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] focus:outline-none active:scale-[0.98] ${
+                              isExpanded
+                                ? 'grow-[3.8] justify-between gap-1.5 px-2.5 py-1.5 text-left'
+                                : 'grow-[0.8] justify-center p-1.5'
+                            } ${
+                              isOn
+                                ? isExpanded
+                                  ? 'border-[var(--accent)]/70 bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                                  : 'border-[var(--accent)]/45 bg-[var(--surface)] text-[var(--accent-text)]'
+                                : isExpanded
+                                  ? 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                                  : 'border-[var(--line)] bg-[var(--inset)]/80 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            {isExpanded ? (
+                              <>
+                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                  <BtnIcon
+                                    className={`h-4 w-4 shrink-0 ${
+                                      isOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                                    }`}
+                                  />
+                                  <span className="truncate whitespace-nowrap break-normal text-[11px] font-bold leading-tight text-[var(--ink)]">
+                                    {label}
+                                  </span>
+                                </div>
+                                <span className="inline-flex w-[36px] shrink-0 items-center justify-end">
+                                  <span
+                                    className="morph-switch origin-right scale-[0.76]"
+                                    data-checked={isOn ? 'true' : 'false'}
+                                  >
+                                    <span className="morph-switch-thumb" />
+                                  </span>
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <BtnIcon className="h-4 w-4 shrink-0" />
+                                {isOn && (
+                                  <Check className="absolute right-1 top-1 h-2.5 w-2.5 text-[var(--accent)]" />
+                                )}
+                              </>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-3 border-t border-[var(--line)]/60 pt-2.5">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[var(--ink)]">
+                          {lang === 'tr' ? 'Varsayılan Tarayıcı Görünümü' : 'Default Browser Mode'}
+                        </span>
+                      </div>
+                      <div className="flex w-full items-stretch gap-1.5">
+                        {(
+                          [
+                            {
+                              id: 'mobile' as const,
+                              Icon: Smartphone,
+                              labelTr: 'Mobil',
+                              labelEn: 'Mobile',
+                              tagTr: 'Telefon',
+                              tagEn: 'Phone',
+                            },
+                            {
+                              id: 'desktop' as const,
+                              Icon: Monitor,
+                              labelTr: 'PC',
+                              labelEn: 'Desktop',
+                              tagTr: 'Masaüstü',
+                              tagEn: 'Desktop',
+                            },
+                          ] as const
+                        ).map((modeOpt) => {
+                          const activeMode = (prefs.expSnifferBrowserMode || 'mobile') === modeOpt.id;
+                          const ModeIcon = modeOpt.Icon;
+                          const modeTitle = lang === 'tr' ? modeOpt.labelTr : modeOpt.labelEn;
+                          const modeSub = lang === 'tr' ? modeOpt.tagTr : modeOpt.tagEn;
+                          return (
+                            <button
+                              key={modeOpt.id}
+                              type="button"
+                              aria-pressed={activeMode}
+                              aria-label={`${modeTitle} (${modeSub})`}
+                              title={`${modeTitle} · ${modeSub}`}
+                              onClick={() =>
+                                onChangePrefs((p) => ({
+                                  ...p,
+                                  expSnifferBrowserMode: modeOpt.id,
+                                }))
+                              }
+                              className={`relative flex min-h-[46px] min-w-[48px] basis-0 items-center overflow-hidden rounded-xl border transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] focus:outline-none active:scale-[0.98] ${
+                                activeMode
+                                  ? 'grow-[3.8] justify-between gap-2 border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-1.5 text-left text-[var(--accent-text)] shadow-sm'
+                                  : 'grow-[0.85] justify-center border-[var(--line)] bg-[var(--inset)]/80 p-1.5 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                              }`}
+                            >
+                              {activeMode ? (
+                                <>
+                                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                                    <ModeIcon className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                                    <div className="min-w-0">
+                                      <span className="block truncate whitespace-nowrap break-normal text-[11px] font-bold leading-tight text-[var(--ink)]">
+                                        {modeTitle}
+                                      </span>
+                                      <span className="block truncate whitespace-nowrap text-[10px] leading-tight text-[var(--accent-text)]/80">
+                                        {modeSub}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                                </>
+                              ) : (
+                                <ModeIcon className="h-4 w-4 shrink-0" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </SettingsAccordionCard>
             );

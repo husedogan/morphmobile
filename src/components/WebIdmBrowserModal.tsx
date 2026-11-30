@@ -1,0 +1,1036 @@
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronUp,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  Film,
+  FolderDown,
+  Globe,
+  Layers,
+  Lock,
+  Monitor,
+  Music,
+  Radar,
+  Radio,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Smartphone,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  extractMediaUrlsFromText,
+  parseCurlSniffInput,
+  probeSniffedStreamInfo,
+  sniffMediaStreams,
+  type SniffedMediaItem,
+} from '../engine/linkMetadata';
+import {formatBytes} from '../data/models';
+import type {Lang} from '../data/i18n';
+
+interface WebIdmBrowserModalProps {
+  initialUrl: string;
+  lang: Lang;
+  customReferer?: string;
+  customUserAgent?: string;
+  showUaToggle?: boolean;
+  showCurlTool?: boolean;
+  showStatusBar?: boolean;
+  defaultBrowserMode?: 'mobile' | 'desktop';
+  onClose: () => void;
+  onExportAll: (streams: SniffedMediaItem[]) => void;
+  onQuickDownload: (stream: SniffedMediaItem, overrideUrl?: string, forceHls?: boolean) => void;
+}
+
+function normalizeNavUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.includes('.') && !trimmed.includes(' ')) return `https://${trimmed}`;
+  return `https://html.duckduckgo.com/html/?q=${encodeURIComponent(trimmed)}`;
+}
+
+function formatCompactDisplayUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const u = new URL(trimmed);
+    const host = u.hostname.replace(/^www\./i, '');
+    const path = u.pathname === '/' ? '' : u.pathname;
+    return `${host}${path}`;
+  } catch {
+    return trimmed;
+  }
+}
+
+export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
+  initialUrl,
+  lang,
+  customReferer,
+  customUserAgent,
+  showUaToggle = false,
+  showCurlTool = false,
+  showStatusBar = true,
+  defaultBrowserMode = 'mobile',
+  onClose,
+  onExportAll,
+  onQuickDownload,
+}) => {
+  const isTr = lang === 'tr';
+  const startUrl = normalizeNavUrl(initialUrl);
+
+  const [urlInput, setUrlInput] = useState(startUrl);
+  const [addressFocused, setAddressFocused] = useState(false);
+  const [activeUrl, setActiveUrl] = useState(startUrl);
+  const [historyStack, setHistoryStack] = useState<string[]>(startUrl ? [startUrl] : []);
+  const [uaMode, setUaMode] = useState<'desktop' | 'mobile'>(defaultBrowserMode);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [loadingPage, setLoadingPage] = useState(Boolean(startUrl));
+  const [challengeWarning, setChallengeWarning] = useState(false);
+  const [dismissChallengeOverlay, setDismissChallengeOverlay] = useState(false);
+
+  const [streams, setStreams] = useState<SniffedMediaItem[]>([]);
+  const [probingUrls, setProbingUrls] = useState<Record<string, boolean>>({});
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [filterKind, setFilterKind] = useState<'all' | 'hls' | 'video' | 'audio'>('all');
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+
+  // cURL / direct stream import drawer (works even on protected sites)
+  const [curlPanelOpen, setCurlPanelOpen] = useState(false);
+  const [curlInput, setCurlInput] = useState('');
+  const [curlError, setCurlError] = useState('');
+
+  const seenUrlsRef = useRef<Set<string>>(new Set());
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const addressInputRef = useRef<HTMLInputElement | null>(null);
+
+  const probeOne = useCallback(
+    async (item: SniffedMediaItem) => {
+      if (item.sizeBytes || (item.variants && item.variants.length > 0)) return;
+      setProbingUrls((prev) => ({...prev, [item.url]: true}));
+      try {
+        const info = await probeSniffedStreamInfo(item, {
+          userAgent: customUserAgent?.trim() || item.userAgent,
+          useNativeFetch: false,
+        });
+        if (info.isHtmlJunk) {
+          setStreams((prev) => prev.filter((p) => p.url !== item.url));
+          return;
+        }
+        if (
+          info.sizeBytes ||
+          info.durationSec ||
+          info.resolution ||
+          info.isHls ||
+          (info.variants && info.variants.length > 0)
+        ) {
+          setStreams((prev) => prev.map((p) => (p.url === item.url ? {...p, ...info} : p)));
+        }
+      } finally {
+        setProbingUrls((prev) => ({...prev, [item.url]: false}));
+      }
+    },
+    [customUserAgent]
+  );
+
+  const addCapturedStream = useCallback(
+    (incoming: SniffedMediaItem) => {
+      const cleanUrl = incoming.url?.trim();
+      if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return;
+      if (seenUrlsRef.current.has(cleanUrl)) return;
+      seenUrlsRef.current.add(cleanUrl);
+      const normalized: SniffedMediaItem = {
+        ...incoming,
+        url: cleanUrl,
+        referer: customReferer?.trim() || incoming.referer || activeUrl || undefined,
+        userAgent: customUserAgent?.trim() || incoming.userAgent || undefined,
+      };
+      setStreams((prev) => [normalized, ...prev]);
+      void probeOne(normalized);
+    },
+    [activeUrl, customReferer, customUserAgent, probeOne]
+  );
+
+  const navigateTo = useCallback((raw: string) => {
+    const nextUrl = normalizeNavUrl(raw);
+    if (!nextUrl) return;
+    setUrlInput(nextUrl);
+    setActiveUrl(nextUrl);
+    setDismissChallengeOverlay(false);
+    setChallengeWarning(false);
+    setHistoryStack((prev) => (prev[prev.length - 1] === nextUrl ? prev : [...prev, nextUrl]));
+    setReloadNonce((n) => n + 1);
+    addressInputRef.current?.blur();
+  }, []);
+
+  // Run background deep server scan whenever activeUrl changes
+  useEffect(() => {
+    if (!activeUrl) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    setChallengeWarning(false);
+    setDismissChallengeOverlay(false);
+    setLoadingPage(true);
+
+    void sniffMediaStreams(activeUrl, controller.signal, {
+      followIframes: true,
+      useNativeFetch: false,
+      referer: customReferer?.trim() || undefined,
+      userAgent: customUserAgent?.trim() || undefined,
+      onStatus: (msg) => {
+        if (!cancelled && /cloudflare|doğrulama|challenge|human/i.test(msg)) {
+          setChallengeWarning(true);
+        }
+      },
+    })
+      .then((found) => {
+        if (cancelled) return;
+        for (const item of found) {
+          if (item.kind === 'image') continue;
+          addCapturedStream(item);
+        }
+      })
+      .catch(() => {
+        // ignore background scan errors
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [activeUrl, reloadNonce, customReferer, customUserAgent, addCapturedStream]);
+
+  // Listen for live postMessage events from our proxy script (top frame + nested player iframes)
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.source === window) return;
+      const data = ev.data as Record<string, unknown> | null;
+      if (!data || typeof data !== 'object' || data.__morphIdm !== 1) return;
+
+      if (data.type === 'nav') {
+        if (data.challenge === true) {
+          setChallengeWarning(true);
+        }
+        setLoadingPage(false);
+        return;
+      }
+
+      if (data.type === 'navigate' && typeof data.url === 'string') {
+        try {
+          const parsed = new URL(data.url);
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            navigateTo(parsed.toString());
+          }
+        } catch {
+          // ignore invalid navigation URLs
+        }
+        return;
+      }
+
+      if (data.type === 'stream' && typeof data.url === 'string') {
+        let parsed: URL;
+        try {
+          parsed = new URL(data.url);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+        } catch {
+          return;
+        }
+        const ext = typeof data.ext === 'string' && data.ext.trim() ? data.ext.trim().toUpperCase() : 'MP4';
+        const isHls = data.isHls === true || ext === 'M3U8';
+        const kind: SniffedMediaItem['kind'] = isHls
+          ? 'stream'
+          : data.kind === 'audio'
+            ? 'audio'
+            : 'video';
+        const lastPart = decodeURIComponent(parsed.pathname.split('/').pop() || `${ext} Stream`);
+        addCapturedStream({
+          url: parsed.toString(),
+          kind,
+          ext,
+          isHls,
+          label: lastPart.slice(0, 64) || `${ext} Stream`,
+          referer: typeof data.referer === 'string' ? data.referer : activeUrl,
+          origin: typeof data.origin === 'string' ? data.origin : undefined,
+          userAgent: typeof data.userAgent === 'string' ? data.userAgent : undefined,
+          sourceFrame: typeof data.sourceFrame === 'string' ? data.sourceFrame : 'Canlı-Web',
+        });
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [activeUrl, addCapturedStream, navigateTo]);
+
+  // Close on Escape
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (sheetOpen) setSheetOpen(false);
+        else if (curlPanelOpen) setCurlPanelOpen(false);
+        else onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sheetOpen, curlPanelOpen, onClose]);
+
+  const handleBack = () => {
+    if (sheetOpen) {
+      setSheetOpen(false);
+      return;
+    }
+    if (historyStack.length > 1) {
+      const nextStack = historyStack.slice(0, -1);
+      const prevUrl = nextStack[nextStack.length - 1];
+      setHistoryStack(nextStack);
+      setUrlInput(prevUrl);
+      setActiveUrl(prevUrl);
+      setDismissChallengeOverlay(false);
+      setReloadNonce((n) => n + 1);
+    }
+  };
+
+  const handleReload = () => {
+    if (!activeUrl) return;
+    setLoadingPage(true);
+    setChallengeWarning(false);
+    setDismissChallengeOverlay(false);
+    setReloadNonce((n) => n + 1);
+  };
+
+  const handleImportCurlOrStream = () => {
+    const raw = curlInput.trim();
+    if (!raw) return;
+    setCurlError('');
+
+    const curlItem = parseCurlSniffInput(raw);
+    if (curlItem) {
+      addCapturedStream(curlItem);
+      setCurlInput('');
+      setCurlPanelOpen(false);
+      setSheetOpen(true);
+      return;
+    }
+
+    const extracted = extractMediaUrlsFromText(raw, activeUrl || undefined).filter((i) => i.kind !== 'image');
+    if (extracted.length > 0) {
+      for (const item of extracted) {
+        addCapturedStream({...item, sourceFrame: 'Yapıştır'});
+      }
+      setCurlInput('');
+      setCurlPanelOpen(false);
+      setSheetOpen(true);
+      return;
+    }
+
+    setCurlError(
+      isTr
+        ? 'Geçerli bir cURL komutu veya .m3u8/.mp4 akış bağlantısı bulunamadı.'
+        : 'No valid cURL command or .m3u8/.mp4 stream URL found.'
+    );
+  };
+
+  const proxyIframeSrc = useMemo(() => {
+    if (!activeUrl) return '';
+    const refParam = customReferer?.trim() ? `&ref=${encodeURIComponent(customReferer.trim())}` : '';
+    return `/api/idm-proxy?url=${encodeURIComponent(activeUrl)}${refParam}&mode=${uaMode}&_r=${reloadNonce}`;
+  }, [activeUrl, customReferer, uaMode, reloadNonce]);
+
+  const hlsCount = streams.filter((s) => s.isHls || s.ext === 'M3U8' || s.kind === 'stream').length;
+  const videoCount = streams.filter((s) => s.kind === 'video').length;
+  const audioCount = streams.filter((s) => s.kind === 'audio').length;
+
+  const filteredStreams = streams.filter((s) => {
+    if (filterKind === 'all') return true;
+    if (filterKind === 'hls') return Boolean(s.isHls || s.ext === 'M3U8' || s.kind === 'stream');
+    if (filterKind === 'video') return s.kind === 'video';
+    if (filterKind === 'audio') return s.kind === 'audio';
+    return true;
+  });
+
+  const showUtilityStrip = showUaToggle || showCurlTool;
+  const isDirtyInput = addressFocused || urlInput.trim() !== activeUrl.trim();
+  const isSecureUrl = /^https:\/\//i.test(activeUrl);
+  const displayAddressValue = addressFocused ? urlInput : formatCompactDisplayUrl(urlInput);
+
+  const compactStatusLabel =
+    streams.length > 0
+      ? isTr
+        ? `${streams.length} medya yakalandı`
+        : `${streams.length} media captured`
+      : challengeWarning
+        ? isTr
+          ? 'Doğrulama algılandı'
+          : 'Verification detected'
+        : loadingPage && activeUrl
+          ? isTr
+            ? 'Sayfa yükleniyor'
+            : 'Loading page'
+          : isTr
+            ? 'Canlı yakalama hazır'
+            : 'Live capture ready';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex flex-col bg-[#07070d] text-[var(--ink)]"
+      role="dialog"
+      aria-modal="true"
+      aria-label={isTr ? 'Canlı Yakalama Tarayıcısı' : 'Live Capture Browser'}
+    >
+      {/* Ultra-Modern Frosted Browser Chrome */}
+      <div className="relative border-b border-[var(--line)]/80 bg-[var(--surface)]/95 backdrop-blur-2xl">
+        <div className="flex items-center gap-2 px-2.5 py-2 sm:px-3.5">
+          <button
+            type="button"
+            onClick={handleBack}
+            disabled={historyStack.length <= 1 && !sheetOpen}
+            aria-label={isTr ? 'Geri' : 'Back'}
+            className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)]/90 text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95 disabled:opacity-30"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
+
+          {/* Unified Floating Address Bar (inline reload / submit saves an entire button slot) */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              navigateTo(urlInput);
+            }}
+            className={`flex h-[42px] min-w-0 flex-1 items-center gap-2 rounded-2xl border bg-[var(--inset)] pl-3 pr-1 transition-all ${
+              addressFocused
+                ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/15'
+                : 'border-[var(--line)] hover:border-[var(--line)]'
+            }`}
+          >
+            {addressFocused ? (
+              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+            ) : isSecureUrl ? (
+              <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            ) : activeUrl ? (
+              <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+            ) : (
+              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+            )}
+
+            <input
+              ref={addressInputRef}
+              type="text"
+              value={displayAddressValue}
+              onFocus={(e) => {
+                setAddressFocused(true);
+                const el = e.currentTarget;
+                window.setTimeout(() => el.select(), 0);
+              }}
+              onBlur={() => setAddressFocused(false)}
+              onChange={(e) => setUrlInput(e.target.value)}
+              placeholder={isTr ? 'Adres yaz veya ara' : 'Search or enter URL'}
+              className="min-w-0 flex-1 bg-transparent text-[13px] font-medium text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
+            />
+
+            {addressFocused && urlInput.length > 0 && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setUrlInput('')}
+                aria-label={isTr ? 'Temizle' : 'Clear'}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            {isDirtyInput || !activeUrl ? (
+              <button
+                type="submit"
+                aria-label={isTr ? 'Git' : 'Go'}
+                className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/15 text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/25 active:scale-95"
+              >
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleReload}
+                aria-label={isTr ? 'Yenile' : 'Reload'}
+                className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/80 text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-95"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingPage ? 'animate-spin text-[var(--accent)]' : ''}`} />
+              </button>
+            )}
+          </form>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (streams.length > 0) onExportAll(streams);
+              onClose();
+            }}
+            aria-label={isTr ? 'Kapat' : 'Close'}
+            className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)]/90 text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-95"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Optional Experimental Utility Strip (Mobil/PC and/or cURL/M3U8) */}
+        {showUtilityStrip && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)]/60 bg-[var(--inset)]/40 px-2.5 py-1.5 sm:px-3.5">
+            {showUaToggle && (
+              <div className="flex items-stretch gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-0.5">
+                {(
+                  [
+                    {id: 'mobile' as const, Icon: Smartphone, label: isTr ? 'Mobil' : 'Mobile'},
+                    {id: 'desktop' as const, Icon: Monitor, label: isTr ? 'Masaüstü' : 'Desktop'},
+                  ] as const
+                ).map((m) => {
+                  const active = uaMode === m.id;
+                  const ModeIcon = m.Icon;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      aria-pressed={active}
+                      aria-label={m.label}
+                      title={m.label}
+                      onClick={() => {
+                        if (uaMode === m.id) return;
+                        setUaMode(m.id);
+                        if (activeUrl) {
+                          setLoadingPage(true);
+                          setReloadNonce((n) => n + 1);
+                        }
+                      }}
+                      className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold transition-all active:scale-95 ${
+                        active
+                          ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--ink)]'
+                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <ModeIcon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[var(--accent)]' : ''}`} />
+                      {active && <span className="whitespace-nowrap break-normal">{m.label}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {showCurlTool && (
+              <button
+                type="button"
+                onClick={() => setCurlPanelOpen((v) => !v)}
+                className={`flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors active:scale-95 ${
+                  curlPanelOpen
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                    : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <Terminal className={`h-3.5 w-3.5 ${curlPanelOpen ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}`} />
+                <span className="whitespace-nowrap break-normal">cURL / M3U8</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Slim Modern Progress Track */}
+        {loadingPage && activeUrl && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-[var(--line)]/40">
+            <div className="h-full w-2/5 animate-pulse rounded-full bg-gradient-to-r from-transparent via-[var(--accent)] to-transparent" />
+          </div>
+        )}
+      </div>
+
+      {/* Optional cURL / M3U8 / Direct Stream Import Drawer */}
+      {curlPanelOpen && (
+        <div className="border-b border-[var(--line)] bg-[var(--surface)] p-3.5 shadow-xl">
+          <div className="mx-auto max-w-2xl space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Terminal className="h-4 w-4 text-[var(--accent)]" />
+                <p className="text-xs font-extrabold text-[var(--ink)]">
+                  {isTr ? 'Akış veya cURL İçe Aktar' : 'Import Stream or cURL'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCurlPanelOpen(false)}
+                aria-label={isTr ? 'Kapat' : 'Close'}
+                className="flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="text-[11px] leading-relaxed text-[var(--muted)]">
+              {isTr
+                ? 'Kendi tarayıcında videoyu başlatıp F12 → Ağ (Network) sekmesinden .m3u8 veya .mp4 isteğini "Copy as cURL" ile kopyalayıp buraya yapıştır. Çerez ve Referer otomatik korunur.'
+                : 'Play the video in your own browser, open DevTools (F12) → Network, right-click the .m3u8 or .mp4 request → Copy as cURL, and paste it here. Cookies and Referer are preserved.'}
+            </p>
+            <textarea
+              rows={3}
+              value={curlInput}
+              onChange={(e) => {
+                setCurlInput(e.target.value);
+                if (curlError) setCurlError('');
+              }}
+              placeholder={
+                isTr
+                  ? 'cURL komutu veya .m3u8 / .mp4 bağlantısı yapıştır'
+                  : 'Paste a cURL command or .m3u8 / .mp4 stream URL'
+              }
+              className="w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+            />
+            {curlError && <p className="text-xs font-semibold text-amber-400">{curlError}</p>}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleImportCurlOrStream}
+                disabled={!curlInput.trim()}
+                className="morph-accent-btn flex min-h-[44px] items-center gap-2 rounded-2xl px-4 text-xs font-extrabold disabled:opacity-45"
+              >
+                <Radar className="h-4 w-4" />
+                <span className="break-normal">{isTr ? 'Akışı Yakala & Ekle' : 'Extract & Capture'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Browser Viewport */}
+      <div className="relative flex-1 overflow-hidden bg-[#07070d]">
+        {activeUrl ? (
+          <iframe
+            ref={iframeRef}
+            key={proxyIframeSrc}
+            src={proxyIframeSrc}
+            title={isTr ? 'Canlı Yakalama Tarayıcısı' : 'Live Capture Browser'}
+            sandbox="allow-scripts allow-forms allow-presentation allow-popups-to-escape-sandbox"
+            allow="autoplay; fullscreen; encrypted-media"
+            onLoad={() => setLoadingPage(false)}
+            className="h-full w-full border-0 bg-white"
+          />
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center p-6 text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-3xl border border-[var(--line)] bg-[var(--surface)] text-[var(--accent)] shadow-xl">
+              <Radar className="h-7 w-7" />
+            </div>
+            <p className="mt-4 text-base font-extrabold tracking-tight text-[var(--ink)]">
+              {isTr ? 'Akış Tarayıcısı Hazır' : 'Stream Browser Ready'}
+            </p>
+            <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-[var(--muted)]">
+              {isTr
+                ? 'Yukarıya bir adres yaz veya arama yap. Videoyu oynattığında medya akışları otomatik yakalanır.'
+                : 'Enter a URL or search above. Media streams are captured automatically as soon as playback starts.'}
+            </p>
+          </div>
+        )}
+
+        {/* Modern Human-Verification Challenge Overlay (replaces stuck infinite verification spinners) */}
+        {challengeWarning && !dismissChallengeOverlay && activeUrl && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#07070d]/92 p-4 backdrop-blur-md">
+            <div className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-2xl">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/12 text-amber-400">
+                  <ShieldAlert className="h-6 w-6" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-[15px] font-extrabold tracking-tight text-[var(--ink)]">
+                    {isTr ? 'Site insan doğrulaması istedi' : 'Site requested human verification'}
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
+                    {isTr
+                      ? 'Web önizleme tarayıcısında site doğrulamaları tamamlanamaz. Siteyi kendi tarayıcında açıp videoyu oynatarak akış veya cURL adresini buraya yapıştırabilirsin; Android uygulamasında doğrulama otomatik geçer.'
+                      : 'Site bot checks cannot complete inside a web preview frame. Open the page in your own browser and paste the stream or cURL here; the Android app handles verification natively.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDismissChallengeOverlay(true);
+                    setCurlPanelOpen(true);
+                  }}
+                  className="morph-accent-btn flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl text-xs font-extrabold shadow-md active:scale-[0.99]"
+                >
+                  <Terminal className="h-4 w-4" />
+                  <span className="break-normal">
+                    {isTr ? 'Akış / cURL Yapıştır' : 'Paste Stream / cURL'}
+                  </span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={activeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                    <span className="whitespace-nowrap break-normal">
+                      {isTr ? 'Tarayıcıda Aç' : 'Open Browser'}
+                    </span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleReload}
+                    className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                    <span className="whitespace-nowrap break-normal">
+                      {isTr ? 'Tekrar Dene' : 'Try Again'}
+                    </span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDismissChallengeOverlay(true)}
+                  className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)]/70 bg-transparent px-3 text-[11px] font-semibold text-[var(--muted)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)]"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  <span className="break-normal">
+                    {isTr ? 'Sayfayı yine de göster' : 'Show page anyway'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modern Floating Stream Capture Dock (zero decorative status dots) */}
+        <button
+          type="button"
+          onClick={() => setSheetOpen(true)}
+          className={`absolute bottom-4 right-4 z-20 flex min-h-[46px] items-center gap-2 rounded-2xl border px-3.5 text-xs font-extrabold shadow-2xl backdrop-blur-xl transition-all active:scale-95 ${
+            streams.length > 0
+              ? 'morph-accent-btn border-white/20 shadow-[var(--accent)]/25'
+              : 'border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] hover:border-[var(--accent)]'
+          }`}
+        >
+          {streams.length > 0 ? (
+            <Download className="h-4 w-4 shrink-0" />
+          ) : (
+            <Radar className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+          )}
+          <span className="font-mono-num whitespace-nowrap break-normal">
+            {streams.length > 0
+              ? isTr
+                ? `${streams.length} Akış · İndir`
+                : `${streams.length} Streams · Save`
+              : isTr
+                ? '0 Akış'
+                : '0 Streams'}
+          </span>
+          <ChevronUp className="h-3.5 w-3.5 shrink-0 opacity-75" />
+        </button>
+
+        {/* Modern Slide-Up / Centered Captured Media Sheet */}
+        {sheetOpen && (
+          <div
+            className="absolute inset-0 z-30 flex items-end justify-center bg-black/70 p-2.5 backdrop-blur-sm sm:items-center sm:p-4"
+            onClick={() => setSheetOpen(false)}
+          >
+            <div
+              className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--line)] sm:hidden" />
+
+              {/* Single-Row Modern Sheet Header — Title + Crisp Aligned Icon Actions */}
+              <div className="flex items-center justify-between gap-2 pb-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="truncate text-[15px] font-extrabold tracking-tight text-[var(--ink)]">
+                      {isTr ? 'Yakalanan Medya' : 'Captured Media'}
+                    </h3>
+                    <span className="font-mono-num shrink-0 text-xs font-bold text-[var(--accent-text)]">
+                      · {streams.length}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px] font-medium text-[var(--muted)]">
+                    {isTr ? 'Kalite seç veya tek dokunuşla indir' : 'Pick quality or download in one tap'}
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {streams.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onExportAll(streams);
+                          onClose();
+                        }}
+                        aria-label={isTr ? 'Tümünü Listeye Aktar' : 'Export All to List'}
+                        title={isTr ? 'Tümünü Aktar' : 'Export All'}
+                        className="flex h-[42px] w-[42px] items-center justify-center rounded-2xl border border-[var(--accent)]/45 bg-[var(--accent-soft)] text-[var(--accent)] transition-colors hover:border-[var(--accent)] active:scale-95"
+                      >
+                        <FolderDown className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          seenUrlsRef.current.clear();
+                          setStreams([]);
+                          setFilterKind('all');
+                        }}
+                        aria-label={isTr ? 'Listeyi Temizle' : 'Clear List'}
+                        title={isTr ? 'Temizle' : 'Clear'}
+                        className="flex h-[42px] w-[42px] items-center justify-center rounded-2xl border border-rose-500/35 bg-rose-500/10 text-rose-400 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20 active:scale-95"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSheetOpen(false)}
+                    aria-label={isTr ? 'Kapat' : 'Close'}
+                    title={isTr ? 'Kapat' : 'Close'}
+                    className="flex h-[42px] w-[42px] items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-95"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Single-Row Icon-First Expanding Filter Rail (only shown when multiple media types exist) */}
+              {(() => {
+                const distinctTypes = [hlsCount > 0, videoCount > 0, audioCount > 0].filter(Boolean).length;
+                if (streams.length === 0 || distinctTypes <= 1) return null;
+                const filterTabs = [
+                  {id: 'all' as const, Icon: Layers, label: isTr ? 'Tümü' : 'All', count: streams.length},
+                  ...(hlsCount > 0 ? [{id: 'hls' as const, Icon: Radio, label: 'HLS', count: hlsCount}] : []),
+                  ...(videoCount > 0 ? [{id: 'video' as const, Icon: Film, label: 'Video', count: videoCount}] : []),
+                  ...(audioCount > 0
+                    ? [{id: 'audio' as const, Icon: Music, label: isTr ? 'Ses' : 'Audio', count: audioCount}]
+                    : []),
+                ];
+                return (
+                  <div className="mb-3 flex w-full items-stretch gap-1 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1">
+                    {filterTabs.map((f) => {
+                      const active = filterKind === f.id;
+                      const TabIcon = f.Icon;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          aria-pressed={active}
+                          aria-label={`${f.label} (${f.count})`}
+                          title={`${f.label} (${f.count})`}
+                          onClick={() => setFilterKind(f.id)}
+                          className={`flex min-h-[42px] min-w-[46px] basis-0 items-center justify-center overflow-hidden rounded-xl border text-xs font-bold transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] active:scale-[0.98] ${
+                            active
+                              ? 'grow-[2.8] gap-1.5 border-[var(--accent)]/65 bg-[var(--accent-soft)] px-3 text-[var(--ink)] shadow-sm'
+                              : 'grow-[0.9] gap-1 border-transparent bg-transparent px-1.5 text-[var(--muted)] hover:bg-[var(--surface)]/50 hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          <TabIcon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[var(--accent)]' : ''}`} />
+                          {active ? (
+                            <span className="font-mono-num whitespace-nowrap break-normal">
+                              {f.label} · {f.count}
+                            </span>
+                          ) : (
+                            <span className="font-mono-num text-[11px]">{f.count}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              {/* Captured Streams List */}
+              <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
+                {filteredStreams.length === 0 ? (
+                  <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-5 text-center">
+                    <p className="text-xs font-extrabold text-[var(--ink)]">
+                      {isTr ? 'Henüz medya yakalanmadı' : 'No media captured yet'}
+                    </p>
+                    <p className="text-xs leading-relaxed text-[var(--muted)]">
+                      {isTr
+                        ? 'Sayfadaki videoyu oynat tuşuna bas. Doğrulama isteyen sitelerde akış veya cURL adresini doğrudan yapıştırabilirsin.'
+                        : 'Press play on the video. For verification-protected sites, paste a stream URL or cURL command directly.'}
+                    </p>
+                    <div className="flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSheetOpen(false);
+                          setCurlPanelOpen(true);
+                        }}
+                        className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
+                        <span className="break-normal">
+                          {isTr ? 'cURL / Akış Yapıştır' : 'Paste cURL / Stream'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  filteredStreams.map((item, idx) => {
+                    const isHls = Boolean(item.isHls || item.ext === 'M3U8');
+                    const isAudio = item.kind === 'audio';
+                    const durLabel =
+                      item.durationSec && item.durationSec > 0
+                        ? `${Math.floor(item.durationSec / 60)}:${String(item.durationSec % 60).padStart(2, '0')}`
+                        : null;
+                    const metaParts: string[] = [isHls ? 'HLS' : item.ext];
+                    if (item.sizeBytes && item.sizeBytes > 0) metaParts.push(formatBytes(item.sizeBytes));
+                    else if (probingUrls[item.url]) metaParts.push(isTr ? 'Ölçülüyor' : 'Probing');
+                    else if (isHls) metaParts.push('MP4');
+                    if (durLabel) metaParts.push(durLabel);
+                    if (item.sourceFrame) metaParts.push(item.sourceFrame);
+
+                    return (
+                      <div
+                        key={`${item.url}-${idx}`}
+                        className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                              isHls
+                                ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-400'
+                                : isAudio
+                                  ? 'border-sky-500/35 bg-sky-500/12 text-sky-400'
+                                  : 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)]'
+                            }`}
+                          >
+                            {isHls ? (
+                              <Radio className="h-4.5 w-4.5" />
+                            ) : isAudio ? (
+                              <Music className="h-4.5 w-4.5" />
+                            ) : (
+                              <Film className="h-4.5 w-4.5" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-bold text-[var(--ink)]">{item.label}</p>
+                            <p className="font-mono-num mt-0.5 truncate text-[11px] font-medium text-[var(--muted)]">
+                              {metaParts.join(' · ')}
+                            </p>
+                          </div>
+                        </div>
+                        <p className="mt-2 truncate font-mono text-[10px] text-[var(--muted)]/75">{item.url}</p>
+
+                        {item.variants && item.variants.length > 0 && (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-bold text-[var(--muted)]">
+                              {isTr ? 'Kalite:' : 'Quality:'}
+                            </span>
+                            {item.variants.slice(0, 6).map((v, vi) => (
+                              <button
+                                key={`${v.url}-${vi}`}
+                                type="button"
+                                onClick={() => {
+                                  onExportAll(streams);
+                                  onClose();
+                                  onQuickDownload(item, v.url, true);
+                                }}
+                                className="font-mono-num flex min-h-[42px] items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span>{v.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onExportAll(streams);
+                              onClose();
+                              onQuickDownload(item);
+                            }}
+                            className="morph-accent-btn flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span className="break-normal">
+                              {isHls
+                                ? isTr
+                                  ? 'Hızlı İndir (HLS→MP4)'
+                                  : 'Quick Download (HLS→MP4)'
+                                : isTr
+                                  ? 'Hızlı İndir'
+                                  : 'Quick Download'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(item.url);
+                              setCopiedUrl(item.url);
+                              window.setTimeout(() => setCopiedUrl((c) => (c === item.url ? null : c)), 1500);
+                            }}
+                            className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                          >
+                            {copiedUrl === item.url ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                            <span>{copiedUrl === item.url ? (isTr ? 'Kopyalandı' : 'Copied') : isTr ? 'Kopyala' : 'Copy'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Sleek Bottom Status Bar (zero decorative dots, zero ellipsis truncation) */}
+      {showStatusBar && (
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--line)]/80 bg-[var(--surface)]/95 px-3 py-2 text-[11px] backdrop-blur-xl">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Radar
+              className={`h-3.5 w-3.5 shrink-0 ${
+                streams.length > 0
+                  ? 'text-emerald-400'
+                  : challengeWarning
+                    ? 'text-amber-400'
+                    : 'text-[var(--accent)]'
+              }`}
+            />
+            <span
+              className={`whitespace-nowrap break-normal font-semibold ${
+                streams.length > 0
+                  ? 'text-emerald-400'
+                  : challengeWarning
+                    ? 'text-amber-300'
+                    : 'text-[var(--muted)]'
+              }`}
+            >
+              {compactStatusLabel}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 text-[11px] font-bold text-[var(--muted)]">
+            {uaMode === 'desktop' ? (
+              <Monitor className="h-3.5 w-3.5" />
+            ) : (
+              <Smartphone className="h-3.5 w-3.5" />
+            )}
+            <span className="whitespace-nowrap break-normal">
+              {uaMode === 'desktop' ? 'PC' : isTr ? 'Mobil' : 'Mobile'}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

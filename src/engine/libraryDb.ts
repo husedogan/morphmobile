@@ -89,6 +89,10 @@ export const DEFAULT_PREFS: Prefs = {
   expSnifferSizeProbe: false,
   expSnifferMiniPreview: false,
   expSnifferKeepResults: false,
+  expSnifferShowUaToggle: false,
+  expSnifferShowCurlTool: false,
+  expSnifferShowStatusBar: true,
+  expSnifferBrowserMode: 'mobile',
 };
 
 export function loadPrefs(): Prefs {

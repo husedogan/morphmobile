@@ -452,11 +452,20 @@ async function readResponseWithProgress(
   return new Blob(chunks, {type: contentType.split(';')[0].trim() || 'application/octet-stream'});
 }
 
+export interface LinkDownloadExtraOptions {
+  referer?: string;
+  origin?: string;
+  cookie?: string;
+  userAgent?: string;
+  hlsMux?: boolean;
+  forceHls?: boolean;
+}
+
 async function downloadNativeHlsStream(
   playlistUrl: string,
   title: string,
   prefs: Prefs,
-  extraOptions: {referer?: string; userAgent?: string} | undefined,
+  extraOptions: LinkDownloadExtraOptions | undefined,
   onProgress: (ratio: number, step: string) => void,
   signal?: AbortSignal
 ): Promise<ExportItem> {
@@ -482,6 +491,8 @@ async function downloadNativeHlsStream(
       url: playlistUrl,
       title,
       referer: extraOptions?.referer?.trim() || undefined,
+      origin: extraOptions?.origin?.trim() || undefined,
+      cookie: extraOptions?.cookie?.trim() || undefined,
       userAgent: extraOptions?.userAgent?.trim() || undefined,
       concurrentFragments: prefs.concurrentFragments ?? 4,
       processId: procId,
@@ -516,7 +527,7 @@ async function finalizeNativeDiskDownload(
   prefs: Prefs,
   onProgress: (ratio: number, step: string) => void,
   signal?: AbortSignal,
-  extraOptions?: {referer?: string; userAgent?: string; hlsMux?: boolean}
+  extraOptions?: LinkDownloadExtraOptions
 ): Promise<ExportItem> {
   const lang = prefs.lang || 'tr';
   if (resolved?.expectedBytes) {
@@ -529,6 +540,8 @@ async function finalizeNativeDiskDownload(
   onProgress(0.24, initialName);
 
   const effectiveReferer = resolved?.headers?.Referer || resolved?.headers?.referer || extraOptions?.referer || '';
+  const effectiveOrigin = resolved?.headers?.Origin || resolved?.headers?.origin || extraOptions?.origin || '';
+  const effectiveCookie = resolved?.headers?.Cookie || resolved?.headers?.cookie || extraOptions?.cookie || '';
   const effectiveUa = resolved?.headers?.['User-Agent'] || extraOptions?.userAgent || '';
 
   // Primary Android native disk downloader (multi-connection Range + pause/resume .morphpart, zero RAM limit)
@@ -561,6 +574,8 @@ async function finalizeNativeDiskDownload(
         url: urlToFetch,
         fileName: fileNameHint,
         referer: refererHdr || undefined,
+        origin: effectiveOrigin || undefined,
+        cookie: effectiveCookie || undefined,
         userAgent: uaHdr || undefined,
         connections: prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4,
         processId: procId,
@@ -593,6 +608,22 @@ async function finalizeNativeDiskDownload(
       throw new Error('Cancelled');
     }
     const errMsg = nativeDiskErr instanceof Error ? nativeDiskErr.message : String(nativeDiskErr);
+    if (errMsg.includes('HLS_MANIFEST_DETECTED')) {
+      return await downloadNativeHlsStream(
+        targetUrl,
+        title,
+        prefs,
+        {
+          ...extraOptions,
+          referer: effectiveReferer || extraOptions?.referer,
+          origin: effectiveOrigin || extraOptions?.origin,
+          cookie: effectiveCookie || extraOptions?.cookie,
+          userAgent: effectiveUa || extraOptions?.userAgent,
+        },
+        onProgress,
+        signal
+      );
+    }
     if (/HTML|koruma sayfası|web sayfası/i.test(errMsg)) {
       // Attempt one-shot HTML/iframe extraction before giving up
       try {
@@ -783,7 +814,7 @@ async function runSingleEngineAttempt(
   diag: DiagnosticSession,
   onProgress: (ratio: number, step: string) => void,
   signal?: AbortSignal,
-  extraOptions?: {referer?: string; userAgent?: string; hlsMux?: boolean}
+  extraOptions?: LinkDownloadExtraOptions
 ): Promise<ExportItem> {
   const quality: VideoQualityPref = prefs.preferredVideoQuality || '720p';
   const lang = prefs.lang || 'tr';
@@ -1071,10 +1102,14 @@ async function runSingleEngineAttempt(
   }
 
   // Built-in Web mode: try Parallel HTTP Range Chunked Accelerator ONLY for direct non-social files (>= 1.5 MB)
-  if (prefs.proDlRangeAccel !== false && !ytId && !isSocialPlatformUrl(normalized)) {
+  const webExtraHeaders: Record<string, string> = {};
+  if (extraOptions?.referer?.trim()) webExtraHeaders.Referer = extraOptions.referer.trim();
+  if (extraOptions?.origin?.trim()) webExtraHeaders.Origin = extraOptions.origin.trim();
+  if (prefs.proDlRangeAccel !== false && !ytId && !isSocialPlatformUrl(normalized) && !extraOptions?.forceHls) {
     const rangeConns = prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4;
     const rangeRes = await downloadWithParallelRange({
       url: normalized,
+      headers: Object.keys(webExtraHeaders).length > 0 ? webExtraHeaders : undefined,
       connections: rangeConns,
       enableResumeCache: prefs.proDlRangeResumeCache !== false,
       lang,
@@ -1118,11 +1153,20 @@ async function runSingleEngineAttempt(
     }
   }
 
-  // Built-in Web mode fallback via Express /api/download-link (handles HTML social extraction & non-Range servers)
+  // Built-in Web mode fallback via Express /api/download-link (handles HTML social extraction, HLS muxing & protected headers)
   const res = await fetch('/api/download-link', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({url: normalized, format: mode, quality}),
+    body: JSON.stringify({
+      url: normalized,
+      format: mode,
+      quality,
+      referer: extraOptions?.referer?.trim() || undefined,
+      origin: extraOptions?.origin?.trim() || undefined,
+      cookie: extraOptions?.cookie?.trim() || undefined,
+      userAgent: extraOptions?.userAgent?.trim() || undefined,
+      forceHls: extraOptions?.forceHls === true ? true : undefined,
+    }),
     signal,
   });
   if (!res.ok) {
@@ -1245,7 +1289,7 @@ async function downloadAndMuxHlsStream(
   playlistUrl: string,
   mode: string,
   title: string,
-  extraOptions: {referer?: string; userAgent?: string} | undefined,
+  extraOptions: LinkDownloadExtraOptions | undefined,
   lang: 'tr' | 'en',
   onProgress: (ratio: number, step: string) => void,
   signal?: AbortSignal
@@ -1255,6 +1299,12 @@ async function downloadAndMuxHlsStream(
   };
   if (extraOptions?.referer?.trim()) {
     headers['Referer'] = extraOptions.referer.trim();
+  }
+  if (extraOptions?.origin?.trim()) {
+    headers['Origin'] = extraOptions.origin.trim();
+  }
+  if (extraOptions?.cookie?.trim()) {
+    headers['Cookie'] = extraOptions.cookie.trim();
   }
 
   onProgress(0.14, lang === 'tr' ? 'HLS (.m3u8) listesi okunuyor…' : 'Reading HLS (.m3u8) playlist…');
@@ -1363,7 +1413,7 @@ export async function downloadBuiltInLink(
   onProgress: (ratio: number, step: string) => void,
   signal?: AbortSignal,
   prefs?: Prefs,
-  extraOptions?: {referer?: string; userAgent?: string; hlsMux?: boolean}
+  extraOptions?: LinkDownloadExtraOptions
 ): Promise<ExportItem> {
   const effectivePrefs: Prefs = prefs ?? {
     theme: 'dark',
@@ -1442,11 +1492,13 @@ export async function downloadBuiltInLink(
     }
   }
 
-  // HLS (.m3u8) -> Single MP4/MP3 Muxer when enabled
-  const looksLikeHls = /\.m3u8(?:[?#&]|$)|\/hls2?\//i.test(normalized);
+  // HLS (.m3u8 or extensionless manifest flagged by IDM sniffer) -> Single MP4/MP3 Muxer
+  const looksLikeHls =
+    Boolean(extraOptions?.forceHls) ||
+    /\.m3u8(?:[?#&]|$)|\/hls2?\//i.test(normalized);
   if (
     looksLikeHls &&
-    (Boolean(effectivePrefs.expSnifferHlsMux) || extraOptions?.hlsMux === true) &&
+    (Boolean(extraOptions?.forceHls) || Boolean(effectivePrefs.expSnifferHlsMux) || extraOptions?.hlsMux === true) &&
     extraOptions?.hlsMux !== false
   ) {
     // On Android APK, use native parallel HLS -> MediaMuxer first (zero 150 MB limit)

@@ -1,6 +1,6 @@
 # Morph
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.2.65--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.2.67--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -59,8 +59,9 @@
 - **Uygulama İçi Önizleme & Yerel Dosya/Klasör Açma:** Bellekteki çıktılarla birlikte yalnızca diskte (`nativeUri`) bulunan dosyalar da `Capacitor.convertFileSrc` ile önizlenebilir; Android'de **Dosyayı Aç** (`FileProvider`) ve **Klasörü Aç** (`Download/Morph`) düğmeleri doğrudan sistem uygulamalarına bağlanır.
 - Tek satırlı sade sonuç özeti (`Kaynak · Çıktı · Tasarruf`), çerçeveli eylem düğmeleri ve kademeli araç başlatıcıları.
 
-## Son Değişiklikler (v1.2.65 Beta)
+## Son Değişiklikler (v1.2.67 Beta)
 
+- **Bağlantı İndirici & Canlı Akış Yakalayıcı Tarayıcı Yenilemesi (`LinkDownloaderPro.tsx`, `WebIdmBrowserModal.tsx`, `SettingsScreen.tsx`, `server.ts`, `linkMetadata.ts`):** Bağlantı İndirici baştan sona yeniden tasarlandı; birleşik link + yapıştır çubuğu, genişleyen/daralan ikon-öncelikli mod/format/araç şeritleri, ilk ekranda ana **İndir** düğmesi ve tek satır 4 sütunlu motor seçici eklendi. Canlı Yakalama Tarayıcısında arama/form yönlendirme, insan doğrulaması uyarı ekranı, adres çubuğu içi yenileme/git, tek satırlı simgeli **Yakalanan Medya** başlığı, temiz medya türü kartları ve Deneysel tarayıcı araç çubuğu özelleştirme seçenekleri sunuldu.
 - **Kitaplık Klasör Simgesi Boyut Çubuğu & 3 Saniye Basılı Tutarak Düzenleme (`LibraryScreen.tsx`):** Kitaplık klasör şeridindeki mevcut klasör ve `Tümü` simgelerinin üzerine **3 saniye** basılı tutulduğunda açılan düzenleyici kartı içinde aktif temaya uyumlu **Simge Boyutu (`28px`–`52px`)** kaydırma barı, `-`/`+` ince ayar düğmeleri ve `36px` sıfırlama seçeneği eklendi; boyut ve simge seçimleri `localStorage` üzerinden kalıcı saklanır.
 - **Native Disk İndirici (Sınırsız Boyut, RAM Limiti Yok — `v1.2.59`):** Android APK içindeki doğrudan akış indirmelerinde `80 MB` RAM tamponu ve `Base64` bellek sınırı kaldırılarak `MorphEnginesPlugin.downloadUrlToDisk` + `RandomAccessFile` tabanlı çok bağlantılı HTTP `Range` disk yazıcıya geçildi. Canlı hız/ETA olayları (`diskProgress`), iptal/devam (`.morphpart`) desteği, sıkı HTML/Cloudflare challenge engeli ve `MediaScanner` kaydı eklendi.
 - **Sniffer Cookie, Frame Referer & Uzantısız Akış Yakalama (`v1.2.59`):** Uygulama içi `openMediaSnifferBrowser` tarayıcısında `CookieManager` ve alt-çerçeve (`frameUrl`) `Referer` takibi eklendi; uzantısız `/hls`, `playlist`, `manifest`, `master.txt`, `chunklist` ve `videoplayback` akışları ile `#EXT-X-BYTERANGE` / ayrı `#EXT-X-MEDIA:TYPE=AUDIO` HLS akışları desteklendi. `MediaMuxer` TS birleştirici dinamik örnek tamponuna geçirildi ve sessiz `.ts` geri dönüşü kaldırılarak açık tanı hatası üretildi.
