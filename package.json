@@ -1,7 +1,7 @@
 {
   "name": "morph",
   "private": true,
-  "version": "1.2.57",
+  "version": "1.2.61",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "check:version": "node scripts/check-version.mjs",
     "android:prepare": "node scripts/prepare-android.mjs",
     "android:sync": "npm run build && npx cap sync android && node scripts/prepare-android.mjs"
   },

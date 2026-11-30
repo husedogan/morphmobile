@@ -13,6 +13,7 @@ import {
 } from '../data/models';
 import {DiagnosticSession} from './downloadDiagnostics';
 import {runLocalFfmpegTool} from './ffmpegOps';
+import {sniffMediaStreams} from './linkMetadata';
 import {
   BROWSER_USER_AGENT,
   HttpJsonFetcher,
@@ -20,7 +21,9 @@ import {
   extractYouTubeId,
   isInstagramUrl,
   isSocialPlatformUrl,
+  looksLikeCloudflareChallenge,
   resolveMediaFromHtml,
+  resolveMediaFromHtmlWithIframes,
   resolvePlatformMedia,
   rewriteCloudDirectUrl,
 } from './mediaUrlResolver';
@@ -525,65 +528,113 @@ async function finalizeNativeDiskDownload(
   const initialName = guessFilename(targetUrl, initialGuessMime, resolved?.suggestedName);
   onProgress(0.24, initialName);
 
-  // Try parallel HTTP Range chunked accelerator on native Android for direct files <= 80 MB
-  if (prefs.proDlRangeAccel !== false && !extractYouTubeId(targetUrl)) {
+  const effectiveReferer = resolved?.headers?.Referer || resolved?.headers?.referer || extraOptions?.referer || '';
+  const effectiveUa = resolved?.headers?.['User-Agent'] || extraOptions?.userAgent || '';
+
+  // Primary Android native disk downloader (multi-connection Range + pause/resume .morphpart, zero RAM limit)
+  const runNativeDiskJob = async (
+    urlToFetch: string,
+    fileNameHint: string,
+    refererHdr: string,
+    uaHdr: string
+  ): Promise<ExportItem> => {
+    await ensureStoragePermission(true);
+    const procId = `morph-disk-${Date.now().toString(36)}`;
+    let listener: PluginListenerHandle | null = null;
+    const onAbort = () => {
+      MorphEnginesNative.cancelDiskDownload({processId: procId}).catch(() => {});
+    };
+    signal?.addEventListener('abort', onAbort, {once: true});
     try {
-      const rangeConns = prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4;
-      const rangeRes = await downloadWithParallelRange({
-        url: targetUrl,
-        headers: resolved?.headers,
-        connections: rangeConns,
-        enableResumeCache: prefs.proDlRangeResumeCache !== false,
-        maxBytes: 80 * 1024 * 1024,
-        lang,
-        signal,
-        onProbeReady: (probe) => {
-          if (probe.contentLength > 0) {
-            checkNetworkPolicyAgainstStatus(net, prefs, probe.contentLength, lang);
-          }
-        },
-        onProgress,
+      listener = await MorphEnginesNative.addListener('diskProgress', (ev) => {
+        if (ev.processId !== procId || signal?.aborted) return;
+        const speedStr = ev.speedBps > 0 ? ` · ${formatBytes(ev.speedBps)}/sn` : '';
+        if (ev.total > 0) {
+          const ratio = Math.min(0.96, 0.24 + (ev.bytes / ev.total) * 0.72);
+          onProgress(ratio, `${formatBytes(ev.bytes)} / ${formatBytes(ev.total)}${speedStr}`);
+        } else if (ev.bytes > 0) {
+          onProgress(0.6, `${formatBytes(ev.bytes)}${speedStr}`);
+        }
       });
-      if (rangeRes) {
-        const finalName = guessFilename(targetUrl, rangeRes.contentType, resolved?.suggestedName || rangeRes.filename);
-        const finalExt = finalName.includes('.') ? finalName.split('.').pop()!.toLowerCase() : '';
-        const finalMime = rangeRes.contentType || mimeFromExt(finalExt) || initialGuessMime;
-        const finalMedia = await convertVideoBlobToMp3IfRequested(
-          rangeRes.blob,
-          finalName,
-          finalMime,
-          mode,
-          onProgress,
-          signal
+
+      const res = await MorphEnginesNative.downloadUrlToDisk({
+        url: urlToFetch,
+        fileName: fileNameHint,
+        referer: refererHdr || undefined,
+        userAgent: uaHdr || undefined,
+        connections: prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4,
+        processId: procId,
+      });
+
+      const finalMime = res.mimeType || mimeFromExt(res.fileName.split('.').pop() || 'mp4') || initialGuessMime;
+      onProgress(0.98, res.fileName);
+      return {
+        id: createId(),
+        name: res.fileName,
+        mime: finalMime,
+        size: res.size,
+        createdAt: Date.now(),
+        tool: title,
+        blob: new Blob([], {type: finalMime}),
+        nativeUri: res.uri,
+        nativePath: `Morph/${res.fileName}`,
+        nativeDirectory: Directory.Documents,
+      };
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+      if (listener) await listener.remove().catch(() => {});
+    }
+  };
+
+  try {
+    return await runNativeDiskJob(targetUrl, initialName, effectiveReferer, effectiveUa);
+  } catch (nativeDiskErr) {
+    if (signal?.aborted || (nativeDiskErr instanceof Error && /cancelled|iptal/i.test(nativeDiskErr.message))) {
+      throw new Error('Cancelled');
+    }
+    const errMsg = nativeDiskErr instanceof Error ? nativeDiskErr.message : String(nativeDiskErr);
+    if (/HTML|koruma sayfası|web sayfası/i.test(errMsg)) {
+      // Attempt one-shot HTML/iframe extraction before giving up
+      try {
+        const htmlRes = await nativeHttpFetcher.fetchText(
+          targetUrl,
+          effectiveReferer ? {Referer: effectiveReferer} : undefined
         );
-        await ensureStoragePermission(true);
-        const relPath = `Morph/${sanitizeNativeFilename(finalMedia.filename)}`;
-        const nativeUri = await writeBlobToNativeChunked(finalMedia.blob, relPath, Directory.Documents);
-        onProgress(0.98, finalMedia.filename);
-        return {
-          id: createId(),
-          name: finalMedia.filename,
-          mime: finalMedia.mime,
-          size: finalMedia.blob.size,
-          createdAt: Date.now(),
-          tool: title,
-          blob: finalMedia.mime.startsWith('image/') && finalMedia.blob.size <= MAX_NATIVE_IMAGE_PREVIEW_BYTES
-            ? finalMedia.blob
-            : new Blob([], {type: finalMedia.mime}),
-          previewUrl:
-            finalMedia.mime.startsWith('image/') && finalMedia.blob.size <= MAX_NATIVE_IMAGE_PREVIEW_BYTES
-              ? URL.createObjectURL(finalMedia.blob)
-              : undefined,
-          nativeUri,
-          nativePath: relPath,
-          nativeDirectory: Directory.Documents,
-        };
+        if (looksLikeCloudflareChallenge(htmlRes.text)) {
+          throw new Error(
+            'Site Cloudflare koruması döndürdü. Akış Avcısı (Tarayıcıda Aç & Yakala) ile doğrulamayı geçip yakalayabilirsiniz.'
+          );
+        }
+        const nested = await resolveMediaFromHtmlWithIframes(
+          htmlRes.text,
+          mode,
+          htmlRes.finalUrl || targetUrl,
+          nativeHttpFetcher
+        );
+        if (nested?.url) {
+          if (/\.m3u8(?:[?#&]|$)|\/hls2?\//i.test(nested.url) && extraOptions?.hlsMux !== false) {
+            return await downloadNativeHlsStream(
+              nested.url,
+              title,
+              prefs,
+              {...extraOptions, referer: nested.referer || effectiveReferer},
+              onProgress,
+              signal
+            );
+          }
+          const nestedName = guessFilename(nested.url, initialGuessMime, resolved?.suggestedName);
+          return await runNativeDiskJob(nested.url, nestedName, nested.referer || effectiveReferer, effectiveUa);
+        }
+      } catch (nestedErr) {
+        if (nestedErr instanceof Error && /Cloudflare|Cancelled/i.test(nestedErr.message)) {
+          throw nestedErr;
+        }
       }
-    } catch (err) {
-      if (err instanceof NetworkPolicyBlockedError || (err instanceof Error && err.message === 'Cancelled')) {
-        throw err;
-      }
-      // Fall back cleanly to native disk streaming
+      throw nativeDiskErr;
+    }
+    // Only fall back to Capacitor Filesystem.downloadFile if downloadUrlToDisk method itself is unavailable
+    if (!/not implemented|unimplemented|does not exist/i.test(errMsg)) {
+      throw nativeDiskErr;
     }
   }
 
@@ -620,17 +671,25 @@ async function finalizeNativeDiskDownload(
       }
       return await downloadAndMuxHlsStream(targetUrl, mode, title, extraOptions, lang, onProgress, signal);
     }
-    const extractedUrl = resolveMediaFromHtml(htmlContent, mode, targetUrl);
+    const nested = await resolveMediaFromHtmlWithIframes(htmlContent, mode, targetUrl, nativeHttpFetcher);
+    const extractedUrl = nested?.url || resolveMediaFromHtml(htmlContent, mode, targetUrl);
     if (!extractedUrl) {
       throw new Error(
         isInstagramUrl(targetUrl)
           ? 'Instagram medya akışı doğrulamaya takıldı. Yedek indirici (Cobalt / yt-dlp) veya çerez profili ile deneyebilirsin.'
-          : 'Bu bağlantıdan doğrudan medya akışı çıkarılamadı. Farklı bir indirme motoru (NewPipe / yt-dlp / Cobalt) deneyebilirsin.'
+          : 'Bu bağlantıdan doğrudan medya akışı çıkarılamadı. Akış Avcısı (Tarayıcıda Aç & Yakala) veya farklı bir motor deneyebilirsin.'
       );
     }
     finalName = guessFilename(extractedUrl, initialGuessMime, resolved?.suggestedName);
     onProgress(0.35, finalName);
-    diskFile = await streamNativeUrlToDisk(extractedUrl, finalName, undefined, undefined, onProgress, signal);
+    diskFile = await streamNativeUrlToDisk(
+      extractedUrl,
+      finalName,
+      nested?.referer ? {Referer: nested.referer} : undefined,
+      undefined,
+      onProgress,
+      signal
+    );
     if (diskFile.size === 0) {
       await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
       throw new Error('Çözümlenen medya akışı boş (0 B) döndü.');
@@ -943,13 +1002,50 @@ async function runSingleEngineAttempt(
 
   if (isNativeApp()) {
     if (signal?.aborted) throw new Error('Cancelled');
-    const resolvedPlatform = await resolvePlatformMedia(normalized, mode, nativeHttpFetcher, quality);
+    let resolvedPlatform = await resolvePlatformMedia(normalized, mode, nativeHttpFetcher, quality);
     if (signal?.aborted) throw new Error('Cancelled');
 
     if (ytId && !resolvedPlatform) {
       throw new Error(
         'Dahili motor bu YouTube videosunda doğrulama engeline takıldı. Ayarlar veya üst çubuktan NewPipe ya da yt-dlp Yerel Motoru seçip tekrar deneyebilirsin.'
       );
+    }
+
+    const looksDirectBinary = /\.(?:mp4|m4v|webm|mov|mkv|mp3|m4a|aac|ogg|wav|flac|jpg|jpeg|png|webp|gif|pdf|zip|m3u8)(?:[?#]|$)/i.test(
+      normalized
+    );
+    if (!resolvedPlatform && !looksDirectBinary && mode !== 'thumbnail') {
+      try {
+        const sniffed = await sniffMediaStreams(normalized, signal, {
+          followIframes: true,
+          useNativeFetch: true,
+          referer: extraOptions?.referer,
+          userAgent: extraOptions?.userAgent,
+        });
+        const best = sniffed.find((s) => s.kind === 'stream' || s.kind === 'video') || sniffed[0];
+        if (best?.url) {
+          if (best.ext === 'M3U8' && extraOptions?.hlsMux !== false) {
+            return await downloadNativeHlsStream(
+              best.url,
+              title,
+              prefs,
+              {
+                ...extraOptions,
+                referer: extraOptions?.referer || best.referer || best.frameUrl,
+              },
+              onProgress,
+              signal
+            );
+          }
+          resolvedPlatform = {
+            url: best.url,
+            frameUrl: best.frameUrl,
+            headers: best.referer || best.frameUrl ? {Referer: best.referer || best.frameUrl || ''} : undefined,
+          };
+        }
+      } catch {
+        // Proceed cleanly to disk probe
+      }
     }
 
     diag.step(
@@ -1222,8 +1318,8 @@ async function downloadAndMuxHlsStream(
     if (totalBytes > MAX_FFMPEG_WASM_INPUT_BYTES) {
       throw new Error(
         lang === 'tr'
-          ? 'HLS akışı 150 MB cihaz içi FFmpeg sınırını aştı; büyük akışlar için yt-dlp veya sunucu kullanın.'
-          : 'HLS stream exceeds 150 MB on-device FFmpeg limit; use yt-dlp or server for large streams.'
+          ? 'HLS akışı tarayıcı içi FFmpeg.wasm 150 MB sınırını aştı; büyük akışlar için Android uygulamasını, yt-dlp veya sunucu ffmpeg motorunu kullanın.'
+          : 'HLS stream exceeds the 150 MB browser FFmpeg.wasm limit; use the Android app, yt-dlp, or server ffmpeg for large streams.'
       );
     }
     chunks.push(bytes);
@@ -1353,8 +1449,9 @@ export async function downloadBuiltInLink(
     (Boolean(effectivePrefs.expSnifferHlsMux) || extraOptions?.hlsMux === true) &&
     extraOptions?.hlsMux !== false
   ) {
-    // On Android APK, use native parallel HLS -> MediaMuxer first (zero 150 MB limit, handles .m3u8 & #EXTM3U cleanly)
+    // On Android APK, use native parallel HLS -> MediaMuxer first (zero 150 MB limit)
     if (isNativeApp()) {
+      let nativeErrMsg = '';
       try {
         const nativeHls = await downloadNativeHlsStream(
           normalized,
@@ -1371,11 +1468,17 @@ export async function downloadBuiltInLink(
         if (signal?.aborted || (nativeMuxErr instanceof Error && nativeMuxErr.message === 'Cancelled')) {
           throw nativeMuxErr;
         }
-        const mMsg = nativeMuxErr instanceof Error ? nativeMuxErr.message : String(nativeMuxErr);
-        diag.step('builtin', `Native HLS uyarısı: ${mMsg}`);
-        if (/şifreli|DRM/i.test(mMsg)) {
-          diag.finish('failed', {error: mMsg});
-          throw nativeMuxErr;
+        nativeErrMsg = nativeMuxErr instanceof Error ? nativeMuxErr.message : String(nativeMuxErr);
+        diag.step('builtin', `Native HLS uyarısı: ${nativeErrMsg}`);
+        if (/şifreli|DRM/i.test(nativeErrMsg)) {
+          const rep = diag.finish('failed', {error: nativeErrMsg});
+          throw new LinkDownloadError(`${nativeErrMsg} (Rapor Kodu: ${rep.id})`, {
+            triedEngines: ['builtin'],
+            usedAutoFallback: false,
+            isInstagram: isInstagramUrl(normalized),
+            isSocial: isSocialPlatformUrl(normalized),
+            reportId: rep.id,
+          });
         }
       }
 
@@ -1401,6 +1504,17 @@ export async function downloadBuiltInLink(
         }
         const nMsg = nativeHlsErr instanceof Error ? nativeHlsErr.message : String(nativeHlsErr);
         diag.step('ytdlp_native', `Native yt-dlp HLS uyarısı: ${nMsg}`);
+        const combinedMsg = nativeErrMsg
+          ? `Native HLS başarısız (${nativeErrMsg}); yt-dlp de tamamlayamadı (${nMsg}). Doğru Referer veya Akış Avcısı gerekebilir.`
+          : nMsg;
+        const rep = diag.finish('failed', {error: combinedMsg});
+        throw new LinkDownloadError(`${combinedMsg} (Rapor Kodu: ${rep.id})`, {
+          triedEngines: ['builtin', 'ytdlp_native'],
+          usedAutoFallback: true,
+          isInstagram: isInstagramUrl(normalized),
+          isSocial: isSocialPlatformUrl(normalized),
+          reportId: rep.id,
+        });
       }
     }
 
@@ -1424,7 +1538,6 @@ export async function downloadBuiltInLink(
         diag.finish('failed', {error: msg});
         throw hlsErr;
       }
-      // Fall through to engine chain (yt-dlp / server) if segment mux failed
     }
   }
 

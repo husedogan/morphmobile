@@ -3,6 +3,62 @@ import path from 'node:path';
 
 const root = process.cwd();
 const androidDir = path.join(root, 'android');
+const isCheckOnly = process.argv.includes('--check');
+
+if (isCheckOnly) {
+  const errors = [];
+  const pkgPathCheck = path.join(root, 'package.json');
+  const pluginTemplateCheck = path.join(root, 'scripts', 'android-plugin', 'MorphEnginesPlugin.java');
+  if (!fs.existsSync(pkgPathCheck)) {
+    errors.push('package.json missing');
+  } else {
+    try {
+      const pkgCheck = JSON.parse(fs.readFileSync(pkgPathCheck, 'utf8'));
+      if (!pkgCheck.version) errors.push('package.json version missing');
+    } catch (e) {
+      errors.push('package.json invalid JSON: ' + e.message);
+    }
+  }
+  if (!fs.existsSync(pluginTemplateCheck)) {
+    errors.push('scripts/android-plugin/MorphEnginesPlugin.java missing');
+  } else {
+    const pluginSrc = fs.readFileSync(pluginTemplateCheck, 'utf8');
+    for (const reqSymbol of [
+      '@CapacitorPlugin(name = "MorphEngines")',
+      'downloadUrlToDisk',
+      'cancelDiskDownload',
+      'downloadHlsToMp4',
+      'openMediaSnifferBrowser',
+      'handleOnDestroy',
+    ]) {
+      if (!pluginSrc.includes(reqSymbol)) {
+        errors.push(`MorphEnginesPlugin.java missing required symbol: ${reqSymbol}`);
+      }
+    }
+  }
+  if (fs.existsSync(androidDir)) {
+    const mPath = path.join(androidDir, 'app', 'src', 'main', 'AndroidManifest.xml');
+    if (fs.existsSync(mPath)) {
+      const mText = fs.readFileSync(mPath, 'utf8');
+      if (!mText.includes('FOREGROUND_SERVICE_DATA_SYNC')) {
+        errors.push('AndroidManifest.xml missing FOREGROUND_SERVICE_DATA_SYNC');
+      }
+      if (!mText.includes('MorphDownloadService')) {
+        errors.push('AndroidManifest.xml missing MorphDownloadService');
+      }
+    }
+  }
+  if (errors.length > 0) {
+    console.error('prepare-android --check FAILED:\n - ' + errors.join('\n - '));
+    process.exit(1);
+  }
+  console.log(
+    fs.existsSync(androidDir)
+      ? 'prepare-android --check OK (Android workspace + plugin template verified).'
+      : 'prepare-android --check OK (android/ directory not present; plugin template & config verified).'
+  );
+  process.exit(0);
+}
 
 if (!fs.existsSync(androidDir)) {
   console.log('android/ directory not found; run "npx cap add android" first.');
@@ -81,6 +137,8 @@ if (fs.existsSync(manifestPath)) {
     '<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />',
     '<uses-permission android:name="android.permission.VIBRATE" />',
     '<uses-permission android:name="android.permission.WAKE_LOCK" />',
+    '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+    '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />',
     '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
     '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
     '<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />',
@@ -106,9 +164,18 @@ if (fs.existsSync(manifestPath)) {
     }
   }
 
+  if (!manifest.includes('.MorphDownloadService')) {
+    const svcDecl =
+      '        <service\n' +
+      '            android:name=".MorphDownloadService"\n' +
+      '            android:exported="false"\n' +
+      '            android:foregroundServiceType="dataSync" />\n';
+    manifest = manifest.replace('</application>', `${svcDecl}    </application>`);
+  }
+
   fs.writeFileSync(manifestPath, manifest, 'utf8');
   console.log(
-    `Patched hardened AndroidManifest.xml (cleartext=false, allowBackup=false, selfUpdateApk=${enableSelfUpdateApk})`
+    `Patched hardened AndroidManifest.xml (cleartext=false, allowBackup=false, fgService=dataSync, selfUpdateApk=${enableSelfUpdateApk})`
   );
 }
 
@@ -347,6 +414,93 @@ if (mainActivityPath && fs.existsSync(pluginTemplatePath)) {
   pluginSrc = pluginSrc.replace(/^\s*package\s+[a-zA-Z0-9_.]+\s*;/m, `package ${appPkg};`);
   fs.writeFileSync(path.join(pkgDir, 'MorphEnginesPlugin.java'), pluginSrc, 'utf8');
 
+  // Write MorphDownloadService.java for background/screen-off foreground downloads
+  const downloadSvcSrc = `package ${appPkg};
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+
+public class MorphDownloadService extends Service {
+    private static final String CHANNEL_ID = "morph_downloads";
+    private static final int NOTIF_ID = 7401;
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String label = intent != null && intent.getStringExtra("label") != null
+            ? intent.getStringExtra("label")
+            : "Medya indiriliyor…";
+        ensureChannel();
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ? new Notification.Builder(this, CHANNEL_ID)
+            : new Notification.Builder(this);
+        int iconRes = getApplicationInfo().icon != 0 ? getApplicationInfo().icon : android.R.drawable.stat_sys_download;
+        builder
+            .setContentTitle("Morph")
+            .setContentText(label)
+            .setSmallIcon(iconRes)
+            .setOngoing(true);
+        Notification notif = builder.build();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } else {
+            startForeground(NOTIF_ID, notif);
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+                NotificationChannel ch = new NotificationChannel(
+                    CHANNEL_ID,
+                    "Morph İndirmeleri",
+                    NotificationManager.IMPORTANCE_LOW
+                );
+                ch.setDescription("Arka plan medya ve video indirme bildirimleri");
+                nm.createNotificationChannel(ch);
+            }
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        try {
+            stopForeground(true);
+        } catch (Exception ignored) {
+        }
+        super.onDestroy();
+    }
+}
+`;
+  fs.writeFileSync(path.join(pkgDir, 'MorphDownloadService.java'), downloadSvcSrc, 'utf8');
+
+  // Write ProGuard keep rules for release builds
+  const proguardRulesPath = path.join(androidDir, 'app', 'proguard-rules.pro');
+  const proguardContent = `# Morph Release Keep Rules
+-keep class ${appPkg}.MorphEnginesPlugin { *; }
+-keep class ${appPkg}.MorphDownloadService { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class org.schabi.newpipe.** { *; }
+-dontwarn org.schabi.newpipe.**
+-keep class com.yausername.youtubedl_android.** { *; }
+-dontwarn com.yausername.youtubedl_android.**
+`;
+  fs.writeFileSync(proguardRulesPath, proguardContent, 'utf8');
+
   // Patch MainActivity.java to register MorphEnginesPlugin before super.onCreate(savedInstanceState)
   if (!mainActivityContent.includes('MorphEnginesPlugin')) {
     const updatedMain = `package ${appPkg};
@@ -364,7 +518,7 @@ public class MainActivity extends BridgeActivity {
 `;
     fs.writeFileSync(mainActivityPath, updatedMain, 'utf8');
   }
-  console.log(`Installed and registered MorphEnginesPlugin in ${appPkg}`);
+  console.log(`Installed and registered MorphEnginesPlugin + MorphDownloadService + ProGuard rules in ${appPkg}`);
 }
 
 const publicDir = path.join(root, 'public');

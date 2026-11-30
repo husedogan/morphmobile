@@ -532,7 +532,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         if (!expTabVisible) {
           setExpTabVisible(true);
           try {
-            window.sessionStorage.setItem(EXP_TAB_VISIBLE_KEY, '1');
+            window.localStorage.setItem(EXP_TAB_VISIBLE_KEY, '1');
           } catch {
             // Ignore storage restrictions
           }

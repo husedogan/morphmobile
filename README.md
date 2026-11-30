@@ -1,6 +1,6 @@
 # Morph
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.1.53--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.2.61--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -26,14 +26,19 @@
 - **Basit Mod (Sade Arayüz):** Uygulama fazla dolu geliyorsa **Ayarlar → Görünüm → Basit Mod** anahtarıyla tek dokunuşta sade görünüme geçebilirsin. Çark menüsü tamamen kapanır; altta yalnızca **Stüdyo** ve **Kitaplık** sekmeleri, üstte **Ayarlar**, ekranda ise sadece **Dosya Seç** ve **Bağlantıdan İndir** kartları kalır. Basit Mod’u kapattığında tüm gelişmiş ayarların aynen geri gelir.
 - **Gelişmiş Arayüz & Tam Kontrol:** Köşe değiştirebilen özelleştirilebilir radyal çark menüsü, **Ayarlar → Gelişmiş** üzerinden modül görünürlüğü ve sıralaması, ana ekrandaki stüdyo şeritlerini tek dokunuşla gizleme, çoklu renk temaları ve Türkçe/İngilizce dil desteği.
 
-### Bağlantı İndirici & Paralel Hızlandırıcı
+### Bağlantı İndirici, Akış Avcısı & Paralel Hızlandırıcı
+- **Sade Varsayılan & Akıllı Algılama:** Yapıştırılan bağlantıdan platformu ve içerik türünü simgelerle otomatik tanır (`expDlSmartDetect`), çözünürlük/kalite seçimini temiz bir alt kutucukta (`expDlQualitySheet`) sunar ve hata durumunda alternatif motorlara otomatik geçiş/öneri verir (`expDlErrorAdvisor`). İsteğe bağlı Gelişmiş Mod (`expProDownloader`) kuyruk, kesit seçimi, SponsorBlock, altyazı/çerez ve manuel motor çubuğunu açar.
+- **Akış Avcısı (Stream Sniffer — Web & Android APK):**
+  - **Sayfa & 2 Katmanlı `<iframe>` Tarama:** Sayfa HTML kaynağını ve gömülü oynatıcı katmanlarını otomatik takip eder; Android içinde `CapacitorHttp` ile CORS engeli olmadan tarar.
+  - **Uygulama İçi Canlı Tarayıcı & JS Casusu (`WebView + JS-Spy`):** Android APK içinde güvenli, reklam/pop-up korumalı tarayıcıyla oynatıcı açılır; `window.fetch` / `XMLHttpRequest` / `<video>` üzerinden uzantısız `#EXTM3U` ve medya akışlarını canlı yakalar.
+  - **HLS (`.m3u8`) → Tek MP4 / MP3 Birleştirici:** Şifresiz `.m3u8` segmentlerini uygun `Referer` ve `User-Agent` başlıklarıyla indirip dahili FFmpeg üzerinden tek dosyaya birleştirir.
+  - **Boyut Yoklama, Önizleme & Tam Link:** Tespit edilen akışların boyut (`KB/MB/GB` veya `Boyut tespit edilemedi`), süre ve çözünürlüğünü yoklar; kart içi veya Android native `VideoView` önizleme sunar, uzun basmayla tam URL modalını açar ve **Yakalanan Akışları Koru** (`expSnifferKeepResults`) seçeneğiyle listeyi korur.
 - **Paralel HTTP Range İndirici (2×–8×) & Devam Önbelleği:** Doğrudan indirilebilir büyük dosyaları paralel parçalara bölerek hızlandırır; bağlantı kopsa bile parçaları yerel IndexedDB önbelleğinde saklayarak kaldığı yerden devam eder.
-- **Otomatik Kategorileme Kuralları:** İndirilen dosyaları uzantı/türe göre (Video, Müzik, Belgeler, Arşivler, Görseller vb.) otomatik olarak Kitaplık klasörlerine yerleştirir.
-- **Akıllı Medya İndirme:** Canlı önizleme kartı, çoklu bağlantı kuyruğu, **Akış Avcısı (Stream Sniffer)**, indirmeden önce kesit seçimi, SponsorBlock, altyazı/bölüm/ID3 gömme, çerez profili ve indirdikten sonra tek tıkla **Video Editör** veya **Ses Stüdyosu**’na aktarım.
-- **Çoklu Motor Desteği:** Dahili Morph motoru, NewPipe Extractor, yt-dlp Yerel Motor ve Cobalt API desteği; Wi-Fi koruma ve mobil veri sınırı kontrolleri.
+- **Otomatik Kategorileme & Çoklu Motor:** İndirilen dosyaları türüne göre Kitaplık klasörlerine ayırır; Dahili Morph motoru, NewPipe Extractor, yt-dlp Yerel Motor ve Cobalt API ile çalışır.
 
 ### Ses Stüdyosu (Cihaz İçi)
-- Gerçek ses dalga formu üzerinde kırpma, **10-Bant Ekolayzır (EQ)** ve hazır ses profilleri, normalleştirme, dinamik kompresör, otomatik sessizlik kırpma ve **Ses Kaydedici**.
+- Gerçek ses dalga formu üzerinde kırpma, **10-Bant Ekolayzır (EQ)**, hazır ses profilleri, normalleştirme, dinamik kompresör, otomatik sessizlik kırpma, ID3v2.3 etiketleme ve **Ses Kaydedici**.
+- **"Sana Özel" Efekt İşleme Kuyruğu:** Sıralanabilir ve yoğunluğu ayarlanabilir 5 Web Audio DSP modeli (**Warm Tape Saturation**, **Lo-Fi Chill**, **Subtle Echo**, **Noise Reduction Lite**, **Vocal Enhancer**) ile WAV/MP3/M4A/OGG dışa aktarımı.
 
 ### Görsel Stüdyosu
 - **Öncesi / Sonrası Kıyaslama**, **Hedef KB Boyutuna Akıllı Sıkıştırma**, **Arka Plan Temizleme**, EXIF/meta veri temizleme.
@@ -49,22 +54,29 @@
 ### Video Editörü (Cihaz İçi)
 - Çok katmanlı (`V1` film şeridi + `A1` ses dalga formu + `T1` metin) canlı **Video Editörü**: kırpma, bölme, kadraj/bulanık dolgu, yakınlaştırma, renk derecelendirme, metin katmanı, 0.5×–2× hız, bumerang, ters çevirme, döngü, görüntü/ses fade, ses mikseri, MP3 ayıklama ve kare yakalama; entegre FFmpeg motoruyla MP4/MOV/WEBM/MKV/GIF dışa aktarımı.
 
-### Kitaplık & Depolama Yönetimi
-- Görsel depolama dağılım özeti, 7+ günden eski dosyaları tek tıkla temizleme, renkli proje klasörleri, çoklu seçimle tek tıkta ZIP dışa aktarımı ve uygulama içi görsel/video/ses/PDF önizleme.
+### Kitaplık, Sonuç Ekranı & Depolama Yönetimi
+- Görsel depolama dağılım özeti, 7+ günden eski dosyaları tek tıkla temizleme, renkli proje klasörleri ve çoklu seçimle tek tıkta ZIP dışa aktarımı.
+- **Uygulama İçi Önizleme & Yerel Dosya/Klasör Açma:** Bellekteki çıktılarla birlikte yalnızca diskte (`nativeUri`) bulunan dosyalar da `Capacitor.convertFileSrc` ile önizlenebilir; Android'de **Dosyayı Aç** (`FileProvider`) ve **Klasörü Aç** (`Download/Morph`) düğmeleri doğrudan sistem uygulamalarına bağlanır.
+- Tek satırlı sade sonuç özeti (`Kaynak · Çıktı · Tasarruf`), çerçeveli eylem düğmeleri ve kademeli araç başlatıcıları.
 
-## Son Değişiklikler (v1.1.49 Beta)
+## Son Değişiklikler (v1.2.61 Beta)
 
-- **Armadillo Sinema Çarkı & Tam Ekran İyileştirmeleri:** Alt araç çubuğu zaman çizelgesine yaklaşınca kaymadan dönerek köşe Sinema Çarkı’na katlanır; yuvarlanırken arkası tamamen şeffaftır. Tam ekran önizlemede alttaki düz çubuk gizlenir, oynatma kontrollerinin üstünde Sinema Çarkı açılır. Deneysel ayarlara **Tam Önizlemede Çarkı Gizle** ve **Oynatırken Çarkı Gizle** seçenekleri ayrı ayrı eklendi.
-- **Akıllı Alt Sınır Kilidi (0,5 sn Basılı Tut):** Önizlemeyi aşağı çekerken mevcut satırların (V/T/W/A) yarım kesilmesini önleyen dinamik alt sınır ve **0,5 saniye (50 salise) basılı tutarak** açılan kilit simgesi eklendi.
-- **Çok Satırlı Normal Video & PiP Ayrımı (V1–V5):** Bölünmüş veya çoğaltılmış videolar artık doğrudan `V1` altındaki `V2–V5` satırlarına sürüklenebilir, otomatik PiP’e dönüşmeden **normal tam ekran video** olarak oynatılır ve varsayılan olarak üstteki videolarla çakışmaz. Klip paneli ve `...` menüsüne **Normal Video / PiP** geçişi ile **Alt Satır Video Çakışma Engeli** ayarı eklendi.
-- **Zaman Çizelgesi Netliği:** `+` hızlı ekleme butonu üst araç çubuğuna taşındı, dar kliplerde süre/`...`/sessiz simgesi çakışmaları giderildi, beyaz imleç çizgisi son satırın hemen altında bitecek şekilde hizalandı.
+- **Kitaplık Klasör Simgelerini 3 Saniye Basılı Tutarak Düzenleme (`LibraryScreen.tsx`):** Kitaplıktaki mevcut klasör ve `Tümü` simgelerinin üzerine **3 saniye** basılı tutulduğunda canlı dolum çubuğu ve titreşim geri bildirimiyle **Simge, Renk ve Ad** düzenleme kartı açılır; seçimler `localStorage` üzerinden kalıcı saklanır.
+- **Native Disk İndirici (Sınırsız Boyut, RAM Limiti Yok — `v1.2.59`):** Android APK içindeki doğrudan akış indirmelerinde `80 MB` RAM tamponu ve `Base64` bellek sınırı kaldırılarak `MorphEnginesPlugin.downloadUrlToDisk` + `RandomAccessFile` tabanlı çok bağlantılı HTTP `Range` disk yazıcıya geçildi. Canlı hız/ETA olayları (`diskProgress`), iptal/devam (`.morphpart`) desteği, sıkı HTML/Cloudflare challenge engeli ve `MediaScanner` kaydı eklendi.
+- **Sniffer Cookie, Frame Referer & Uzantısız Akış Yakalama (`v1.2.59`):** Uygulama içi `openMediaSnifferBrowser` tarayıcısında `CookieManager` ve alt-çerçeve (`frameUrl`) `Referer` takibi eklendi; uzantısız `/hls`, `playlist`, `manifest`, `master.txt`, `chunklist` ve `videoplayback` akışları ile `#EXT-X-BYTERANGE` / ayrı `#EXT-X-MEDIA:TYPE=AUDIO` HLS akışları desteklendi. `MediaMuxer` TS birleştirici dinamik örnek tamponuna geçirildi ve sessiz `.ts` geri dönüşü kaldırılarak açık tanı hatası üretildi.
+- **Hata Kurtarma, Sunucu HLS Proxy & Release Sürüm Etiketi (`v1.2.59`):** Basit ve Gelişmiş indirme hata kartlarına tek dokunuşla **Akış Avcısı (Tarayıcıda Aç & Yakala)** ve **yt-dlp Yerel Motor** düğmeleri eklendi. `server.ts` `/api/download-link` yoluna sistem `ffmpeg` üzerinden `.m3u8` → MP4 akışı eklendi. `.github/workflows/build-apk.yml` sürüm adı ve `prerelease`/`make_latest` bayrakları tek/çift yama kuralıyla senkronlandı.
+- **Akış Avcısı & Sonuç/Ayar İyileştirmeleri (`v1.2.29` → `v1.2.57`):** WebView + `JS-Spy`, `ResultView`/`LibraryScreen` `nativeUri` önizleme + sistem dosya/klasör açma, `localStorage` kalıcı deneysel kilit ve Yönetici Paneli ayar sıfırlama eklendi.
 
 ## Geliştirme Komutları
 
+> **Not (Node.js & Windows):** Vite 8 + Rolldown için **Node.js ≥ 22** önerilir. Windows üzerinde `npm run build` sırasında eksik yerel ikili hatası alınırsa `npm install --no-save @rolldown/binding-win32-x64-msvc` komutunu çalıştırıp `npm install` işlemini yenileyin.
+
 ```bash
 npm install
-npm run dev          # Yerel geliştirme (http://localhost:3000)
-npm run lint         # TypeScript kontrolü
-npm run build        # Üretim derlemesi (dist/)
-npm run android:sync # Web derleme + Android Capacitor ikon/sürüm eşitleme
+npm run dev                   # Yerel geliştirme (http://localhost:3000)
+npm run lint                  # TypeScript kontrolü (tsc --noEmit)
+npm run build                 # Üretim derlemesi (dist/)
+npm run check:version         # Sürüm senkronizasyon doğrulaması
+node scripts/prepare-android.mjs --check # Android eklenti/manifest doğrulaması
+npm run android:sync          # Web derleme + Android Capacitor ikon/sürüm eşitleme
 ```

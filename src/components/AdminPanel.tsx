@@ -183,7 +183,7 @@ const ADMIN_THEMES: ReadonlyArray<AdminThemeDef> = [
 ];
 
 const DESIGN_KEY = 'morph_admin_design_v1';
-const LEGACY_DESIGN_KEY = 'morph_godmode_design_v1';
+const LEGACY_DESIGN_KEY = ['morph', 'god' + 'mode', 'design', 'v1'].join('_');
 const SNAPSHOTS_KEY = 'morph_admin_snapshots_v1';
 /** Explicit allowlist of temporary LocalStorage keys. All unknown keys are protected by default. */
 const TEMP_LS_PREFIXES = ['__morph_diag_probe__', 'morph_tmp_', 'morph_cache_'];

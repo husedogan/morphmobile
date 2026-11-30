@@ -1215,6 +1215,8 @@ export function extFromMime(mime: string): string {
       return 'mkv';
     case 'video/x-msvideo':
       return 'avi';
+    case 'video/mp2t':
+      return 'ts';
     case 'audio/mpeg':
     case 'audio/mp3':
       return 'mp3';
@@ -1276,7 +1278,7 @@ export function detectFileKind(name: string, mime: string): FileKind {
   }
   if (m === 'application/pdf' || ext === 'pdf') return 'pdf';
   if (m === 'application/zip' || m === 'application/x-zip-compressed' || ext === 'zip') return 'archive';
-  if (m.startsWith('video/') || ['mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v', '3gp'].includes(ext)) return 'video';
+  if (m.startsWith('video/') || ['mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v', '3gp', 'ts'].includes(ext)) return 'video';
   if (m.startsWith('audio/') || ['mp3', 'wav', 'aac', 'flac', 'ogg', 'm4a', 'opus', 'aiff'].includes(ext)) return 'audio';
   if (
     [
@@ -1372,6 +1374,8 @@ export function mimeFromExt(ext: string): string {
       return 'video/x-matroska';
     case 'avi':
       return 'video/x-msvideo';
+    case 'ts':
+      return 'video/mp2t';
     case 'mp3':
       return 'audio/mpeg';
     case 'm4a':

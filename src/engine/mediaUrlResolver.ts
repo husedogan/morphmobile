@@ -4,6 +4,8 @@ export interface ResolvedMediaTarget {
   headers?: Record<string, string>;
   expectedBytes?: number;
   durationSec?: number;
+  frameUrl?: string;
+  isCloudflareBlocked?: boolean;
 }
 
 export interface HttpJsonFetcher {
@@ -16,7 +18,7 @@ declare const __MORPH_VERSION__: string | undefined;
 const MORPH_AGENT_VERSION =
   typeof __MORPH_VERSION__ === 'string' && __MORPH_VERSION__.trim().length > 0
     ? __MORPH_VERSION__
-    : '1.2.57';
+    : '1.2.61';
 
 export const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
@@ -298,6 +300,87 @@ export function resolveMediaFromHtml(html: string, mode: string, baseUrl: string
       return resolved;
     } catch {
       // Try next candidate
+    }
+  }
+  return null;
+}
+
+export function looksLikeCloudflareChallenge(html: string): boolean {
+  if (!html) return false;
+  return /cf-browser-verification|challenge-platform|just a moment\.\.\.|__cf_chl_/i.test(html.slice(0, 12000));
+}
+
+export function extractEmbeddedIframeUrls(html: string, baseUrl: string): string[] {
+  const out = new Set<string>();
+  const skipRe =
+    /(?:googlesyndication|doubleclick|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|disqus\.com|recaptcha|hcaptcha|turnstile|ads\.|adservice\.)/i;
+  const addUrl = (raw: string) => {
+    const clean = raw.replace(/\\u002F/gi, '/').replace(/\\\//g, '/').replace(/&amp;/g, '&').trim();
+    if (!clean || clean.startsWith('about:') || clean.startsWith('javascript:') || clean.startsWith('data:')) return;
+    try {
+      const resolved = clean.startsWith('//') ? `https:${clean}` : new URL(clean, baseUrl).toString();
+      if (!/^https?:\/\//i.test(resolved) || skipRe.test(resolved)) return;
+      out.add(resolved);
+    } catch {
+      // Ignore malformed URL
+    }
+  };
+  const iframeRe = /<iframe\b[^>]*\b(?:src|data-src|data-player|data-lazy-src)=["']([^"']+)["']/gi;
+  let m: RegExpExecArray | null;
+  while ((m = iframeRe.exec(html)) !== null) {
+    addUrl(m[1]);
+  }
+  const playerPhpRe = /["']((?:https?:)?\/\/[^"'\s<>]*player\.php\?id=[^"'\s<>]+)["']/gi;
+  while ((m = playerPhpRe.exec(html)) !== null) {
+    addUrl(m[1]);
+  }
+  return Array.from(out).slice(0, 3);
+}
+
+export async function resolveMediaFromHtmlWithIframes(
+  html: string,
+  mode: string,
+  baseUrl: string,
+  http?: HttpJsonFetcher,
+  depth = 0,
+  visited = new Set<string>()
+): Promise<{url: string; referer?: string; frameUrl?: string} | null> {
+  const direct = resolveMediaFromHtml(html, mode, baseUrl);
+  if (direct) {
+    return {url: direct, referer: baseUrl, frameUrl: baseUrl};
+  }
+  if (mode !== 'thumbnail') {
+    const scriptStreamMatch = html.match(
+      /["'](https?:\/\/[^"'\s\\<>]+(?:\.m3u8|\.mp4|\/hls\/[^"'\s\\<>]+)(?:\?[^"'\s\\<>]*)?)["']/i
+    );
+    if (scriptStreamMatch?.[1]) {
+      return {
+        url: unescapeJsonString(scriptStreamMatch[1]),
+        referer: baseUrl,
+        frameUrl: baseUrl,
+      };
+    }
+  }
+  if (!http || depth >= 2) return null;
+  visited.add(baseUrl);
+  const frames = extractEmbeddedIframeUrls(html, baseUrl).filter((u) => !visited.has(u));
+  for (const frameUrl of frames) {
+    visited.add(frameUrl);
+    try {
+      const res = await http.fetchText(frameUrl, {Referer: baseUrl});
+      if (res.status >= 200 && res.status < 400 && res.text) {
+        const nested = await resolveMediaFromHtmlWithIframes(
+          res.text,
+          mode,
+          res.finalUrl || frameUrl,
+          http,
+          depth + 1,
+          visited
+        );
+        if (nested) return nested;
+      }
+    } catch {
+      // Ignore unreachable frame
     }
   }
   return null;
