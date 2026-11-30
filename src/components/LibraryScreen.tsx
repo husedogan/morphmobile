@@ -37,9 +37,12 @@ import {
   Loader2,
   Lock,
   MapPin,
+  Minus,
   Music,
   Package,
   Palette,
+  Plus,
+  RotateCcw,
   Search,
   Send,
   Share2,
@@ -132,7 +135,16 @@ const FOLDER_ICON_OPTIONS: ReadonlyArray<{id: string; Icon: React.FC<{className?
 ];
 
 const ALL_FOLDER_ICON_KEY = 'morph_lib_all_icon_v1';
+const FOLDER_ICON_SIZE_KEY = 'morph_lib_folder_icon_px_v1';
+const MIN_FOLDER_ICON_PX = 28;
+const MAX_FOLDER_ICON_PX = 52;
+const DEFAULT_FOLDER_ICON_PX = 36;
 const FOLDER_HOLD_MS = 3000;
+
+function clampFolderIconPx(raw: number): number {
+  if (!Number.isFinite(raw)) return DEFAULT_FOLDER_ICON_PX;
+  return Math.max(MIN_FOLDER_ICON_PX, Math.min(MAX_FOLDER_ICON_PX, Math.round(raw / 2) * 2));
+}
 
 function resolveFolderIconId(f: LibraryFolder): string {
   if (f.icon && FOLDER_ICON_OPTIONS.some((o) => o.id === f.icon)) {
@@ -191,6 +203,26 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       return 'grid';
     }
   });
+  const [folderIconPx, setFolderIconPx] = useState<number>(() => {
+    try {
+      const raw = Number(window.localStorage.getItem(FOLDER_ICON_SIZE_KEY));
+      return Number.isFinite(raw) && raw >= MIN_FOLDER_ICON_PX
+        ? clampFolderIconPx(raw)
+        : DEFAULT_FOLDER_ICON_PX;
+    } catch {
+      return DEFAULT_FOLDER_ICON_PX;
+    }
+  });
+  const updateFolderIconPx = (nextRaw: number) => {
+    const clamped = clampFolderIconPx(nextRaw);
+    setFolderIconPx(clamped);
+    try {
+      window.localStorage.setItem(FOLDER_ICON_SIZE_KEY, String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  };
+  const innerFolderIconPx = Math.max(12, Math.round(folderIconPx * 0.44));
   const [newFolderName, setNewFolderName] = useState('');
   const [newFolderIcon, setNewFolderIcon] = useState('folder');
   const [newFolderColor, setNewFolderColor] = useState(FOLDER_COLORS[0]);
@@ -709,15 +741,23 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       : 'All Folders (Hold 3s to change icon)'
                   }
                   aria-label={lang === 'tr' ? 'Tüm Klasörler' : 'All Folders'}
-                  className={`relative flex h-[42px] shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
-                    showFolderLabels ? 'px-3' : 'w-[42px]'
+                  className={`relative flex shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
+                    showFolderLabels ? 'px-2.5' : ''
                   } ${
                     isEditingAll || activeFolder === 'all'
                       ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                       : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
+                  style={{
+                    height: `${folderIconPx}px`,
+                    width: showFolderLabels ? undefined : `${folderIconPx}px`,
+                    minWidth: showFolderLabels ? `${folderIconPx}px` : undefined,
+                  }}
                 >
-                  <AllIcon className="h-4 w-4 shrink-0" />
+                  <AllIcon
+                    className="shrink-0"
+                    style={{width: `${innerFolderIconPx}px`, height: `${innerFolderIconPx}px`}}
+                  />
                   {showFolderLabels && <span>{lang === 'tr' ? 'Tümü' : 'All'}</span>}
                   {isHoldingAll && (
                     <span
@@ -760,15 +800,27 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                     }
                     setActiveFolder(isActive ? 'all' : f.id);
                   }}
-                  className={`relative flex h-[42px] shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
-                    showFolderLabels ? 'px-3' : 'w-[42px]'
+                  className={`relative flex shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
+                    showFolderLabels ? 'px-2.5' : ''
                   } ${
                     isEditing || isActive
                       ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)]'
                       : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
+                  style={{
+                    height: `${folderIconPx}px`,
+                    width: showFolderLabels ? undefined : `${folderIconPx}px`,
+                    minWidth: showFolderLabels ? `${folderIconPx}px` : undefined,
+                  }}
                 >
-                  <FolderIcon className="h-4 w-4 shrink-0" style={{color: f.color}} />
+                  <FolderIcon
+                    className="shrink-0"
+                    style={{
+                      color: f.color,
+                      width: `${innerFolderIconPx}px`,
+                      height: `${innerFolderIconPx}px`,
+                    }}
+                  />
                   {showFolderLabels && <span>{f.name}</span>}
                   {isHolding && (
                     <span
@@ -802,13 +854,21 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               }}
               title={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
               aria-label={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
-              className={`flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border transition-colors ${
+              className={`flex shrink-0 items-center justify-center rounded-xl border transition-colors ${
                 addingFolder || editingFolderId
                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                   : 'border-dashed border-[var(--line)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
               }`}
+              style={{
+                height: `${folderIconPx}px`,
+                width: `${folderIconPx}px`,
+              }}
             >
-              {addingFolder || editingFolderId ? <X className="h-4 w-4" /> : <FolderPlus className="h-4 w-4" />}
+              {addingFolder || editingFolderId ? (
+                <X style={{width: `${innerFolderIconPx}px`, height: `${innerFolderIconPx}px`}} />
+              ) : (
+                <FolderPlus style={{width: `${innerFolderIconPx}px`, height: `${innerFolderIconPx}px`}} />
+              )}
             </button>
           </div>
           )}
@@ -850,7 +910,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       if (e.key === 'Enter') commitFolderForm();
                     }}
                     placeholder={lang === 'tr' ? 'Ad (isteğe bağlı)…' : 'Name (optional)…'}
-                    className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                     autoFocus={!editingFolderId}
                   />
                 ) : (
@@ -864,7 +924,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   type="button"
                   onClick={commitFolderForm}
                   aria-label={lang === 'tr' ? 'Onayla' : 'Confirm'}
-                  className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl morph-accent-btn"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl morph-accent-btn"
                 >
                   <Check className="h-4 w-4" />
                 </button>
@@ -877,7 +937,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       type="button"
                       aria-label={c}
                       onClick={() => setNewFolderColor(c)}
-                      className={`h-7 w-7 rounded-full border-2 transition-transform ${
+                      className={`h-6 w-6 rounded-full border-2 transition-transform ${
                         newFolderColor === c ? 'scale-110 border-white' : 'border-transparent opacity-75'
                       }`}
                       style={{backgroundColor: c}}
@@ -885,7 +945,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   ))}
                 </div>
               )}
-              <div className="mt-2.5 grid max-h-44 grid-cols-6 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-9">
+              <div className="mt-2.5 grid max-h-40 grid-cols-6 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-9">
                 {FOLDER_ICON_OPTIONS.map(({id, Icon}) => {
                   const sel = newFolderIcon === id;
                   const activeCol = editingFolderId === 'all' ? 'var(--accent)' : newFolderColor;
@@ -895,7 +955,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       type="button"
                       onClick={() => setNewFolderIcon(id)}
                       aria-label={id}
-                      className={`flex h-[42px] items-center justify-center rounded-xl border transition-colors ${
+                      className={`flex h-9 items-center justify-center rounded-xl border transition-colors ${
                         sel
                           ? 'border-[var(--accent)] bg-[var(--accent)]/15'
                           : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/40'
@@ -906,6 +966,69 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   );
                 })}
               </div>
+              {editingFolderId !== null && (
+                <div className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[var(--ink)]">
+                      {lang === 'tr' ? 'Simge Boyutu' : 'Icon Size'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono-num text-[11px] font-extrabold text-[var(--accent-text)]">
+                        {folderIconPx}px
+                      </span>
+                      {folderIconPx !== DEFAULT_FOLDER_ICON_PX && (
+                        <button
+                          type="button"
+                          onClick={() => updateFolderIconPx(DEFAULT_FOLDER_ICON_PX)}
+                          title={lang === 'tr' ? 'Varsayılana Sıfırla (36px)' : 'Reset to Default (36px)'}
+                          aria-label={lang === 'tr' ? 'Simge boyutunu sıfırla' : 'Reset icon size'}
+                          className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>{lang === 'tr' ? 'Sıfırla' : 'Reset'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-2 flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => updateFolderIconPx(folderIconPx - 2)}
+                      disabled={folderIconPx <= MIN_FOLDER_ICON_PX}
+                      aria-label={lang === 'tr' ? 'Simgeleri Küçült' : 'Shrink Icons'}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </button>
+                    <input
+                      type="range"
+                      min={MIN_FOLDER_ICON_PX}
+                      max={MAX_FOLDER_ICON_PX}
+                      step={2}
+                      value={folderIconPx}
+                      onChange={(e) => updateFolderIconPx(Number(e.target.value))}
+                      aria-label={lang === 'tr' ? 'Kitaplık Simge Boyutu' : 'Library Icon Size'}
+                      style={
+                        {
+                          '--slider-pct': `${Math.round(
+                            ((folderIconPx - MIN_FOLDER_ICON_PX) / (MAX_FOLDER_ICON_PX - MIN_FOLDER_ICON_PX)) * 100
+                          )}%`,
+                        } as React.CSSProperties
+                      }
+                      className="morph-slider flex-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => updateFolderIconPx(folderIconPx + 2)}
+                      disabled={folderIconPx >= MAX_FOLDER_ICON_PX}
+                      aria-label={lang === 'tr' ? 'Simgeleri Büyüt' : 'Enlarge Icons'}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
