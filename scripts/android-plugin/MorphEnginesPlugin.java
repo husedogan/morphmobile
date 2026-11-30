@@ -1277,6 +1277,7 @@ public class MorphEnginesPlugin extends Plugin {
                     final String effUrl = finalUrl;
                     final String effEtag = etag != null ? etag : "";
                     final String effLastMod = lastMod != null ? lastMod : "";
+                    final long effTotalBytes = totalBytes;
 
                     chunkPool = Executors.newFixedThreadPool(connections);
                     List<Future<?>> futures = new ArrayList<>();
@@ -1284,7 +1285,7 @@ public class MorphEnginesPlugin extends Plugin {
                         if (doneChunks[idx]) continue;
                         final int cIdx = idx;
                         final long cStart = cIdx * chunkSize;
-                        final long cEnd = Math.min(totalBytes - 1, cStart + chunkSize - 1);
+                        final long cEnd = Math.min(effTotalBytes - 1, cStart + chunkSize - 1);
                         futures.add(chunkPool.submit(() -> {
                             IOException lastErr = null;
                             for (int attempt = 0; attempt < 4; attempt++) {
@@ -1314,8 +1315,8 @@ public class MorphEnginesPlugin extends Plugin {
                                             if (now - prev >= 180L && lastEmitMs.compareAndSet(prev, now)) {
                                                 long elapsedMs = Math.max(1L, now - startMs);
                                                 long bps = (totNow * 1000L) / elapsedMs;
-                                                int eta = bps > 0 ? (int) ((totalBytes - totNow) / bps) : 0;
-                                                emitDiskProgress(processId, totNow, totalBytes, bps, eta, "downloading");
+                                                int eta = bps > 0 ? (int) ((effTotalBytes - totNow) / bps) : 0;
+                                                emitDiskProgress(processId, totNow, effTotalBytes, bps, eta, "downloading");
                                             }
                                         }
                                         if (chunkRead < expectedLen) {
@@ -1326,7 +1327,7 @@ public class MorphEnginesPlugin extends Plugin {
                                         doneChunks[cIdx] = true;
                                         try {
                                             JSONObject mj = new JSONObject();
-                                            mj.put("totalBytes", totalBytes);
+                                            mj.put("totalBytes", effTotalBytes);
                                             mj.put("etag", effEtag);
                                             mj.put("lastModified", effLastMod);
                                             JSONArray ja = new JSONArray();
