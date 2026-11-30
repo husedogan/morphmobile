@@ -1,6 +1,6 @@
 # Sürüm Geçmişi
 
-## [1.2.61] — Beta
+## [1.2.63] — Beta
 - **Kitaplık Klasör & Tümü Simgelerini 3 Saniye Basılı Tutarak Değiştirme (`LibraryScreen.tsx`):** Kitaplık klasör şeridindeki mevcut klasör düğmelerinin (`İş`, `Sosyal`, `Müzik`, `Belgeler` ve özel/otomatik klasörler) ile `Tümü` simgesinin üzerine **3 saniye (3000 ms)** basılı tutulduğunda alt ilerleme çizgisi ve titreşim geri bildirimiyle **Simge, Renk ve Klasör Adı** düzenleyici açılır; özel klasörler (`fld_*`) düzenleyici üzerinden silinebilir ve tüm değişiklikler kalıcı kaydedilir.
 
 ## [1.2.59] — Beta
