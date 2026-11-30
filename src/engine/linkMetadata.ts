@@ -26,6 +26,7 @@ export interface SniffedMediaItem {
   ext: string;
   label: string;
   referer?: string;
+  frameUrl?: string;
   sourceFrame?: string;
   sizeBytes?: number;
   durationSec?: number;
@@ -813,13 +814,16 @@ function extractIframeUrls(rawHtml: string, baseUrl: string): string[] {
 
 async function fetchHtmlForSniffer(
   targetUrl: string,
-  opts: {referer?: string; userAgent?: string; useNativeFetch?: boolean; signal?: AbortSignal}
+  opts: {referer?: string; userAgent?: string; useNativeFetch?: boolean; signal?: AbortSignal; onStatus?: (msg: string) => void}
 ): Promise<string> {
   const ua = opts.userAgent?.trim() || BROWSER_USER_AGENT;
   const headers: Record<string, string> = {'User-Agent': ua};
   if (opts.referer?.trim()) {
     headers['Referer'] = opts.referer.trim();
   }
+  const isCf = (status: number, body: string) =>
+    (status === 403 || status === 503) &&
+    /cf-browser-verification|challenge-platform|just a moment|__cf_chl_/i.test(body);
 
   if (isNativeApp() && opts.useNativeFetch !== false) {
     try {
@@ -830,8 +834,13 @@ async function fetchHtmlForSniffer(
         readTimeout: 10_000,
         responseType: 'text',
       });
-      if (res.status >= 200 && res.status < 400 && typeof res.data === 'string' && res.data.length > 40) {
-        return res.data;
+      const text = typeof res.data === 'string' ? res.data : '';
+      if (isCf(res.status, text)) {
+        opts.onStatus?.('Cloudflare doğrulaması algılandı — "Tarayıcıda Aç & Yakala" gerekli.');
+        return '';
+      }
+      if (res.status >= 200 && res.status < 400 && text.length > 40) {
+        return text;
       }
     } catch {
       // fall through to fetch/CORS proxies
@@ -851,11 +860,13 @@ async function fetchHtmlForSniffer(
         signal: opts.signal,
         headers: endpoint === targetUrl && opts.referer?.trim() ? {Referer: opts.referer.trim()} : undefined,
       });
-      if (res.ok) {
-        const text = await res.text();
-        if (text && text.length > 40) {
-          return text;
-        }
+      const text = await res.text().catch(() => '');
+      if (isCf(res.status, text)) {
+        opts.onStatus?.('Cloudflare doğrulaması algılandı — "Tarayıcıda Aç & Yakala" gerekli.');
+        return '';
+      }
+      if (res.ok && text && text.length > 40) {
+        return text;
       }
     } catch {
       // try next CORS fallback
@@ -908,6 +919,7 @@ export async function sniffMediaStreams(
     userAgent: options?.userAgent,
     useNativeFetch: options?.useNativeFetch,
     signal,
+    onStatus: options?.onStatus,
   });
 
   if (!rootHtml) {
@@ -933,6 +945,7 @@ export async function sniffMediaStreams(
         userAgent: options?.userAgent,
         useNativeFetch: options?.useNativeFetch,
         signal,
+        onStatus: options?.onStatus,
       });
       if (!frameHtml) continue;
 
@@ -955,6 +968,7 @@ export async function sniffMediaStreams(
           userAgent: options?.userAgent,
           useNativeFetch: options?.useNativeFetch,
           signal,
+          onStatus: options?.onStatus,
         });
         if (!nestedHtml) continue;
         addItems(extractMediaUrlsFromText(nestedHtml, nestedUrl), nestedUrl, nestedHost);

@@ -98,6 +98,22 @@ export interface MorphEnginesPlugin {
     processId: string;
   }): Promise<NativeNewPipeDownloadResult>;
   cancelYtDlp(options: {processId: string}): Promise<{cancelled: boolean}>;
+  downloadUrlToDisk(options: {
+    url: string;
+    fileName?: string;
+    referer?: string;
+    userAgent?: string;
+    connections?: number;
+    processId: string;
+  }): Promise<{
+    filePath: string;
+    fileName: string;
+    mimeType: string;
+    size: number;
+    uri: string;
+    finalUrl?: string;
+  }>;
+  cancelDiskDownload(options: {processId: string}): Promise<{cancelled: boolean}>;
   checkDownloadedApk(options: {
     fileName: string;
     expectedSize?: number;
@@ -145,6 +161,7 @@ export interface MorphEnginesPlugin {
       ext: string;
       label: string;
       referer?: string;
+      frameUrl?: string;
       sourceFrame?: string;
     }>;
   }>;
@@ -163,6 +180,17 @@ export interface MorphEnginesPlugin {
   addListener(
     eventName: 'newpipeProgress',
     listenerFunc: (event: {processId: string; progress: number; line: string}) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'diskProgress',
+    listenerFunc: (event: {
+      processId: string;
+      bytes: number;
+      total: number;
+      speedBps: number;
+      etaSec: number;
+      state: string;
+    }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'apkProgress',

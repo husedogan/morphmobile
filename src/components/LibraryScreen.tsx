@@ -92,6 +92,7 @@ type FilterKind = 'all' | 'image' | 'pdf' | 'archive' | 'other';
 type SortKind = 'newest' | 'oldest' | 'largest' | 'smallest';
 
 const FOLDER_ICON_OPTIONS: ReadonlyArray<{id: string; Icon: React.FC<{className?: string; style?: React.CSSProperties}>}> = [
+  {id: 'grid', Icon: LayoutGrid},
   {id: 'folder', Icon: FolderOpen},
   {id: 'work', Icon: Briefcase},
   {id: 'heart', Icon: Heart},
@@ -130,6 +131,24 @@ const FOLDER_ICON_OPTIONS: ReadonlyArray<{id: string; Icon: React.FC<{className?
   {id: 'pin', Icon: MapPin},
 ];
 
+const ALL_FOLDER_ICON_KEY = 'morph_lib_all_icon_v1';
+const FOLDER_HOLD_MS = 3000;
+
+function resolveFolderIconId(f: LibraryFolder): string {
+  if (f.icon && FOLDER_ICON_OPTIONS.some((o) => o.id === f.icon)) {
+    return f.icon;
+  }
+  const norm = `${f.id} ${f.name}`.toLowerCase();
+  if (norm.includes('sosyal') || norm.includes('social')) return 'share';
+  if (norm.includes('müzik') || norm.includes('music') || norm.includes('ses') || norm.includes('audio')) return 'music';
+  if (norm.includes('belge') || norm.includes('doc')) return 'doc';
+  if (norm.includes('iş') || norm.includes('work')) return 'work';
+  if (norm.includes('video')) return 'video';
+  if (norm.includes('görsel') || norm.includes('image')) return 'image';
+  if (norm.includes('arşiv') || norm.includes('archive')) return 'archive';
+  return 'folder';
+}
+
 const FOLDER_COLORS = ['#EC4899', '#3B82F6', '#10B981', '#F59E0B', '#8B5CF6', '#EF4444', '#06B6D4', '#84CC16'];
 
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({
@@ -163,9 +182,24 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const [itemTags, setItemTags] = useState<Record<string, string>>(() => loadLibraryItemTags());
   const [activeFolder, setActiveFolder] = useState<string>('all');
   const [addingFolder, setAddingFolder] = useState(false);
+  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
+  const [allFolderIconId, setAllFolderIconId] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem(ALL_FOLDER_ICON_KEY);
+      return saved && FOLDER_ICON_OPTIONS.some((o) => o.id === saved) ? saved : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
   const [newFolderName, setNewFolderName] = useState('');
   const [newFolderIcon, setNewFolderIcon] = useState('folder');
   const [newFolderColor, setNewFolderColor] = useState(FOLDER_COLORS[0]);
+  const [holdingFolderId, setHoldingFolderId] = useState<string | null>(null);
+  const [holdProgressActive, setHoldProgressActive] = useState(false);
+  const folderHoldTimerRef = useRef<number | null>(null);
+  const folderHoldVisualTimerRef = useRef<number | null>(null);
+  const folderHoldOriginRef = useRef<{x: number; y: number} | null>(null);
+  const suppressFolderClickRef = useRef<string | null>(null);
 
   useEffect(() => {
     setFolders(loadLibraryFolders());
@@ -173,6 +207,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     if (!showFoldersBar || simpleMode) {
       setActiveFolder('all');
       setAddingFolder(false);
+      setEditingFolderId(null);
     }
     if (simpleMode) {
       setFilter('all');
@@ -263,9 +298,24 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     setPreviewItem(null);
   };
 
-  // Ensure any created Blob URL is always revoked on unmount
+  const clearFolderHoldTimers = () => {
+    if (folderHoldTimerRef.current !== null) {
+      window.clearTimeout(folderHoldTimerRef.current);
+      folderHoldTimerRef.current = null;
+    }
+    if (folderHoldVisualTimerRef.current !== null) {
+      window.clearTimeout(folderHoldVisualTimerRef.current);
+      folderHoldVisualTimerRef.current = null;
+    }
+    folderHoldOriginRef.current = null;
+    setHoldingFolderId(null);
+    setHoldProgressActive(false);
+  };
+
+  // Ensure any created Blob URL and hold timers are always revoked on unmount
   useEffect(() => {
     return () => {
+      clearFolderHoldTimers();
       if (ownedPreviewUrlRef.current) {
         URL.revokeObjectURL(ownedPreviewUrlRef.current);
         ownedPreviewUrlRef.current = null;
@@ -311,7 +361,84 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     [filtered]
   );
 
-  const commitNewFolder = () => {
+  const openFolderEditor = (targetId: string) => {
+    setAddingFolder(false);
+    setEditingFolderId(targetId);
+    if (targetId === 'all') {
+      setNewFolderName(lang === 'tr' ? 'Tümü' : 'All');
+      setNewFolderIcon(allFolderIconId);
+      setNewFolderColor('var(--accent)');
+      return;
+    }
+    const target = folders.find((f) => f.id === targetId);
+    if (!target) return;
+    setNewFolderName(target.name);
+    setNewFolderIcon(resolveFolderIconId(target));
+    setNewFolderColor(target.color || FOLDER_COLORS[0]);
+  };
+
+  const startFolderHold = (targetId: string, e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    clearFolderHoldTimers();
+    folderHoldOriginRef.current = {x: e.clientX, y: e.clientY};
+    setHoldingFolderId(targetId);
+    folderHoldVisualTimerRef.current = window.setTimeout(() => {
+      setHoldProgressActive(true);
+    }, 180);
+    folderHoldTimerRef.current = window.setTimeout(() => {
+      suppressFolderClickRef.current = targetId;
+      clearFolderHoldTimers();
+      try {
+        navigator.vibrate?.(20);
+      } catch {
+        // ignore vibration restrictions
+      }
+      openFolderEditor(targetId);
+    }, FOLDER_HOLD_MS);
+  };
+
+  const handleFolderHoldMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const origin = folderHoldOriginRef.current;
+    if (!origin) return;
+    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 12) {
+      clearFolderHoldTimers();
+    }
+  };
+
+  const commitFolderForm = () => {
+    if (editingFolderId === 'all') {
+      const nextIcon = FOLDER_ICON_OPTIONS.some((o) => o.id === newFolderIcon) ? newFolderIcon : 'grid';
+      setAllFolderIconId(nextIcon);
+      try {
+        window.localStorage.setItem(ALL_FOLDER_ICON_KEY, nextIcon);
+      } catch {
+        // ignore storage errors
+      }
+      setEditingFolderId(null);
+      setNewFolderName('');
+      onShowToast?.(lang === 'tr' ? 'Simge güncellendi.' : 'Icon updated.');
+      return;
+    }
+
+    if (editingFolderId) {
+      const next = folders.map((f) =>
+        f.id === editingFolderId
+          ? {
+              ...f,
+              name: newFolderName.trim() || f.name,
+              color: newFolderColor.startsWith('#') ? newFolderColor : f.color,
+              icon: newFolderIcon,
+            }
+          : f
+      );
+      setFolders(next);
+      saveLibraryFolders(next);
+      setEditingFolderId(null);
+      setNewFolderName('');
+      onShowToast?.(lang === 'tr' ? 'Klasör simgesi güncellendi.' : 'Folder icon updated.');
+      return;
+    }
+
     const trimmed = newFolderName.trim() || newFolderIcon.toUpperCase();
     if (folders.length >= 60) {
       onShowToast?.(lang === 'tr' ? 'En fazla 60 klasör eklenebilir.' : 'Maximum 60 folders reached.');
@@ -320,7 +447,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     const created: LibraryFolder = {
       id: `fld_${Date.now()}`,
       name: trimmed,
-      color: newFolderColor,
+      color: newFolderColor.startsWith('#') ? newFolderColor : FOLDER_COLORS[0],
       icon: newFolderIcon,
     };
     const next = [...folders, created];
@@ -328,6 +455,17 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     saveLibraryFolders(next);
     setNewFolderName('');
     setAddingFolder(false);
+  };
+
+  const deleteEditingFolder = () => {
+    if (!editingFolderId || editingFolderId === 'all' || !editingFolderId.startsWith('fld_')) return;
+    const next = folders.filter((f) => f.id !== editingFolderId);
+    setFolders(next);
+    saveLibraryFolders(next);
+    if (activeFolder === editingFolderId) setActiveFolder('all');
+    setEditingFolderId(null);
+    setNewFolderName('');
+    onShowToast?.(lang === 'tr' ? 'Klasör kaldırıldı.' : 'Folder removed.');
   };
 
   const handleBatchZipDownload = async () => {
@@ -542,130 +680,228 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           </div>
           )}
 
-          {/* Folder / Tag Filter Bar (Single-row icon-first; labels optional via Experimental setting) */}
+          {/* Folder / Tag Filter Bar (Single-row icon-first; long-press 3s to edit icon) */}
           {showFoldersBar && (
           <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <button
-              type="button"
-              onClick={() => setActiveFolder('all')}
-              title={lang === 'tr' ? 'Tüm Klasörler' : 'All Folders'}
-              aria-label={lang === 'tr' ? 'Tüm Klasörler' : 'All Folders'}
-              className={`flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
-                showFolderLabels ? 'px-2.5' : 'w-9'
-              } ${
-                activeFolder === 'all'
-                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                  : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              <LayoutGrid className="h-4 w-4 shrink-0" />
-              {showFolderLabels && <span>{lang === 'tr' ? 'Tümü' : 'All'}</span>}
-            </button>
+            {(() => {
+              const AllIcon = FOLDER_ICON_OPTIONS.find((o) => o.id === allFolderIconId)?.Icon ?? LayoutGrid;
+              const isHoldingAll = holdingFolderId === 'all';
+              const isEditingAll = editingFolderId === 'all';
+              return (
+                <button
+                  type="button"
+                  onPointerDown={(e) => startFolderHold('all', e)}
+                  onPointerMove={handleFolderHoldMove}
+                  onPointerUp={clearFolderHoldTimers}
+                  onPointerCancel={clearFolderHoldTimers}
+                  onPointerLeave={clearFolderHoldTimers}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (suppressFolderClickRef.current === 'all') {
+                      suppressFolderClickRef.current = null;
+                      return;
+                    }
+                    setActiveFolder('all');
+                  }}
+                  title={
+                    lang === 'tr'
+                      ? 'Tüm Klasörler (Simgeyi değiştirmek için 3 sn basılı tut)'
+                      : 'All Folders (Hold 3s to change icon)'
+                  }
+                  aria-label={lang === 'tr' ? 'Tüm Klasörler' : 'All Folders'}
+                  className={`relative flex h-[42px] shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
+                    showFolderLabels ? 'px-3' : 'w-[42px]'
+                  } ${
+                    isEditingAll || activeFolder === 'all'
+                      ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                      : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <AllIcon className="h-4 w-4 shrink-0" />
+                  {showFolderLabels && <span>{lang === 'tr' ? 'Tümü' : 'All'}</span>}
+                  {isHoldingAll && (
+                    <span
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 origin-left bg-[var(--accent)]"
+                      style={{
+                        transform: holdProgressActive ? 'scaleX(1)' : 'scaleX(0)',
+                        transition: holdProgressActive ? `transform ${FOLDER_HOLD_MS - 180}ms linear` : 'none',
+                      }}
+                    />
+                  )}
+                </button>
+              );
+            })()}
             {folders.map((f) => {
-              const norm = `${f.id} ${f.name}`.toLowerCase();
-              const explicitIcon = f.icon ? FOLDER_ICON_OPTIONS.find((o) => o.id === f.icon)?.Icon : undefined;
-              const FolderIcon =
-                explicitIcon ??
-                (norm.includes('sosyal') || norm.includes('social')
-                  ? Share2
-                  : norm.includes('müzik') || norm.includes('music') || norm.includes('ses') || norm.includes('audio')
-                    ? Music
-                    : norm.includes('belge') || norm.includes('doc')
-                      ? FileText
-                      : norm.includes('iş') || norm.includes('work')
-                        ? Briefcase
-                        : FolderOpen);
+              const iconId = resolveFolderIconId(f);
+              const FolderIcon = FOLDER_ICON_OPTIONS.find((o) => o.id === iconId)?.Icon ?? FolderOpen;
               const isActive = activeFolder === f.id;
+              const isHolding = holdingFolderId === f.id;
+              const isEditing = editingFolderId === f.id;
               return (
                 <button
                   key={f.id}
                   type="button"
-                  title={f.name}
+                  title={
+                    lang === 'tr'
+                      ? `${f.name} (Simgeyi değiştirmek için 3 sn basılı tut)`
+                      : `${f.name} (Hold 3s to change icon)`
+                  }
                   aria-label={f.name}
-                  onClick={() => setActiveFolder(isActive ? 'all' : f.id)}
-                  className={`flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
-                    showFolderLabels ? 'px-2.5' : 'w-9'
+                  onPointerDown={(e) => startFolderHold(f.id, e)}
+                  onPointerMove={handleFolderHoldMove}
+                  onPointerUp={clearFolderHoldTimers}
+                  onPointerCancel={clearFolderHoldTimers}
+                  onPointerLeave={clearFolderHoldTimers}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (suppressFolderClickRef.current === f.id) {
+                      suppressFolderClickRef.current = null;
+                      return;
+                    }
+                    setActiveFolder(isActive ? 'all' : f.id);
+                  }}
+                  className={`relative flex h-[42px] shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
+                    showFolderLabels ? 'px-3' : 'w-[42px]'
                   } ${
-                    isActive
+                    isEditing || isActive
                       ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)]'
                       : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
                 >
                   <FolderIcon className="h-4 w-4 shrink-0" style={{color: f.color}} />
                   {showFolderLabels && <span>{f.name}</span>}
+                  {isHolding && (
+                    <span
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 origin-left"
+                      style={{
+                        backgroundColor: f.color || 'var(--accent)',
+                        transform: holdProgressActive ? 'scaleX(1)' : 'scaleX(0)',
+                        transition: holdProgressActive ? `transform ${FOLDER_HOLD_MS - 180}ms linear` : 'none',
+                      }}
+                    />
+                  )}
                 </button>
               );
             })}
             <button
               type="button"
-              onClick={() => setAddingFolder((v) => !v)}
+              onClick={() => {
+                if (editingFolderId) {
+                  setEditingFolderId(null);
+                  setAddingFolder(false);
+                } else {
+                  setAddingFolder((v) => {
+                    if (!v) {
+                      setNewFolderName('');
+                      setNewFolderIcon('folder');
+                      setNewFolderColor(FOLDER_COLORS[0]);
+                    }
+                    return !v;
+                  });
+                }
+              }}
               title={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
               aria-label={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors ${
-                addingFolder
+              className={`flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                addingFolder || editingFolderId
                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                   : 'border-dashed border-[var(--line)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
               }`}
             >
-              {addingFolder ? <X className="h-4 w-4" /> : <FolderPlus className="h-4 w-4" />}
+              {addingFolder || editingFolderId ? <X className="h-4 w-4" /> : <FolderPlus className="h-4 w-4" />}
             </button>
           </div>
           )}
 
-          {/* Clean 36-Icon + Color Folder Creator Card */}
-          {showFoldersBar && addingFolder && (
+          {/* Clean Icon + Color Folder Creator / 3s Long-Press Editor Card */}
+          {showFoldersBar && (addingFolder || editingFolderId !== null) && (
             <div className="mt-2 rounded-2xl border border-[var(--accent)]/40 bg-[var(--surface)] p-3 shadow-lg">
+              {editingFolderId !== null && (
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-[var(--ink)]">
+                    {editingFolderId === 'all'
+                      ? lang === 'tr'
+                        ? 'Tümü Simgesini Değiştir'
+                        : 'Change All Icon'
+                      : lang === 'tr'
+                        ? 'Klasör Simgesi & Rengini Düzenle'
+                        : 'Edit Folder Icon & Color'}
+                  </span>
+                  {editingFolderId.startsWith('fld_') && (
+                    <button
+                      type="button"
+                      onClick={deleteEditingFolder}
+                      aria-label={lang === 'tr' ? 'Klasörü Sil' : 'Delete Folder'}
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--danger)] hover:border-[var(--danger)]"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>{lang === 'tr' ? 'Sil' : 'Delete'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitNewFolder();
-                  }}
-                  placeholder={lang === 'tr' ? 'Ad (isteğe bağlı)…' : 'Name (optional)…'}
-                  className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                  autoFocus
-                />
+                {editingFolderId !== 'all' ? (
+                  <input
+                    type="text"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitFolderForm();
+                    }}
+                    placeholder={lang === 'tr' ? 'Ad (isteğe bağlı)…' : 'Name (optional)…'}
+                    className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    autoFocus={!editingFolderId}
+                  />
+                ) : (
+                  <p className="min-w-0 flex-1 text-xs text-[var(--muted)]">
+                    {lang === 'tr'
+                      ? 'Yeni simgeyi seçip onaylayın.'
+                      : 'Choose a new icon and confirm.'}
+                  </p>
+                )}
                 <button
                   type="button"
-                  onClick={commitNewFolder}
-                  aria-label={lang === 'tr' ? 'Klasörü Onayla' : 'Confirm Folder'}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl morph-accent-btn"
+                  onClick={commitFolderForm}
+                  aria-label={lang === 'tr' ? 'Onayla' : 'Confirm'}
+                  className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl morph-accent-btn"
                 >
                   <Check className="h-4 w-4" />
                 </button>
               </div>
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                {FOLDER_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    aria-label={c}
-                    onClick={() => setNewFolderColor(c)}
-                    className={`h-6 w-6 rounded-full border-2 transition-transform ${
-                      newFolderColor === c ? 'scale-110 border-white' : 'border-transparent opacity-75'
-                    }`}
-                    style={{backgroundColor: c}}
-                  />
-                ))}
-              </div>
-              <div className="mt-2.5 grid max-h-40 grid-cols-6 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-9">
+              {editingFolderId !== 'all' && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  {FOLDER_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-label={c}
+                      onClick={() => setNewFolderColor(c)}
+                      className={`h-7 w-7 rounded-full border-2 transition-transform ${
+                        newFolderColor === c ? 'scale-110 border-white' : 'border-transparent opacity-75'
+                      }`}
+                      style={{backgroundColor: c}}
+                    />
+                  ))}
+                </div>
+              )}
+              <div className="mt-2.5 grid max-h-44 grid-cols-6 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-9">
                 {FOLDER_ICON_OPTIONS.map(({id, Icon}) => {
                   const sel = newFolderIcon === id;
+                  const activeCol = editingFolderId === 'all' ? 'var(--accent)' : newFolderColor;
                   return (
                     <button
                       key={id}
                       type="button"
                       onClick={() => setNewFolderIcon(id)}
                       aria-label={id}
-                      className={`flex h-9 items-center justify-center rounded-xl border transition-colors ${
+                      className={`flex h-[42px] items-center justify-center rounded-xl border transition-colors ${
                         sel
                           ? 'border-[var(--accent)] bg-[var(--accent)]/15'
                           : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/40'
                       }`}
                     >
-                      <Icon className="h-4 w-4" style={{color: sel ? newFolderColor : 'var(--muted)'}} />
+                      <Icon className="h-4 w-4" style={{color: sel ? activeCol : 'var(--muted)'}} />
                     </button>
                   );
                 })}

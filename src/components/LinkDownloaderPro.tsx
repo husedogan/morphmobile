@@ -79,6 +79,8 @@ export interface LinkDownloadFailureState {
   triedLabels: string[];
   isInstagram: boolean;
   isSocial: boolean;
+  referer?: string;
+  frameUrl?: string;
 }
 
 export interface LinkDownloaderProProps {
@@ -307,15 +309,16 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const qualitySheetEnabled = prefs?.expDlQualitySheet !== false;
   const errorAdvisorEnabled = prefs?.expDlErrorAdvisor !== false;
   const isProDownloader = Boolean(prefs?.expProDownloader) && !simpleMode;
+  const [advisorSnifferActive, setAdvisorSnifferActive] = useState(false);
   const [activeTab, setActiveTab] = useState<DownloaderTab>('single');
   const [qualitySheetOpen, setQualitySheetOpen] = useState(false);
   const [thumbFailed, setThumbFailed] = useState(false);
 
   useEffect(() => {
-    if (!isProDownloader && activeTab !== 'single') {
+    if (!isProDownloader && !advisorSnifferActive && activeTab !== 'single') {
       setActiveTab('single');
     }
-  }, [isProDownloader, activeTab]);
+  }, [isProDownloader, advisorSnifferActive, activeTab]);
 
   useEffect(() => {
     if (!qualitySheetOpen) return;
@@ -674,27 +677,37 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     );
   };
 
-  const handleSniff = async () => {
-    if (!snifferInput.trim()) return;
+  const handleSniff = async (overrideUrl?: string, overrideReferer?: string) => {
+    const target = (overrideUrl ?? snifferInput).trim();
+    if (!target) return;
     setSniffing(true);
     setSnifferNote('');
     setSnifferStatus('');
     setPreviewStreamUrl(null);
+    let lastStatus = '';
     try {
-      const results = await sniffMediaStreams(snifferInput, undefined, {
-        followIframes: Boolean(prefs?.expSnifferIframeFollow),
-        useNativeFetch: Boolean(prefs?.expSnifferNativeFetch),
-        referer: Boolean(prefs?.expSnifferCustomHeaders) ? snifferReferer.trim() || undefined : undefined,
-        userAgent: Boolean(prefs?.expSnifferCustomHeaders) ? snifferUserAgent.trim() || undefined : undefined,
-        onStatus: (msg) => setSnifferStatus(msg),
+      const effectiveReferer = (overrideReferer ?? snifferReferer).trim() || undefined;
+      const results = await sniffMediaStreams(target, undefined, {
+        followIframes: prefs?.expSnifferIframeFollow !== false,
+        useNativeFetch: isNativeApp() || Boolean(prefs?.expSnifferNativeFetch),
+        referer: effectiveReferer,
+        userAgent: snifferUserAgent.trim() || undefined,
+        onStatus: (msg) => {
+          lastStatus = msg;
+          setSnifferStatus(msg);
+        },
       });
       setSniffedItems(results);
       if (results.length === 0) {
-        setSnifferNote(
-          isTr
-            ? 'Doğrudan HTML/iframe taramasında akış bulunamadı (oynatıcı JS/Cloudflare kullanıyor olabilir). "Tarayıcıda Aç & Yakala" ile canlı yakalamayı dene.'
-            : 'No direct streams found in HTML/iframe scan (player may use JS/Cloudflare). Try "Open Browser & Capture".'
-        );
+        if (/cloudflare/i.test(lastStatus)) {
+          setSnifferNote(lastStatus);
+        } else {
+          setSnifferNote(
+            isTr
+              ? 'Doğrudan HTML/iframe taramasında akış bulunamadı (oynatıcı JS/Cloudflare kullanıyor olabilir). "Tarayıcıda Aç & Yakala" ile canlı yakalamayı dene.'
+              : 'No direct streams found in HTML/iframe scan (player may use JS/Cloudflare). Try "Open Browser & Capture".'
+          );
+        }
       } else {
         void probeDetectedSizes(results);
       }
@@ -704,8 +717,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     }
   };
 
-  const handleInAppBrowserSniff = async () => {
-    const target = snifferInput.trim();
+  const handleInAppBrowserSniff = async (overrideUrl?: string) => {
+    const target = (overrideUrl ?? snifferInput).trim();
     if (!target) return;
     if (!isNativeApp()) {
       setSnifferNote(
@@ -721,7 +734,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     try {
       const res = await MorphEnginesNative.openMediaSnifferBrowser({
         url: target,
-        userAgent: Boolean(prefs?.expSnifferCustomHeaders) ? snifferUserAgent.trim() || undefined : undefined,
+        userAgent: snifferUserAgent.trim() || undefined,
       });
       const captured: SniffedMediaItem[] = Array.isArray(res?.streams) ? res.streams : [];
       setSniffedItems(captured);
@@ -741,7 +754,21 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     }
   };
 
-  if (simpleMode) {
+  const openSnifferFromError = (targetUrl: string, initialReferer?: string) => {
+    const trimmed = targetUrl.trim();
+    if (!trimmed) return;
+    setSnifferInput(trimmed);
+    if (initialReferer) setSnifferReferer(initialReferer);
+    setAdvisorSnifferActive(true);
+    setActiveTab('sniffer');
+    if (isNativeApp()) {
+      void handleInAppBrowserSniff(trimmed);
+    } else {
+      void handleSniff(trimmed, initialReferer);
+    }
+  };
+
+  if (simpleMode && !(advisorSnifferActive && activeTab === 'sniffer')) {
     const simpleFmt: 'video' | 'audio' = format === 'audio' ? 'audio' : 'video';
     return (
       <div className="mx-auto w-full max-w-lg px-4 pb-28 pt-5 sm:px-6 lg:pb-12">
@@ -839,26 +866,74 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           </div>
 
           {linkError && (
-            <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3 text-xs">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-              <div className="min-w-0 flex-1">
-                <p className="font-bold text-[var(--ink)]">
-                  {isTr ? 'İndirme tamamlanamadı' : 'Download could not complete'}
-                </p>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
-                  {linkError.message}
-                </p>
+            <div className="space-y-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3 text-xs">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-[var(--ink)]">
+                    {isTr ? 'İndirme tamamlanamadı' : 'Download could not complete'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                    {linkError.message}
+                  </p>
+                </div>
+                {onClearLinkError && (
+                  <button
+                    type="button"
+                    onClick={onClearLinkError}
+                    aria-label={isTr ? 'Kapat' : 'Dismiss'}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
-              {onClearLinkError && (
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={onClearLinkError}
-                  aria-label={isTr ? 'Kapat' : 'Dismiss'}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--ink)]"
+                  disabled={!linkError.url.trim()}
+                  title={
+                    !linkError.url.trim()
+                      ? isTr
+                        ? 'Önce geçerli bir bağlantı girin'
+                        : 'Enter a valid URL first'
+                      : undefined
+                  }
+                  onClick={() => openSnifferFromError(linkError.url, linkError.referer)}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <Radar className="h-3.5 w-3.5" />
+                  <span>
+                    {isTr ? 'Akış Avcısı (Tarayıcıda Aç & Yakala)' : 'Stream Sniffer (Open & Capture)'}
+                  </span>
                 </button>
-              )}
+                <button
+                  type="button"
+                  disabled={!isNativeApp() || !linkError.url.trim()}
+                  title={
+                    !isNativeApp()
+                      ? isTr
+                        ? 'yt-dlp Yerel Motor yalnızca Android APK içinde çalışır'
+                        : 'yt-dlp Local Engine requires the Android APK'
+                      : undefined
+                  }
+                  onClick={() =>
+                    triggerSingleDownload('none', linkError.format, linkError.quality, 'ytdlp_native')
+                  }
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                  <span>
+                    {isNativeApp()
+                      ? isTr
+                        ? 'yt-dlp Yerel Motor ile Dene'
+                        : 'Try with yt-dlp Local Engine'
+                      : isTr
+                        ? 'yt-dlp Yerel Motor (Android APK gerektirir)'
+                        : 'yt-dlp Local Engine (Android APK required)'}
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -1457,6 +1532,24 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         {isTr ? 'Önerilen adımlar:' : 'Recommended actions:'}
                       </p>
                       <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={!linkError.url.trim()}
+                          title={
+                            !linkError.url.trim()
+                              ? isTr
+                                ? 'Önce geçerli bir bağlantı girin'
+                                : 'Enter a valid URL first'
+                              : undefined
+                          }
+                          onClick={() => openSnifferFromError(linkError.url, linkError.referer)}
+                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
+                        >
+                          <Radar className="h-3.5 w-3.5" />
+                          <span>
+                            {isTr ? 'Akış Avcısı (Tarayıcıda Aç & Yakala)' : 'Stream Sniffer (Open & Capture)'}
+                          </span>
+                        </button>
                         {candidateEngines.map((eng) => (
                           <button
                             key={eng.id}
@@ -1470,7 +1563,26 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             <span>{isTr ? eng.tr : eng.en}</span>
                           </button>
                         ))}
-                        {candidateEngines.length === 0 && (
+                        {!isNativeApp() && (
+                          <button
+                            type="button"
+                            disabled
+                            title={
+                              isTr
+                                ? 'yt-dlp Yerel Motor yalnızca Android APK içinde çalışır'
+                                : 'yt-dlp Local Engine requires the Android APK'
+                            }
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--muted)] opacity-60"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            <span>
+                              {isTr
+                                ? 'yt-dlp Yerel Motor (Android APK gerektirir)'
+                                : 'yt-dlp Local Engine (Android APK required)'}
+                            </span>
+                          </button>
+                        )}
+                        {candidateEngines.length === 0 && isNativeApp() && (
                           <button
                             type="button"
                             onClick={() =>
@@ -1983,8 +2095,26 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       )}
 
       {/* ==================== TAB 3: STREAM SNIFFER ==================== */}
-      {activeTab === 'sniffer' && (
+      {activeTab === 'sniffer' && (isProDownloader || advisorSnifferActive) && (
         <div className="mt-4 space-y-4">
+          {!isProDownloader && advisorSnifferActive && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
+              <span className="text-xs font-bold text-[var(--ink)]">
+                {isTr ? 'Kurtarma Modu: Akış Avcısı' : 'Recovery Mode: Stream Sniffer'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdvisorSnifferActive(false);
+                  setActiveTab('single');
+                }}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{isTr ? 'Tekli İndirmeye Dön' : 'Back to Single Download'}</span>
+              </button>
+            </div>
+          )}
           <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
             <div className="flex items-center gap-2">
               <Radar className="h-4.5 w-4.5 text-[var(--accent-text)]" />
@@ -2109,11 +2239,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             )}
 
-            <div className={`mt-2.5 grid gap-2 ${Boolean(prefs?.expSnifferInAppBrowser) ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+            <div className={`mt-2.5 grid gap-2 ${(Boolean(prefs?.expSnifferInAppBrowser) || isNativeApp() || advisorSnifferActive) ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
               <button
                 type="button"
                 disabled={sniffing || !snifferInput.trim()}
-                onClick={handleSniff}
+                onClick={() => void handleSniff()}
                 className="morph-accent-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-3 text-xs font-extrabold disabled:opacity-45"
               >
                 {sniffing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />}
@@ -2125,11 +2255,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       : 'Scan Page & iframe'}
                 </span>
               </button>
-              {Boolean(prefs?.expSnifferInAppBrowser) && (
+              {(Boolean(prefs?.expSnifferInAppBrowser) || isNativeApp() || advisorSnifferActive) && (
                 <button
                   type="button"
                   disabled={sniffing || !snifferInput.trim()}
-                  onClick={handleInAppBrowserSniff}
+                  onClick={() => void handleInAppBrowserSniff()}
                   className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 text-xs font-extrabold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
                 >
                   <Globe className="h-4 w-4" />
@@ -2269,14 +2399,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 void MorphEnginesNative.previewMediaStream({
                                   url: s.url,
                                   title: s.label,
-                                  referer:
-                                    Boolean(prefs?.expSnifferCustomHeaders)
-                                      ? snifferReferer.trim() || s.referer || undefined
-                                      : s.referer || undefined,
-                                  userAgent:
-                                    Boolean(prefs?.expSnifferCustomHeaders)
-                                      ? snifferUserAgent.trim() || undefined
-                                      : undefined,
+                                  referer: snifferReferer.trim() || s.referer || s.frameUrl || undefined,
+                                  userAgent: snifferUserAgent.trim() || undefined,
                                 }).catch(() => {
                                   setPreviewStreamUrl(isPreviewOpen ? null : s.url);
                                 });
@@ -2323,20 +2447,16 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             onRun(s.url, {
                               format: s.kind === 'audio' ? 'audio' : 'video',
                               engine: activeEngine,
-                              referer:
-                                Boolean(prefs?.expSnifferCustomHeaders)
-                                  ? snifferReferer.trim() || s.referer || ''
-                                  : '',
-                              userAgent:
-                                Boolean(prefs?.expSnifferCustomHeaders) ? snifferUserAgent.trim() : '',
-                              hlsMux: Boolean(prefs?.expSnifferHlsMux) ? '1' : '0',
+                              referer: snifferReferer.trim() || s.referer || s.frameUrl || '',
+                              userAgent: snifferUserAgent.trim(),
+                              hlsMux: s.ext === 'M3U8' || Boolean(prefs?.expSnifferHlsMux) ? '1' : '0',
                             })
                           }
                           className="morph-accent-btn flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-[11px] font-bold"
                         >
                           <Download className="h-3.5 w-3.5" />
                           <span>
-                            {s.ext === 'M3U8' && Boolean(prefs?.expSnifferHlsMux)
+                            {s.ext === 'M3U8'
                               ? isTr
                                 ? 'MP4 Al'
                                 : 'Get MP4'

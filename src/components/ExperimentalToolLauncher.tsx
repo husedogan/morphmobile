@@ -795,7 +795,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
         >
           <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-current opacity-20 sm:hidden" />
           {renderHeader()}
-          <div className={`no-scrollbar flex items-center justify-center gap-2 overflow-x-auto border-b px-3.5 py-2.5 ${dividerBorder}`}>
+          <div className={`flex flex-wrap items-center justify-center gap-2 border-b px-3.5 py-2.5 ${dividerBorder}`}>
             {categories.map((cat) => {
               const CatIcon = cat.icon;
               const active = currentCat?.id === cat.id;

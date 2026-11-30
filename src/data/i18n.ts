@@ -259,7 +259,7 @@ const DICT: Record<string, {tr: string; en: string}> = {
   JobDoneTitle: {tr: 'Tamamlandı — dosyaların hazır.', en: 'Done — your files are ready.'},
   ResultSize: {tr: 'Yeni Boyut', en: 'Result Size'},
   SourceSize: {tr: 'Kaynak Boyutu', en: 'Source Size'},
-  Savings: {tr: 'Fark', en: 'Change'},
+  Savings: {tr: 'Değişim', en: 'Change'},
   Smaller: {tr: 'küçüldü', en: 'smaller'},
   Larger: {tr: 'büyüdü', en: 'larger'},
   OpenLibrary: {tr: 'Kitaplığı Aç', en: 'Open Library'},

@@ -1280,6 +1280,7 @@ export default function App() {
           triedLabels: triedEngines.map((id) => getDownloadEngineLabel(id, lang)),
           isInstagram,
           isSocial,
+          referer: options.referer,
         });
         setJob({status: 'idle'});
       }

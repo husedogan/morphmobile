@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import {GoogleGenAI, ThinkingLevel, Type} from '@google/genai';
+import {execFile, spawn} from 'child_process';
 import crypto from 'crypto';
 import dns from 'dns/promises';
 import express from 'express';
@@ -18,9 +19,22 @@ import {
   isInstagramUrl,
   isSocialPlatformUrl,
   resolveMediaFromHtml,
+  resolveMediaFromHtmlWithIframes,
   resolvePlatformMedia,
   rewriteCloudDirectUrl,
 } from './src/engine/mediaUrlResolver';
+
+let cachedSystemFfmpeg: Promise<boolean> | null = null;
+function hasSystemFfmpeg(): Promise<boolean> {
+  if (!cachedSystemFfmpeg) {
+    cachedSystemFfmpeg = new Promise((resolve) => {
+      execFile('ffmpeg', ['-version'], {timeout: 3000}, (err) => {
+        resolve(!err);
+      });
+    });
+  }
+  return cachedSystemFfmpeg;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -484,18 +498,127 @@ async function startServer() {
         });
         return;
       }
+      const isHlsTarget = (targetUrlStr: string, contentType: string): boolean => {
+        const lowerCt = (contentType || '').toLowerCase();
+        return (
+          lowerCt.includes('mpegurl') ||
+          /\.m3u8(?:[?#]|$)/i.test(targetUrlStr)
+        );
+      };
+
+      const tryServerHlsMux = async (hlsUrl: string, filenameBase: string): Promise<boolean> => {
+        const parsedHls = parseExternalHttpUrl(hlsUrl, true);
+        if (!parsedHls) {
+          res.status(400).json({detail: 'Geçersiz HLS adresi.'});
+          return true;
+        }
+        const ffmpegOk = await hasSystemFfmpeg();
+        if (!ffmpegOk) {
+          res.status(422).json({
+            detail:
+              'Bu bağlantı HLS (.m3u8) akışı döndürüyor; sunucuda ffmpeg kurulu olmadığından MP4 birleştirilemedi. Android uygulamasını veya tarayıcı içi dönüştürmeyi kullanın.',
+          });
+          return true;
+        }
+        const MAX_SERVER_HLS_BYTES = 150 * 1024 * 1024;
+        const cleanName = `${filenameBase.replace(/\.[^.]+$/, '') || 'morph-hls'}.mp4`;
+        res.setHeader('Content-Type', 'video/mp4');
+        res.setHeader('X-Morph-Filename', encodeURIComponent(cleanName));
+
+        await new Promise<void>((resolveMux) => {
+          const args = [
+            '-y',
+            '-nostdin',
+            '-loglevel',
+            'error',
+            '-user_agent',
+            BROWSER_USER_AGENT,
+            '-protocol_whitelist',
+            'file,http,https,tcp,tls,crypto',
+            '-i',
+            parsedHls.toString(),
+            '-c',
+            'copy',
+            '-bsf:a',
+            'aac_adtstoasc',
+            '-f',
+            'mp4',
+            '-movflags',
+            'frag_keyframe+empty_moov',
+            'pipe:1',
+          ];
+          const child = spawn('ffmpeg', args, {stdio: ['ignore', 'pipe', 'pipe']});
+          let sentBytes = 0;
+          let stderrText = '';
+          const onAbort = () => {
+            child.kill('SIGKILL');
+          };
+          streamAbort.signal.addEventListener('abort', onAbort, {once: true});
+
+          child.stdout.on('data', (chunk: Buffer) => {
+            sentBytes += chunk.length;
+            if (sentBytes > MAX_SERVER_HLS_BYTES) {
+              child.kill('SIGKILL');
+              if (!res.headersSent) {
+                res.status(422).json({detail: 'HLS akışı 150 MB sunucu sınırını aştı.'});
+              } else {
+                res.destroy();
+              }
+              return;
+            }
+            res.write(chunk);
+          });
+          child.stderr.on('data', (d: Buffer) => {
+            if (stderrText.length < 1024) stderrText += d.toString('utf8');
+          });
+          child.on('error', () => {
+            streamAbort.signal.removeEventListener('abort', onAbort);
+            if (!res.headersSent) res.status(422).json({detail: 'Sunucu ffmpeg akışı birleştiremedi.'});
+            else res.end();
+            resolveMux();
+          });
+          child.on('close', (code) => {
+            streamAbort.signal.removeEventListener('abort', onAbort);
+            if (code !== 0 && sentBytes === 0 && !res.headersSent) {
+              res.status(422).json({
+                detail: stderrText.trim()
+                  ? `HLS MP4 birleştirme başarısız: ${stderrText.trim()}`
+                  : 'HLS akışı sunucuda MP4 olarak birleştirilemedi.',
+              });
+            } else {
+              res.end();
+            }
+            resolveMux();
+          });
+        });
+        return true;
+      };
+
       const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (isHlsTarget(upstream.url || initialUrlObj.toString(), ct)) {
+        await upstream.body?.cancel().catch(() => {});
+        const baseName = resolvedPlatform?.suggestedName || path.basename(new URL(upstream.url || initialUrlObj.toString()).pathname) || 'morph-hls';
+        await tryServerHlsMux(upstream.url || initialUrlObj.toString(), baseName);
+        return;
+      }
+
       if (ct.includes('text/html') || ct.includes('application/xhtml')) {
         const html = await readTextWithLimit(upstream);
-        const mediaUrl = resolveMediaFromHtml(html, mode, upstream.url || initialUrlObj.toString());
+        const pageUrl = upstream.url || initialUrlObj.toString();
+        const nestedResolved = await resolveMediaFromHtmlWithIframes(html, mode, pageUrl, serverHttpFetcher);
+        const mediaUrl = nestedResolved?.url || resolveMediaFromHtml(html, mode, pageUrl);
 
         if (!mediaUrl) {
           res.status(422).json({detail: buildBlockedSocialDetail()});
           return;
         }
-        const resolved = new URL(mediaUrl, upstream.url || initialUrlObj.toString());
+        const resolved = new URL(mediaUrl, pageUrl);
         if ((resolved.protocol !== 'http:' && resolved.protocol !== 'https:') || isBlockedHost(resolved.hostname)) {
           res.status(400).json({detail: 'Çözümlenen medya adresi geçersiz.'});
+          return;
+        }
+        if (isHlsTarget(resolved.toString(), '')) {
+          await tryServerHlsMux(resolved.toString(), resolvedPlatform?.suggestedName || 'morph-hls');
           return;
         }
         const mediaRes = await safeFetch(resolved.toString(), {
@@ -503,6 +626,7 @@ async function startServer() {
           headers: {
             'User-Agent': BROWSER_USER_AGENT,
             Accept: '*/*',
+            ...(nestedResolved?.referer ? {Referer: nestedResolved.referer} : {}),
           },
         });
         if (!mediaRes.ok || !mediaRes.body) {
@@ -510,6 +634,11 @@ async function startServer() {
           return;
         }
         const mCt = (mediaRes.headers.get('content-type') || 'application/octet-stream').toLowerCase();
+        if (isHlsTarget(mediaRes.url || resolved.toString(), mCt)) {
+          await mediaRes.body.cancel().catch(() => {});
+          await tryServerHlsMux(mediaRes.url || resolved.toString(), resolvedPlatform?.suggestedName || 'morph-hls');
+          return;
+        }
         if (isNonMediaCt(mCt)) {
           res.status(422).json({detail: buildBlockedSocialDetail()});
           return;
