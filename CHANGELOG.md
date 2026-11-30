@@ -1,5 +1,8 @@
 # Sürüm Geçmişi
 
+## [1.2.65] — Beta
+- **Kitaplık Simge Boyutu Ayar Barı (`LibraryScreen.tsx`):** Kitaplık klasör veya `Tümü` simgesine **3 saniye** basılı tutulduğunda açılan düzenleyici açılır kartının içine aktif Morph temasıyla (`--accent` / `--accent-end`) uyumlu **Simge Boyutu (`28px`–`52px`, varsayılan `36px`)** kaydırma barı, `-`/`+` ince ayar düğmeleri ve tek dokunuşta **Sıfırla** düğmesi eklendi; klasör düğmeleri ile `+` ekleme düğmesi canlı ölçeklenerek `localStorage` üzerinde kalıcı kaydedilir.
+
 ## [1.2.63] — Beta
 - **Kitaplık Klasör & Tümü Simgelerini 3 Saniye Basılı Tutarak Değiştirme (`LibraryScreen.tsx`):** Kitaplık klasör şeridindeki mevcut klasör düğmelerinin (`İş`, `Sosyal`, `Müzik`, `Belgeler` ve özel/otomatik klasörler) ile `Tümü` simgesinin üzerine **3 saniye (3000 ms)** basılı tutulduğunda alt ilerleme çizgisi ve titreşim geri bildirimiyle **Simge, Renk ve Klasör Adı** düzenleyici açılır; özel klasörler (`fld_*`) düzenleyici üzerinden silinebilir ve tüm değişiklikler kalıcı kaydedilir.
 
