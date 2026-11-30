@@ -1,0 +1,3585 @@
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  ArrowUpDown,
+  CheckCircle2,
+  Cloud,
+  Contact,
+  Contrast,
+  Crop,
+  Download,
+  Droplets,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileArchive,
+  FileCheck2,
+  FileImage,
+  FileMinus,
+  FileOutput,
+  FileText,
+  Film,
+  Grid,
+  Hash,
+  Image as ImageIcon,
+  Info,
+  Layers,
+  LayoutGrid,
+  Maximize2,
+  Minimize2,
+  Music,
+  Package,
+  PenLine,
+  Plus,
+  RefreshCw,
+  RotateCw,
+  ScanLine,
+  Scissors,
+  Settings,
+  Share2,
+  SlidersHorizontal,
+  Sparkles,
+  Tag,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {AudioProStudio, AudioStudioTab} from './components/AudioProStudio';
+import {DocumentViewerModal} from './components/DocumentViewerModal';
+import {ExperimentalFxLayer} from './components/ExperimentalFxLayer';
+import {FileActionsModal} from './components/FileActionsModal';
+import {ImageProStudioModal, ImageProTab} from './components/ImageProStudioModal';
+import {JobOverlay} from './components/JobOverlay';
+import {LibraryScreen} from './components/LibraryScreen';
+import {MorphTerminalModal} from './components/MorphTerminalModal';
+import {OfflineBanner} from './components/PWAInstallButton';
+import {PdfAndArchiveProModal, PdfArchiveTab} from './components/PdfAndArchiveProModal';
+import {PdfCanvasViewer} from './components/PdfCanvasViewer';
+import {ErrorView, ResultView} from './components/ResultView';
+import {SettingsCategory, SettingsScreen} from './components/SettingsScreen';
+import {StudioScreen} from './components/StudioScreen';
+import {ToolFlow} from './components/ToolFlow';
+import {isSupportedMediaUrl} from './engine/linkMetadata';
+import {fileExtLower, isRichDocumentExt} from './engine/previewParsers';
+import {importMorphPackage} from './engine/projectStorage';
+import {NleProjectState} from './engine/videoTimelineEngine';
+import {
+  QuickToolEntry,
+  applyAutoCategorization,
+  loadPinnedTools,
+  loadRecentTools,
+  pushRecentTool,
+} from './engine/workspaceProStore';
+import {
+  ExperimentalToolLauncher,
+  LauncherCategoryNode,
+  LauncherToolItem,
+  resolveLauncherLabelPrefs,
+} from './components/ExperimentalToolLauncher';
+import {MainWheelCustomizeModal} from './components/MainWheelCustomizeModal';
+import {CustomizeWheelTab, WheelCustomizeModal} from './components/WheelCustomizeModal';
+import {resolveDeadpoolConfig} from './components/DeadpoolWheelVisual';
+import {WheelActionItem, WheelFab, WheelMenu, isLandscapeFixedWheelViewport} from './components/WheelMenu';
+import {t} from './data/i18n';
+import {
+  ALL_CONVERT_FORMATS_CATALOG,
+  ALL_MAIN_WHEEL_CATALOG,
+  ALL_TOOLS,
+  ALL_WHEEL_ACTIONS_CATALOG,
+  DEFAULT_MAIN_WHEEL_ITEMS,
+  DEFAULT_WHEEL_CONFIG,
+  ExportItem,
+  JobState,
+  MAX_WHEEL_SLICES,
+  PickedFile,
+  Prefs,
+  SERVER_TOOLS,
+  ServerToolDef,
+  ToolId,
+  buildPickedFile,
+  convertTargetsForSelection,
+  serverToolsForSelection,
+  shortWheelToolLabel,
+  smartConvertTargetsForSelection,
+  smartToolIdsForSelection,
+  toolsForSelection,
+} from './data/models';
+import {applyThemeTokens} from './data/themes';
+import {DevPerfHud} from './components/DevPerfHud';
+import {DevChaosOverlay} from './components/DevChaosOverlay';
+import {computeBatchRenamedNames} from './engine/fileInspector';
+import {
+  GithubUpdateInfo,
+  UpdateDownloadProgress,
+  applyPwaUpdateIfWaiting,
+  checkGithubUpdates,
+  downloadMorphApkInApp,
+  isUpdateApkDownloaded,
+  syncDownloadedApkStatus,
+} from './engine/githubUpdater';
+import {
+  clearAllExports,
+  deleteExportItem,
+  loadLibraryItems,
+  loadPrefs,
+  saveExportItems,
+  savePrefs,
+  subscribeLibraryChanges,
+} from './engine/libraryDb';
+import {downloadBuiltInLink} from './engine/linkDownloader';
+import {applyScreenOrientationPref} from './engine/morphEnginesBridge';
+import {
+  acquireJobWakeLock,
+  ensureStoragePermission,
+  isNativeApp,
+  notifyJobCompleted,
+  saveOrDownloadBlob,
+  saveOrDownloadExportItem,
+  shareExportItem,
+  shareNativeOrWebBlob,
+} from './engine/nativeBridge';
+import {ToolOptions, runEmbeddedMediaTool, runLocalTool} from './engine/processor';
+import {
+  cancelServerJob,
+  checkServerHealth,
+  downloadServerOutput,
+  fetchServerJobStatus,
+  submitServerJob,
+  submitServerUrl,
+} from './engine/serverApi';
+
+type Tab = 'studio' | 'library' | 'settings';
+type ToolMode = 'convert' | 'tools' | 'web' | null;
+type WheelKind = 'main' | 'convert' | 'tools' | 'actions' | null;
+
+function wheelIconForLocalTool(id: ToolId) {
+  switch (id) {
+    case 'CONVERT':
+      return ArrowLeftRight;
+    case 'COMPRESS':
+      return Minimize2;
+    case 'METADATA':
+      return Tag;
+    case 'EDIT':
+      return SlidersHorizontal;
+    case 'CROP':
+      return Crop;
+    case 'FILTERS':
+      return Sparkles;
+    case 'WATERMARK':
+    case 'PDF_WATERMARK':
+      return Droplets;
+    case 'FRAME':
+      return FileImage;
+    case 'COLLAGE':
+      return Grid;
+    case 'SCAN_DOC':
+      return ScanLine;
+    case 'SOCIAL_FIT':
+      return Maximize2;
+    case 'REDACT':
+      return EyeOff;
+    case 'IMAGE_GRID_SPLIT':
+      return LayoutGrid;
+    case 'GIF_MAKE':
+      return Film;
+    case 'PASSPORT_GRID':
+      return Contact;
+    case 'ICON_PACK':
+      return Package;
+    case 'PDF_VIEWER':
+      return Eye;
+    case 'PDF_CREATE':
+    case 'PDF_MERGE':
+    case 'PDF_TO_IMAGES':
+      return FileText;
+    case 'PDF_SPLIT':
+      return Scissors;
+    case 'PDF_REMOVE_PAGES':
+      return FileMinus;
+    case 'PDF_EXTRACT_PAGES':
+      return FileOutput;
+    case 'PDF_ROTATE':
+      return RotateCw;
+    case 'PDF_GRAYSCALE':
+      return Contrast;
+    case 'PDF_NUP':
+      return Layers;
+    case 'PDF_OPTIMIZE':
+      return SlidersHorizontal;
+    case 'PDF_STAMP':
+      return Hash;
+    case 'ZIP_CREATE':
+    case 'ZIP_EXTRACT':
+      return FileArchive;
+    case 'BATCH_RENAME':
+      return PenLine;
+    case 'FILE_HASH_INFO':
+      return FileCheck2;
+  }
+}
+
+export default function App() {
+  const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs());
+  const [isDark, setIsDark] = useState(true);
+  const [tab, setTab] = useState<Tab>('studio');
+  const [toolMode, setToolMode] = useState<ToolMode>(null);
+  const [directTool, setDirectTool] = useState<ToolId | null>(null);
+  const [directFormat, setDirectFormat] = useState<string | null>(null);
+  const [directServerTool, setDirectServerTool] = useState<ServerToolDef | null>(null);
+  const [files, setFiles] = useState<PickedFile[]>([]);
+  const [library, setLibrary] = useState<ExportItem[]>([]);
+  const [job, setJob] = useState<JobState>({status: 'idle'});
+  const [serverStatus, setServerStatus] = useState('');
+  const [wheelKind, setWheelKind] = useState<WheelKind>(null);
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('appearance');
+  const [customizeModal, setCustomizeModal] = useState<{open: boolean; tab: CustomizeWheelTab}>({
+    open: false,
+    tab: 'tools',
+  });
+  const [showMainWheelCustomize, setShowMainWheelCustomize] = useState(false);
+  const [showManageTools, setShowManageTools] = useState(false);
+  const [showFileActions, setShowFileActions] = useState(false);
+  const [libraryOverlayCount, setLibraryOverlayCount] = useState(0);
+  const [libraryCloseSignal, setLibraryCloseSignal] = useState(0);
+  const [previewTarget, setPreviewTarget] = useState<PickedFile | null>(null);
+  const [sourcePreviewUrl, setSourcePreviewUrl] = useState<string | null>(null);
+  const [sourcePreviewText, setSourcePreviewText] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [showWheelCloud, setShowWheelCloud] = useState<boolean>(false);
+  const [showGearCloud, setShowGearCloud] = useState<boolean>(false);
+  const [isLandscapeFixedWheel, setIsLandscapeFixedWheel] = useState<boolean>(() =>
+    isLandscapeFixedWheelViewport()
+  );
+
+  useEffect(() => {
+    const syncWheelAnchor = () => {
+      setIsLandscapeFixedWheel(isLandscapeFixedWheelViewport());
+    };
+    syncWheelAnchor();
+    window.addEventListener('resize', syncWheelAnchor);
+    window.addEventListener('orientationchange', syncWheelAnchor);
+    window.visualViewport?.addEventListener('resize', syncWheelAnchor);
+    return () => {
+      window.removeEventListener('resize', syncWheelAnchor);
+      window.removeEventListener('orientationchange', syncWheelAnchor);
+      window.visualViewport?.removeEventListener('resize', syncWheelAnchor);
+    };
+  }, []);
+  const [updateInfo, setUpdateInfo] = useState<GithubUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateDownload, setUpdateDownload] = useState<UpdateDownloadProgress | null>(null);
+  const [apkReadyOnDevice, setApkReadyOnDevice] = useState<boolean>(false);
+  const updateDownloadBusyRef = useRef<boolean>(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const activeServerJobIdRef = useRef<string | null>(null);
+  const wheelDocInputRef = useRef<HTMLInputElement>(null);
+  const wheelPhotoInputRef = useRef<HTMLInputElement>(null);
+  const wheelVideoInputRef = useRef<HTMLInputElement>(null);
+
+  const lang = prefs.lang;
+  const serverReady = prefs.serverUrl.trim().length > 0;
+
+  useEffect(() => {
+    const dark = applyThemeTokens(prefs.theme, prefs.preset, prefs);
+    setIsDark(dark);
+    savePrefs(prefs);
+  }, [prefs]);
+
+  useEffect(() => {
+    applyScreenOrientationPref(prefs.screenOrientationLock ?? 'auto').catch(() => {});
+  }, [prefs.screenOrientationLock]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => {
+      if (prefs.theme === 'system') {
+        setIsDark(applyThemeTokens('system', prefs.preset, prefs));
+      }
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [prefs]);
+
+  const replaceLibrarySafely = useCallback((nextItems: ExportItem[]) => {
+    setLibrary((prev) => {
+      const prevById = new Map<string, ExportItem>(prev.map((i) => [i.id, i]));
+      const merged = nextItems.map((item) => {
+        const existing = prevById.get(item.id);
+        // Preserve in-memory session blob for 100MB+ web items whose IDB record holds a 0-byte placeholder
+        if (
+          existing &&
+          !item.nativeUri &&
+          item.size > 0 &&
+          (!item.blob || item.blob.size === 0) &&
+          existing.blob &&
+          existing.blob.size > 0
+        ) {
+          return {
+            ...item,
+            blob: existing.blob,
+            previewUrl: item.previewUrl || existing.previewUrl,
+          };
+        }
+        return item;
+      });
+      const activeUrls = new Set(merged.map((i) => i.previewUrl).filter(Boolean));
+      prev.forEach((old) => {
+        if (old.previewUrl && !activeUrls.has(old.previewUrl)) {
+          URL.revokeObjectURL(old.previewUrl);
+        }
+      });
+      return merged;
+    });
+  }, []);
+
+  const prependLibraryItems = useCallback((added: ExportItem[]) => {
+    setLibrary((prev) => {
+      const addedIds = new Set(added.map((a) => a.id));
+      const kept = prev.filter((p) => !addedIds.has(p.id));
+      const next = [...added, ...kept].slice(0, 200);
+      const activeUrls = new Set(next.map((i) => i.previewUrl).filter(Boolean));
+      prev.forEach((old) => {
+        if (old.previewUrl && !activeUrls.has(old.previewUrl)) {
+          URL.revokeObjectURL(old.previewUrl);
+        }
+      });
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const refreshLibrary = () => {
+      loadLibraryItems().then(replaceLibrarySafely).catch(() => {});
+    };
+    refreshLibrary();
+    const unsub = subscribeLibraryChanges(refreshLibrary);
+    checkGithubUpdates()
+      .then((info) => {
+        setUpdateInfo(info);
+        if (info.hasUpdate) {
+          syncDownloadedApkStatus(info)
+            .then(setApkReadyOnDevice)
+            .catch(() => {});
+        } else {
+          setApkReadyOnDevice(false);
+        }
+      })
+      .catch(() => {});
+    if (isNativeApp()) {
+      ensureStoragePermission(true).catch(() => {});
+    }
+    return unsub;
+  }, [replaceLibrarySafely]);
+
+  // Re-verify cached APK on disk whenever returning to the app (e.g. after deferring Android's system installer)
+  useEffect(() => {
+    if (!updateInfo?.hasUpdate) {
+      setApkReadyOnDevice(false);
+      return;
+    }
+    let cancelled = false;
+    const verify = () => {
+      syncDownloadedApkStatus(updateInfo)
+        .then((ready) => {
+          if (!cancelled) setApkReadyOnDevice(ready);
+        })
+        .catch(() => {});
+    };
+    verify();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') verify();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', verify);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', verify);
+    };
+  }, [updateInfo]);
+
+  useEffect(() => {
+    if (tab === 'library') {
+      loadLibraryItems().then(replaceLibrarySafely).catch(() => {});
+    }
+  }, [tab, replaceLibrarySafely]);
+
+  const resetNavigationFlow = useCallback(() => {
+    setDirectTool(null);
+    setDirectFormat(null);
+    setDirectServerTool(null);
+    setToolMode(null);
+  }, []);
+
+  const [showTerminal, setShowTerminal] = useState(false);
+  const [audioStudioModal, setAudioStudioModal] = useState<{
+    open: boolean;
+    tab: AudioStudioTab;
+    file: File | null;
+  }>({open: false, tab: 'waveform', file: null});
+  const [imageProModal, setImageProModal] = useState<{
+    open: boolean;
+    tab: ImageProTab;
+    file: File | null;
+  }>({open: false, tab: 'compare', file: null});
+  const [pdfArchiveModal, setPdfArchiveModal] = useState<{
+    open: boolean;
+    tab: PdfArchiveTab;
+    initialZipFile?: File | null;
+    initialPdfFile?: File | null;
+  }>({open: false, tab: 'pdf_organize'});
+  const [docViewerModal, setDocViewerModal] = useState<{
+    open: boolean;
+    file: File | Blob | null;
+    name: string;
+    size: number;
+    mime?: string;
+  }>({open: false, file: null, name: '', size: 0});
+  const [importedMorphProject, setImportedMorphProject] = useState<NleProjectState | null>(null);
+  const [initialLinkUrl, setInitialLinkUrl] = useState('');
+  const [clipboardUrlBanner, setClipboardUrlBanner] = useState<string | null>(null);
+  const lastDismissedClipUrlRef = useRef<string>('');
+  const [pinnedTools, setPinnedTools] = useState<QuickToolEntry[]>(() => loadPinnedTools());
+  const [recentTools, setRecentTools] = useState<QuickToolEntry[]>(() => loadRecentTools());
+
+  const recordRecentTool = useCallback((entry: QuickToolEntry) => {
+    setRecentTools(pushRecentTool(entry));
+  }, []);
+
+  // Global Escape key closes top-most overlay/modal (U-9)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showTerminal) {
+        e.preventDefault();
+        setShowTerminal(false);
+      } else if (audioStudioModal.open) {
+        e.preventDefault();
+        setAudioStudioModal((p) => ({...p, open: false}));
+      } else if (imageProModal.open) {
+        e.preventDefault();
+        setImageProModal((p) => ({...p, open: false}));
+      } else if (pdfArchiveModal.open) {
+        e.preventDefault();
+        setPdfArchiveModal((p) => ({...p, open: false}));
+      } else if (docViewerModal.open) {
+        e.preventDefault();
+        setDocViewerModal((p) => ({...p, open: false}));
+      } else if (previewTarget) {
+        e.preventDefault();
+        const shouldRevoke = !previewTarget.previewUrl;
+        setPreviewTarget(null);
+        setSourcePreviewText(null);
+        setSourcePreviewUrl((prev) => {
+          if (prev && shouldRevoke) URL.revokeObjectURL(prev);
+          return null;
+        });
+      } else if (showMainWheelCustomize) {
+        e.preventDefault();
+        setShowMainWheelCustomize(false);
+      } else if (customizeModal.open) {
+        e.preventDefault();
+        setCustomizeModal((m) => ({...m, open: false}));
+      } else if (showManageTools) {
+        e.preventDefault();
+        setShowManageTools(false);
+      } else if (showFileActions) {
+        e.preventDefault();
+        setShowFileActions(false);
+      } else if (wheelKind) {
+        e.preventDefault();
+        setWheelKind(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    showTerminal,
+    audioStudioModal.open,
+    imageProModal.open,
+    pdfArchiveModal.open,
+    docViewerModal.open,
+    previewTarget,
+    showMainWheelCustomize,
+    customizeModal.open,
+    showManageTools,
+    showFileActions,
+    wheelKind,
+  ]);
+
+  const isSimpleMode = Boolean(prefs.simpleMode);
+  const showClipboardBannerRef = useRef<boolean>(!isSimpleMode && Boolean(prefs.proShowClipboardBanner));
+  showClipboardBannerRef.current = !isSimpleMode && Boolean(prefs.proShowClipboardBanner);
+
+  useEffect(() => {
+    if (isSimpleMode || !prefs.proShowClipboardBanner) {
+      setClipboardUrlBanner(null);
+    }
+    if (isSimpleMode) {
+      setWheelKind(null);
+    }
+  }, [isSimpleMode, prefs.proShowClipboardBanner]);
+
+  // Item 8: Web Share Target (?url= / ?text=) & Smart Clipboard URL Detection
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const sharedRaw = params.get('url') || params.get('text') || '';
+      const matched = sharedRaw.match(/https?:\/\/\S+/i)?.[0];
+      if (matched && isSupportedMediaUrl(matched)) {
+        setInitialLinkUrl(matched);
+        setToolMode('web');
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+    } catch {
+      // ignore
+    }
+
+    const checkClipboard = async () => {
+      if (!showClipboardBannerRef.current) return;
+      try {
+        if (!navigator.clipboard?.readText) return;
+        const txt = (await navigator.clipboard.readText()).trim();
+        if (txt && txt !== lastDismissedClipUrlRef.current && isSupportedMediaUrl(txt)) {
+          setClipboardUrlBanner(txt);
+        }
+      } catch {
+        // clipboard permission not granted yet
+      }
+    };
+
+    const onFocus = () => {
+      void checkClipboard();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
+  useEffect(() => {
+    if (!prefs.expTerminal) {
+      setShowTerminal(false);
+      return;
+    }
+    const onTermKey = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (((e.ctrlKey || e.metaKey) && key === '`') || ((e.ctrlKey || e.metaKey) && e.shiftKey && key === 't')) {
+        e.preventDefault();
+        setShowTerminal((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onTermKey);
+    return () => window.removeEventListener('keydown', onTermKey);
+  }, [prefs.expTerminal]);
+
+  const hasDimmedOverlay =
+    wheelKind !== null ||
+    showTerminal ||
+    audioStudioModal.open ||
+    imageProModal.open ||
+    pdfArchiveModal.open ||
+    showFileActions ||
+    showManageTools ||
+    customizeModal.open ||
+    showMainWheelCustomize ||
+    docViewerModal.open ||
+    Boolean(previewTarget) ||
+    job.status === 'running';
+
+  useLayoutEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    root.classList.toggle('morph-overlay-active', hasDimmedOverlay);
+    return () => {
+      root.classList.remove('morph-overlay-active');
+    };
+  }, [hasDimmedOverlay]);
+
+  // Android / browser hardware Back button steps back layer-by-layer instead of exiting early (U-10, A-9)
+  const overlayDepth =
+    (tab !== 'studio' ? 1 : 0) +
+    (toolMode ? 1 : 0) +
+    (job.status === 'done' || job.status === 'failed' ? 1 : 0) +
+    (wheelKind ? 1 : 0) +
+    (showTerminal ? 1 : 0) +
+    (audioStudioModal.open ? 1 : 0) +
+    (imageProModal.open ? 1 : 0) +
+    (pdfArchiveModal.open ? 1 : 0) +
+    (docViewerModal.open ? 1 : 0) +
+    (showFileActions ? 1 : 0) +
+    (showManageTools ? 1 : 0) +
+    (customizeModal.open ? 1 : 0) +
+    (showMainWheelCustomize ? 1 : 0) +
+    (previewTarget ? 1 : 0) +
+    (tab === 'library' ? libraryOverlayCount : 0);
+  const pushedHistoryDepthRef = useRef(0);
+
+  useEffect(() => {
+    if (tab !== 'library' && libraryOverlayCount !== 0) {
+      setLibraryOverlayCount(0);
+    }
+  }, [tab, libraryOverlayCount]);
+
+  useEffect(() => {
+    if (overlayDepth > pushedHistoryDepthRef.current) {
+      const toPush = overlayDepth - pushedHistoryDepthRef.current;
+      try {
+        for (let i = 0; i < toPush; i++) {
+          window.history.pushState({morphLayer: true, depth: pushedHistoryDepthRef.current + i + 1}, '');
+        }
+        pushedHistoryDepthRef.current = overlayDepth;
+      } catch {
+        // Ignore restricted history environments
+      }
+    } else if (overlayDepth === 0) {
+      pushedHistoryDepthRef.current = 0;
+    }
+  }, [overlayDepth]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      pushedHistoryDepthRef.current = Math.max(0, pushedHistoryDepthRef.current - 1);
+      if (showTerminal) {
+        setShowTerminal(false);
+        return;
+      }
+      if (audioStudioModal.open) {
+        setAudioStudioModal((p) => ({...p, open: false}));
+        return;
+      }
+      if (imageProModal.open) {
+        setImageProModal((p) => ({...p, open: false}));
+        return;
+      }
+      if (pdfArchiveModal.open) {
+        setPdfArchiveModal((p) => ({...p, open: false}));
+        return;
+      }
+      if (docViewerModal.open) {
+        setDocViewerModal((p) => ({...p, open: false}));
+        return;
+      }
+      if (previewTarget) {
+        const shouldRevoke = !previewTarget.previewUrl;
+        setPreviewTarget(null);
+        setSourcePreviewText(null);
+        setSourcePreviewUrl((prev) => {
+          if (prev && shouldRevoke) URL.revokeObjectURL(prev);
+          return null;
+        });
+        return;
+      }
+      if (showMainWheelCustomize) {
+        setShowMainWheelCustomize(false);
+        return;
+      }
+      if (customizeModal.open) {
+        setCustomizeModal((m) => ({...m, open: false}));
+        return;
+      }
+      if (showManageTools) {
+        setShowManageTools(false);
+        return;
+      }
+      if (showFileActions) {
+        setShowFileActions(false);
+        return;
+      }
+      if (wheelKind) {
+        setWheelKind(null);
+        return;
+      }
+      if (job.status === 'done' || job.status === 'failed') {
+        setJob({status: 'idle'});
+        return;
+      }
+      if (toolMode) {
+        resetNavigationFlow();
+        return;
+      }
+      if (tab === 'library' && libraryOverlayCount > 0) {
+        setLibraryCloseSignal((n) => n + 1);
+        return;
+      }
+      if (tab !== 'studio') {
+        setTab('studio');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [
+    showTerminal,
+    audioStudioModal.open,
+    imageProModal.open,
+    pdfArchiveModal.open,
+    docViewerModal.open,
+    previewTarget,
+    showMainWheelCustomize,
+    customizeModal.open,
+    showManageTools,
+    showFileActions,
+    wheelKind,
+    job.status,
+    toolMode,
+    libraryOverlayCount,
+    tab,
+    resetNavigationFlow,
+  ]);
+
+  // Keep screen awake during active encoding/downloading jobs and notify if completed in background
+  useEffect(() => {
+    if (job.status === 'running') {
+      let active = true;
+      let releaseFn: (() => void) | null = null;
+      acquireJobWakeLock().then((fn) => {
+        if (!active) {
+          fn?.();
+        } else {
+          releaseFn = fn;
+        }
+      });
+      return () => {
+        active = false;
+        releaseFn?.();
+      };
+    }
+    if (job.status === 'done') {
+      notifyJobCompleted('Morph', `${job.result.tool} · ${t('JobDoneTitle', lang)}`);
+    }
+  }, [job, lang]);
+
+  // Safety 3-second auto-dismiss when clouds are revealed on touch/focus
+  useEffect(() => {
+    if (!showWheelCloud) return;
+    const timer = setTimeout(() => setShowWheelCloud(false), 3000);
+    return () => clearTimeout(timer);
+  }, [showWheelCloud]);
+
+  useEffect(() => {
+    if (!showGearCloud) return;
+    const timer = setTimeout(() => setShowGearCloud(false), 3000);
+    return () => clearTimeout(timer);
+  }, [showGearCloud]);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
+  }, []);
+
+  const triggerUpdateDownload = useCallback(
+    async (info: GithubUpdateInfo | null) => {
+      if (updateDownloadBusyRef.current || updateDownload?.active) return;
+      updateDownloadBusyRef.current = true;
+      try {
+        const reloaded = await applyPwaUpdateIfWaiting();
+        if (reloaded) return;
+        const res = await downloadMorphApkInApp(info, (state) => {
+          setUpdateDownload(state);
+        });
+        if (info?.hasUpdate) {
+          const verified = await syncDownloadedApkStatus(info).catch(() =>
+            Boolean(res.alreadyCached || isUpdateApkDownloaded(info))
+          );
+          setApkReadyOnDevice(verified);
+        }
+        if (res.message) {
+          showToast(res.message);
+        }
+        setTimeout(() => {
+          setUpdateDownload((cur) => (cur?.phase === 'done' ? null : cur));
+        }, 4000);
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : lang === 'tr'
+              ? 'Güncelleme indirilemedi.'
+              : 'Update download failed.';
+        setUpdateDownload({
+          active: false,
+          percent: 0,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          fileName: 'Morph.apk',
+          phase: 'error',
+          message: msg,
+        });
+        showToast(msg);
+      } finally {
+        updateDownloadBusyRef.current = false;
+      }
+    },
+    [lang, showToast, updateDownload?.active]
+  );
+
+  const handleCheckUpdate = useCallback(async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await checkGithubUpdates();
+      setUpdateInfo(info);
+      if (info.error) {
+        showToast(info.error);
+      } else if (info.hasUpdate) {
+        const alreadyOnDevice = await syncDownloadedApkStatus(info).catch(() =>
+          isUpdateApkDownloaded(info)
+        );
+        setApkReadyOnDevice(alreadyOnDevice);
+        const tagSuffix = info.releaseTag ? ` (${info.releaseTag})` : '';
+        showToast(
+          alreadyOnDevice
+            ? `${t('InstallUpdate', lang)}${tagSuffix}`
+            : `${t('DownloadingUpdate', lang)}${tagSuffix}`
+        );
+        await triggerUpdateDownload(info);
+      } else {
+        setApkReadyOnDevice(false);
+        showToast(t('UpToDate', lang));
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [lang, showToast, triggerUpdateDownload]);
+
+  const handleApplyUpdate = useCallback(async () => {
+    await triggerUpdateDownload(updateInfo);
+  }, [triggerUpdateDownload, updateInfo]);
+
+  const addFiles = useCallback((fileList: FileList | File[]) => {
+    const arr = Array.from(fileList);
+    if (arr.length === 0) return;
+    setFiles((prev) => {
+      const existingKeys = new Set(prev.map((p) => `${p.name}:${p.size}`));
+      const next = [...prev];
+      for (const f of arr) {
+        const key = `${f.name}:${f.size}`;
+        if (!existingKeys.has(key)) {
+          existingKeys.add(key);
+          next.push(buildPickedFile(f));
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const removeFile = useCallback((id: string) => {
+    setFiles((prev) => {
+      const target = prev.find((p) => p.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((p) => p.id !== id);
+    });
+  }, []);
+
+  const moveFile = useCallback((index: number, delta: -1 | 1) => {
+    setFiles((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  }, []);
+
+  const clearFiles = useCallback(() => {
+    setFiles((prev) => {
+      prev.forEach((p) => {
+        if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+      });
+      return [];
+    });
+  }, []);
+
+  const handleSortQueue = useCallback(
+    (mode: 'az' | 'sizeAsc' | 'sizeDesc' | 'reverse') => {
+      setFiles((prev) => {
+        if (prev.length <= 1) return prev;
+        const copy = [...prev];
+        if (mode === 'reverse') {
+          copy.reverse();
+        } else if (mode === 'az') {
+          copy.sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}));
+        } else if (mode === 'sizeAsc') {
+          copy.sort((a, b) => a.size - b.size);
+        } else if (mode === 'sizeDesc') {
+          copy.sort((a, b) => b.size - a.size);
+        }
+        return copy;
+      });
+      showToast(t('QueueSortedToast', lang));
+    },
+    [lang, showToast]
+  );
+
+  const handleAutoNumberQueue = useCallback(() => {
+    setFiles((prev) => {
+      if (prev.length === 0) return prev;
+      const renamed = computeBatchRenamedNames(prev, {
+        baseName: '',
+        prefix: '',
+        suffix: '',
+        findText: '',
+        replaceText: '',
+        numbering: true,
+        startNumber: 1,
+        letterCase: 'keep',
+      });
+      return prev.map((pf, idx) => {
+        const newName = renamed[idx].newName;
+        const dot = newName.lastIndexOf('.');
+        const newBase = dot > 0 ? newName.slice(0, dot) : newName;
+        const updatedFile = new File([pf.file], newName, {type: pf.mime});
+        return {
+          ...pf,
+          name: newName,
+          baseName: newBase,
+          file: updatedFile,
+        };
+      });
+    });
+    showToast(t('QueueRenamedToast', lang));
+  }, [lang, showToast]);
+
+  const handleTestServer = useCallback(async () => {
+    const url = prefs.serverUrl.trim();
+    if (!url) {
+      setServerStatus(t('NoServerUrl', lang));
+      return;
+    }
+    setServerStatus(t('Checking', lang));
+    try {
+      const h = await checkServerHealth(url, prefs.serverToken);
+      if (!h.ok) {
+        setServerStatus(t('NotConnected', lang));
+        return;
+      }
+      const caps = [
+        h.ffmpeg ? 'FFmpeg' : null,
+        h.libreoffice ? (lang === 'tr' ? 'Ofis Motoru' : 'Office Engine') : null,
+        h.ytdlp ? 'yt-dlp' : null,
+      ].filter(Boolean);
+      setServerStatus(
+        `${t('Connected', lang)}${caps.length > 0 ? ` · ${caps.join(', ')}` : ''}`
+      );
+    } catch {
+      setServerStatus(t('NotConnected', lang));
+    }
+  }, [prefs.serverUrl, prefs.serverToken, lang]);
+
+  const openToolMode = useCallback(
+    (
+      nextMode: ToolMode,
+      opts?: {tool?: ToolId | null; format?: string | null; serverTool?: ServerToolDef | null}
+    ) => {
+      setDirectTool(opts?.tool ?? null);
+      setDirectFormat(opts?.format ?? null);
+      setDirectServerTool(opts?.serverTool ?? null);
+      setToolMode(nextMode);
+    },
+    []
+  );
+
+  const handleRunLocal = useCallback(
+    async (toolId: ToolId, title: string, options: ToolOptions) => {
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      setJob({status: 'running', title, progress: 0.05, step: '', canCancel: true});
+
+      try {
+        const result = await runLocalTool(
+          toolId,
+          title,
+          files,
+          options,
+          (progress, step) => {
+            if (!ctrl.signal.aborted) {
+              setJob({status: 'running', title, progress, step, canCancel: true});
+            }
+          },
+          ctrl.signal
+        );
+        await saveExportItems(result.items);
+        prependLibraryItems(result.items);
+        setJob({status: 'done', result});
+      } catch (err) {
+        if (ctrl.signal.aborted) {
+          setJob({status: 'idle'});
+          return;
+        }
+        const message = err instanceof Error ? err.message : t('ProcessFailed', lang);
+        setJob({status: 'failed', message});
+      }
+    },
+    [files, lang]
+  );
+
+  const pollAndFinishServerJob = useCallback(
+    async (
+      serverUrl: string,
+      token: string | undefined,
+      jobId: string,
+      title: string,
+      sourceBytes: number,
+      ctrl: AbortController,
+      autoCategorize = false
+    ) => {
+      activeServerJobIdRef.current = jobId;
+      while (!ctrl.signal.aborted) {
+        const st = await fetchServerJobStatus(serverUrl, token, jobId, ctrl.signal);
+        setJob({
+          status: 'running',
+          title,
+          progress: 0.15 + Math.min(1, Math.max(0, st.progress)) * 0.7,
+          step: st.message || t('Working', lang),
+          canCancel: true,
+        });
+        if (st.state === 'done') {
+          const items: ExportItem[] = [];
+          for (let i = 0; i < st.outputs.length; i++) {
+            setJob({
+              status: 'running',
+              title,
+              progress: 0.85 + ((i + 1) / Math.max(1, st.outputs.length)) * 0.14,
+              step: t('Saving', lang),
+              canCancel: true,
+            });
+            items.push(
+              await downloadServerOutput(
+                serverUrl,
+                token,
+                jobId,
+                i,
+                st.outputs[i].name,
+                title,
+                ctrl.signal
+              )
+            );
+          }
+          if (items.length === 0) throw new Error('No output produced.');
+          await saveExportItems(items);
+          prependLibraryItems(items);
+          if (autoCategorize) {
+            applyAutoCategorization(items, true);
+          }
+          activeServerJobIdRef.current = null;
+          setJob({status: 'done', result: {items, tool: title, sourceBytes}});
+          return;
+        }
+        if (st.state === 'error' || st.state === 'cancelled') {
+          throw new Error(st.error || t('ProcessFailed', lang));
+        }
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    },
+    [lang]
+  );
+
+  const handleRunServer = useCallback(
+    async (tool: ServerToolDef, options: Record<string, string>) => {
+      const title = lang === 'tr' ? tool.titleTr : tool.titleEn;
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      setJob({
+        status: 'running',
+        title,
+        progress: 0.05,
+        step: serverReady ? t('Uploading', lang) : t('Working', lang),
+        canCancel: true,
+      });
+
+      try {
+        if (serverReady && tool.id !== 'video_studio') {
+          const jobId = await submitServerJob(
+            prefs.serverUrl,
+            prefs.serverToken,
+            tool.id,
+            files,
+            options,
+            ctrl.signal
+          );
+          const sourceBytes = files.reduce((s, f) => s + f.size, 0);
+          await pollAndFinishServerJob(prefs.serverUrl, prefs.serverToken, jobId, title, sourceBytes, ctrl);
+          return;
+        }
+
+        const effectiveOptions =
+          tool.id === 'video_studio'
+            ? {
+                ...options,
+                expExportPipAudio: prefs.expExportPipAudio === false ? '0' : '1',
+                expExportOverlapNormalVideo: prefs.expExportOverlapNormalVideo === false ? '0' : '1',
+              }
+            : options;
+
+        const result = await runEmbeddedMediaTool(
+          tool,
+          title,
+          files,
+          effectiveOptions,
+          (progress, step) => {
+            if (!ctrl.signal.aborted) {
+              setJob({status: 'running', title, progress, step, canCancel: true});
+            }
+          },
+          ctrl.signal
+        );
+        await saveExportItems(result.items);
+        prependLibraryItems(result.items);
+        setJob({status: 'done', result});
+      } catch (err) {
+        activeServerJobIdRef.current = null;
+        if (ctrl.signal.aborted) {
+          setJob({status: 'idle'});
+          return;
+        }
+        setJob({status: 'failed', message: err instanceof Error ? err.message : t('ProcessFailed', lang)});
+      }
+    },
+    [
+      files,
+      lang,
+      prefs.expExportOverlapNormalVideo,
+      prefs.expExportPipAudio,
+      prefs.serverToken,
+      prefs.serverUrl,
+      pollAndFinishServerJob,
+      serverReady,
+    ]
+  );
+
+  const handleRunLink = useCallback(
+    async (url: string, options: Record<string, string>) => {
+      const title = t('DownloadLink', lang);
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      setJob({status: 'running', title, progress: 0.08, step: t('Uploading', lang), canCancel: true});
+
+      try {
+        if (serverReady) {
+          const jobId = await submitServerUrl(prefs.serverUrl, prefs.serverToken, url, options, ctrl.signal);
+          await pollAndFinishServerJob(
+            prefs.serverUrl,
+            prefs.serverToken,
+            jobId,
+            title,
+            0,
+            ctrl,
+            prefs.proDlAutoCategorize !== false
+          );
+          return;
+        }
+
+        const mappedQuality: Prefs['preferredVideoQuality'] =
+          options.quality === '2160p'
+            ? 'best'
+            : options.quality === '1080p60' || options.quality === '1080p'
+              ? '1080p'
+              : options.quality === '720p'
+                ? '720p'
+                : options.quality === '480p'
+                  ? '480p'
+                  : options.quality === '360p'
+                    ? '360p'
+                    : prefs.preferredVideoQuality;
+
+        const effectivePrefs: Prefs = {
+          ...prefs,
+          ...(options.engine ? {downloadEngine: options.engine as Prefs['downloadEngine']} : {}),
+          ...(mappedQuality ? {preferredVideoQuality: mappedQuality} : {}),
+        };
+
+        const item = await downloadBuiltInLink(
+          url,
+          options.format || 'video',
+          title,
+          (progress, step) => {
+            if (!ctrl.signal.aborted) {
+              setJob({status: 'running', title, progress, step, canCancel: true});
+            }
+          },
+          ctrl.signal,
+          effectivePrefs
+        );
+        await saveExportItems([item]);
+        prependLibraryItems([item]);
+        const autoCat = applyAutoCategorization([item], prefs.proDlAutoCategorize !== false);
+
+        // Item 7: Post-download direct chain to Video Editor or Audio Studio
+        if (options.postAction === 'audio_studio' && item.blob && item.blob.size > 0) {
+          const downloadedFile = new File([item.blob], item.name, {type: item.mime || 'audio/mpeg'});
+          setJob({status: 'idle'});
+          setAudioStudioModal({open: true, tab: 'waveform', file: downloadedFile});
+          showToast(lang === 'tr' ? 'İndirildi → Ses Stüdyosu’nda açıldı' : 'Downloaded → Opened in Audio Studio');
+          return;
+        }
+        if (options.postAction === 'video_editor' && item.blob && item.blob.size > 0) {
+          const downloadedFile = new File([item.blob], item.name, {type: item.mime || 'video/mp4'});
+          clearFiles();
+          addFiles([downloadedFile]);
+          setJob({status: 'idle'});
+          const videoStudioDef = SERVER_TOOLS.find((s) => s.id === 'video_studio') ?? null;
+          if (videoStudioDef) openToolMode('tools', {serverTool: videoStudioDef});
+          showToast(lang === 'tr' ? 'İndirildi → Video Düzenleyici’de açıldı' : 'Downloaded → Opened in Video Editor');
+          return;
+        }
+
+        if (options.queueMode === '1') {
+          setJob({status: 'idle'});
+          showToast(autoCat.folderName ? `✓ ${item.name} → ${autoCat.folderName}` : `✓ ${item.name}`);
+          return;
+        }
+
+        if (autoCat.folderName) {
+          showToast(
+            lang === 'tr'
+              ? `Kütüphane klasörüne eklendi: ${autoCat.folderName}`
+              : `Auto-categorized into: ${autoCat.folderName}`
+          );
+        }
+        setJob({status: 'done', result: {items: [item], tool: title, sourceBytes: item.size}});
+      } catch (err) {
+        activeServerJobIdRef.current = null;
+        if (ctrl.signal.aborted) {
+          setJob({status: 'idle'});
+          return;
+        }
+        if (options.queueMode === '1') {
+          setJob({status: 'idle'});
+          throw err;
+        }
+        setJob({status: 'failed', message: err instanceof Error ? err.message : t('ProcessFailed', lang)});
+      }
+    },
+    [addFiles, clearFiles, lang, openToolMode, prefs, pollAndFinishServerJob, serverReady, showToast]
+  );
+
+  // Unified export saver for Audio Pro Studio, Image Pro Studio, PDF/Archive Pro, Pipelines & CLI
+  const handleProExportBlobs = useCallback(
+    async (outputs: Array<{blob: Blob; name: string}>, toolLabel: string) => {
+      if (outputs.length === 0) return;
+      const now = Date.now();
+      const exportItems: ExportItem[] = outputs.map((o, i) => {
+        const mime = o.blob.type || 'application/octet-stream';
+        const isPreviewable = mime.startsWith('image/');
+        return {
+          id: `pro_${now}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+          name: o.name,
+          mime,
+          size: o.blob.size,
+          blob: o.blob,
+          previewUrl: isPreviewable ? URL.createObjectURL(o.blob) : undefined,
+          createdAt: now,
+          tool: toolLabel,
+        };
+      });
+      await saveExportItems(exportItems);
+      prependLibraryItems(exportItems);
+      const sourceBytes = files.reduce((s, f) => s + f.size, 0) || exportItems.reduce((s, x) => s + x.size, 0);
+      setJob({status: 'done', result: {items: exportItems, tool: toolLabel, sourceBytes}});
+      showToast(lang === 'tr' ? `${exportItems.length} çıktı kaydedildi` : `Saved ${exportItems.length} output(s)`);
+    },
+    [files, lang, showToast]
+  );
+
+  // Item 23: Chain finished ExportItems directly back into Studio or a Pro Studio
+  const handleChainExportItems = useCallback(
+    (items: ExportItem[], target: 'studio' | 'audio_studio' | 'image_pro' | 'pdf_pro' | 'video_editor' = 'studio') => {
+      const valid = items.filter((i) => i.blob && i.blob.size > 0);
+      if (valid.length === 0) return false;
+      const converted = valid.map((i) => new File([i.blob], i.name, {type: i.mime || i.blob.type}));
+      clearFiles();
+      addFiles(converted);
+      setJob({status: 'idle'});
+      resetNavigationFlow();
+
+      if (target === 'audio_studio') {
+        const firstAudio = converted[0];
+        setAudioStudioModal({open: true, tab: 'waveform', file: firstAudio});
+      } else if (target === 'image_pro') {
+        const firstImg = converted[0];
+        setImageProModal({open: true, tab: 'compare', file: firstImg});
+      } else if (target === 'pdf_pro') {
+        const isZip = /\.zip$/i.test(converted[0].name);
+        setPdfArchiveModal({open: true, tab: isZip ? 'archive' : 'pdf_organize'});
+      } else if (target === 'video_editor') {
+        const videoStudioDef = SERVER_TOOLS.find((s) => s.id === 'video_studio') ?? null;
+        if (videoStudioDef) openToolMode('tools', {serverTool: videoStudioDef});
+      } else {
+        setTab('studio');
+      }
+      showToast(
+        lang === 'tr'
+          ? `${converted.length} çıktı yeni işlem için aktarıldı`
+          : `Chained ${converted.length} output(s) to next tool`
+      );
+      return true;
+    },
+    [addFiles, clearFiles, lang, openToolMode, resetNavigationFlow, showToast]
+  );
+
+  const handleOpenProSuite = useCallback(
+    (suite: 'audio_studio' | 'image_pro' | 'pdf_organize' | 'pdf_sign' | 'archive' | 'pipeline') => {
+      if (suite === 'audio_studio') {
+        const f = files.find((x) => x.kind === 'audio' || x.kind === 'video')?.file ?? null;
+        setAudioStudioModal({open: true, tab: 'waveform', file: f});
+        recordRecentTool({id: 'pro:audio_studio', labelTr: 'Ses Stüdyosu', labelEn: 'Audio Studio'});
+      } else if (suite === 'image_pro') {
+        const f = files.find((x) => x.kind === 'image')?.file ?? null;
+        setImageProModal({open: true, tab: 'compare', file: f});
+        recordRecentTool({id: 'pro:image_pro', labelTr: 'Görsel Stüdyosu', labelEn: 'Image Studio'});
+      } else {
+        setPdfArchiveModal({open: true, tab: suite});
+        recordRecentTool({
+          id: `pro:${suite}`,
+          labelTr: suite === 'pipeline' ? 'Tarif Zinciri' : suite === 'archive' ? 'Arşiv Gezgini' : 'PDF Stüdyosu',
+          labelEn: suite === 'pipeline' ? 'Pipelines' : suite === 'archive' ? 'ZIP Explorer' : 'PDF Studio',
+        });
+      }
+    },
+    [files, recordRecentTool]
+  );
+
+  const handleQuickLaunchTool = useCallback(
+    (entryId: string) => {
+      if (entryId === 'nav:download') {
+        setJob({status: 'idle'});
+        openToolMode('web');
+      } else if (entryId === 'server:video_studio') {
+        const def = SERVER_TOOLS.find((s) => s.id === 'video_studio');
+        if (def) {
+          setJob({status: 'idle'});
+          openToolMode('tools', {serverTool: def});
+        }
+      } else if (entryId === 'pro:audio_studio') {
+        handleOpenProSuite('audio_studio');
+      } else if (entryId === 'pro:image_pro') {
+        handleOpenProSuite('image_pro');
+      } else if (entryId === 'pro:pipeline') {
+        handleOpenProSuite('pipeline');
+      } else if (entryId === 'pro:archive') {
+        handleOpenProSuite('archive');
+      } else if (entryId === 'pro:pdf_organize' || entryId === 'pro:pdf_sign') {
+        handleOpenProSuite(entryId.replace('pro:', '') as 'pdf_organize' | 'pdf_sign');
+      } else if (entryId.startsWith('local:')) {
+        const id = entryId.replace('local:', '') as ToolId;
+        openToolMode('tools', {tool: id});
+      } else if (entryId.startsWith('server:')) {
+        const id = entryId.replace('server:', '');
+        const def = SERVER_TOOLS.find((s) => s.id === id);
+        if (def) openToolMode('tools', {serverTool: def});
+      }
+    },
+    [handleOpenProSuite, openToolMode]
+  );
+
+  const handleCancelJob = useCallback(() => {
+    abortRef.current?.abort();
+    const serverJobId = activeServerJobIdRef.current;
+    if (serverJobId && prefs.serverUrl) {
+      cancelServerJob(prefs.serverUrl, prefs.serverToken, serverJobId);
+      activeServerJobIdRef.current = null;
+    }
+    setJob({status: 'idle'});
+  }, [prefs.serverToken, prefs.serverUrl]);
+
+  const handleSaveOrDownload = useCallback(
+    async (item: ExportItem) => {
+      try {
+        const mode = await saveOrDownloadExportItem(item);
+        showToast(
+          mode === 'saved'
+            ? `${item.name} · ${t('SavedToDocuments', lang)}`
+            : `${item.name} — ${t('Download', lang)}`
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : t('ProcessFailed', lang));
+      }
+    },
+    [lang, showToast]
+  );
+
+  const handleShareItem = useCallback(
+    async (item: ExportItem) => {
+      try {
+        const result = await shareExportItem(item);
+        if (result === 'downloaded') {
+          showToast(`${item.name} — ${t('Download', lang)}`);
+        }
+      } catch {
+        // User cancelled
+      }
+    },
+    [lang, showToast]
+  );
+
+  const handleDownloadAll = useCallback(
+    async (items: ExportItem[]) => {
+      try {
+        for (let i = 0; i < items.length; i++) {
+          await saveOrDownloadExportItem(items[i], items.length === 1);
+        }
+        if (isNativeApp()) {
+          showToast(`${items.length} ${t('FilesCount', lang)} · ${t('SavedToDocuments', lang)}`);
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : t('ProcessFailed', lang));
+      }
+    },
+    [lang, showToast]
+  );
+
+  const handleDeleteExport = useCallback(async (id: string) => {
+    await deleteExportItem(id);
+    setLibrary((prev) => {
+      const found = prev.find((i) => i.id === id);
+      if (found?.previewUrl) URL.revokeObjectURL(found.previewUrl);
+      return prev.filter((i) => i.id !== id);
+    });
+  }, []);
+
+  const handleClearLibrary = useCallback(async () => {
+    await clearAllExports();
+    setLibrary((prev) => {
+      prev.forEach((i) => {
+        if (i.previewUrl) URL.revokeObjectURL(i.previewUrl);
+      });
+      return [];
+    });
+  }, []);
+
+  const handleDeleteExportBatch = useCallback(async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    await Promise.all(ids.map((id) => deleteExportItem(id)));
+    setLibrary((prev) => {
+      prev.forEach((i) => {
+        if (idSet.has(i.id) && i.previewUrl) URL.revokeObjectURL(i.previewUrl);
+      });
+      return prev.filter((i) => !idSet.has(i.id));
+    });
+  }, []);
+
+  const handleSaveSources = useCallback(async () => {
+    if (files.length === 0) return;
+    try {
+      for (const f of files) {
+        await saveOrDownloadBlob(f.file, f.name, files.length === 1);
+      }
+      showToast(
+        isNativeApp()
+          ? `${files.length} ${t('FilesCount', lang)} · ${t('SavedToDocuments', lang)}`
+          : `${files.length} ${t('FilesCount', lang)} — ${t('Download', lang)}`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('ProcessFailed', lang));
+    }
+  }, [files, lang, showToast]);
+
+  const handleShareSources = useCallback(async () => {
+    if (files.length === 0) return;
+    if (files.length === 1) {
+      await shareNativeOrWebBlob(files[0].file, files[0].name, files[0].mime);
+      return;
+    }
+    const rawFiles = files.map((f) => f.file);
+    if (!isNativeApp() && navigator.canShare && navigator.canShare({files: rawFiles})) {
+      try {
+        await navigator.share({files: rawFiles, title: `${files.length} files`});
+        return;
+      } catch {
+        // Fallback to download
+      }
+    }
+    await handleSaveSources();
+  }, [files, handleSaveSources]);
+
+  const closeSourcePreview = useCallback(() => {
+    if (previewTarget && sourcePreviewUrl && !previewTarget.previewUrl) {
+      URL.revokeObjectURL(sourcePreviewUrl);
+    }
+    setPreviewTarget(null);
+    setSourcePreviewUrl(null);
+    setSourcePreviewText(null);
+  }, [previewTarget, sourcePreviewUrl]);
+
+  const handleOpenSourcePreview = useCallback(
+    async (explicitFile?: PickedFile) => {
+      const target = explicitFile ?? files[0];
+      if (!target) return;
+
+      const ext = fileExtLower(target.name);
+
+      if (target.kind === 'archive' || ext === 'zip') {
+        setPdfArchiveModal({
+          open: true,
+          tab: 'archive',
+          initialZipFile: target.file,
+        });
+        return;
+      }
+
+      if (target.kind === 'document' || isRichDocumentExt(ext)) {
+        setDocViewerModal({
+          open: true,
+          file: target.file,
+          name: target.name,
+          size: target.size,
+          mime: target.mime,
+        });
+        return;
+      }
+
+      if (
+        target.kind === 'image' ||
+        target.kind === 'pdf' ||
+        target.kind === 'video' ||
+        target.kind === 'audio'
+      ) {
+        const url = target.previewUrl ?? URL.createObjectURL(target.file);
+        setPreviewTarget(target);
+        setSourcePreviewText(null);
+        setSourcePreviewUrl(url);
+        return;
+      }
+
+      setShowFileActions(true);
+    },
+    [files]
+  );
+
+  const wheelConfig = prefs.wheelConfig ?? DEFAULT_WHEEL_CONFIG;
+
+  const {wheelTitle, wheelActions} = useMemo<{
+    wheelTitle: string | undefined;
+    wheelActions: WheelActionItem[];
+  }>(() => {
+    const mode = wheelConfig.mode;
+
+    if (wheelKind === 'convert') {
+      const compatible = convertTargetsForSelection(files);
+      const compatibleSet = new Set(compatible);
+      const smartTargets = smartConvertTargetsForSelection(files);
+
+      const toFormatSlice = (fmt: string, isCompatible: boolean): WheelActionItem => ({
+        id: `fmt:${fmt}`,
+        label: fmt.toUpperCase(),
+        icon: fmt === 'pdf' ? FileText : ArrowLeftRight,
+        disabled: !isCompatible,
+      });
+
+      if (mode === 'all') {
+        const inapplicable = ALL_CONVERT_FORMATS_CATALOG.filter((fmt) => !compatibleSet.has(fmt));
+        const rawSlices: WheelActionItem[] =
+          compatible.length === 0
+            ? [
+                {id: 'local:ZIP_CREATE', label: t('WheelZip', lang), icon: FileArchive},
+                {id: 'open:tools', label: t('AllToolsShort', lang), icon: SlidersHorizontal},
+                ...inapplicable.map((fmt) => toFormatSlice(fmt, false)),
+              ]
+            : [
+                ...smartTargets.map((fmt) => toFormatSlice(fmt, true)),
+                ...inapplicable.map((fmt) => toFormatSlice(fmt, false)),
+              ];
+        const slices =
+          rawSlices.length > MAX_WHEEL_SLICES
+            ? [
+                ...rawSlices.slice(0, MAX_WHEEL_SLICES - 1),
+                {id: 'open:convert', label: t('AllFormatsShort', lang), icon: ArrowLeftRight},
+              ]
+            : rawSlices;
+        return {
+          wheelTitle: t('Convert', lang),
+          wheelActions: slices,
+        };
+      }
+
+      if (mode === 'pinned' && wheelConfig.pinnedConvert.length > 0) {
+        const cappedPinned = wheelConfig.pinnedConvert.slice(0, MAX_WHEEL_SLICES);
+        const pinnedSlices = cappedPinned.map((fmt) =>
+          toFormatSlice(fmt, compatibleSet.has(fmt))
+        );
+        const hasMoreCompatible = compatible.some((fmt) => !cappedPinned.includes(fmt));
+        const finalSlices = hasMoreCompatible
+          ? [
+              ...pinnedSlices.slice(0, MAX_WHEEL_SLICES - 1),
+              {id: 'open:convert', label: t('AllFormatsShort', lang), icon: ArrowLeftRight},
+            ]
+          : pinnedSlices;
+        return {
+          wheelTitle: t('Convert', lang),
+          wheelActions: finalSlices,
+        };
+      }
+
+      // Smart mode: rank formats by exact file extension and count
+      if (compatible.length === 0) {
+        return {
+          wheelTitle: t('Convert', lang),
+          wheelActions: [
+            {id: 'local:ZIP_CREATE', label: t('WheelZip', lang), icon: FileArchive},
+            {id: 'open:tools', label: t('AllToolsShort', lang), icon: SlidersHorizontal},
+            ...['pdf', 'jpg', 'mp4', 'mp3'].map((fmt) => toFormatSlice(fmt, false)),
+          ],
+        };
+      }
+      if (smartTargets.length > 6) {
+        return {
+          wheelTitle: t('Convert', lang),
+          wheelActions: [
+            ...smartTargets.slice(0, 5).map((fmt) => toFormatSlice(fmt, true)),
+            {id: 'open:convert', label: t('AllFormatsShort', lang), icon: ArrowLeftRight},
+          ],
+        };
+      }
+      return {
+        wheelTitle: t('Convert', lang),
+        wheelActions: smartTargets.map((fmt) => toFormatSlice(fmt, true)),
+      };
+    }
+
+    if (wheelKind === 'tools') {
+      const compatibleLocals = new Set(toolsForSelection(files).map((d) => `local:${d.id}`));
+      const compatibleServers = new Set(serverToolsForSelection(files).map((d) => `server:${d.id}`));
+      const compatibleSet = new Set<string>([...compatibleLocals, ...compatibleServers]);
+      compatibleSet.delete('local:CONVERT');
+
+      const allCatalogMap = new Map<string, WheelActionItem>();
+      for (const toolId of Object.keys(ALL_TOOLS) as ToolId[]) {
+        if (toolId === 'CONVERT') continue;
+        const def = ALL_TOOLS[toolId];
+        const key = `local:${toolId}`;
+        allCatalogMap.set(key, {
+          id: key,
+          label: shortWheelToolLabel(toolId, lang, t(def.titleKey, lang)),
+          icon: wheelIconForLocalTool(toolId),
+          disabled: !compatibleSet.has(key),
+        });
+      }
+      for (const srv of SERVER_TOOLS) {
+        const key = `server:${srv.id}`;
+        allCatalogMap.set(key, {
+          id: key,
+          label: shortWheelToolLabel(srv.id, lang, lang === 'tr' ? srv.titleTr : srv.titleEn),
+          icon: srv.id.startsWith('video')
+            ? Film
+            : srv.id.startsWith('audio')
+              ? Music
+              : FileText,
+          disabled: !compatibleSet.has(key),
+        });
+      }
+
+      const smartIds = smartToolIdsForSelection(files).filter(
+        (id) => id !== 'local:CONVERT' && allCatalogMap.has(id)
+      );
+
+      if (mode === 'all') {
+        const seen = new Set(smartIds);
+        const inapplicableIds = Array.from(allCatalogMap.keys()).filter((id) => !seen.has(id));
+        const rawSlices = [
+          ...smartIds.map((id) => allCatalogMap.get(id)!),
+          ...inapplicableIds.map((id) => allCatalogMap.get(id)!),
+        ];
+        const slices =
+          rawSlices.length > MAX_WHEEL_SLICES
+            ? [
+                ...rawSlices.slice(0, MAX_WHEEL_SLICES - 1),
+                {id: 'open:tools', label: t('AllToolsShort', lang), icon: SlidersHorizontal},
+              ]
+            : rawSlices;
+        return {
+          wheelTitle: t('Tools', lang),
+          wheelActions: slices,
+        };
+      }
+
+      if (mode === 'pinned' && wheelConfig.pinnedTools.length > 0) {
+        const cappedPinned = wheelConfig.pinnedTools
+          .filter((id) => allCatalogMap.has(id))
+          .slice(0, MAX_WHEEL_SLICES);
+        const pinnedSlices = cappedPinned.map((id) => allCatalogMap.get(id)!);
+        const hasMoreCompatible = Array.from(compatibleSet).some(
+          (id) => !cappedPinned.includes(id)
+        );
+        const finalSlices = hasMoreCompatible
+          ? [
+              ...pinnedSlices.slice(0, MAX_WHEEL_SLICES - 1),
+              {id: 'open:tools', label: t('AllToolsShort', lang), icon: SlidersHorizontal},
+            ]
+          : pinnedSlices;
+        return {
+          wheelTitle: t('Tools', lang),
+          wheelActions: finalSlices,
+        };
+      }
+
+      // Smart mode: prioritize context-aware tools by file kind, count, size, and name
+      if (smartIds.length > 6) {
+        return {
+          wheelTitle: t('Tools', lang),
+          wheelActions: [
+            ...smartIds.slice(0, 5).map((id) => allCatalogMap.get(id)!),
+            {id: 'open:tools', label: t('AllToolsShort', lang), icon: SlidersHorizontal},
+          ],
+        };
+      }
+      return {
+        wheelTitle: t('Tools', lang),
+        wheelActions: smartIds.map((id) => allCatalogMap.get(id)!),
+      };
+    }
+
+    if (wheelKind === 'actions') {
+      const iconForAction = (actId: string) => {
+        switch (actId) {
+          case 'action:sheet':
+            return SlidersHorizontal;
+          case 'action:open':
+            return ExternalLink;
+          case 'action:share':
+            return Share2;
+          case 'action:save':
+            return Download;
+          case 'local:BATCH_RENAME':
+            return PenLine;
+          case 'action:reverse':
+          case 'action:sortAz':
+            return ArrowUpDown;
+          case 'action:autoNum':
+            return Hash;
+          case 'local:FILE_HASH_INFO':
+            return FileCheck2;
+          case 'local:ZIP_CREATE':
+            return FileArchive;
+          case 'action:clear':
+            return Trash2;
+          default:
+            return SlidersHorizontal;
+        }
+      };
+
+      const labelForAction = (actId: string, labelKey: string) => {
+        if (actId === 'local:FILE_HASH_INFO') {
+          return shortWheelToolLabel('FILE_HASH_INFO', lang, t(ALL_TOOLS.FILE_HASH_INFO.titleKey, lang));
+        }
+        return t(labelKey, lang);
+      };
+
+      const fullActionMap = new Map<string, WheelActionItem>(
+        ALL_WHEEL_ACTIONS_CATALOG.map((act) => {
+          const isInapplicable = files.length === 0 || Boolean(act.multiOnly && files.length <= 1);
+          return [
+            act.id,
+            {
+              id: act.id,
+              label: labelForAction(act.id, act.labelKey),
+              icon: iconForAction(act.id),
+              disabled: isInapplicable,
+            },
+          ];
+        })
+      );
+
+      if (mode === 'all') {
+        return {
+          wheelTitle: t('FileActions', lang),
+          wheelActions: Array.from(fullActionMap.values()).slice(0, MAX_WHEEL_SLICES),
+        };
+      }
+
+      if (mode === 'pinned' && wheelConfig.pinnedActions.length > 0) {
+        const chosen = wheelConfig.pinnedActions
+          .filter((id) => fullActionMap.has(id))
+          .slice(0, MAX_WHEEL_SLICES)
+          .map((id) => fullActionMap.get(id)!);
+        const hasSheet = chosen.some((c) => c.id === 'action:sheet');
+        const compatibleCount = Array.from(fullActionMap.values()).filter((a) => !a.disabled).length;
+        const activeChosenCount = chosen.filter((a) => !a.disabled).length;
+        return {
+          wheelTitle: t('FileActions', lang),
+          wheelActions:
+            compatibleCount > activeChosenCount && !hasSheet && fullActionMap.has('action:sheet')
+              ? [...chosen.slice(0, MAX_WHEEL_SLICES - 1), fullActionMap.get('action:sheet')!]
+              : chosen,
+        };
+      }
+
+      // Smart mode: multi-file queue promotes sorting; single-file shows disabled Reverse slice alongside active single-file tools
+      const smartActionIds =
+        files.length > 1
+          ? [
+              'action:sheet',
+              'action:reverse',
+              'action:sortAz',
+              'local:BATCH_RENAME',
+              'action:share',
+              'local:ZIP_CREATE',
+            ]
+          : [
+              'action:sheet',
+              'action:open',
+              'action:share',
+              'local:FILE_HASH_INFO',
+              'local:BATCH_RENAME',
+              'action:reverse',
+            ];
+
+      return {
+        wheelTitle: t('FileActions', lang),
+        wheelActions: smartActionIds
+          .filter((id) => fullActionMap.has(id))
+          .map((id) => fullActionMap.get(id)!),
+      };
+    }
+
+    // Customizable main navigation wheel
+    const iconForMainItem = (itemId: string) => {
+      switch (itemId) {
+        case 'nav:studio':
+          return Sparkles;
+        case 'nav:library':
+          return Grid;
+        case 'nav:settings':
+          return Settings;
+        case 'nav:server':
+          return Cloud;
+        case 'pick:files':
+          return Plus;
+        case 'pick:photos':
+          return ImageIcon;
+        case 'open:web':
+          return Download;
+        case 'open:video_editor':
+          return Film;
+        case 'open:convert':
+          return ArrowLeftRight;
+        case 'open:tools':
+          return SlidersHorizontal;
+        case 'action:sheet':
+          return SlidersHorizontal;
+        case 'action:share':
+          return Share2;
+        case 'action:save':
+          return Download;
+        case 'action:clear':
+          return Trash2;
+        default:
+          if (itemId.startsWith('local:')) {
+            return wheelIconForLocalTool(itemId.slice(6) as ToolId);
+          }
+          return Sparkles;
+      }
+    };
+
+    const mainCatalogMap = new Map(ALL_MAIN_WHEEL_CATALOG.map((item) => [item.id, item]));
+    const configuredMainIds =
+      Array.isArray(prefs.mainWheelItems) && prefs.mainWheelItems.length > 0
+        ? prefs.mainWheelItems.filter((id) => mainCatalogMap.has(id)).slice(0, MAX_WHEEL_SLICES)
+        : DEFAULT_MAIN_WHEEL_ITEMS;
+    const finalMainIds =
+      configuredMainIds.length > 0 ? configuredMainIds : DEFAULT_MAIN_WHEEL_ITEMS;
+
+    const compatibleLocalIds = new Set(toolsForSelection(files).map((d) => `local:${d.id}`));
+    const mainActions: WheelActionItem[] = finalMainIds.map((itemId) => {
+      const def = mainCatalogMap.get(itemId)!;
+      const isLocalTool = itemId.startsWith('local:');
+      const requiresFiles =
+        itemId === 'open:convert' ||
+        itemId === 'open:tools' ||
+        itemId === 'action:sheet' ||
+        itemId === 'action:share' ||
+        itemId === 'action:save' ||
+        itemId === 'action:clear' ||
+        isLocalTool;
+      const incompatibleLocal = isLocalTool && files.length > 0 && !compatibleLocalIds.has(itemId);
+      return {
+        id: itemId,
+        label: isLocalTool
+          ? shortWheelToolLabel(itemId.slice(6), lang, t(def.labelKey, lang))
+          : t(def.labelKey, lang),
+        icon: iconForMainItem(itemId),
+        disabled: (requiresFiles && files.length === 0) || incompatibleLocal,
+      };
+    });
+
+    return {
+      wheelTitle: undefined,
+      wheelActions: mainActions,
+    };
+  }, [wheelKind, files, lang, wheelConfig, prefs.mainWheelItems]);
+
+  // Nested cascading categories for Experimental Tool Launcher (active ONLY when prefs.expAltLauncher is ON)
+  const experimentalLauncherModel = useMemo<{
+    title: string;
+    subtitle: string;
+    categories: LauncherCategoryNode[];
+  }>(() => {
+    const isTr = lang === 'tr';
+    const tr = (a: string, b: string) => (isTr ? a : b);
+
+    const compatibleLocals = new Set(toolsForSelection(files).map((d) => d.id));
+    const compatibleServers = new Set(serverToolsForSelection(files).map((d) => d.id));
+    const serverById = new Map(SERVER_TOOLS.map((s) => [s.id, s]));
+
+    const mkLocalItem = (id: ToolId, accent?: string): LauncherToolItem => {
+      const def = ALL_TOOLS[id];
+      return {
+        id: `local:${id}`,
+        label: shortWheelToolLabel(id, lang, t(def.titleKey, lang)),
+        desc: t(def.descKey, lang),
+        icon: wheelIconForLocalTool(id),
+        accent,
+        disabled: !compatibleLocals.has(id),
+      };
+    };
+
+    const mkServerItem = (id: string, accent?: string): LauncherToolItem | null => {
+      const srv = serverById.get(id);
+      if (!srv) return null;
+      return {
+        id: `server:${srv.id}`,
+        label: isTr ? srv.titleTr : srv.titleEn,
+        desc: isTr ? srv.descTr : srv.descEn,
+        icon: srv.id.startsWith('video')
+          ? Film
+          : srv.id.startsWith('audio')
+            ? Music
+            : FileText,
+        accent,
+        disabled: !compatibleServers.has(srv.id),
+      };
+    };
+
+    const filterNonNull = (arr: Array<LauncherToolItem | null>): LauncherToolItem[] =>
+      arr.filter((x): x is LauncherToolItem => x !== null);
+
+    if (wheelKind === 'tools') {
+      const hasAudio = files.some((f) => f.kind === 'audio');
+      const hasVideo = files.some((f) => f.kind === 'video');
+      const hasImage = files.some((f) => f.kind === 'image');
+      const hasPdf = files.some((f) => f.kind === 'pdf');
+      const categories: LauncherCategoryNode[] = [];
+
+      if (hasAudio) {
+        categories.push(
+          {
+            id: 'audio-edit',
+            label: tr('Ses Kes & Kurgu', 'Audio Trim & Edit'),
+            subtitle: tr('Kırp, sustur ve birleştir', 'Trim, mute range & join'),
+            icon: Scissors,
+            accent: '#F43F5E',
+            items: filterNonNull([
+              mkServerItem('audio_trim', '#F43F5E'),
+              mkServerItem('audio_bleep', '#F59E0B'),
+              mkServerItem('audio_join', '#FB7185'),
+            ]),
+          },
+          {
+            id: 'audio-fx',
+            label: tr('Ses Efektleri', 'Audio Effects'),
+            subtitle: tr('Normalize, yumuşat ve ters çevir', 'Normalize, fade & reverse'),
+            icon: Sparkles,
+            accent: '#34D399',
+            items: filterNonNull([
+              mkServerItem('audio_normalize', '#34D399'),
+              mkServerItem('audio_fade', '#10B981'),
+              mkServerItem('audio_reverse', '#2DD4BF'),
+            ]),
+          },
+          {
+            id: 'audio-tempo',
+            label: tr('Hız, Ton & Kanal', 'Speed, Pitch & Channels'),
+            subtitle: tr('Slowed, Nightcore, Mono / Stereo', 'Slowed, Nightcore, Mono / Stereo'),
+            icon: SlidersHorizontal,
+            accent: '#A78BFA',
+            items: filterNonNull([
+              mkServerItem('audio_speed', '#A78BFA'),
+              mkServerItem('audio_channels', '#818CF8'),
+            ]),
+          },
+          {
+            id: 'audio-output',
+            label: tr('Video & Çıktı', 'Video & Output'),
+            subtitle: tr('Dalga formu video, dönüştür & arşiv', 'Waveform video, convert & archive'),
+            icon: Film,
+            accent: '#FB923C',
+            items: filterNonNull([
+              mkServerItem('audio_to_video', '#FB923C'),
+              mkServerItem('audio_convert', '#F97316'),
+              mkLocalItem('BATCH_RENAME', '#94A3B8'),
+              mkLocalItem('ZIP_CREATE', '#64748B'),
+            ]),
+          }
+        );
+      }
+
+      if (hasVideo) {
+        categories.push(
+          {
+            id: 'video-studio',
+            label: tr('Video Düzenleyici & Kesim', 'Video Editor & Cut'),
+            subtitle: tr('Zaman çizelgesi, kes, kırp, döndür', 'Timeline studio, trim, crop, rotate'),
+            icon: Film,
+            accent: '#F43F5E',
+            items: filterNonNull([
+              mkServerItem('video_studio', '#F43F5E'),
+              mkServerItem('video_trim', '#FB7185'),
+              mkServerItem('video_split', '#F97316'),
+              mkServerItem('video_crop', '#2DD4BF'),
+              mkServerItem('video_rotate', '#38BDF8'),
+              mkServerItem('video_join', '#EC4899'),
+            ]),
+          },
+          {
+            id: 'video-motion',
+            label: tr('Hız & Hareket', 'Speed & Motion'),
+            subtitle: tr('Hız, ters, boomerang ve döngü', 'Speed, reverse, boomerang & loop'),
+            icon: Sparkles,
+            accent: '#A78BFA',
+            items: filterNonNull([
+              mkServerItem('video_speed', '#A78BFA'),
+              mkServerItem('video_reverse', '#C084FC'),
+              mkServerItem('video_boomerang', '#E879F9'),
+              mkServerItem('video_loop', '#818CF8'),
+            ]),
+          },
+          {
+            id: 'video-audio-out',
+            label: tr('Ses, Sıkıştır & GIF', 'Audio, Compress & GIF'),
+            subtitle: tr('Ses ayır, sustur, GIF veya kare çıkar', 'Extract audio, mute, GIF or frames'),
+            icon: Music,
+            accent: '#34D399',
+            items: filterNonNull([
+              mkServerItem('video_extract_audio', '#34D399'),
+              mkServerItem('video_mute', '#F59E0B'),
+              mkServerItem('video_compress', '#38BDF8'),
+              mkServerItem('video_to_gif', '#FB923C'),
+              mkServerItem('video_frames', '#F472B6'),
+            ]),
+          }
+        );
+      }
+
+      if (hasImage) {
+        categories.push(
+          {
+            id: 'img-edit',
+            label: tr('Düzenle & Görünüm', 'Edit & Visuals'),
+            subtitle: tr('Kırp, çiz, filtre ve çerçeve', 'Crop, draw, filter & frame'),
+            icon: Crop,
+            accent: '#F43F5E',
+            items: [
+              mkLocalItem('CROP', '#F43F5E'),
+              mkLocalItem('EDIT', '#FB7185'),
+              mkLocalItem('FILTERS', '#A78BFA'),
+              mkLocalItem('FRAME', '#38BDF8'),
+            ],
+          },
+          {
+            id: 'img-layout',
+            label: tr('Boyut & Sosyal', 'Size & Social'),
+            subtitle: tr('Sıkıştır, sosyal uyum, kolaj, ızgara', 'Compress, social fit, collage, grid'),
+            icon: Maximize2,
+            accent: '#34D399',
+            items: [
+              mkLocalItem('COMPRESS', '#34D399'),
+              mkLocalItem('SOCIAL_FIT', '#2DD4BF'),
+              mkLocalItem('COLLAGE', '#FB923C'),
+              mkLocalItem('IMAGE_GRID_SPLIT', '#10B981'),
+              mkLocalItem('PASSPORT_GRID', '#F59E0B'),
+              mkLocalItem('GIF_MAKE', '#EC4899'),
+              mkLocalItem('ICON_PACK', '#38BDF8'),
+            ],
+          },
+          {
+            id: 'img-doc-privacy',
+            label: tr('Belge & Gizlilik', 'Docs & Privacy'),
+            subtitle: tr('Tara, PDF yap, filigran, sansürle', 'Scan, PDF, watermark, redact'),
+            icon: ScanLine,
+            accent: '#818CF8',
+            items: [
+              mkLocalItem('SCAN_DOC', '#818CF8'),
+              mkLocalItem('PDF_CREATE', '#6366F1'),
+              mkLocalItem('WATERMARK', '#C084FC'),
+              mkLocalItem('REDACT', '#F43F5E'),
+              mkLocalItem('METADATA', '#64748B'),
+            ],
+          }
+        );
+      }
+
+      if (hasPdf) {
+        categories.push(
+          {
+            id: 'pdf-pages',
+            label: tr('PDF Sayfa Yönetimi', 'PDF Pages'),
+            subtitle: tr('Birleştir, böl, çıkar, sil, döndür', 'Merge, split, extract, delete, rotate'),
+            icon: FileText,
+            accent: '#F43F5E',
+            items: [
+              mkLocalItem('PDF_VIEWER', '#38BDF8'),
+              mkLocalItem('PDF_MERGE', '#F43F5E'),
+              mkLocalItem('PDF_SPLIT', '#FB7185'),
+              mkLocalItem('PDF_EXTRACT_PAGES', '#F97316'),
+              mkLocalItem('PDF_REMOVE_PAGES', '#EF4444'),
+              mkLocalItem('PDF_ROTATE', '#F59E0B'),
+              mkLocalItem('PDF_NUP', '#A78BFA'),
+            ],
+          },
+          {
+            id: 'pdf-convert',
+            label: tr('PDF Çıktı & Güvenlik', 'PDF Output & Protect'),
+            subtitle: tr('Görsele çevir, optimize et, damga', 'To images, optimize, stamp'),
+            icon: FileOutput,
+            accent: '#38BDF8',
+            items: [
+              mkLocalItem('PDF_TO_IMAGES', '#38BDF8'),
+              mkLocalItem('PDF_OPTIMIZE', '#34D399'),
+              mkLocalItem('PDF_WATERMARK', '#A78BFA'),
+              mkLocalItem('PDF_STAMP', '#FB923C'),
+              mkLocalItem('PDF_GRAYSCALE', '#64748B'),
+            ],
+          }
+        );
+      }
+
+      // Catch-all for Office / Archive / Text / Other files
+      if (categories.length === 0) {
+        const compatLocalItems = toolsForSelection(files)
+          .filter((d) => d.id !== 'CONVERT')
+          .map((d) => mkLocalItem(d.id, '#F43F5E'));
+        const compatServerItems = serverToolsForSelection(files)
+          .map((s) => mkServerItem(s.id, '#38BDF8'))
+          .filter((x): x is LauncherToolItem => x !== null);
+        if (compatLocalItems.length > 0) {
+          categories.push({
+            id: 'general-local',
+            label: tr('Dosya Araçları', 'File Tools'),
+            subtitle: tr('Uyumlu yerel araçlar', 'Compatible local tools'),
+            icon: SlidersHorizontal,
+            accent: '#F43F5E',
+            items: compatLocalItems,
+          });
+        }
+        if (compatServerItems.length > 0) {
+          categories.push({
+            id: 'general-media',
+            label: tr('Belge & Medya Araçları', 'Document & Media'),
+            subtitle: tr('Dönüştür ve işle', 'Convert & process'),
+            icon: FileText,
+            accent: '#38BDF8',
+            items: compatServerItems,
+          });
+        }
+      }
+
+      // Always append quick utility link to All Tools view
+      categories.push({
+        id: 'tools-all',
+        label: tr('Dosya & Tüm Araçlar', 'Files & All Tools'),
+        subtitle: tr('ZIP, yeniden adlandır, tam liste', 'ZIP, rename, full list'),
+        icon: Layers,
+        accent: '#64748B',
+        items: [
+          {
+            id: 'open:tools',
+            label: tr('Tüm Araçları Aç', 'Open All Tools'),
+            desc: tr('Tam araç kataloğu', 'Full tool catalog'),
+            icon: LayoutGrid,
+            accent: '#F43F5E',
+          },
+          mkLocalItem('BATCH_RENAME', '#38BDF8'),
+          mkLocalItem('ZIP_CREATE', '#34D399'),
+          mkLocalItem('FILE_HASH_INFO', '#A78BFA'),
+        ],
+      });
+
+      return {
+        title: t('Tools', lang),
+        subtitle:
+          files.length > 0
+            ? `${files.length} ${t('FilesCount', lang)} · ${tr('Kategori seç, alt araçlar açılsın', 'Pick a category to unfold tools')}`
+            : tr('Kategori seç', 'Pick a category'),
+        categories,
+      };
+    }
+
+    if (wheelKind === 'convert') {
+      const compatible = convertTargetsForSelection(files);
+      const imageFmts = compatible.filter((f) => ['jpg', 'png', 'webp', 'gif', 'bmp', 'ico', 'avif', 'svg'].includes(f));
+      const avFmts = compatible.filter((f) => ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'mp4', 'webm', 'mkv', 'mov'].includes(f));
+      const docFmts = compatible.filter((f) => !imageFmts.includes(f) && !avFmts.includes(f));
+      const toFmtItem = (fmt: string, accent: string): LauncherToolItem => ({
+        id: `fmt:${fmt}`,
+        label: fmt.toUpperCase(),
+        desc: `${tr('Hedef format', 'Target format')}: .${fmt}`,
+        icon: ArrowLeftRight,
+        accent,
+      });
+      const categories: LauncherCategoryNode[] = [];
+      if (avFmts.length > 0) {
+        categories.push({
+          id: 'fmt-av',
+          label: tr('Ses & Video Formatları', 'Audio & Video Formats'),
+          icon: Music,
+          accent: '#F43F5E',
+          items: avFmts.map((f) => toFmtItem(f, '#F43F5E')),
+        });
+      }
+      if (imageFmts.length > 0) {
+        categories.push({
+          id: 'fmt-img',
+          label: tr('Görsel Formatları', 'Image Formats'),
+          icon: ImageIcon,
+          accent: '#34D399',
+          items: imageFmts.map((f) => toFmtItem(f, '#34D399')),
+        });
+      }
+      if (docFmts.length > 0) {
+        categories.push({
+          id: 'fmt-doc',
+          label: tr('Belge & Arşiv Formatları', 'Document & Archive'),
+          icon: FileText,
+          accent: '#38BDF8',
+          items: docFmts.map((f) => toFmtItem(f, '#38BDF8')),
+        });
+      }
+      categories.push({
+        id: 'fmt-more',
+        label: tr('Tüm Dönüştürme Seçenekleri', 'All Convert Options'),
+        icon: SlidersHorizontal,
+        accent: '#A78BFA',
+        items: [
+          {
+            id: 'open:convert',
+            label: tr('Gelişmiş Dönüştürücü', 'Advanced Converter'),
+            desc: tr('Kalite ve tüm formatlar', 'Quality & all formats'),
+            icon: ArrowLeftRight,
+            accent: '#A78BFA',
+          },
+          mkLocalItem('ZIP_CREATE', '#64748B'),
+        ],
+      });
+      return {
+        title: t('Convert', lang),
+        subtitle: tr('Hedef format grubunu seç', 'Choose a target format group'),
+        categories,
+      };
+    }
+
+    if (wheelKind === 'actions') {
+      const noFiles = files.length === 0;
+      const single = files.length <= 1;
+      return {
+        title: t('FileActions', lang),
+        subtitle: tr('Seçili dosyalar için hızlı işlemler', 'Quick actions for selected files'),
+        categories: [
+          {
+            id: 'act-share',
+            label: tr('Aç, Paylaş & Kaydet', 'Open, Share & Save'),
+            icon: Share2,
+            accent: '#34D399',
+            items: [
+              {id: 'action:open', label: tr('Önizle / Aç', 'Preview / Open'), icon: ExternalLink, disabled: noFiles},
+              {id: 'action:share', label: t('WheelShare', lang), icon: Share2, disabled: noFiles},
+              {id: 'action:save', label: t('WheelSaveSource', lang), icon: Download, disabled: noFiles},
+              {id: 'action:sheet', label: tr('Detaylı İşlem Paneli', 'Full Actions Sheet'), icon: SlidersHorizontal, disabled: noFiles},
+            ],
+          },
+          {
+            id: 'act-order',
+            label: tr('Sırala & Adlandır', 'Sort & Rename'),
+            icon: ArrowUpDown,
+            accent: '#38BDF8',
+            items: [
+              {id: 'local:BATCH_RENAME', label: tr('Toplu Yeniden Adlandır', 'Batch Rename'), icon: PenLine, disabled: noFiles},
+              {id: 'action:sortAz', label: tr('A → Z Sırala', 'Sort A → Z'), icon: ArrowUpDown, disabled: single},
+              {id: 'action:reverse', label: tr('Sırayı Ters Çevir', 'Reverse Order'), icon: ArrowUpDown, disabled: single},
+              {id: 'action:autoNum', label: tr('Otomatik Numaralandır', 'Auto Number'), icon: Hash, disabled: single},
+            ],
+          },
+          {
+            id: 'act-pack',
+            label: tr('Paketle & Kontrol', 'Archive & Inspect'),
+            icon: FileArchive,
+            accent: '#F43F5E',
+            items: [
+              {id: 'local:ZIP_CREATE', label: tr('ZIP Oluştur', 'Create ZIP'), icon: FileArchive, disabled: noFiles},
+              {id: 'local:FILE_HASH_INFO', label: tr('Hash & Dosya Bilgisi', 'Hash & File Info'), icon: FileCheck2, disabled: noFiles},
+              {id: 'action:clear', label: tr('Listeyi Temizle', 'Clear Queue'), icon: Trash2, accent: '#EF4444', disabled: noFiles},
+            ],
+          },
+        ],
+      };
+    }
+
+    // Default: 'main' (corner floating launcher)
+    const mainCategories: LauncherCategoryNode[] = [
+      {
+        id: 'main-media',
+        label: tr('Dosya & Stüdyo', 'Files & Studio'),
+        subtitle: tr('Ekle, indir veya video düzenleyiciyi aç', 'Pick, download or open Video Editor'),
+        icon: Plus,
+        accent: '#F43F5E',
+        items: [
+          {id: 'pick:files', label: t('WheelPick', lang), desc: tr('Herhangi bir dosya ekle', 'Pick any file'), icon: Plus},
+          {id: 'pick:photos', label: t('WheelPhotos', lang), desc: tr('Galeri & fotoğraf seç', 'Pick from gallery'), icon: ImageIcon},
+          {id: 'open:web', label: t('WheelLink', lang), desc: tr('URL / sosyal medya indir', 'Download from link'), icon: Download},
+          {id: 'open:video_editor', label: t('MainWheelVideoEditor', lang), desc: tr('Çok katmanlı video kurgu', 'Multi-track video editor'), icon: Film},
+        ],
+      },
+      {
+        id: 'main-nav',
+        label: tr('Uygulama Gezinme', 'Navigation'),
+        subtitle: tr('Stüdyo, kütüphane, ayarlar', 'Studio, library, settings'),
+        icon: LayoutGrid,
+        accent: '#38BDF8',
+        items: [
+          {id: 'nav:studio', label: t('Studio', lang), icon: Sparkles},
+          {id: 'nav:library', label: t('Library', lang), icon: Grid},
+          {id: 'nav:settings', label: t('Settings', lang), icon: Settings},
+          {id: 'nav:server', label: t('WheelCloud', lang), icon: Cloud},
+        ],
+      },
+    ];
+
+    if (files.length > 0) {
+      mainCategories.unshift({
+        id: 'main-active',
+        label: tr('Aktif Dosya Araçları', 'Active File Tools'),
+        subtitle: `${files.length} ${t('FilesCount', lang)}`,
+        icon: SlidersHorizontal,
+        accent: '#34D399',
+        items: [
+          {id: 'open:tools', label: t('Tools', lang), desc: tr('Tüm uyumlu araçlar', 'All compatible tools'), icon: SlidersHorizontal},
+          {id: 'open:convert', label: t('Convert', lang), desc: tr('Format dönüştür', 'Convert format'), icon: ArrowLeftRight},
+          {id: 'action:sheet', label: t('FileActions', lang), desc: tr('Paylaş, kaydet, sırala', 'Share, save, sort'), icon: Share2},
+          {id: 'action:clear', label: t('WheelClear', lang), desc: tr('Seçimi temizle', 'Clear selection'), icon: Trash2, accent: '#EF4444'},
+        ],
+      });
+    }
+
+    return {
+      title: 'Morph',
+      subtitle: tr('Kademeli Hızlı Başlatıcı', 'Cascading Quick Launcher'),
+      categories: mainCategories,
+    };
+  }, [wheelKind, files, lang]);
+
+  const handleWheelSelect = (id: string) => {
+    setWheelKind(null);
+    if (id === 'open:video_editor') {
+      const videoStudioDef = SERVER_TOOLS.find((s) => s.id === 'video_studio') ?? null;
+      const hasVideo = files.some((f) => f.kind === 'video');
+      if (hasVideo && videoStudioDef) {
+        openToolMode('tools', {serverTool: videoStudioDef});
+      } else {
+        setToolMode(null);
+        setTab('studio');
+        wheelVideoInputRef.current?.click();
+      }
+      return;
+    }
+    if (id.startsWith('fmt:')) {
+      const fmt = id.slice(4);
+      openToolMode('convert', {format: fmt});
+      return;
+    }
+    if (id.startsWith('local:')) {
+      const toolId = id.slice(6) as ToolId;
+      openToolMode('tools', {tool: toolId});
+      return;
+    }
+    if (id.startsWith('server:')) {
+      const serverId = id.slice(7);
+      const found = serverToolsForSelection(files).find((s) => s.id === serverId) ?? null;
+      openToolMode('tools', {serverTool: found});
+      return;
+    }
+    switch (id) {
+      case 'pick:files':
+        setToolMode(null);
+        setTab('studio');
+        wheelDocInputRef.current?.click();
+        break;
+      case 'pick:photos':
+        setToolMode(null);
+        setTab('studio');
+        wheelPhotoInputRef.current?.click();
+        break;
+      case 'open:convert':
+        openToolMode('convert');
+        break;
+      case 'open:tools':
+        openToolMode('tools');
+        break;
+      case 'open:web':
+        openToolMode('web');
+        break;
+      case 'action:sheet':
+        setShowFileActions(true);
+        break;
+      case 'action:reverse':
+        handleSortQueue('reverse');
+        break;
+      case 'action:sortAz':
+        handleSortQueue('az');
+        break;
+      case 'action:autoNum':
+        handleAutoNumberQueue();
+        break;
+      case 'action:share':
+        handleShareSources();
+        break;
+      case 'action:save':
+        handleSaveSources();
+        break;
+      case 'action:open':
+        handleOpenSourcePreview();
+        break;
+      case 'action:clear':
+        clearFiles();
+        break;
+      case 'nav:studio':
+        setJob({status: 'idle'});
+        resetNavigationFlow();
+        setTab('studio');
+        break;
+      case 'nav:library':
+        setJob({status: 'idle'});
+        resetNavigationFlow();
+        setTab('library');
+        break;
+      case 'nav:server':
+        setJob({status: 'idle'});
+        resetNavigationFlow();
+        setSettingsCategory('downloads');
+        setTab('settings');
+        break;
+      case 'nav:settings':
+        setJob({status: 'idle'});
+        resetNavigationFlow();
+        setSettingsCategory('appearance');
+        setTab('settings');
+        break;
+    }
+  };
+
+  return (
+    <div className="morph-bg min-h-[100dvh] text-[var(--ink)]">
+      {/* Hidden inputs for WheelMenu */}
+      <input
+        ref={wheelDocInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) addFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={wheelPhotoInputRef}
+        type="file"
+        multiple
+        accept="image/*,video/*,audio/*"
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) addFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={wheelVideoInputRef}
+        type="file"
+        accept="video/*"
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            addFiles(e.target.files);
+            const videoStudioDef = SERVER_TOOLS.find((s) => s.id === 'video_studio') ?? null;
+            if (videoStudioDef) {
+              openToolMode('tools', {serverTool: videoStudioDef});
+            }
+          }
+          e.target.value = '';
+        }}
+      />
+
+      <ExperimentalFxLayer
+        auroraEnabled={Boolean(prefs.expAmbientAurora)}
+        uiSoundsEnabled={Boolean(prefs.expUiSounds)}
+      />
+
+      {prefs.devPerfHud && (
+        <DevPerfHud
+          onClose={() => setPrefs((p) => ({...p, devPerfHud: false}))}
+        />
+      )}
+
+      <DevChaosOverlay />
+
+      <div data-chaos-canvas="true">
+      {/* Compact 3-Zone Top Bar with Android/iOS Safe-Area Top & Horizontal Insets */}
+      <header className="morph-app-header sticky top-0 z-30 border-b border-[var(--line)]/70 bg-[var(--paper)]/92 pt-safe px-safe backdrop-blur-md">
+        <div className="mx-auto flex h-13 max-w-6xl items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6 [@media(max-height:500px)]:h-11">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <button
+            type="button"
+            aria-label={`Morph — ${t('Studio', lang)}`}
+            onClick={() => {
+              setJob({status: 'idle'});
+              resetNavigationFlow();
+              setTab('studio');
+            }}
+            className="flex min-h-[44px] items-center gap-2 whitespace-nowrap shrink-0 text-left [@media(max-height:500px)]:min-h-[38px]"
+          >
+            <img
+              src={isDark ? '/morph-wordmark.png' : '/morph-wordmark-light.png'}
+              alt="Morph"
+              className="h-7 w-auto object-contain select-none [@media(max-height:500px)]:h-6"
+            />
+          </button>
+
+          {/* Zone 2: Desktop nav; in phone landscape, shown ONLY when Quick Wheel is OFF (or Simple Mode) instead of bottom bar */}
+          <nav
+            className={`${
+              isLandscapeFixedWheel
+                ? isSimpleMode || prefs.showQuickWheel === false
+                  ? 'flex'
+                  : 'hidden'
+                : 'hidden md:flex'
+            } items-center gap-5 sm:gap-6`}
+          >
+            {(
+              [
+                ['studio', t('Studio', lang)],
+                ['library', t('Library', lang)],
+              ] as const
+            ).map(([id, label]) => {
+              const active = tab === id && !toolMode && job.status === 'idle';
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setJob({status: 'idle'});
+                    resetNavigationFlow();
+                    setTab(id);
+                  }}
+                  className={`whitespace-nowrap shrink-0 border-b-2 py-1 text-sm font-semibold transition-colors [@media(max-height:500px)]:text-xs ${
+                    active
+                      ? 'border-[var(--accent)] text-[var(--ink)]'
+                      : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Optional Morph Terminal + Settings Gear */}
+          <div className="flex items-center gap-2 shrink-0">
+            {prefs.expTerminal && !isSimpleMode && (
+              <button
+                type="button"
+                onClick={() => setShowTerminal(true)}
+                aria-label={lang === 'tr' ? 'Morph Terminali Aç' : 'Open Morph Terminal'}
+                title={lang === 'tr' ? 'Morph Terminal (Ctrl+`)' : 'Morph Terminal (Ctrl+`)'}
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                <Terminal className="h-4.5 w-4.5" />
+              </button>
+            )}
+            <div
+              className="relative flex items-center shrink-0"
+              onMouseEnter={() => {
+                if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+                  setShowGearCloud(true);
+                }
+              }}
+              onMouseLeave={() => setShowGearCloud(false)}
+            >
+            <button
+              type="button"
+              onClick={() => {
+                setShowGearCloud(false);
+                setJob({status: 'idle'});
+                resetNavigationFlow();
+                setSettingsCategory('appearance');
+                setTab('settings');
+              }}
+              onFocus={() => {
+                if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+                  setShowGearCloud(true);
+                }
+              }}
+              onBlur={() => setShowGearCloud(false)}
+              aria-label={t('Settings', lang)}
+              className={`group flex h-11 w-11 items-center justify-center rounded-full border transition-colors ${
+                tab === 'settings' && !toolMode
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
+                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
+              }`}
+            >
+              <Settings
+                className={
+                  prefs.expSpinningGear
+                    ? 'morph-gear-spin h-5 w-5'
+                    : 'h-5 w-5 transition-transform duration-300 group-hover:rotate-45'
+                }
+              />
+            </button>
+
+            {!toolMode && job.status === 'idle' && showGearCloud && (
+              <div
+                role="tooltip"
+                className="pointer-events-none absolute right-0 top-[48px] z-40 rounded-2xl border border-[var(--accent)]/40 bg-[var(--surface)]/95 px-3 py-1.5 text-[11px] font-medium text-[var(--ink)] shadow-xl backdrop-blur-md whitespace-nowrap"
+              >
+                <span className="absolute -top-1.5 right-3.5 h-3 w-3 rotate-45 border-l border-t border-[var(--accent)]/40 bg-[var(--surface)]" />
+                {t('GearCloudTip', lang)}
+              </div>
+            )}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="relative pb-safe px-safe">
+        {job.status === 'done' ? (
+          <ResultView
+            key={`result-${lang}-${job.result.items[0]?.id ?? 'done'}`}
+            result={job.result}
+            lang={lang}
+            onDownloadItem={handleSaveOrDownload}
+            onShareItem={handleShareItem}
+            onDownloadAll={() => handleDownloadAll(job.result.items)}
+            onOpenLibrary={() => {
+              setJob({status: 'idle'});
+              resetNavigationFlow();
+              setTab('library');
+            }}
+            onKeepFiles={() => {
+              setJob({status: 'idle'});
+              resetNavigationFlow();
+              setTab('studio');
+            }}
+            onChainToStudio={
+              !isSimpleMode && Boolean(prefs.proShowResultChainBar)
+                ? (target) => {
+                    handleChainExportItems(job.result.items, target ?? 'studio');
+                  }
+                : undefined
+            }
+            onNewTask={() => {
+              clearFiles();
+              setJob({status: 'idle'});
+              resetNavigationFlow();
+              setTab('studio');
+              showToast(lang === 'tr' ? 'Dosyalar temizlendi' : 'Files cleared');
+            }}
+          />
+        ) : job.status === 'failed' ? (
+          <ErrorView
+            message={job.message}
+            lang={lang}
+            onDismiss={() => setJob({status: 'idle'})}
+            onShowToast={showToast}
+          />
+        ) : toolMode ? (
+          <ToolFlow
+            mode={toolMode}
+            files={files}
+            lang={lang}
+            prefs={prefs}
+            onChangePrefs={setPrefs}
+            serverReady={serverReady}
+            initialTool={directTool}
+            initialConvertFormat={directFormat}
+            initialServerTool={directServerTool}
+            initialImportedProject={importedMorphProject}
+            initialLinkUrl={initialLinkUrl}
+            directEntry={Boolean(directTool || directFormat || directServerTool)}
+            onBack={() => {
+              setDirectTool(null);
+              setDirectFormat(null);
+              setDirectServerTool(null);
+              setImportedMorphProject(null);
+              setInitialLinkUrl('');
+              setToolMode(null);
+            }}
+            onRunLocal={handleRunLocal}
+            onRunServer={handleRunServer}
+            onRunLink={handleRunLink}
+            onOpenDocumentPreview={(f) => {
+              void handleOpenSourcePreview(f);
+            }}
+            onOpenPdfPro={(proTab, f) => {
+              const sourceFile = f ?? files.find((x) => x.kind === 'pdf');
+              const pdfObj =
+                sourceFile?.file instanceof File
+                  ? sourceFile.file
+                  : null;
+              setDirectTool(null);
+              setDirectFormat(null);
+              setDirectServerTool(null);
+              setToolMode(null);
+              setPdfArchiveModal({
+                open: true,
+                tab: proTab,
+                initialPdfFile: pdfObj,
+              });
+            }}
+            onOpenSettings={() => {
+              setDirectTool(null);
+              setDirectFormat(null);
+              setDirectServerTool(null);
+              setImportedMorphProject(null);
+              setToolMode(null);
+              setSettingsCategory('downloads');
+              setTab('settings');
+            }}
+          />
+        ) : tab === 'library' ? (
+          <LibraryScreen
+            items={library}
+            lang={lang}
+            simpleMode={isSimpleMode}
+            showStorageSummary={!isSimpleMode && prefs.proLibShowStorageSummary !== false}
+            showFoldersBar={!isSimpleMode && prefs.proLibShowFoldersBar !== false}
+            onDownload={handleSaveOrDownload}
+            onShare={handleShareItem}
+            onDelete={handleDeleteExport}
+            onClearAll={handleClearLibrary}
+            onShowToast={showToast}
+            onOpenArchivePreview={(item) => {
+              if (!item.blob || item.blob.size === 0) return;
+              const zFile =
+                item.blob instanceof File
+                  ? item.blob
+                  : new File([item.blob], item.name, {type: item.mime || 'application/zip'});
+              setPdfArchiveModal({open: true, tab: 'archive', initialZipFile: zFile});
+            }}
+            onOpenDocumentPreview={(item) => {
+              if (!item.blob || item.blob.size === 0) return;
+              setDocViewerModal({
+                open: true,
+                file: item.blob,
+                name: item.name,
+                size: item.size,
+                mime: item.mime,
+              });
+            }}
+            onModalCountChange={setLibraryOverlayCount}
+            closeSignal={libraryCloseSignal}
+          />
+        ) : tab === 'settings' ? (
+          <SettingsScreen
+            prefs={prefs}
+            isDark={isDark}
+            serverStatus={serverStatus}
+            updateInfo={updateInfo}
+            checkingUpdate={checkingUpdate}
+            updateDownload={updateDownload}
+            apkReadyOnDevice={apkReadyOnDevice}
+            initialCategory={settingsCategory}
+            libraryCount={library.length}
+            libraryBytes={library.reduce((sum, item) => sum + item.size, 0)}
+            libraryItems={library}
+            onClearLibrary={handleClearLibrary}
+            onDeleteLibraryItems={handleDeleteExportBatch}
+            onChangePrefs={setPrefs}
+            onTestServer={handleTestServer}
+            onCheckUpdate={handleCheckUpdate}
+            onApplyUpdate={handleApplyUpdate}
+            onOpenWheelCustomize={() => setCustomizeModal({open: true, tab: 'tools'})}
+            onOpenMainWheelCustomize={() => setShowMainWheelCustomize(true)}
+            onPinnedChanged={() => setPinnedTools(loadPinnedTools())}
+            onShowToast={showToast}
+          />
+        ) : (
+          <>
+            {/* Item 8: Smart Clipboard Media URL Banner */}
+            {!isSimpleMode && Boolean(prefs.proShowClipboardBanner) && clipboardUrlBanner && (
+              <div className="mx-auto mt-3 flex w-full max-w-4xl items-center gap-2.5 px-4 sm:px-6">
+                <div className="flex w-full items-center gap-2.5 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)] px-3.5 py-2.5 shadow-sm">
+                  <Download className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-extrabold text-[var(--ink)]">
+                      {lang === 'tr' ? 'Panoda medya bağlantısı algılandı' : 'Media link detected in clipboard'}
+                    </p>
+                    <p className="truncate font-mono text-[10px] text-[var(--muted)]">{clipboardUrlBanner}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const u = clipboardUrlBanner;
+                      lastDismissedClipUrlRef.current = u;
+                      setClipboardUrlBanner(null);
+                      setInitialLinkUrl(u);
+                      openToolMode('web');
+                    }}
+                    className="morph-accent-btn shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold"
+                  >
+                    {lang === 'tr' ? 'İndir' : 'Download'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      lastDismissedClipUrlRef.current = clipboardUrlBanner;
+                      setClipboardUrlBanner(null);
+                    }}
+                    className="p-1 text-[var(--muted)] hover:text-[var(--ink)]"
+                    aria-label="Dismiss"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+            <StudioScreen
+              files={files}
+              exportCount={library.length}
+              lang={lang}
+              simpleMode={isSimpleMode}
+              serverReady={serverReady}
+              updateInfo={updateInfo}
+              checkingUpdate={checkingUpdate}
+              apkReadyOnDevice={apkReadyOnDevice}
+              showIntegratedEngines={!isSimpleMode && Boolean(prefs.showIntegratedEngines)}
+              activeEngineAction={prefs.lastEngineAction ?? 'update'}
+              activeEngineSegment={prefs.lastEngineSegment ?? null}
+              onChangeEngineAction={(action) =>
+                setPrefs((p) => (p.lastEngineAction === action ? p : {...p, lastEngineAction: action}))
+              }
+              onChangeEngineSegment={(seg) =>
+                setPrefs((p) => (p.lastEngineSegment === seg ? p : {...p, lastEngineSegment: seg}))
+              }
+              onAddFiles={addFiles}
+              onRemoveFile={removeFile}
+              onMoveFile={moveFile}
+              onClearFiles={clearFiles}
+              onOpenConvert={() => (isSimpleMode ? openToolMode('convert') : setWheelKind('convert'))}
+              onOpenTools={() => (isSimpleMode ? openToolMode('tools') : setWheelKind('tools'))}
+              onOpenFileActions={() => (isSimpleMode ? setShowFileActions(true) : setWheelKind('actions'))}
+              onOpenManageTools={() => setShowManageTools(true)}
+              onCheckUpdate={handleCheckUpdate}
+              onApplyUpdate={handleApplyUpdate}
+              onOpenLinkDownload={() => openToolMode('web')}
+              onOpenLibrary={() => setTab('library')}
+              onPreviewFile={(f) => {
+                void handleOpenSourcePreview(f);
+              }}
+              pinnedTools={pinnedTools}
+              recentTools={recentTools}
+              onQuickLaunchTool={handleQuickLaunchTool}
+              onOpenProSuite={handleOpenProSuite}
+              showSuitesBar={!isSimpleMode && Boolean(prefs.proShowStudioSuitesBar)}
+              suitesOrder={prefs.proSuitesOrder}
+              hiddenSuites={prefs.proHiddenSuites}
+              showPinnedStrip={!isSimpleMode && Boolean(prefs.proShowPinnedRecentStrip)}
+              onHideSuitesBar={() => {
+                setPrefs((p) => ({...p, proShowStudioSuitesBar: false}));
+                showToast(
+                  lang === 'tr'
+                    ? 'Stüdyo araç çubuğu gizlendi. Ayarlar → Görünüm’den tekrar açabilirsin.'
+                    : 'Studio tools bar hidden. Re-enable anytime in Settings → Appearance.'
+                );
+              }}
+              onHidePinnedStrip={() => {
+                setPrefs((p) => ({...p, proShowPinnedRecentStrip: false}));
+                showToast(
+                  lang === 'tr'
+                    ? 'Sabitlenen kısayol şeridi gizlendi. Ayarlar → Görünüm’den tekrar açabilirsin.'
+                    : 'Pinned shortcuts strip hidden. Re-enable anytime in Settings → Appearance.'
+                );
+              }}
+            />
+          </>
+        )}
+      </main>
+      </div>
+
+      {/* Draggable Corner-Snapping Radial Wheel Menu FAB — hidden cleanly in Simple Mode or when any overlay/sheet is open */}
+      {(() => {
+        const hasBlockingOverlay =
+          libraryOverlayCount > 0 ||
+          showFileActions ||
+          showManageTools ||
+          showMainWheelCustomize ||
+          customizeModal.open ||
+          docViewerModal.open ||
+          pdfArchiveModal.open ||
+          audioStudioModal.open ||
+          imageProModal.open ||
+          showTerminal ||
+          Boolean(previewTarget);
+
+        return (
+          <>
+            {!isSimpleMode &&
+              prefs.showQuickWheel !== false &&
+              !toolMode &&
+              job.status === 'idle' &&
+              tab !== 'settings' &&
+              !hasBlockingOverlay && (
+                <WheelFab
+                  hidden={wheelKind !== null}
+                  side={prefs.wheelSide ?? 'right'}
+                  iconStyle={prefs.wheelIconStyle ?? prefs.expWheelShape ?? 'wheel'}
+                  innerStyle={prefs.wheelInnerStyle ?? 'auto'}
+                  expWheelBurnEffect={Boolean(prefs.expWheelBurnEffect)}
+                  burnStyle={prefs.expWheelBurnStyle ?? 'classic_fire'}
+                  expWheelSpinEnabled={Boolean(prefs.expWheelSpinEnabled)}
+                  expWheelSpinMode={prefs.expWheelSpinMode ?? 'outer_ccw_inner_cw'}
+                  expWheelSpinTrigger={prefs.expWheelSpinTrigger ?? 'always'}
+                  deadpoolConfig={resolveDeadpoolConfig(prefs)}
+                  expWheelShockwave={Boolean(prefs.expWheelShockwave)}
+                  onChangeSide={(wheelSide) => setPrefs((p) => ({...p, wheelSide}))}
+                  onHoverChange={(hover) => {
+                    if (!hover || window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+                      setShowWheelCloud(hover);
+                    }
+                  }}
+                  onClick={() => {
+                    setShowWheelCloud(false);
+                    setWheelKind('main');
+                  }}
+                  onFocus={() => {
+                    if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+                      setShowWheelCloud(true);
+                    }
+                  }}
+                  onBlur={() => setShowWheelCloud(false)}
+                  label={t('Tools', lang)}
+                  cloud={
+                    !wheelKind && showWheelCloud ? (
+                      <div
+                        role="tooltip"
+                        className={`pointer-events-none absolute w-max max-w-[230px] rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)]/95 px-3.5 py-2 text-xs font-medium leading-snug text-[var(--ink)] shadow-2xl backdrop-blur-md ${
+                          isLandscapeFixedWheel
+                            ? 'top-[68px] right-0'
+                            : `bottom-[68px] ${
+                                (prefs.wheelSide ?? 'right') === 'left'
+                                  ? 'left-0'
+                                  : (prefs.wheelSide ?? 'right') === 'center'
+                                    ? 'left-1/2 -translate-x-1/2'
+                                    : 'right-0'
+                              }`
+                        }`}
+                      >
+                        <span
+                          className={`absolute h-3 w-3 rotate-45 border-[var(--accent)]/45 bg-[var(--surface)] ${
+                            isLandscapeFixedWheel
+                              ? '-top-1.5 right-5 border-l border-t'
+                              : `-bottom-1.5 border-b border-r ${
+                                  (prefs.wheelSide ?? 'right') === 'left'
+                                    ? 'left-5'
+                                    : (prefs.wheelSide ?? 'right') === 'center'
+                                      ? 'left-1/2 -translate-x-1/2'
+                                      : 'right-5'
+                                }`
+                          }`}
+                        />
+                        {t('WheelCloudTip', lang)}
+                      </div>
+                    ) : null
+                  }
+                />
+              )}
+
+            {/* Mobile Portrait Bottom Navigation Bar — shown on portrait mobile when Quick Wheel is disabled OR in Simple Mode (in landscape, top header nav is used instead) */}
+            {(isSimpleMode || prefs.showQuickWheel === false) &&
+              !isLandscapeFixedWheel &&
+              !toolMode &&
+              job.status === 'idle' &&
+              !hasBlockingOverlay && (
+                <nav
+                  aria-label={lang === 'tr' ? 'Alt gezinme' : 'Bottom navigation'}
+                  className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--line)] bg-[var(--surface)]/95 px-3 px-safe pt-1.5 pb-[calc(var(--morph-safe-bottom)+0.5rem)] backdrop-blur-md md:hidden [@media(max-height:500px)]:hidden"
+                >
+                  {(
+                    [
+                      {id: 'studio' as Tab, label: t('Studio', lang), Icon: LayoutGrid},
+                      {id: 'library' as Tab, label: t('Library', lang), Icon: Grid},
+                    ] as const
+                  ).map(({id, label, Icon}) => {
+                    const active = tab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setTab(id)}
+                        className={`flex min-h-[44px] min-w-[116px] flex-col items-center justify-center gap-0.5 rounded-2xl px-4 py-1 text-[11px] font-semibold transition-colors ${
+                          active
+                            ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                            : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              )}
+          </>
+        );
+      })()}
+
+      {/* Classic Radial WheelMenu (untouched) & Experimental Cascading Launcher — completely disabled in Simple Mode */}
+      {!isSimpleMode && (() => {
+        const useExpForCurrent = Boolean(
+          prefs.expAltLauncher &&
+            (wheelKind === 'main'
+              ? prefs.expAltLauncherForMain === true
+              : wheelKind === 'convert' || wheelKind === 'tools' || wheelKind === 'actions'
+                ? prefs.expAltLauncherForMenus !== false
+                : false)
+        );
+        const labelPrefs = resolveLauncherLabelPrefs(prefs);
+        const wheelCustomizeHandler =
+          wheelKind === 'main'
+            ? () => {
+                setWheelKind(null);
+                setShowMainWheelCustomize(true);
+              }
+            : wheelKind === 'convert' || wheelKind === 'tools' || wheelKind === 'actions'
+              ? () => {
+                  const initialTab: CustomizeWheelTab =
+                    wheelKind === 'convert'
+                      ? 'convert'
+                      : wheelKind === 'actions'
+                        ? 'actions'
+                        : 'tools';
+                  setWheelKind(null);
+                  setCustomizeModal({open: true, tab: initialTab});
+                }
+              : undefined;
+        return (
+          <>
+            <WheelMenu
+              open={wheelKind !== null && !useExpForCurrent}
+              title={wheelTitle}
+              actions={wheelActions}
+              lang={lang}
+              expWheelCenterHoldCustomize={Boolean(prefs.expWheelCenterHoldCustomize)}
+              onDismiss={() => setWheelKind(null)}
+              onSelect={handleWheelSelect}
+              onDisabledSelect={() => showToast(t('SliceDisabledToast', lang))}
+              onOpenCustomize={wheelCustomizeHandler}
+            />
+
+            {prefs.expAltLauncher && (
+              <ExperimentalToolLauncher
+                open={wheelKind !== null && useExpForCurrent}
+                title={experimentalLauncherModel.title}
+                subtitle={experimentalLauncherModel.subtitle}
+                categories={experimentalLauncherModel.categories}
+                styleMode={prefs.expAltLauncherStyle ?? 'cascade_sheet'}
+                labelsEnabled={labelPrefs.labelsEnabled}
+                labelMode={labelPrefs.labelMode}
+                showDesc={labelPrefs.showDesc}
+                textSize={labelPrefs.textSize}
+                lang={lang}
+                onSelect={handleWheelSelect}
+                onDisabledSelect={() => showToast(t('SliceDisabledToast', lang))}
+                onOpenCustomize={wheelCustomizeHandler}
+                holdToCustomize={Boolean(prefs.expWheelCenterHoldCustomize)}
+                onDismiss={() => setWheelKind(null)}
+              />
+            )}
+          </>
+        );
+      })()}
+
+      <MainWheelCustomizeModal
+        open={showMainWheelCustomize}
+        enabled={prefs.showQuickWheel !== false}
+        items={prefs.mainWheelItems ?? DEFAULT_MAIN_WHEEL_ITEMS}
+        lang={lang}
+        onToggleEnabled={(nextEnabled) => {
+          setPrefs((prev) => ({...prev, showQuickWheel: nextEnabled}));
+          showToast(
+            nextEnabled ? t('QuickWheelEnabledToast', lang) : t('QuickWheelDisabledToast', lang)
+          );
+        }}
+        onChangeItems={(nextItems) => {
+          setPrefs((prev) => ({...prev, mainWheelItems: nextItems}));
+        }}
+        onResetDefaults={() => {
+          setPrefs((prev) => ({
+            ...prev,
+            showQuickWheel: true,
+            mainWheelItems: DEFAULT_MAIN_WHEEL_ITEMS,
+          }));
+          showToast(t('WheelSettingsSavedToast', lang));
+        }}
+        onClose={() => setShowMainWheelCustomize(false)}
+        onShowToast={showToast}
+      />
+
+      <WheelCustomizeModal
+        open={customizeModal.open}
+        initialTab={customizeModal.tab}
+        config={wheelConfig}
+        lang={lang}
+        onChangeConfig={(updater) =>
+          setPrefs((prev) => ({
+            ...prev,
+            wheelConfig: updater(prev.wheelConfig ?? DEFAULT_WHEEL_CONFIG),
+          }))
+        }
+        onClose={() => setCustomizeModal((s) => ({...s, open: false}))}
+        onShowToast={showToast}
+      />
+
+      <FileActionsModal
+        open={showFileActions}
+        files={files}
+        lang={lang}
+        onClose={() => setShowFileActions(false)}
+        onPreviewFile={(f) => handleOpenSourcePreview(f)}
+        onShareSources={handleShareSources}
+        onSaveSources={handleSaveSources}
+        onOpenBatchRename={() => openToolMode('tools', {tool: 'BATCH_RENAME'})}
+        onCreateZip={() => openToolMode('tools', {tool: 'ZIP_CREATE'})}
+        onOpenHashReport={() => openToolMode('tools', {tool: 'FILE_HASH_INFO'})}
+        onClearFiles={clearFiles}
+        onSortQueue={handleSortQueue}
+        onAutoNumberQueue={handleAutoNumberQueue}
+        onShowToast={showToast}
+      />
+
+      <JobOverlay job={job} lang={lang} onCancel={handleCancelJob} />
+      <OfflineBanner lang={lang} />
+
+      {/* Manage Tools / Morph Engine Modal */}
+      {showManageTools && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('ManageTools', lang)}
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:p-4"
+          onClick={() => setShowManageTools(false)}
+        >
+          <div
+            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-[var(--line)] bg-[var(--surface)] p-5 pt-3 pb-[calc(var(--morph-safe-bottom)+1.25rem)] shadow-2xl sm:rounded-3xl sm:pt-5 sm:pb-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--line)] sm:hidden" aria-hidden="true" />
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--muted)]">
+                  {t('MorphEngine', lang)}
+                </p>
+                <h3 className="mt-1 text-xl font-extrabold text-[var(--ink)]">{t('ManageTools', lang)}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowManageTools(false)}
+                aria-label={t('Close', lang)}
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-2.5 text-xs leading-relaxed text-[var(--muted)]">{t('EngineModalDesc', lang)}</p>
+
+            <div className="mt-4 space-y-2.5">
+              <div className="flex items-start gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5">
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent)]" />
+                <div>
+                  <p className="text-xs font-bold text-[var(--ink)]">{t('EngineOnDevice', lang)}</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">{t('EngineOnDeviceList', lang)}</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5">
+                <Cloud className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent)]" />
+                <div>
+                  <p className="text-xs font-bold text-[var(--ink)]">{t('EngineServerTitle', lang)}</p>
+                  <p className="mt-0.5 text-xs text-[var(--muted)]">
+                    {serverReady ? t('EngineServerReady', lang) : t('EngineServerUnset', lang)}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-stretch gap-2.5">
+              {updateInfo?.hasUpdate ? (
+                <button
+                  type="button"
+                  onClick={handleApplyUpdate}
+                  className="flex min-h-[46px] min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/40 bg-[var(--accent)]/15 px-3.5 py-2 text-center text-xs font-semibold leading-tight text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  {apkReadyOnDevice || isUpdateApkDownloaded(updateInfo) ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                  ) : (
+                    <Download className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                  )}
+                  <span>
+                    {apkReadyOnDevice || isUpdateApkDownloaded(updateInfo)
+                      ? t('InstallUpdate', lang)
+                      : t('DownloadUpdate', lang)}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleCheckUpdate}
+                  disabled={checkingUpdate}
+                  className="flex min-h-[46px] min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2 text-center text-xs font-semibold leading-tight text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-70"
+                >
+                  <RefreshCw className={`h-4 w-4 shrink-0 text-[var(--accent)] ${checkingUpdate ? 'animate-spin' : ''}`} />
+                  <span>{checkingUpdate ? t('CheckingUpdates', lang) : t('CheckUpdates', lang)}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowManageTools(false)}
+                className="morph-accent-btn min-h-[46px] shrink-0 rounded-2xl px-6 text-xs font-semibold"
+              >
+                {t('Done', lang)}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Universal Source File Preview Modal (Image, PDF, Video, Audio, Document) */}
+      {previewTarget && previewTarget.kind === 'pdf' && sourcePreviewUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewTarget.name}
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 px-safe backdrop-blur-sm sm:p-4"
+          onClick={closeSourcePreview}
+        >
+          <div
+            className="flex h-[100dvh] w-full max-w-4xl flex-col overflow-hidden bg-[var(--surface)] shadow-2xl sm:h-[92dvh] sm:rounded-3xl sm:border sm:border-[var(--line)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <PdfCanvasViewer
+              file={previewTarget.file}
+              url={sourcePreviewUrl}
+              fileName={previewTarget.name}
+              lang={lang}
+              fullScreen={true}
+              onClose={closeSourcePreview}
+              onOpenInStudio={() => {
+                const f = previewTarget.file;
+                closeSourcePreview();
+                setPdfArchiveModal({open: true, tab: 'pdf_organize', initialPdfFile: f});
+              }}
+              onExportAnnotatedPdf={(blob, newName) => {
+                void handleProExportBlobs(
+                  [{blob, name: newName}],
+                  lang === 'tr' ? 'PDF Not & İşaretleme' : 'Annotated PDF'
+                );
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {previewTarget && previewTarget.kind !== 'pdf' && (sourcePreviewUrl || sourcePreviewText !== null) && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewTarget.name}
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 px-[calc(var(--morph-safe-left)+0.75rem)] pr-[calc(var(--morph-safe-right)+0.75rem)] pt-[calc(var(--morph-safe-top)+0.75rem)] pb-[calc(var(--morph-safe-bottom)+0.75rem)] backdrop-blur-sm sm:p-4"
+          onClick={closeSourcePreview}
+        >
+          <div
+            className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-2.5 sm:py-3">
+              <p className="truncate text-sm font-bold text-[var(--ink)]">{previewTarget.name}</p>
+              <button
+                type="button"
+                onClick={closeSourcePreview}
+                aria-label={t('Close', lang)}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/40 p-3 sm:p-4">
+              {sourcePreviewText !== null ? (
+                <pre className="max-h-full w-full overflow-auto rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 text-xs leading-relaxed whitespace-pre-wrap text-[var(--ink)]">
+                  {sourcePreviewText}
+                </pre>
+              ) : previewTarget.kind === 'video' && sourcePreviewUrl ? (
+                <video
+                  src={sourcePreviewUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="max-h-full max-w-full rounded-xl"
+                />
+              ) : previewTarget.kind === 'audio' && sourcePreviewUrl ? (
+                <div className="w-full max-w-md rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6">
+                  <p className="mb-4 truncate text-center text-sm font-semibold text-[var(--ink)]">
+                    {previewTarget.name}
+                  </p>
+                  <audio src={sourcePreviewUrl} controls autoPlay className="w-full" />
+                </div>
+              ) : sourcePreviewUrl ? (
+                <img
+                  src={sourcePreviewUrl}
+                  alt={previewTarget.name}
+                  className="max-h-full max-w-full rounded-xl object-contain"
+                />
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Top-Center Semantic Toast (never collides with Quick Wheel, Bottom Nav, or Video Editor) */}
+      {toast && (() => {
+        const lower = toast.toLowerCase();
+        const isError =
+          lower.includes('hata') ||
+          lower.includes('başarısız') ||
+          lower.includes('error') ||
+          lower.includes('failed') ||
+          lower.includes('indirilemedi') ||
+          lower.includes('uygun değil') ||
+          lower.includes('not available') ||
+          lower.includes('sınırı') ||
+          lower.includes('limit');
+        const isSuccess =
+          !isError &&
+          (lower.includes('kaydedildi') ||
+            lower.includes('saved') ||
+            lower.includes('kopyalandı') ||
+            lower.includes('copied') ||
+            lower.includes('temizlendi') ||
+            lower.includes('cleared') ||
+            lower.includes('güncel') ||
+            lower.includes('up to date') ||
+            lower.includes('güncellendi') ||
+            lower.includes('updated') ||
+            lower.includes('etkin') ||
+            lower.includes('enabled') ||
+            lower.includes('sıralandı') ||
+            lower.includes('sorted') ||
+            lower.includes('kapatıldı'));
+        return (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`pointer-events-none fixed top-[calc(var(--morph-safe-top)+3.75rem)] left-1/2 z-[90] flex w-max max-w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold leading-snug shadow-2xl backdrop-blur-md ${
+              isError
+                ? 'border-[var(--danger)]/50 bg-[var(--surface)]/95 text-[var(--ink)]'
+                : isSuccess
+                  ? 'border-emerald-500/45 bg-[var(--surface)]/95 text-[var(--ink)]'
+                  : 'border-[var(--line)] bg-[var(--surface)]/95 text-[var(--ink)]'
+            }`}
+          >
+            {isError ? (
+              <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
+            ) : isSuccess ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+            ) : (
+              <Info className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+            )}
+            <span className="min-w-0 text-left">{toast}</span>
+          </div>
+        );
+      })()}
+
+      {/* Pro Studio Modals (Items 9-19) */}
+      <AudioProStudio
+        open={audioStudioModal.open}
+        lang={lang}
+        prefs={prefs}
+        initialFile={audioStudioModal.file}
+        initialTab={audioStudioModal.tab}
+        onClose={() => setAudioStudioModal((p) => ({...p, open: false}))}
+        onExportBlob={(blob, fileName, toolLabel) => {
+          void handleProExportBlobs([{blob, name: fileName}], toolLabel);
+        }}
+      />
+
+      <ImageProStudioModal
+        open={imageProModal.open}
+        lang={lang}
+        prefs={prefs}
+        initialFile={imageProModal.file}
+        initialTab={imageProModal.tab}
+        onClose={() => setImageProModal((p) => ({...p, open: false}))}
+        onExportBlob={(blob, fileName, toolLabel) => {
+          void handleProExportBlobs([{blob, name: fileName}], toolLabel);
+        }}
+        onShowToast={showToast}
+      />
+
+      <PdfAndArchiveProModal
+        open={pdfArchiveModal.open}
+        lang={lang}
+        initialTab={pdfArchiveModal.tab}
+        initialZipFile={pdfArchiveModal.initialZipFile ?? null}
+        initialPdfFile={pdfArchiveModal.initialPdfFile ?? null}
+        studioFiles={files}
+        onClose={() => setPdfArchiveModal((p) => ({...p, open: false}))}
+        onExportBlobs={(outputs, toolLabel) => {
+          void handleProExportBlobs(outputs, toolLabel);
+        }}
+        onShowToast={showToast}
+      />
+
+      <DocumentViewerModal
+        open={docViewerModal.open}
+        file={docViewerModal.file}
+        fileName={docViewerModal.name}
+        fileSize={docViewerModal.size}
+        mime={docViewerModal.mime}
+        lang={lang}
+        onClose={() => setDocViewerModal((p) => ({...p, open: false}))}
+        onSaveEditedBlob={(blob, newName) => {
+          void handleProExportBlobs(
+            [{blob, name: newName}],
+            lang === 'tr' ? 'Belge Düzenleyici' : 'Document Editor'
+          );
+          setDocViewerModal((p) => ({...p, open: false}));
+        }}
+        onOpenMorphInVideoEditor={async (blob, name) => {
+          try {
+            const f =
+              blob instanceof File
+                ? blob
+                : new File([blob], name, {type: 'application/octet-stream'});
+            const imported = await importMorphPackage(f);
+            const videoFile = imported.sourceVideoBlob
+              ? new File(
+                  [imported.sourceVideoBlob],
+                  imported.project.mediaAssets?.[0]?.name || `${imported.project.projectName || 'project'}.mp4`,
+                  {type: imported.sourceVideoBlob.type || 'video/mp4'}
+                )
+              : new File(
+                  [new Blob([], {type: 'video/mp4'})],
+                  `${imported.project.projectName || 'project'}.mp4`,
+                  {type: 'video/mp4'}
+                );
+            clearFiles();
+            addFiles([videoFile]);
+            setImportedMorphProject(imported.project);
+            setDocViewerModal((p) => ({...p, open: false}));
+            setJob({status: 'idle'});
+            const studioDef = SERVER_TOOLS.find((s) => s.id === 'video_studio') ?? null;
+            if (studioDef) {
+              openToolMode('tools', {serverTool: studioDef});
+            }
+            showToast(
+              lang === 'tr'
+                ? `"${imported.project.projectName}" Video Düzenleyici'de açıldı`
+                : `Opened "${imported.project.projectName}" in Video Editor`
+            );
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : t('ProcessFailed', lang));
+          }
+        }}
+        onShowToast={showToast}
+      />
+
+      {/* Experimental Termux-Style Morph Terminal */}
+      {prefs.expTerminal && (
+        <MorphTerminalModal
+          open={showTerminal}
+          onClose={() => setShowTerminal(false)}
+          ctx={{
+            lang,
+            prefs,
+            isDark,
+            files,
+            libraryCount: library.length,
+            libraryItems: library,
+            onChangePrefs: (updater) => setPrefs(updater),
+            onNavigate: (dest) => {
+              setJob({status: 'idle'});
+              if (dest === 'studio') {
+                resetNavigationFlow();
+                setTab('studio');
+              } else if (dest === 'library') {
+                resetNavigationFlow();
+                setTab('library');
+              } else if (dest === 'settings') {
+                resetNavigationFlow();
+                setSettingsCategory('appearance');
+                setTab('settings');
+              } else if (dest === 'video') {
+                const videoStudioDef = SERVER_TOOLS.find((s) => s.id === 'video_studio') ?? null;
+                if (videoStudioDef) {
+                  openToolMode('tools', {serverTool: videoStudioDef});
+                }
+              } else if (dest === 'download') {
+                openToolMode('web');
+              } else if (dest === 'convert') {
+                openToolMode('convert');
+              } else if (dest === 'wheel') {
+                setWheelKind('main');
+              }
+            },
+            onOpenLocalTool: (toolId) => {
+              setJob({status: 'idle'});
+              openToolMode('tools', {tool: toolId});
+            },
+            onOpenServerTool: (serverId) => {
+              const srv = SERVER_TOOLS.find((s) => s.id === serverId);
+              if (srv) {
+                setJob({status: 'idle'});
+                openToolMode('tools', {serverTool: srv});
+              }
+            },
+            onRunLink: (url, format, extraOptions) => {
+              void handleRunLink(url, {
+                format,
+                engine: prefs.downloadEngine ?? 'builtin',
+                ...(extraOptions ?? {}),
+              });
+            },
+            onOpenAudioStudio: (tab) => {
+              const f = files.find((x) => x.kind === 'audio' || x.kind === 'video')?.file ?? null;
+              setAudioStudioModal({open: true, tab: tab ?? 'waveform', file: f});
+            },
+            onOpenImagePro: (tab) => {
+              const f = files.find((x) => x.kind === 'image')?.file ?? null;
+              setImageProModal({open: true, tab: tab ?? 'compare', file: f});
+            },
+            onOpenPdfArchivePro: (tab) => {
+              setPdfArchiveModal({open: true, tab: tab ?? 'pdf_organize'});
+            },
+            onExportBlobs: (outputs, toolLabel) => {
+              void handleProExportBlobs(outputs, toolLabel);
+            },
+            onDeleteLibraryIds: (ids) => {
+              ids.forEach((id) => handleDeleteExport(id));
+            },
+            onChainLastResult: () => {
+              if (job.status === 'done') {
+                return handleChainExportItems(job.result.items, 'studio');
+              }
+              if (library.length > 0) {
+                return handleChainExportItems([library[0]], 'studio');
+              }
+              return false;
+            },
+            onShowToast: showToast,
+          }}
+        />
+      )}
+    </div>
+  );
+}

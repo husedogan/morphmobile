@@ -1,0 +1,1427 @@
+import React from 'react';
+import {
+  Camera,
+  ChevronLeft,
+  ChevronRight,
+  Diamond,
+  Lock,
+  Maximize2,
+  Minimize2,
+  Move,
+  Pause,
+  Play,
+  Redo2,
+  RotateCcw,
+  Undo2,
+  Unlock,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  DEFAULT_PIP_RECT,
+  DEFAULT_WATERMARK,
+  NleProjectState,
+  TimelineTextClip,
+  TimelineVideoClip,
+  clipTimelineDuration,
+  formatSmpteTimecode,
+  getClipTrackIndex,
+  isClipPipOverlay,
+} from '../../engine/videoTimelineEngine';
+import {InterpolatedKeyframeState} from '../../engine/keyframeEngine';
+import {EvaluatedTransitionStyle} from '../../engine/previewEngine';
+import {StudioTooltipBtn} from './StudioTooltipBtn';
+
+const TRANSPARENT_POSTER =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+interface PreviewMonitorProps {
+  isTr: boolean;
+  project: NleProjectState;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  v2VideoRef: React.RefObject<HTMLVideoElement | null>;
+  compareVideoRef: React.RefObject<HTMLVideoElement | null>;
+  previewStageRef: React.RefObject<HTMLDivElement | null>;
+  activePreviewVideoSrc: string;
+  activeV2VideoSrc: string | null;
+  blurBgVideoSrc: string;
+  playhead: number;
+  totalTimelineDur: number;
+  isPlaying: boolean;
+  isInGap: boolean;
+  isPortraitMode: boolean;
+  isCompactLandscape?: boolean;
+  isInspectorOpen?: boolean;
+  isExpandedWheelMode?: boolean;
+  expArmadilloReel?: boolean;
+  armadilloFoldProgress?: number;
+  isFullscreenPreview: boolean;
+  previewHeightVh: number;
+  isResizingPreview: boolean;
+  showFloorLock?: boolean;
+  floorLockUnlocked?: boolean;
+  floorLockBumpTick?: number;
+  onUnlockPreviewFloor?: () => void;
+  onLockPreviewFloor?: () => void;
+  onStartUnlockedResize?: (clientY: number) => void;
+  compareOriginal: boolean;
+  splitCompareEnabled: boolean;
+  splitComparePct: number;
+  showGrid: boolean;
+  showMobileMuteBtn?: boolean;
+  isCropTabActive: boolean;
+  isWatermarkTabActive?: boolean;
+  freePositionMode?: boolean;
+  snapCenterGuides?: {x: boolean; y: boolean};
+  trackVisibility: {t1: boolean; v1: boolean; v2: boolean; a1: boolean; a2: boolean; w1: boolean};
+  selectedClip: TimelineVideoClip | undefined;
+  selectedTextId?: string | null;
+  activeTimelineClip: TimelineVideoClip | undefined;
+  activeV2Clip: TimelineVideoClip | undefined;
+  activePipClips?: TimelineVideoClip[];
+  resolveClipVideoSrc?: (clip: TimelineVideoClip) => string | null;
+  activeTextOverlays: TimelineTextClip[];
+  interpolatedKeyframe: InterpolatedKeyframeState;
+  evaluatedTransition: EvaluatedTransitionStyle;
+  cssFilter: string;
+  previewTransform: string;
+  statusBanner: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  hasKeyframeAtPlayhead: boolean;
+  onTogglePlay: () => void;
+  onLoadedMetadata: () => void;
+  onTimeUpdate: () => void;
+  onSetPlaying: (playing: boolean) => void;
+  onToggleFreePositionMode?: () => void;
+  onResetCanvasPosition?: () => void;
+  onStartVideoCanvasDrag?: (e: React.PointerEvent) => void;
+  onStartTextDrag?: (e: React.PointerEvent, textId: string) => void;
+  onStartCropDrag: (e: React.PointerEvent, handle: 'move' | 'nw' | 'ne' | 'sw' | 'se') => void;
+  onStartPipDrag: (e: React.PointerEvent, clipId: string) => void;
+  onStartWatermarkDrag: (e: React.PointerEvent) => void;
+  onChangeSplitComparePct: (pct: number) => void;
+  onStartPreviewResize: (e: React.PointerEvent) => void;
+  onCyclePreviewHeight: () => void;
+  onToggleFullscreen: () => void;
+  onSeekTimelineTo: (sec: number) => void;
+  onStepFrame: (delta: number) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onQuickToggleKeyframe: () => void;
+  onToggleMute: () => void;
+  onCaptureSnapshot: () => void;
+}
+
+/**
+ * Unobstructed cinematic Preview Monitor + Clip-Aligned Multi-Track Overview Strip
+ * + Live Draggable Watermark Overlay + Near-Fullscreen Resize Handle (transforms bottom dock into Radial Wheel!).
+ */
+export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
+  isTr,
+  project,
+  videoRef,
+  v2VideoRef,
+  compareVideoRef,
+  previewStageRef,
+  activePreviewVideoSrc,
+  activeV2VideoSrc,
+  blurBgVideoSrc,
+  playhead,
+  totalTimelineDur,
+  isPlaying,
+  isInGap,
+  isPortraitMode,
+  isCompactLandscape = false,
+  isInspectorOpen = false,
+  isExpandedWheelMode = false,
+  expArmadilloReel = false,
+  armadilloFoldProgress = 0,
+  isFullscreenPreview,
+  previewHeightVh,
+  isResizingPreview,
+  showFloorLock = false,
+  floorLockUnlocked = false,
+  floorLockBumpTick = 0,
+  onUnlockPreviewFloor,
+  onLockPreviewFloor,
+  onStartUnlockedResize,
+  compareOriginal,
+  splitCompareEnabled,
+  splitComparePct,
+  showGrid,
+  showMobileMuteBtn = true,
+  isCropTabActive,
+  isWatermarkTabActive = false,
+  freePositionMode = false,
+  snapCenterGuides = {x: false, y: false},
+  trackVisibility,
+  selectedClip,
+  selectedTextId = null,
+  activeTimelineClip,
+  activeV2Clip,
+  activePipClips,
+  resolveClipVideoSrc,
+  activeTextOverlays,
+  interpolatedKeyframe,
+  evaluatedTransition,
+  cssFilter,
+  previewTransform,
+  statusBanner,
+  canUndo,
+  canRedo,
+  hasKeyframeAtPlayhead,
+  onTogglePlay,
+  onLoadedMetadata,
+  onTimeUpdate,
+  onSetPlaying,
+  onToggleFreePositionMode,
+  onResetCanvasPosition,
+  onStartVideoCanvasDrag,
+  onStartTextDrag,
+  onStartCropDrag,
+  onStartPipDrag,
+  onStartWatermarkDrag,
+  onChangeSplitComparePct,
+  onStartPreviewResize,
+  onCyclePreviewHeight,
+  onToggleFullscreen,
+  onSeekTimelineTo,
+  onStepFrame,
+  onUndo,
+  onRedo,
+  onQuickToggleKeyframe,
+  onToggleMute,
+  onCaptureSnapshot,
+}) => {
+  const tr = (t: string, e: string) => (isTr ? t : e);
+  const safeTotalDur = Math.max(0.2, totalTimelineDur);
+  const playheadPct = Math.min(100, Math.max(0, (playhead / safeTotalDur) * 100));
+  const resolvedPipList =
+    activePipClips && activePipClips.length > 0
+      ? activePipClips
+      : activeV2Clip
+        ? [activeV2Clip]
+        : [];
+
+  // 500ms (50 salise) press-and-hold state for unlocking the downward floor lock
+  const [isHoldingFloorLock, setIsHoldingFloorLock] = React.useState(false);
+  const [holdCancelBumpTick, setHoldCancelBumpTick] = React.useState(0);
+  const floorHoldCleanupRef = React.useRef<(() => void) | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      floorHoldCleanupRef.current?.();
+      floorHoldCleanupRef.current = null;
+    };
+  }, []);
+
+  const handleFloorLockPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    // If already unlocked, tapping the unlocked badge re-locks immediately
+    if (floorLockUnlocked) {
+      e.preventDefault();
+      onLockPreviewFloor?.();
+      return;
+    }
+
+    e.preventDefault();
+    floorHoldCleanupRef.current?.();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const pointerId = e.pointerId;
+    let latestY = startY;
+    let unlockedThisHold = false;
+    let handedOffToDrag = false;
+    let timerId: number | null = null;
+
+    setIsHoldingFloorLock(true);
+
+    const cleanup = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      setIsHoldingFloorLock(false);
+      if (floorHoldCleanupRef.current === cleanup) {
+        floorHoldCleanupRef.current = null;
+      }
+    };
+    floorHoldCleanupRef.current = cleanup;
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      latestY = ev.clientY;
+      if (!unlockedThisHold) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 22) {
+          setHoldCancelBumpTick((t) => t + 1);
+          cleanup();
+        }
+      } else if (!handedOffToDrag && ev.clientY - startY > 4) {
+        handedOffToDrag = true;
+        cleanup();
+        onStartUnlockedResize?.(latestY);
+      }
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (!unlockedThisHold) {
+        setHoldCancelBumpTick((t) => t + 1);
+      }
+      cleanup();
+    };
+
+    timerId = window.setTimeout(() => {
+      timerId = null;
+      unlockedThisHold = true;
+      setIsHoldingFloorLock(false);
+      onUnlockPreviewFloor?.();
+    }, 500);
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+  const v1Clips = project.videoClips.filter((c) => getClipTrackIndex(c) === 0);
+  const externalAudios = project.audioClips.filter((a) => a.kind !== 'original');
+  const activeVisualFx = compareOriginal ? 'none' : project.vfx.visualFx ?? 'none';
+  const fxStrength = Math.max(0.1, Math.min(1, (project.vfx.visualFxIntensity ?? 75) / 100));
+  const hasCanvasOffset =
+    Math.abs(project.canvasPosX ?? 0) > 0.2 || Math.abs(project.canvasPosY ?? 0) > 0.2;
+
+  const watermark = project.watermark ?? DEFAULT_WATERMARK;
+  const isWatermarkVisibleNow =
+    trackVisibility.w1 &&
+    watermark.mode !== 'none' &&
+    !compareOriginal &&
+    (watermark.fullDuration ||
+      (playhead >= watermark.startSec - 0.02 && playhead <= watermark.endSec + 0.02));
+
+  const v1Opacity = compareOriginal
+    ? 1
+    : !trackVisibility.v1 || isInGap
+      ? 0
+      : ((interpolatedKeyframe.hasKeyframes
+          ? interpolatedKeyframe.opacity
+          : activeTimelineClip
+            ? activeTimelineClip.opacity
+            : 100) /
+          100) *
+        evaluatedTransition.opacityMultiplier;
+
+  const startSplitHandleDrag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const stage = previewStageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const update = (clientX: number) => {
+      const pct = Math.min(94, Math.max(6, ((clientX - rect.left) / Math.max(1, rect.width)) * 100));
+      onChangeSplitComparePct(Math.round(pct));
+    };
+    update(e.clientX);
+    const onMove = (ev: PointerEvent) => update(ev.clientX);
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const renderWatermarkMarkContent = (forTile = false) => {
+    if (watermark.mode === 'image') {
+      const src = watermark.imageDataUrl || '/morph-mark.png';
+      const basePx = forTile ? 28 : 44;
+      const sz = Math.round(basePx * watermark.scale);
+      return (
+        <img
+          src={src}
+          alt="Watermark"
+          draggable={false}
+          style={{
+            width: `${sz}px`,
+            height: `${sz}px`,
+            filter: watermark.shadowEnabled ? 'drop-shadow(0 2px 6px rgba(0,0,0,0.7))' : 'none',
+          }}
+          className="pointer-events-none object-contain"
+        />
+      );
+    }
+
+    const label = watermark.text.trim() || '@morph';
+    const fontPx = Math.max(10, Math.round((forTile ? 13 : 16) * watermark.scale));
+    return (
+      <span
+        style={{
+          color: watermark.textColor,
+          fontFamily: watermark.fontFamily,
+          fontSize: `${fontPx}px`,
+          backgroundColor: watermark.bgEnabled ? watermark.bgColor : 'transparent',
+          textShadow: watermark.shadowEnabled ? '0 2px 6px rgba(0,0,0,0.85)' : 'none',
+        }}
+        className={`pointer-events-none whitespace-nowrap font-extrabold tracking-tight ${
+          watermark.bgEnabled ? 'rounded-md px-2 py-0.5' : ''
+        }`}
+      >
+        {label}
+      </span>
+    );
+  };
+
+  return (
+    <div
+      style={
+        !isFullscreenPreview && isPortraitMode
+          ? isInspectorOpen && !isExpandedWheelMode
+            ? {height: 'clamp(192px, 34dvh, 285px)', minHeight: '192px', maxHeight: '285px'}
+            : {height: `${previewHeightVh}dvh`, minHeight: '170px', maxHeight: '85dvh'}
+          : undefined
+      }
+      className={`flex flex-col bg-[#08080A] ${
+        isResizingPreview ? '' : 'transition-[height] duration-150'
+      } ${
+        isFullscreenPreview
+          ? 'fixed inset-0 z-50 p-3'
+          : isPortraitMode
+            ? 'shrink-0'
+            : 'min-h-0 flex-1'
+      }`}
+    >
+      {/* Clean Unobstructed Video Viewport */}
+      <div
+        className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#050507] ${
+          isCompactLandscape ? 'px-1 py-0.5' : 'px-1.5 py-1 sm:px-3 sm:py-1.5'
+        }`}
+      >
+        {project.aspectRatio !== 'orig' && project.fitMode === 'blur' && blurBgVideoSrc && !isInGap && (
+          <video
+            src={blurBgVideoSrc}
+            muted
+            playsInline
+            poster={TRANSPARENT_POSTER}
+            className="morph-nle-video pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-xl"
+          />
+        )}
+
+        <div
+          ref={previewStageRef}
+          className={`relative flex h-full max-h-full max-w-full items-center justify-center overflow-hidden rounded-md bg-black shadow-[0_14px_40px_rgba(0,0,0,0.75)] ring-1 ring-white/[0.08] ${
+            project.aspectRatio === 'orig' ? 'w-full' : ''
+          }`}
+          style={{
+            aspectRatio:
+              project.aspectRatio === '1:1'
+                ? '1 / 1'
+                : project.aspectRatio === '16:9'
+                  ? '16 / 9'
+                  : project.aspectRatio === '9:16'
+                    ? '9 / 16'
+                    : project.aspectRatio === '4:5'
+                      ? '4 / 5'
+                      : project.aspectRatio === '3:4'
+                        ? '3 / 4'
+                        : undefined,
+          }}
+        >
+          {/* V1 Primary Video Layer (Wrapped for live Shake / Zoom-Pulse FX & Free Canvas Drag) */}
+          {activePreviewVideoSrc && (
+            <div
+              onPointerDown={(e) => {
+                if (freePositionMode && onStartVideoCanvasDrag) {
+                  onStartVideoCanvasDrag(e);
+                }
+              }}
+              className={`relative h-full w-full ${
+                activeVisualFx === 'shake'
+                  ? 'morph-fx-anim-shake'
+                  : activeVisualFx === 'zoom_pulse'
+                    ? 'morph-fx-anim-zoom-pulse'
+                    : ''
+              } ${freePositionMode ? 'cursor-grab touch-none active:cursor-grabbing' : ''}`}
+            >
+              <video
+                ref={videoRef}
+                src={activePreviewVideoSrc}
+                playsInline
+                preload="auto"
+                poster={TRANSPARENT_POSTER}
+                onClick={() => {
+                  if (!freePositionMode) onTogglePlay();
+                }}
+                onLoadedMetadata={onLoadedMetadata}
+                onTimeUpdate={onTimeUpdate}
+                onPlay={() => onSetPlaying(true)}
+                onPause={() => onSetPlaying(false)}
+                style={{
+                  opacity: v1Opacity,
+                  filter: cssFilter,
+                  transform: previewTransform,
+                  clipPath:
+                    evaluatedTransition.clipPathOverride ||
+                    (project.vfx.maskShape === 'circle'
+                      ? 'circle(42% at 50% 50%)'
+                      : project.vfx.maskShape === 'rect'
+                        ? 'inset(10% 10% 10% 10% round 16px)'
+                        : undefined),
+                }}
+                className={`morph-nle-video h-full w-full bg-black object-contain transition-transform duration-100 ${
+                  freePositionMode ? 'pointer-events-none' : 'cursor-pointer'
+                }`}
+              />
+              {/* Live Split Mirror FX reflection */}
+              {activeVisualFx === 'mirror' && !isInGap && (
+                <div
+                  style={{
+                    opacity: Math.min(0.95, 0.45 + fxStrength * 0.5),
+                    clipPath: 'inset(0 0 0 50%)',
+                  }}
+                  className="pointer-events-none absolute inset-0 overflow-hidden"
+                >
+                  <video
+                    src={activePreviewVideoSrc}
+                    muted
+                    playsInline
+                    poster={TRANSPARENT_POSTER}
+                    style={{
+                      opacity: v1Opacity,
+                      filter: cssFilter,
+                      transform: `${previewTransform} scaleX(-1)`,
+                    }}
+                    className="morph-nle-video h-full w-full bg-black object-contain"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Split-Screen Before/After Wipe Comparison Layer */}
+          {splitCompareEnabled && !compareOriginal && !isInGap && activePreviewVideoSrc && (
+            <>
+              <video
+                ref={compareVideoRef}
+                src={activePreviewVideoSrc}
+                muted
+                playsInline
+                preload="auto"
+                poster={TRANSPARENT_POSTER}
+                style={{
+                  opacity: trackVisibility.v1 ? 1 : 0,
+                  filter: 'none',
+                  transform: previewTransform,
+                  clipPath: `inset(0 ${(100 - splitComparePct).toFixed(1)}% 0 0)`,
+                }}
+                className="morph-nle-video pointer-events-none absolute inset-0 h-full w-full bg-black object-contain"
+              />
+              <div
+                onPointerDown={startSplitHandleDrag}
+                style={{left: `${splitComparePct}%`}}
+                className="absolute inset-y-0 z-20 w-9 -translate-x-1/2 cursor-ew-resize touch-none"
+              >
+                <div className="mx-auto h-full w-[2px] bg-[#F43F5E] shadow-[0_0_10px_rgba(244,63,94,0.9)]" />
+                <div className="absolute left-1/2 top-1/2 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-[#F43F5E] text-[10px] font-black text-white shadow-lg">
+                  ↔
+                </div>
+              </div>
+              <span className="pointer-events-none absolute left-2 top-2 z-20 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white/85">
+                {tr('Orijinal', 'Original')}
+              </span>
+              <span className="pointer-events-none absolute right-2 top-2 z-20 rounded bg-[#F43F5E]/90 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white">
+                {tr('Renkli', 'Graded')}
+              </span>
+            </>
+          )}
+
+          {/* Synchronized Multi-Row V2..V5 Overlay / Picture-in-Picture Layers */}
+          {trackVisibility.v2 &&
+            !compareOriginal &&
+            resolvedPipList.map((pipClip, pipIdx) => {
+              const pipSrc =
+                (resolveClipVideoSrc ? resolveClipVideoSrc(pipClip) : null) ??
+                (pipIdx === 0 ? activeV2VideoSrc : null) ??
+                activePreviewVideoSrc;
+              if (!pipSrc) return null;
+              return (
+                <PipLayerVideo
+                  key={pipClip.id}
+                  pipClip={pipClip}
+                  src={pipSrc}
+                  isPrimaryPip={pipIdx === 0}
+                  primaryRef={v2VideoRef}
+                  isSelected={selectedClip?.id === pipClip.id}
+                  zOrder={10 + getClipTrackIndex(pipClip)}
+                  playhead={playhead}
+                  isPlaying={isPlaying}
+                  masterMuted={project.masterMuted}
+                  masterVolume={project.masterVolume}
+                  a2Visible={trackVisibility.a2}
+                  onStartPipDrag={onStartPipDrag}
+                />
+              );
+            })}
+
+          {/* Vignette Overlay */}
+          {project.colorGrading.vignette > 5 && !compareOriginal && !isInGap && (
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background: `radial-gradient(circle, transparent 52%, rgba(0,0,0,${(
+                  project.colorGrading.vignette / 115
+                ).toFixed(2)}) 100%)`,
+              }}
+            />
+          )}
+
+          {/* LIVE VISUAL FX PROCEDURAL OVERLAYS (VHS, Glitch, Film Grain, Neon, Dreamy, Fisheye, CRT, Duotone) */}
+          {!isInGap && activeVisualFx === 'vhs' && (
+            <>
+              <div
+                style={{
+                  opacity: 0.35 + fxStrength * 0.45,
+                  backgroundImage:
+                    'repeating-linear-gradient(0deg, rgba(255,255,255,0.08) 0px, rgba(255,255,255,0.08) 1px, transparent 1px, transparent 4px)',
+                }}
+                className="morph-fx-anim-vhs pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
+              />
+              <div
+                style={{
+                  opacity: 0.22 * fxStrength,
+                  background:
+                    'linear-gradient(90deg, rgba(244,63,94,0.45), transparent 16%, transparent 84%, rgba(56,189,248,0.45))',
+                }}
+                className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+              />
+            </>
+          )}
+
+          {!isInGap && activeVisualFx === 'glitch' && (
+            <>
+              <div
+                style={{
+                  opacity: 0.35 * fxStrength,
+                  background:
+                    'repeating-linear-gradient(0deg, rgba(244,63,94,0.22) 0px, transparent 3px, rgba(56,189,248,0.22) 6px, transparent 14px)',
+                }}
+                className="morph-fx-anim-glitch pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+              />
+              <div
+                style={{
+                  opacity: 0.28 * fxStrength,
+                  boxShadow: 'inset 4px 0 0 rgba(244,63,94,0.7), inset -4px 0 0 rgba(56,189,248,0.7)',
+                }}
+                className="pointer-events-none absolute inset-0 z-12"
+              />
+            </>
+          )}
+
+          {!isInGap && activeVisualFx === 'cinema_grain' && (
+            <>
+              <div
+                style={{
+                  opacity: 0.22 * fxStrength,
+                  backgroundImage:
+                    'radial-gradient(rgba(255,255,255,0.25) 1px, transparent 0), radial-gradient(rgba(0,0,0,0.35) 1px, transparent 0)',
+                  backgroundSize: '4px 4px',
+                  backgroundPosition: '0 0, 2px 2px',
+                }}
+                className="pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
+              />
+              <div
+                style={{height: `${Math.round(9 * fxStrength)}%`}}
+                className="pointer-events-none absolute inset-x-0 top-0 z-12 bg-black/95"
+              />
+              <div
+                style={{height: `${Math.round(9 * fxStrength)}%`}}
+                className="pointer-events-none absolute inset-x-0 bottom-0 z-12 bg-black/95"
+              />
+            </>
+          )}
+
+          {!isInGap && activeVisualFx === 'neon_glow' && (
+            <div
+              style={{
+                opacity: 0.42 * fxStrength,
+                background:
+                  'radial-gradient(circle at 20% 20%, rgba(192,132,252,0.55), transparent 55%), radial-gradient(circle at 80% 80%, rgba(244,63,94,0.5), transparent 55%)',
+              }}
+              className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'dreamy' && (
+            <div
+              style={{
+                opacity: 0.4 * fxStrength,
+                background:
+                  'radial-gradient(circle at 50% 35%, rgba(255,244,248,0.52), rgba(56,189,248,0.18) 55%, transparent 85%)',
+              }}
+              className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'fisheye' && (
+            <div
+              style={{
+                boxShadow: `inset 0 0 ${Math.round(54 * fxStrength)}px ${Math.round(
+                  26 * fxStrength
+                )}px rgba(0,0,0,0.92)`,
+                borderRadius: '18%',
+              }}
+              className="pointer-events-none absolute inset-0 z-12"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'crt' && (
+            <div
+              style={{
+                opacity: 0.42 + fxStrength * 0.4,
+                backgroundImage:
+                  'repeating-linear-gradient(0deg, rgba(0,0,0,0.52) 0px, rgba(0,0,0,0.52) 1px, transparent 1px, transparent 3px)',
+                boxShadow: 'inset 0 0 36px rgba(45,212,191,0.22)',
+              }}
+              className="pointer-events-none absolute inset-0 z-12"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'duotone' && (
+            <div
+              style={{
+                opacity: 0.58 * fxStrength,
+                background:
+                  'linear-gradient(135deg, rgba(244,63,94,0.85) 0%, rgba(168,85,247,0.45) 50%, rgba(56,189,248,0.85) 100%)',
+              }}
+              className="pointer-events-none absolute inset-0 z-12 mix-blend-color"
+            />
+          )}
+
+          {/* Magnetic Center Snap Alignment Guides (Visible while dragging in Free Mode) */}
+          {snapCenterGuides.x && (
+            <div className="pointer-events-none absolute inset-y-0 left-1/2 z-30 w-px -translate-x-1/2 bg-[#F43F5E] shadow-[0_0_8px_#F43F5E]" />
+          )}
+          {snapCenterGuides.y && (
+            <div className="pointer-events-none absolute inset-x-0 top-1/2 z-30 h-px -translate-y-1/2 bg-[#F43F5E] shadow-[0_0_8px_#F43F5E]" />
+          )}
+
+          {/* Rule of Thirds Grid */}
+          {showGrid && (
+            <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
+              {Array.from({length: 9}).map((_, i) => (
+                <div key={i} className="border border-white/15" />
+              ))}
+            </div>
+          )}
+
+          {/* Interactive 8-handle / Corner Crop Box */}
+          {isCropTabActive && !compareOriginal && (
+            <div className="pointer-events-none absolute inset-0">
+              <div
+                onPointerDown={(e) => onStartCropDrag(e, 'move')}
+                style={{
+                  left: `${project.cropBox.x * 100}%`,
+                  top: `${project.cropBox.y * 100}%`,
+                  width: `${project.cropBox.w * 100}%`,
+                  height: `${project.cropBox.h * 100}%`,
+                  boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.62)',
+                }}
+                className="pointer-events-auto absolute cursor-move border-[1.5px] border-[#F43F5E]"
+              >
+                <div
+                  onPointerDown={(e) => onStartCropDrag(e, 'nw')}
+                  className="absolute -left-2 -top-2 h-4 w-4 cursor-nwse-resize rounded-xs border-2 border-white bg-[#F43F5E]"
+                />
+                <div
+                  onPointerDown={(e) => onStartCropDrag(e, 'ne')}
+                  className="absolute -right-2 -top-2 h-4 w-4 cursor-nesw-resize rounded-xs border-2 border-white bg-[#F43F5E]"
+                />
+                <div
+                  onPointerDown={(e) => onStartCropDrag(e, 'sw')}
+                  className="absolute -bottom-2 -left-2 h-4 w-4 cursor-nesw-resize rounded-xs border-2 border-white bg-[#F43F5E]"
+                />
+                <div
+                  onPointerDown={(e) => onStartCropDrag(e, 'se')}
+                  className="absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize rounded-xs border-2 border-white bg-[#F43F5E]"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Live Watermark Overlay (Single Draggable OR Tiled Diagonal Grid!) */}
+          {isWatermarkVisibleNow && (
+            watermark.tiled ? (
+              <div
+                style={{opacity: Math.max(0.1, Math.min(1, watermark.opacity / 100))}}
+                className="pointer-events-none absolute inset-0 z-15 grid grid-cols-3 grid-rows-3 place-items-center overflow-hidden p-4"
+              >
+                {Array.from({length: 9}).map((_, idx) => (
+                  <div
+                    key={idx}
+                    style={{transform: `rotate(${watermark.rotation}deg)`}}
+                    className="flex items-center justify-center"
+                  >
+                    {renderWatermarkMarkContent(true)}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div
+                onPointerDown={onStartWatermarkDrag}
+                title={tr('Filigranı taşımak için sürükleyin', 'Drag to reposition watermark')}
+                style={{
+                  left: `${watermark.posX * 100}%`,
+                  top: `${watermark.posY * 100}%`,
+                  opacity: Math.max(0.1, Math.min(1, watermark.opacity / 100)),
+                  transform: `translate(-50%, -50%) rotate(${watermark.rotation}deg)`,
+                }}
+                className={`absolute z-15 flex cursor-move touch-none items-center justify-center rounded-md p-1 transition-shadow ${
+                  isWatermarkTabActive
+                    ? 'ring-1 ring-[#FB923C] ring-offset-1 ring-offset-black/40'
+                    : 'hover:ring-1 hover:ring-white/40'
+                }`}
+              >
+                {renderWatermarkMarkContent(false)}
+              </div>
+            )
+          )}
+
+          {/* Synchronized Text & SRT Overlays (Supports BOTH Preset Alignment AND Free 2D Drag!) */}
+          {trackVisibility.t1 && activeTextOverlays.length > 0 && !compareOriginal && (
+            <div className="pointer-events-none absolute inset-0 z-16">
+              {activeTextOverlays.map((tItem) => {
+                const hasCustom =
+                  typeof tItem.customPosX === 'number' && typeof tItem.customPosY === 'number';
+                const leftPct = hasCustom
+                  ? tItem.customPosX! * 100
+                  : tItem.align === 'left'
+                    ? 14
+                    : tItem.align === 'right'
+                      ? 86
+                      : 50;
+                const topPct = hasCustom
+                  ? tItem.customPosY! * 100
+                  : tItem.posY === 'top'
+                    ? 14
+                    : tItem.posY === 'center'
+                      ? 50
+                      : 84;
+                const isSelectedText = selectedTextId === tItem.id;
+                return (
+                  <div
+                    key={tItem.id}
+                    onPointerDown={(e) => {
+                      if (freePositionMode && onStartTextDrag) {
+                        onStartTextDrag(e, tItem.id);
+                      }
+                    }}
+                    title={
+                      freePositionMode
+                        ? tr('Metni taşımak için sürükleyin', 'Drag to reposition text')
+                        : undefined
+                    }
+                    style={{
+                      left: `${leftPct}%`,
+                      top: `${topPct}%`,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className={`absolute max-w-[90%] ${
+                      freePositionMode
+                        ? `pointer-events-auto cursor-move touch-none rounded-lg p-0.5 ${
+                            isSelectedText
+                              ? 'ring-1.5 ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.45)]'
+                              : 'ring-1 ring-white/40 hover:ring-[#38BDF8]'
+                          }`
+                        : 'pointer-events-none'
+                    }`}
+                  >
+                    <span
+                      style={{
+                        color: tItem.textColor,
+                        fontFamily: tItem.fontFamily,
+                        backgroundColor: tItem.bgEnabled ? tItem.bgColor : 'transparent',
+                        WebkitTextStroke:
+                          tItem.strokeWidth > 0
+                            ? `${tItem.strokeWidth}px ${tItem.strokeColor}`
+                            : undefined,
+                        textShadow: tItem.shadowEnabled ? '0 2px 6px rgba(0,0,0,0.85)' : 'none',
+                      }}
+                      className={`block whitespace-pre-line break-words rounded-md px-2.5 py-1 text-center font-extrabold tracking-tight ${
+                        tItem.fontSize === 'sm'
+                          ? 'text-xs'
+                          : tItem.fontSize === 'lg'
+                            ? 'text-lg'
+                            : tItem.fontSize === 'xl'
+                              ? 'text-xl'
+                              : 'text-sm'
+                      }`}
+                    >
+                      {tItem.text}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Center Reset Chip (only visible when canvas has been dragged off-center in Free Mode) */}
+          {freePositionMode && hasCanvasOffset && onResetCanvasPosition && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onResetCanvasPosition();
+              }}
+              title={tr('Video konumunu ortala', 'Center video position')}
+              aria-label={tr('Video konumunu ortala', 'Center video position')}
+              className="pointer-events-auto absolute left-2 top-2 z-25 flex h-8 w-8 items-center justify-center rounded-lg border border-[#38BDF8]/45 bg-[#141418]/90 text-[#38BDF8] shadow-lg backdrop-blur-md hover:bg-[#1E1E24]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Transient Action Toast */}
+        {statusBanner && (
+          <div className="pointer-events-none absolute left-1/2 top-2.5 z-30 max-w-[92%] -translate-x-1/2 truncate rounded-lg border border-white/15 bg-[#141418]/95 px-3 py-1 text-[11px] font-semibold text-white shadow-xl backdrop-blur-md">
+            {statusBanner}
+          </div>
+        )}
+
+        {/* Floating Bottom-Left Free Positioning Corner Toggle (symmetric with Fullscreen) */}
+        {onToggleFreePositionMode && (
+          <div
+            className={`absolute left-2 z-20 ${
+              isCompactLandscape ? 'bottom-1' : 'bottom-1.5 sm:bottom-2 sm:left-2.5'
+            }`}
+          >
+            <StudioTooltipBtn
+              tooltip={
+                freePositionMode
+                  ? tr('Serbest Yerleşim Açık (Kapatmak için dokun)', 'Free Positioning ON (Tap to lock)')
+                  : tr('Serbest Yerleşim (Sürükleyerek Konumlandır)', 'Free Positioning Mode (Drag layers)')
+              }
+              align="left"
+              onClick={onToggleFreePositionMode}
+              className={`flex items-center justify-center rounded-lg backdrop-blur-sm transition-colors ${
+                isCompactLandscape ? 'h-7 w-7' : 'h-8 w-8 sm:h-9 sm:w-9 sm:rounded-xl'
+              } ${
+                freePositionMode
+                  ? 'border border-[#38BDF8]/60 bg-[#0F172A]/85 text-[#38BDF8] shadow-[0_2px_10px_rgba(56,189,248,0.32)]'
+                  : 'bg-black/55 text-white/80 hover:bg-black/80 hover:text-white'
+              }`}
+            >
+              <Move className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+            </StudioTooltipBtn>
+          </div>
+        )}
+
+        {/* Minimal Floating Fullscreen Corner Trigger (moves to top-right in fullscreen so it never collides with Cinema Wheel) */}
+        <div
+          className={`absolute right-2 z-20 ${
+            isFullscreenPreview
+              ? 'top-2.5 sm:right-2.5'
+              : isCompactLandscape
+                ? 'bottom-1'
+                : 'bottom-1.5 sm:right-2.5 sm:bottom-2'
+          }`}
+        >
+          <StudioTooltipBtn
+            tooltip={
+              isFullscreenPreview
+                ? tr('Tam Ekrandan Çık', 'Exit Fullscreen')
+                : tr('Tam Ekran Önizleme', 'Fullscreen Preview')
+            }
+            align="right"
+            onClick={onToggleFullscreen}
+            className={`flex items-center justify-center rounded-lg bg-black/55 text-white/80 backdrop-blur-sm transition-colors hover:bg-black/80 hover:text-white ${
+              isCompactLandscape ? 'h-7 w-7' : 'h-8 w-8 sm:h-9 sm:w-9 sm:rounded-xl'
+            }`}
+          >
+            {isFullscreenPreview ? (
+              <Minimize2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+            )}
+          </StudioTooltipBtn>
+        </div>
+      </div>
+
+      {/* Multi-Track Overview Mini-Bar (Clip-Aligned Audio + Text + Video + Watermark) */}
+      <div
+        onPointerDown={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
+          onSeekTimelineTo(ratio * safeTotalDur);
+        }}
+        title={tr('Proje genel görünüm çubuğu — atlamak için dokunun', 'Project overview bar — tap to jump')}
+        className={`relative flex shrink-0 cursor-ew-resize touch-none flex-col justify-center border-t border-white/[0.06] bg-[#0B0B0E] px-2 ${
+          isCompactLandscape ? 'h-3 gap-[1px]' : 'h-4 gap-[2px]'
+        }`}
+      >
+        {/* Text + Watermark mini-band */}
+        <div className="relative h-[2px] w-full overflow-hidden rounded-full bg-white/[0.06]">
+          {project.textClips.map((t) => (
+            <div
+              key={t.id}
+              style={{
+                left: `${(t.timelineStart / safeTotalDur) * 100}%`,
+                width: `${Math.max(3, (t.durationSec / safeTotalDur) * 100)}%`,
+              }}
+              className="absolute inset-y-0 rounded-full bg-[#38BDF8]"
+            />
+          ))}
+          {watermark.mode !== 'none' && trackVisibility.w1 && (
+            <div
+              style={{
+                left: `${((watermark.fullDuration ? 0 : watermark.startSec) / safeTotalDur) * 100}%`,
+                width: `${
+                  (((watermark.fullDuration ? safeTotalDur : watermark.endSec) -
+                    (watermark.fullDuration ? 0 : watermark.startSec)) /
+                    safeTotalDur) *
+                  100
+                }%`,
+              }}
+              className="absolute inset-y-0 rounded-full bg-[#FB923C]/80"
+            />
+          )}
+        </div>
+
+        {/* Video mini-band (V1 + V2 PiP) */}
+        <div className="relative h-[2.5px] w-full overflow-hidden rounded-full bg-white/[0.06]">
+          {project.videoClips.map((c) => (
+            <div
+              key={c.id}
+              style={{
+                left: `${(c.timelineStart / safeTotalDur) * 100}%`,
+                width: `${Math.max(2, (clipTimelineDuration(c) / safeTotalDur) * 100)}%`,
+              }}
+              className={`absolute inset-y-0 rounded-full ${
+                isClipPipOverlay(c)
+                  ? 'bg-[#A855F7]'
+                  : selectedClip?.id === c.id
+                    ? 'bg-[#F43F5E]'
+                    : 'bg-white/45'
+              }`}
+            />
+          ))}
+        </div>
+
+        {/* Audio mini-band — Strictly aligned to V1 clips + A2 clips */}
+        <div className="relative h-[2px] w-full overflow-hidden rounded-full bg-white/[0.06]">
+          {v1Clips.map((c) => (
+            <div
+              key={`mini-a1-${c.id}`}
+              style={{
+                left: `${(c.timelineStart / safeTotalDur) * 100}%`,
+                width: `${Math.max(2, (clipTimelineDuration(c) / safeTotalDur) * 100)}%`,
+              }}
+              className={`absolute inset-y-0 rounded-full ${
+                project.masterMuted || !trackVisibility.a1 || c.muted || c.audioDetached
+                  ? 'bg-rose-500/35'
+                  : 'bg-[#34D399]/80'
+              }`}
+            />
+          ))}
+          {externalAudios.map((a) => (
+            <div
+              key={a.id}
+              style={{
+                left: `${(a.timelineStart / safeTotalDur) * 100}%`,
+                width: `${Math.max(4, (Math.max(0.4, a.sourceEnd - a.sourceStart) / safeTotalDur) * 100)}%`,
+              }}
+              className="absolute inset-y-0 rounded-full bg-[#818CF8]"
+            />
+          ))}
+        </div>
+
+        {/* Overview Playhead Needle */}
+        <div
+          style={{left: `calc(8px + (100% - 16px) * ${(playheadPct / 100).toFixed(4)})`}}
+          className="pointer-events-none absolute inset-y-0 w-[1.5px] -translate-x-1/2 bg-white shadow-[0_0_6px_rgba(255,255,255,0.8)]"
+        />
+      </div>
+
+      {/* Minimalist Transport Bar — Safe 360px-412px Fit & Compact Landscape Mode */}
+      <div
+        className={`relative z-30 flex shrink-0 items-center justify-between gap-0.5 bg-[#0D0D10] ${
+          isCompactLandscape
+            ? 'min-h-8 border-y border-white/[0.07] px-1.5 py-0.5'
+            : isPortraitMode && !isFullscreenPreview && !(isInspectorOpen && !isExpandedWheelMode)
+              ? 'min-h-10 border-t border-white/[0.07] px-1.5 pt-1 pb-0.5 sm:gap-1.5 sm:px-3.5'
+              : 'min-h-11 border-y border-white/[0.07] px-1.5 py-1 sm:min-h-12 sm:gap-1.5 sm:px-3.5'
+        }`}
+      >
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <StudioTooltipBtn
+            tooltip={isPlaying ? tr('Duraklat', 'Pause') : tr('Oynat', 'Play')}
+            align="left"
+            onClick={onTogglePlay}
+            className={`flex items-center justify-center rounded-lg bg-white/[0.09] text-white transition-transform hover:bg-white/[0.15] active:scale-95 ${
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+            }`}
+          >
+            {isPlaying ? (
+              <Pause className={isCompactLandscape ? 'h-3.5 w-3.5 fill-current' : 'h-3.5 w-3.5 fill-current min-[420px]:h-4 min-[420px]:w-4'} />
+            ) : (
+              <Play className={isCompactLandscape ? 'h-3.5 w-3.5 translate-x-[1px] fill-current' : 'h-3.5 w-3.5 translate-x-[1px] fill-current min-[420px]:h-4 min-[420px]:w-4'} />
+            )}
+          </StudioTooltipBtn>
+
+          <StudioTooltipBtn
+            tooltip={tr('1 Kare Geri', 'Step Back 1 Frame')}
+            onClick={() => onStepFrame(-1)}
+            className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+            }`}
+          >
+            <ChevronLeft className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+          </StudioTooltipBtn>
+
+          <StudioTooltipBtn
+            tooltip={tr('1 Kare İleri', 'Step Forward 1 Frame')}
+            onClick={() => onStepFrame(1)}
+            className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+            }`}
+          >
+            <ChevronRight className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+          </StudioTooltipBtn>
+        </div>
+
+        {/* Center: Crisp Tabular Timecode */}
+        <div
+          className={`font-mono-num flex min-w-0 shrink-0 items-baseline gap-0.5 whitespace-nowrap font-bold tracking-tight ${
+            isCompactLandscape ? 'text-[10px]' : 'text-[9.5px] min-[420px]:text-[11px] sm:gap-1 sm:text-xs'
+          }`}
+        >
+          <span className="text-white">{formatSmpteTimecode(playhead, project.fps)}</span>
+          <span className="text-white/25">/</span>
+          <span
+            className={`font-medium text-white/45 ${
+              isCompactLandscape ? 'text-[9px]' : 'text-[9px] min-[420px]:text-[10px] sm:text-[11px]'
+            }`}
+          >
+            {formatSmpteTimecode(safeTotalDur, project.fps)}
+          </span>
+        </div>
+
+        {/* Right: Undo/Redo + Keyframe Diamond + Mute + Snapshot */}
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <StudioTooltipBtn
+            tooltip={tr('Geri Al', 'Undo')}
+            onClick={onUndo}
+            disabled={!canUndo}
+            className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+            }`}
+          >
+            <Undo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+          </StudioTooltipBtn>
+
+          <StudioTooltipBtn
+            tooltip={tr('İleri Al', 'Redo')}
+            onClick={onRedo}
+            disabled={!canRedo}
+            className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+            }`}
+          >
+            <Redo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+          </StudioTooltipBtn>
+
+          <StudioTooltipBtn
+            tooltip={
+              hasKeyframeAtPlayhead
+                ? tr('Bu Kareden Keyframe Kaldır', 'Remove Keyframe at Playhead')
+                : tr('Bu Kareye Keyframe Ekle (◆)', 'Add Keyframe at Playhead (◆)')
+            }
+            onClick={onQuickToggleKeyframe}
+            className={`flex items-center justify-center rounded-lg transition-colors ${
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+            } ${
+              hasKeyframeAtPlayhead
+                ? 'bg-[#F43F5E]/20 text-[#FB7185]'
+                : 'text-white/65 hover:bg-white/[0.06] hover:text-[#FB7185]'
+            }`}
+          >
+            <Diamond
+              className={`${
+                isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'
+              } ${hasKeyframeAtPlayhead ? 'fill-current' : ''}`}
+            />
+          </StudioTooltipBtn>
+
+          <StudioTooltipBtn
+            tooltip={project.masterMuted ? tr('Sesi Aç', 'Unmute') : tr('Sesi Kapat', 'Mute')}
+            onClick={onToggleMute}
+            className={`${showMobileMuteBtn ? 'flex' : 'hidden sm:flex'} items-center justify-center rounded-lg transition-colors ${
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+            } ${
+              project.masterMuted
+                ? 'text-rose-400'
+                : 'text-white/65 hover:bg-white/[0.06] hover:text-white'
+            }`}
+          >
+            {project.masterMuted ? (
+              <VolumeX className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+            ) : (
+              <Volume2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+            )}
+          </StudioTooltipBtn>
+
+          <StudioTooltipBtn
+            tooltip={tr('Kare Yakala (Fotoğraf)', 'Capture Frame Snapshot')}
+            align="right"
+            onClick={onCaptureSnapshot}
+            className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+            }`}
+          >
+            <Camera className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+          </StudioTooltipBtn>
+        </div>
+      </div>
+
+      {/* Sleek Integrated Monitor Height Handle in Portrait Mode (Timeline view) */}
+      {isPortraitMode &&
+        !isFullscreenPreview &&
+        !(isInspectorOpen && !isExpandedWheelMode) &&
+        (() => {
+          const showArmadilloPill =
+            expArmadilloReel && (armadilloFoldProgress > 0.015 || isExpandedWheelMode);
+          const showFloorLockBtn =
+            (showFloorLock || floorLockUnlocked) && Boolean(onUnlockPreviewFloor);
+          const hasInlineControls = showArmadilloPill || showFloorLockBtn;
+
+          return (
+            <div
+              onPointerDown={onStartPreviewResize}
+              onDoubleClick={onCyclePreviewHeight}
+              title={
+                expArmadilloReel
+                  ? tr(
+                      'Aşağı sürükleyerek alt çubuğu çarka katlayın, yukarı çekerek geri açın',
+                      'Drag down to roll bottom dock into Cinema Wheel, drag up to unfold'
+                    )
+                  : tr('Önizleme yüksekliğini ayarlamak için sürükleyin', 'Drag to resize preview height')
+              }
+              className={`group relative z-20 flex shrink-0 cursor-ns-resize touch-none select-none items-center justify-center gap-2 border-b border-white/[0.08] px-2 transition-[height,background-color] duration-150 after:absolute after:-top-3.5 after:-bottom-2.5 after:inset-x-4 after:content-[''] ${
+                hasInlineControls ? 'h-8' : 'h-3.5'
+              } ${
+                floorLockUnlocked
+                  ? 'bg-[#10B981]/12 hover:bg-[#10B981]/18'
+                  : showArmadilloPill
+                    ? 'bg-[#F43F5E]/10 hover:bg-[#F43F5E]/16'
+                    : 'bg-[#0D0D10] hover:bg-white/[0.04]'
+              }`}
+            >
+              <span
+                className={`h-[2.5px] rounded-full transition-all duration-150 ${
+                  floorLockUnlocked
+                    ? 'w-9 bg-[#34D399]'
+                    : showArmadilloPill || isResizingPreview
+                      ? 'w-11 bg-[#F43F5E]'
+                      : 'w-7 bg-white/20 group-hover:w-10 group-hover:bg-[#FB7185]/85'
+                }`}
+              />
+              {showArmadilloPill && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCyclePreviewHeight();
+                  }}
+                  className="relative z-10 rounded-md px-2 py-0.5 text-[10px] font-bold tracking-wide text-[#FB7185] transition-colors hover:bg-[#F43F5E]/20"
+                >
+                  {isExpandedWheelMode
+                    ? tr('Sinema Çarkı · Geri aç', 'Cinema Wheel · Unroll')
+                    : tr('Çarka yuvarlanıyor…', 'Rolling into wheel…')}
+                </button>
+              )}
+              {showFloorLockBtn && onUnlockPreviewFloor && (
+                <button
+                  key={`floor-lock-${floorLockUnlocked ? 'open' : `${floorLockBumpTick}-${holdCancelBumpTick}`}`}
+                  type="button"
+                  onContextMenu={(e) => e.preventDefault()}
+                  onPointerDown={handleFloorLockPointerDown}
+                  onClick={(e) => e.stopPropagation()}
+                  title={
+                    floorLockUnlocked
+                      ? tr(
+                          'Aşağı kaydırma açık · Tekrar kilitlemek için dokun',
+                          'Downward drag unlocked · Tap to re-lock'
+                        )
+                      : tr(
+                          'Tam aşağı kaydırmayı açmak için 0.5 sn basılı tut',
+                          'Press and hold 0.5s to unlock full downward drag'
+                        )
+                  }
+                  aria-label={
+                    floorLockUnlocked
+                      ? tr('Aşağı kaydırma açık', 'Downward drag unlocked')
+                      : tr('Kilidi açmak için 0.5 saniye basılı tut', 'Hold 0.5s to unlock downward drag')
+                  }
+                  className={`relative z-10 ml-0.5 flex h-6 touch-none items-center gap-1 overflow-hidden rounded-md border px-2 text-[10px] font-extrabold transition-colors ${
+                    floorLockUnlocked
+                      ? 'border-[#34D399]/65 bg-[#10B981]/24 text-[#6EE7B7] shadow-[0_0_10px_rgba(16,185,129,0.35)]'
+                      : isHoldingFloorLock
+                        ? 'scale-[1.04] border-[#34D399]/75 bg-[#10B981]/14 text-white shadow-[0_0_10px_rgba(16,185,129,0.28)]'
+                        : `border-white/22 bg-white/[0.08] text-white/85 hover:border-[#FB7185]/60 hover:bg-[#F43F5E]/20 hover:text-white ${
+                            floorLockBumpTick > 0 || holdCancelBumpTick > 0 ? 'morph-floor-lock-bump' : ''
+                          }`
+                  }`}
+                >
+                  {isHoldingFloorLock && !floorLockUnlocked && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="morph-floor-hold-bar pointer-events-none absolute inset-0 bg-[#10B981]/32"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="morph-floor-hold-bar pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[#34D399]"
+                      />
+                    </>
+                  )}
+                  {floorLockUnlocked ? (
+                    <>
+                      <Unlock className="relative z-10 h-3 w-3 shrink-0" />
+                      <span className="relative z-10">{tr('Açık', 'Open')}</span>
+                    </>
+                  ) : (
+                    <Lock className="relative z-10 h-3 w-3 shrink-0" />
+                  )}
+                </button>
+              )}
+            </div>
+          );
+        })()}
+    </div>
+  );
+};
+
+interface PipLayerVideoProps {
+  pipClip: TimelineVideoClip;
+  src: string;
+  isPrimaryPip: boolean;
+  primaryRef: React.RefObject<HTMLVideoElement | null>;
+  isSelected: boolean;
+  zOrder: number;
+  playhead: number;
+  isPlaying: boolean;
+  masterMuted: boolean;
+  masterVolume: number;
+  a2Visible: boolean;
+  onStartPipDrag: (e: React.PointerEvent, clipId: string) => void;
+}
+
+const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
+  pipClip,
+  src,
+  isPrimaryPip,
+  primaryRef,
+  isSelected,
+  zOrder,
+  playhead,
+  isPlaying,
+  masterMuted,
+  masterVolume,
+  a2Visible,
+  onStartPipDrag,
+}) => {
+  const localRef = React.useRef<HTMLVideoElement | null>(null);
+  const rect = pipClip.pipRect ?? DEFAULT_PIP_RECT;
+
+  React.useEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
+    if (isPrimaryPip && primaryRef) {
+      primaryRef.current = el;
+    }
+    const localOffset = Math.max(0, playhead - pipClip.timelineStart);
+    const spd = Math.min(4, Math.max(0.25, pipClip.speed || 1));
+    const targetSrcTime = pipClip.isFreezeFrame
+      ? pipClip.sourceStart
+      : pipClip.reversed
+        ? Math.max(pipClip.sourceStart, pipClip.sourceEnd - localOffset * spd)
+        : Math.min(pipClip.sourceEnd, pipClip.sourceStart + localOffset * spd);
+
+    const effVol = Math.min(1, Math.max(0, (masterVolume / 100) * (pipClip.volume / 100)));
+    const effMuted =
+      masterMuted || !a2Visible || pipClip.muted || pipClip.isFreezeFrame || effVol <= 0.005;
+    el.muted = effMuted;
+    el.volume = effVol;
+    el.playbackRate = spd;
+
+    if (Math.abs(el.currentTime - targetSrcTime) > (pipClip.reversed ? 0.04 : 0.22)) {
+      try {
+        el.currentTime = targetSrcTime;
+      } catch {
+        // Ignore seek before metadata ready
+      }
+    }
+
+    if (isPlaying && !pipClip.isFreezeFrame && !pipClip.reversed) {
+      if (el.paused) void el.play().catch(() => {});
+    } else if (!el.paused) {
+      el.pause();
+    }
+  }, [
+    pipClip,
+    isPrimaryPip,
+    primaryRef,
+    playhead,
+    isPlaying,
+    masterMuted,
+    masterVolume,
+    a2Visible,
+  ]);
+
+  return (
+    <div
+      onPointerDown={(e) => onStartPipDrag(e, pipClip.id)}
+      style={{
+        left: `${rect.x * 100}%`,
+        top: `${rect.y * 100}%`,
+        width: `${rect.w * 100}%`,
+        height: `${rect.h * 100}%`,
+        opacity: Math.max(0.1, pipClip.opacity / 100),
+        zIndex: zOrder,
+      }}
+      className={`absolute cursor-move overflow-hidden rounded-md bg-black shadow-2xl touch-none ${
+        isSelected ? 'ring-2 ring-[#A855F7]' : 'ring-1 ring-white/35'
+      }`}
+    >
+      <video
+        ref={localRef}
+        src={src}
+        playsInline
+        preload="auto"
+        poster={TRANSPARENT_POSTER}
+        className="morph-nle-video pointer-events-none h-full w-full object-cover"
+      />
+    </div>
+  );
+};

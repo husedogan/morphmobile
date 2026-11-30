@@ -1,0 +1,179 @@
+name: Morph Release & APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  build-and-release:
+    name: Build Morph Web & Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read Morph version & channel
+        id: meta
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          PATCH=$(echo "$VERSION" | awk -F. '{print $3}' | sed 's/[^0-9].*//')
+          if [ $((PATCH % 2)) -eq 1 ]; then
+            PRERELEASE=true
+            CHANNEL="Beta"
+          else
+            PRERELEASE=false
+            CHANNEL="Kararlı"
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "tag=v$VERSION" >> $GITHUB_OUTPUT
+          echo "prerelease=$PRERELEASE" >> $GITHUB_OUTPUT
+          echo "channel=$CHANNEL" >> $GITHUB_OUTPUT
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> $GITHUB_ENV
+          CMDLINE_BIN=$(find "$SDK_ROOT/cmdline-tools" -maxdepth 2 -name sdkmanager -type f 2>/dev/null | head -n 1)
+          if [ -z "$CMDLINE_BIN" ]; then
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline.zip
+            unzip -q /tmp/cmdline.zip -d /tmp/cmdline
+            mv /tmp/cmdline/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            rm -rf /tmp/cmdline.zip /tmp/cmdline
+            CMDLINE_BIN="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$CMDLINE_BIN" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$CMDLINE_BIN" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          echo "$SDK_ROOT/platform-tools" >> $GITHUB_PATH
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps --no-audit --no-fund
+          fi
+
+      - name: TypeScript check & production web build
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Prepare CI release signing configuration
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.MORPH_KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_PASS: ${{ secrets.MORPH_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.MORPH_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.MORPH_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SECRET_KEYSTORE_B64" ] && [ -n "$SECRET_KEYSTORE_PASS" ]; then
+            echo "$SECRET_KEYSTORE_B64" | base64 --decode > /tmp/morph-release.p12
+            ALIAS="${SECRET_KEY_ALIAS:-morphkey}"
+            KEY_PASS="${SECRET_KEY_PASS:-$SECRET_KEYSTORE_PASS}"
+            echo "MORPH_KEYSTORE_PATH=/tmp/morph-release.p12" >> "$GITHUB_ENV"
+            echo "MORPH_KEYSTORE_PASSWORD=$SECRET_KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "MORPH_KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+            echo "MORPH_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "Using configured GitHub Secrets for permanent release APK signing."
+          else
+            echo "::warning::MORPH_KEYSTORE_* GitHub Secrets are not configured; generating an ephemeral PKCS12 signing key for this CI run so the APK still builds. Configure MORPH_KEYSTORE_BASE64, MORPH_KEYSTORE_PASSWORD, MORPH_KEY_ALIAS, and MORPH_KEY_PASSWORD for permanent in-place update signing."
+            EPHEM_PASS=$(openssl rand -hex 16)
+            echo "::add-mask::$EPHEM_PASS"
+            keytool -genkeypair -noprompt \
+              -keystore /tmp/morph-release.p12 \
+              -storetype PKCS12 \
+              -alias morphkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 3650 \
+              -storepass "$EPHEM_PASS" \
+              -keypass "$EPHEM_PASS" \
+              -dname "CN=Morph CI, O=Morph, L=Istanbul, C=TR"
+            echo "MORPH_KEYSTORE_PATH=/tmp/morph-release.p12" >> "$GITHUB_ENV"
+            echo "MORPH_KEYSTORE_PASSWORD=$EPHEM_PASS" >> "$GITHUB_ENV"
+            echo "MORPH_KEY_ALIAS=morphkey" >> "$GITHUB_ENV"
+            echo "MORPH_KEY_PASSWORD=$EPHEM_PASS" >> "$GITHUB_ENV"
+          fi
+
+      - name: Prepare Capacitor Android project
+        env:
+          CAPACITOR_TELEMETRY: 'false'
+          MORPH_REQUIRE_SIGNING: 'true'
+          MORPH_ENABLE_SELF_UPDATE_APK: 'true'
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+          node scripts/prepare-android.mjs
+          rm -f /tmp/morph-release.p12
+
+      - name: Verify signing key & Build Android APK
+        working-directory: android
+        run: |
+          if [ -z "$MORPH_KEYSTORE_PASSWORD" ] || [ ! -f "app/morph-release.p12" ]; then
+            echo "ERROR: Signing keystore or password is missing." >&2
+            exit 1
+          fi
+          keytool -list -keystore app/morph-release.p12 -storepass "$MORPH_KEYSTORE_PASSWORD" -storetype PKCS12 >/dev/null
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Package release assets
+        run: |
+          mkdir -p release-assets
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          fi
+          cp "$APK_PATH" "release-assets/Morph-${{ steps.meta.outputs.tag }}.apk"
+          (cd release-assets && sha256sum "Morph-${{ steps.meta.outputs.tag }}.apk" > checksums.sha256)
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Morph-${{ steps.meta.outputs.tag }}-APK
+          path: release-assets/
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Morph ${{ steps.meta.outputs.version }}
+          prerelease: false
+          make_latest: 'true'
+          generate_release_notes: true
+          body: |
+            ### Morph ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.channel }})
+
+            - **Android Kurulum Paketi (APK):** `Morph-${{ steps.meta.outputs.tag }}.apk`
+            - **Canlı Web & PWA (Tarayıcı / iOS / Masaüstü / Android):** [morphmobile.vercel.app](https://morphmobile.vercel.app)
+            - **Doğrulama Özeti:** `checksums.sha256`
+          files: |
+            release-assets/Morph-${{ steps.meta.outputs.tag }}.apk
+            release-assets/checksums.sha256
+          overwrite_files: true
