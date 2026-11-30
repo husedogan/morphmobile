@@ -311,16 +311,39 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const qualitySheetEnabled = prefs?.expDlQualitySheet !== false;
   const errorAdvisorEnabled = prefs?.expDlErrorAdvisor !== false;
   const isProDownloader = Boolean(prefs?.expProDownloader) && !simpleMode;
+
+  const showQueueTab = !simpleMode && (prefs?.expDlShowQueueTab ?? isProDownloader);
+  const showSnifferTab = !simpleMode && (prefs?.expDlShowSnifferTab ?? isProDownloader);
+  const showStudioHandoff = !simpleMode && (prefs?.expDlShowStudioHandoff ?? isProDownloader);
+  const showEngineBar = !simpleMode && (prefs?.expDlShowEngineBar ?? isProDownloader);
+  const showSpeedAndFolder = !simpleMode && (prefs?.expDlShowSpeedAndFolder ?? isProDownloader);
+  const showTrimTool = !simpleMode && (prefs?.expDlShowTrimTool ?? isProDownloader);
+  const showSponsorBlock = !simpleMode && (prefs?.expDlShowSponsorBlock ?? isProDownloader);
+  const showSubtitlesAndCookie = !simpleMode && (prefs?.expDlShowSubtitlesAndCookie ?? isProDownloader);
+  const showSupportedIcons = prefs?.expDlShowSupportedIcons !== false;
+  const showHistoryBtn = prefs?.expDlShowHistoryBtn !== false;
+  const anyCustomProActive =
+    showQueueTab ||
+    showSnifferTab ||
+    showStudioHandoff ||
+    showEngineBar ||
+    showSpeedAndFolder ||
+    showTrimTool ||
+    showSponsorBlock ||
+    showSubtitlesAndCookie;
+
   const [advisorSnifferActive, setAdvisorSnifferActive] = useState(false);
   const [activeTab, setActiveTab] = useState<DownloaderTab>('single');
   const [qualitySheetOpen, setQualitySheetOpen] = useState(false);
   const [thumbFailed, setThumbFailed] = useState(false);
 
   useEffect(() => {
-    if (!isProDownloader && !advisorSnifferActive && activeTab !== 'single') {
+    if (activeTab === 'queue' && !showQueueTab) {
+      setActiveTab('single');
+    } else if (activeTab === 'sniffer' && !showSnifferTab && !advisorSnifferActive) {
       setActiveTab('single');
     }
-  }, [isProDownloader, advisorSnifferActive, activeTab]);
+  }, [activeTab, showQueueTab, showSnifferTab, advisorSnifferActive]);
 
   useEffect(() => {
     if (!qualitySheetOpen) return;
@@ -549,16 +572,16 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       quality: q,
       engine: overrideEngine ?? activeEngine,
     };
-    if (isProDownloader && trimEnabled && trimStart.trim() && trimEnd.trim()) {
+    if (showTrimTool && trimEnabled && trimStart.trim() && trimEnd.trim()) {
       opts.trimStart = trimStart.trim();
       opts.trimEnd = trimEnd.trim();
     }
-    if (isProDownloader && sbEnabled && sbCats.length > 0) {
+    if (showSponsorBlock && sbEnabled && sbCats.length > 0) {
       opts.sponsorBlock = sbCats.join(',');
     }
-    if (isProDownloader && embedSubtitles !== 'off') opts.subtitles = embedSubtitles;
-    if (isProDownloader && embedChapters) opts.embedChapters = '1';
-    if (isProDownloader && embedMetadata) opts.embedMetadata = '1';
+    if (showSubtitlesAndCookie && embedSubtitles !== 'off') opts.subtitles = embedSubtitles;
+    if (showSubtitlesAndCookie && embedChapters) opts.embedChapters = '1';
+    if (showSubtitlesAndCookie && embedMetadata) opts.embedMetadata = '1';
     if (cookieText.trim()) opts.cookies = cookieText.trim();
     return opts;
   };
@@ -1049,13 +1072,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               ? isTr
                 ? 'Gelişmiş mod'
                 : 'Advanced mode'
-              : isTr
-                ? 'Video, ses ve kapak'
-                : 'Video, audio & cover'}
+              : anyCustomProActive
+                ? isTr
+                  ? 'Özelleştirilmiş mod'
+                  : 'Custom mode'
+                : isTr
+                  ? 'Video, ses ve kapak'
+                  : 'Video, audio & cover'}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {!simpleMode && (
+          {!simpleMode && showHistoryBtn && (
             <button
               type="button"
               onClick={() => setShowHistory((v) => !v)}
@@ -1087,70 +1114,80 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         </div>
       </div>
 
-      {/* Expanding Mode Rail — Active tab glides wide with full label, inactive tabs collapse to clean icons (zero ellipsis) */}
-      {isProDownloader && (
-        <div className="mt-3.5 flex w-full items-stretch gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1">
-          {(
-            [
-              {
-                id: 'single' as const,
-                icon: Download,
-                fullTr: 'Tekli İndir',
-                fullEn: 'Single Download',
-                count: 0,
-              },
-              {
-                id: 'queue' as const,
-                icon: ListVideo,
-                fullTr: queue.length > 0 ? `Kuyruk · ${queue.length}` : 'Kuyruk',
-                fullEn: queue.length > 0 ? `Queue · ${queue.length}` : 'Queue',
-                count: queue.length,
-              },
-              {
-                id: 'sniffer' as const,
-                icon: Radar,
-                fullTr: 'Akış Avcısı',
-                fullEn: 'Stream Sniffer',
-                count: 0,
-              },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            const fullLabel = isTr ? tab.fullTr : tab.fullEn;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                aria-pressed={active}
-                aria-label={fullLabel}
-                title={fullLabel}
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative flex min-h-[42px] min-w-[46px] basis-0 items-center justify-center overflow-hidden rounded-xl border text-xs font-bold transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] active:scale-[0.98] ${
-                  active
-                    ? 'grow-[3.8] gap-2 border-[var(--accent)]/60 bg-[var(--surface)] px-3 text-[var(--ink)] shadow-sm'
-                    : 'grow-[0.85] border-transparent bg-transparent px-1.5 text-[var(--muted)] hover:bg-[var(--surface)]/50 hover:text-[var(--ink)]'
-                }`}
-              >
-                <Icon
-                  className={`h-4 w-4 shrink-0 transition-colors ${
-                    active ? 'text-[var(--accent)]' : ''
+      {/* Expanding Mode Rail — Renders dynamically based on enabled tabs (Queue / Stream Sniffer) */}
+      {(() => {
+        const modeTabs = [
+          {
+            id: 'single' as const,
+            icon: Download,
+            fullTr: 'Hızlı İndir',
+            fullEn: 'Quick Download',
+            count: 0,
+          },
+          ...(showQueueTab
+            ? [
+                {
+                  id: 'queue' as const,
+                  icon: ListVideo,
+                  fullTr: queue.length > 0 ? `Kuyruk · ${queue.length}` : 'Kuyruk',
+                  fullEn: queue.length > 0 ? `Queue · ${queue.length}` : 'Queue',
+                  count: queue.length,
+                },
+              ]
+            : []),
+          ...(showSnifferTab || advisorSnifferActive
+            ? [
+                {
+                  id: 'sniffer' as const,
+                  icon: Radar,
+                  fullTr: 'Akış Avcısı',
+                  fullEn: 'Stream Sniffer',
+                  count: 0,
+                },
+              ]
+            : []),
+        ];
+        if (modeTabs.length <= 1) return null;
+        return (
+          <div className="mt-3.5 flex w-full items-stretch gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1">
+            {modeTabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              const fullLabel = isTr ? tab.fullTr : tab.fullEn;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  aria-label={fullLabel}
+                  title={fullLabel}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative flex min-h-[42px] min-w-[46px] basis-0 items-center justify-center overflow-hidden rounded-xl border text-xs font-bold transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] active:scale-[0.98] ${
+                    active
+                      ? 'grow-[3.8] gap-2 border-[var(--accent)]/60 bg-[var(--surface)] px-3 text-[var(--ink)] shadow-sm'
+                      : 'grow-[0.85] border-transparent bg-transparent px-1.5 text-[var(--muted)] hover:bg-[var(--surface)]/50 hover:text-[var(--ink)]'
                   }`}
-                />
-                {active ? (
-                  <span className="font-mono-num whitespace-nowrap break-normal">
-                    {fullLabel}
-                  </span>
-                ) : tab.count > 0 ? (
-                  <span className="font-mono-num ml-1 text-[10.5px] font-extrabold text-[var(--accent-text)]">
-                    {tab.count}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-      )}
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 transition-colors ${
+                      active ? 'text-[var(--accent)]' : ''
+                    }`}
+                  />
+                  {active ? (
+                    <span className="font-mono-num whitespace-nowrap break-normal">
+                      {fullLabel}
+                    </span>
+                  ) : tab.count > 0 ? (
+                    <span className="font-mono-num ml-1 text-[10.5px] font-extrabold text-[var(--accent-text)]">
+                      {tab.count}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* Collapsible History Drawer */}
       {showHistory && (
@@ -1266,7 +1303,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             </div>
 
             {/* Quiet monochrome platform icons when input is empty */}
-            {!url.trim() && smartDetectEnabled && (
+            {!url.trim() && smartDetectEnabled && showSupportedIcons && (
               <div className="mt-2.5 flex items-center justify-around px-2 text-[var(--muted)] opacity-55">
                 {SUPPORTED_PREVIEW_PLATFORMS.map((p) => (
                   <span key={p.id} title={p.label} className="inline-flex items-center">
@@ -1470,7 +1507,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 </span>
               </button>
 
-              {isProDownloader && (
+              {showStudioHandoff && (
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -1647,11 +1684,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             <span>{isTr ? 'Tekrar Dene' : 'Try Again'}</span>
                           </button>
                         )}
-                        {linkError.isInstagram && !isProDownloader && onChangePrefs && (
+                        {linkError.isInstagram && !showSubtitlesAndCookie && onChangePrefs && (
                           <button
                             type="button"
                             onClick={() => {
-                              onChangePrefs((p) => ({...p, expProDownloader: true}));
+                              onChangePrefs((p) => ({...p, expDlShowSubtitlesAndCookie: true}));
                               setFocusedProTool('meta');
                               setShowProOptions(true);
                             }}
@@ -1744,425 +1781,453 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             ))}
 
-          {/* Unified Advanced Controls Dock (Pro Mode Only — Balanced 4-col Engine + 2-col Boost/Folder + Expanding Tools) */}
-          {isProDownloader && (
-            <div className="space-y-3.5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
-              {/* 1. Balanced 4-Column Engine Selector (zero orphan wrapping) */}
-              {onChangePrefs && (
-                <div>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-[var(--muted)]">
-                      {isTr ? 'İndirme motoru' : 'Download engine'}
-                    </span>
-                    <span className="font-mono-num text-[11px] font-semibold text-[var(--ink)]">
-                      {activeEngine === 'builtin'
-                        ? 'Morph'
-                        : activeEngine === 'newpipe'
-                          ? 'NewPipe'
-                          : activeEngine === 'ytdlp_native'
-                            ? 'yt-dlp'
-                            : 'Cobalt'}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {(
-                      [
-                        {id: 'builtin' as const, label: 'Morph'},
-                        {id: 'newpipe' as const, label: 'NewPipe'},
-                        {id: 'ytdlp_native' as const, label: 'yt-dlp'},
-                        {id: 'cobalt' as const, label: 'Cobalt'},
-                      ] as const
-                    ).map((eng) => {
-                      const active = activeEngine === eng.id;
-                      return (
-                        <button
-                          key={eng.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => onChangePrefs((p) => ({...p, downloadEngine: eng.id}))}
-                          className={`min-h-[42px] rounded-xl border px-1.5 text-[11px] font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
-                            active
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          {eng.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+          {/* Modular Advanced Controls Dock — Each sub-section renders independently per Experimental picks */}
+          {(() => {
+            const enabledProTools = [
+              ...(showTrimTool
+                ? [
+                    {
+                      id: 'trim' as const,
+                      Icon: Scissors,
+                      titleTr: 'Kesit Seç',
+                      titleEn: 'Trim Range',
+                      isOn: trimEnabled,
+                      toggle: () => setTrimEnabled((v) => !v),
+                      isSwitch: true,
+                    },
+                  ]
+                : []),
+              ...(showSponsorBlock
+                ? [
+                    {
+                      id: 'sponsorblock' as const,
+                      Icon: Shield,
+                      titleTr: 'SponsorBlock',
+                      titleEn: 'SponsorBlock',
+                      isOn: sbEnabled,
+                      toggle: () => setSbEnabled((v) => !v),
+                      isSwitch: true,
+                    },
+                  ]
+                : []),
+              ...(showSubtitlesAndCookie
+                ? [
+                    {
+                      id: 'meta' as const,
+                      Icon: SlidersHorizontal,
+                      titleTr: 'Altyazı & Çerez',
+                      titleEn: 'Subtitles & Cookie',
+                      isOn: showProOptions || embedSubtitles !== 'off' || Boolean(cookieText.trim()),
+                      toggle: () => setShowProOptions((v) => !v),
+                      isSwitch: false,
+                    },
+                  ]
+                : []),
+            ];
 
-                  {/* 2. Matched 2-Column Boost & Auto-Category Controls (no candy pills) */}
-                  <div className="mt-2 grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const enabled = prefs?.proDlRangeAccel !== false;
-                        if (!enabled) {
-                          onChangePrefs((p) => ({
-                            ...p,
-                            proDlRangeAccel: true,
-                            proDlRangeConnections: 4,
-                            concurrentFragments: 4,
-                          }));
-                        } else {
-                          const steps: Array<2 | 4 | 6 | 8> = [2, 4, 6, 8];
-                          const cur = prefs?.proDlRangeConnections ?? 4;
-                          const idx = steps.indexOf(cur);
-                          if (idx === steps.length - 1) {
-                            onChangePrefs((p) => ({...p, proDlRangeAccel: false}));
-                          } else {
-                            const nextConn = steps[idx + 1];
-                            onChangePrefs((p) => ({
-                              ...p,
-                              proDlRangeConnections: nextConn,
-                              concurrentFragments: nextConn,
-                            }));
-                          }
-                        }
-                      }}
-                      className={`flex min-h-[48px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.98] ${
-                        prefs?.proDlRangeAccel !== false
-                          ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)]/70 text-[var(--ink)]'
-                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40'
-                      }`}
-                    >
-                      <Zap
-                        className={`h-4 w-4 shrink-0 ${
-                          prefs?.proDlRangeAccel !== false ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                        }`}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <span className="block truncate text-[11px] font-bold text-[var(--ink)]">
-                          {isTr ? 'Hızlandırıcı' : 'Accelerator'}
-                        </span>
-                        <span className="font-mono-num block truncate text-[10px] text-[var(--muted)]">
-                          {prefs?.proDlRangeAccel !== false
-                            ? isTr
-                              ? `${prefs?.proDlRangeConnections ?? 4}× Çoklu Parça`
-                              : `${prefs?.proDlRangeConnections ?? 4}× Multi-Part`
-                            : isTr
-                              ? 'Kapalı'
-                              : 'Off'}
-                        </span>
-                      </div>
-                    </button>
+            const showTopEngineOrSpeed = Boolean(onChangePrefs && (showEngineBar || showSpeedAndFolder));
+            if (!showTopEngineOrSpeed && enabledProTools.length === 0) return null;
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChangePrefs((p) => ({...p, proDlAutoCategorize: p.proDlAutoCategorize === false}))
-                      }
-                      className={`flex min-h-[48px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.98] ${
-                        prefs?.proDlAutoCategorize !== false
-                          ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)]/70 text-[var(--ink)]'
-                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40'
-                      }`}
-                    >
-                      <FolderOpen
-                        className={`h-4 w-4 shrink-0 ${
-                          prefs?.proDlAutoCategorize !== false ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                        }`}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <span className="block truncate text-[11px] font-bold text-[var(--ink)]">
-                          {isTr ? 'Oto-Kategori' : 'Auto-Folder'}
-                        </span>
-                        <span className="block truncate text-[10px] text-[var(--muted)]">
-                          {prefs?.proDlAutoCategorize !== false
-                            ? predictedCategory
-                              ? predictedCategory.folderName
-                              : isTr
-                                ? 'Açık'
-                                : 'On'
-                            : isTr
-                              ? 'Kapalı'
-                              : 'Off'}
-                        </span>
-                      </div>
-                    </button>
-                  </div>
-                </div>
-              )}
+            const effectiveFocusedTool = enabledProTools.some((t) => t.id === focusedProTool)
+              ? focusedProTool
+              : enabledProTools[0]?.id;
 
-              {/* 3. Expanding / Shrinking Pro Tools Strip (Kesit Seç, SponsorBlock, Altyazı & Çerez) */}
-              <div className="border-t border-[var(--line)]/70 pt-3">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold text-[var(--muted)]">
-                    {isTr ? 'İndirme araçları' : 'Download tools'}
-                  </span>
-                  <span className="text-[10px] font-medium text-[var(--muted)]">
-                    {isTr ? 'Seç & ayarla' : 'Select & configure'}
-                  </span>
-                </div>
-
-                <div className="flex w-full items-stretch gap-1.5">
-                  {(
-                    [
-                      {
-                        id: 'trim' as const,
-                        Icon: Scissors,
-                        titleTr: 'Kesit Seç',
-                        titleEn: 'Trim Range',
-                        isOn: trimEnabled,
-                        toggle: () => setTrimEnabled((v) => !v),
-                        isSwitch: true,
-                      },
-                      {
-                        id: 'sponsorblock' as const,
-                        Icon: Shield,
-                        titleTr: 'SponsorBlock',
-                        titleEn: 'SponsorBlock',
-                        isOn: sbEnabled,
-                        toggle: () => setSbEnabled((v) => !v),
-                        isSwitch: true,
-                      },
-                      {
-                        id: 'meta' as const,
-                        Icon: SlidersHorizontal,
-                        titleTr: 'Altyazı & Çerez',
-                        titleEn: 'Subtitles & Cookie',
-                        isOn: showProOptions || embedSubtitles !== 'off' || Boolean(cookieText.trim()),
-                        toggle: () => setShowProOptions((v) => !v),
-                        isSwitch: false,
-                      },
-                    ] as const
-                  ).map((tool) => {
-                    const isExpanded = focusedProTool === tool.id;
-                    const ToolIcon = tool.Icon;
-                    const label = isTr ? tool.titleTr : tool.titleEn;
-                    return (
-                      <button
-                        key={tool.id}
-                        type="button"
-                        aria-expanded={isExpanded}
-                        aria-label={label}
-                        title={label}
-                        onClick={() => {
-                          if (!isExpanded) {
-                            setFocusedProTool(tool.id);
-                            if (tool.id === 'meta') setShowProOptions(true);
-                          } else {
-                            tool.toggle();
-                          }
-                        }}
-                        className={`relative flex min-h-[46px] min-w-[44px] basis-0 items-center overflow-hidden rounded-xl border transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] active:scale-[0.98] ${
-                          isExpanded
-                            ? 'grow-[3.8] justify-between gap-2 px-3 py-1.5 text-left'
-                            : 'grow-[0.8] justify-center p-1.5'
-                        } ${
-                          tool.isOn
-                            ? isExpanded
-                              ? 'border-[var(--accent)]/65 bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                              : 'border-[var(--accent)]/45 bg-[var(--inset)] text-[var(--accent-text)]'
-                            : isExpanded
-                              ? 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] shadow-sm'
-                              : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        {isExpanded ? (
-                          <>
-                            <div className="flex min-w-0 flex-1 items-center gap-2">
-                              <ToolIcon
-                                className={`h-4 w-4 shrink-0 ${
-                                  tool.isOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                                }`}
-                              />
-                              <span className="whitespace-nowrap break-normal text-[11px] font-bold text-[var(--ink)]">
-                                {label}
-                              </span>
-                            </div>
-                            {tool.isSwitch ? (
-                              <span className="inline-flex w-[36px] shrink-0 items-center justify-end">
-                                <span
-                                  className="morph-switch origin-right scale-[0.76]"
-                                  data-checked={tool.isOn ? 'true' : 'false'}
-                                >
-                                  <span className="morph-switch-thumb" />
-                                </span>
-                              </span>
-                            ) : showProOptions ? (
-                              <ChevronUp className="h-4 w-4 shrink-0 text-[var(--muted)]" />
-                            ) : (
-                              <ChevronDown className="h-4 w-4 shrink-0 text-[var(--muted)]" />
-                            )}
-                          </>
-                        ) : (
-                          <>
-                            <ToolIcon className="h-4 w-4 shrink-0" />
-                            {tool.isOn && (
-                              <Check className="absolute right-1 top-1 h-2.5 w-2.5 text-[var(--accent)]" />
-                            )}
-                          </>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Contextual Panel for the Focused Tool */}
-                {focusedProTool === 'trim' && (
-                  <div className="mt-2.5">
-                    {trimEnabled ? (
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="text-[11px] font-semibold text-[var(--muted)]">
-                            {isTr ? 'Başlangıç (dk:sn)' : 'Start (mm:ss)'}
-                          </label>
-                          <input
-                            type="text"
-                            value={trimStart}
-                            onChange={(e) => setTrimStart(e.target.value)}
-                            placeholder="00:15"
-                            className="font-mono-num mt-1 min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                          />
+            return (
+              <div className="space-y-3.5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
+                {/* 1 & 2. Engine Selector + Speed & Auto-Folder Controls */}
+                {showTopEngineOrSpeed && onChangePrefs && (
+                  <div>
+                    {showEngineBar && (
+                      <>
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[var(--muted)]">
+                            {isTr ? 'İndirme motoru' : 'Download engine'}
+                          </span>
+                          <span className="font-mono-num text-[11px] font-semibold text-[var(--ink)]">
+                            {activeEngine === 'builtin'
+                              ? 'Morph'
+                              : activeEngine === 'newpipe'
+                                ? 'NewPipe'
+                                : activeEngine === 'ytdlp_native'
+                                  ? 'yt-dlp'
+                                  : 'Cobalt'}
+                          </span>
                         </div>
-                        <div>
-                          <label className="text-[11px] font-semibold text-[var(--muted)]">
-                            {isTr ? 'Bitiş (dk:sn)' : 'End (mm:ss)'}
-                          </label>
-                          <input
-                            type="text"
-                            value={trimEnd}
-                            onChange={(e) => setTrimEnd(e.target.value)}
-                            placeholder="01:45"
-                            className="font-mono-num mt-1 min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                          />
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-[var(--muted)]">
-                        {isTr
-                          ? 'Sadece belirli saniye aralığını indirmek için Kesit Seç düğmesine tekrar dokun.'
-                          : 'Tap Trim Range again to download only a specific time slice.'}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {focusedProTool === 'sponsorblock' && (
-                  <div className="mt-2.5">
-                    {sbEnabled ? (
-                      <div className="space-y-2">
-                        <div className="flex flex-wrap gap-1.5">
-                          {SB_CATEGORIES.map((c) => {
-                            const on = sbCats.includes(c.id);
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {(
+                            [
+                              {id: 'builtin' as const, label: 'Morph'},
+                              {id: 'newpipe' as const, label: 'NewPipe'},
+                              {id: 'ytdlp_native' as const, label: 'yt-dlp'},
+                              {id: 'cobalt' as const, label: 'Cobalt'},
+                            ] as const
+                          ).map((eng) => {
+                            const active = activeEngine === eng.id;
                             return (
                               <button
-                                key={c.id}
+                                key={eng.id}
                                 type="button"
-                                onClick={() =>
-                                  setSbCats((prev) =>
-                                    prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id]
-                                  )
-                                }
-                                className={`min-h-[38px] rounded-xl border px-3 text-[11px] font-bold transition-colors ${
-                                  on
-                                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400'
-                                    : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                                aria-pressed={active}
+                                onClick={() => onChangePrefs((p) => ({...p, downloadEngine: eng.id}))}
+                                className={`min-h-[42px] rounded-xl border px-1.5 text-[11px] font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
+                                  active
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                    : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                                 }`}
                               >
-                                {isTr ? c.labelTr : c.labelEn}
+                                {eng.label}
                               </button>
                             );
                           })}
                         </div>
-                        {sbSegments.length > 0 && (
-                          <p className="font-mono-num text-[11px] text-emerald-400">
-                            {sbSegments
-                              .slice(0, 4)
-                              .map((seg) => `${seg.category} ${fmtSec(seg.startSec)}–${fmtSec(seg.endSec)}`)
-                              .join(' · ')}
-                          </p>
-                        )}
+                      </>
+                    )}
+
+                    {showSpeedAndFolder && (
+                      <div className={`${showEngineBar ? 'mt-2' : ''} grid grid-cols-2 gap-2`}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const enabled = prefs?.proDlRangeAccel !== false;
+                            if (!enabled) {
+                              onChangePrefs((p) => ({
+                                ...p,
+                                proDlRangeAccel: true,
+                                proDlRangeConnections: 4,
+                                concurrentFragments: 4,
+                              }));
+                            } else {
+                              const steps: Array<2 | 4 | 6 | 8> = [2, 4, 6, 8];
+                              const cur = prefs?.proDlRangeConnections ?? 4;
+                              const idx = steps.indexOf(cur);
+                              if (idx === steps.length - 1) {
+                                onChangePrefs((p) => ({...p, proDlRangeAccel: false}));
+                              } else {
+                                const nextConn = steps[idx + 1];
+                                onChangePrefs((p) => ({
+                                  ...p,
+                                  proDlRangeConnections: nextConn,
+                                  concurrentFragments: nextConn,
+                                }));
+                              }
+                            }
+                          }}
+                          className={`flex min-h-[48px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.98] ${
+                            prefs?.proDlRangeAccel !== false
+                              ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)]/70 text-[var(--ink)]'
+                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40'
+                          }`}
+                        >
+                          <Zap
+                            className={`h-4 w-4 shrink-0 ${
+                              prefs?.proDlRangeAccel !== false ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <span className="block truncate text-[11px] font-bold text-[var(--ink)]">
+                              {isTr ? 'Hızlandırıcı' : 'Accelerator'}
+                            </span>
+                            <span className="font-mono-num block truncate text-[10px] text-[var(--muted)]">
+                              {prefs?.proDlRangeAccel !== false
+                                ? isTr
+                                  ? `${prefs?.proDlRangeConnections ?? 4}× Çoklu Parça`
+                                  : `${prefs?.proDlRangeConnections ?? 4}× Multi-Part`
+                                : isTr
+                                  ? 'Kapalı'
+                                  : 'Off'}
+                            </span>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangePrefs((p) => ({...p, proDlAutoCategorize: p.proDlAutoCategorize === false}))
+                          }
+                          className={`flex min-h-[48px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.98] ${
+                            prefs?.proDlAutoCategorize !== false
+                              ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)]/70 text-[var(--ink)]'
+                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40'
+                          }`}
+                        >
+                          <FolderOpen
+                            className={`h-4 w-4 shrink-0 ${
+                              prefs?.proDlAutoCategorize !== false ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <span className="block truncate text-[11px] font-bold text-[var(--ink)]">
+                              {isTr ? 'Oto-Klasör' : 'Auto-Folder'}
+                            </span>
+                            <span className="block truncate text-[10px] text-[var(--muted)]">
+                              {prefs?.proDlAutoCategorize !== false
+                                ? predictedCategory
+                                  ? predictedCategory.folderName
+                                  : isTr
+                                    ? 'Açık'
+                                    : 'On'
+                                : isTr
+                                  ? 'Kapalı'
+                                  : 'Off'}
+                            </span>
+                          </div>
+                        </button>
                       </div>
-                    ) : (
-                      <p className="text-[11px] text-[var(--muted)]">
-                        {isTr
-                          ? 'Sponsor, giriş ve çıkış bölümlerini otomatik atlamak için tekrar dokun.'
-                          : 'Tap SponsorBlock again to auto-skip sponsor, intro & outro segments.'}
-                      </p>
                     )}
                   </div>
                 )}
 
-                {focusedProTool === 'meta' && showProOptions && (
-                  <div className="mt-3 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--muted)]">
-                        <Subtitles className="h-3.5 w-3.5" />
-                        {isTr ? 'Altyazı Göm' : 'Embed Subtitles'}
+                {/* 3. Modular Expanding / Shrinking Pro Tools Strip */}
+                {enabledProTools.length > 0 && (
+                  <div className={showTopEngineOrSpeed ? 'border-t border-[var(--line)]/70 pt-3' : ''}>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[var(--muted)]">
+                        {isTr ? 'İndirme araçları' : 'Download tools'}
                       </span>
-                      <div className="flex flex-wrap gap-1">
-                        {(['off', 'tr', 'en', 'auto'] as const).map((s) => (
+                      <span className="text-[10px] font-medium text-[var(--muted)]">
+                        {isTr ? 'Aracı seç' : 'Select tool'}
+                      </span>
+                    </div>
+
+                    <div className="flex w-full items-stretch gap-1.5">
+                      {enabledProTools.map((tool) => {
+                        const isExpanded = effectiveFocusedTool === tool.id;
+                        const ToolIcon = tool.Icon;
+                        const label = isTr ? tool.titleTr : tool.titleEn;
+                        return (
                           <button
-                            key={s}
+                            key={tool.id}
                             type="button"
-                            onClick={() => setEmbedSubtitles(s)}
-                            className={`min-h-[36px] rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
-                              embedSubtitles === s
-                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                                : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                            aria-expanded={isExpanded}
+                            aria-label={label}
+                            title={label}
+                            onClick={() => {
+                              if (!isExpanded) {
+                                setFocusedProTool(tool.id);
+                                if (tool.id === 'meta') setShowProOptions(true);
+                              } else {
+                                tool.toggle();
+                              }
+                            }}
+                            className={`relative flex min-h-[46px] min-w-[44px] basis-0 items-center overflow-hidden rounded-xl border transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] active:scale-[0.98] ${
+                              isExpanded
+                                ? 'grow-[3.8] justify-between gap-2 px-3 py-1.5 text-left'
+                                : 'grow-[0.8] justify-center p-1.5'
+                            } ${
+                              tool.isOn
+                                ? isExpanded
+                                  ? 'border-[var(--accent)]/65 bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                                  : 'border-[var(--accent)]/45 bg-[var(--inset)] text-[var(--accent-text)]'
+                                : isExpanded
+                                  ? 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] shadow-sm'
+                                  : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                             }`}
                           >
-                            {s === 'off' ? (isTr ? 'Kapalı' : 'Off') : s.toUpperCase()}
+                            {isExpanded ? (
+                              <>
+                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                  <ToolIcon
+                                    className={`h-4 w-4 shrink-0 ${
+                                      tool.isOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                                    }`}
+                                  />
+                                  <span className="whitespace-nowrap break-normal text-[11px] font-bold text-[var(--ink)]">
+                                    {label}
+                                  </span>
+                                </div>
+                                {tool.isSwitch ? (
+                                  <span className="inline-flex w-[36px] shrink-0 items-center justify-end">
+                                    <span
+                                      className="morph-switch origin-right scale-[0.76]"
+                                      data-checked={tool.isOn ? 'true' : 'false'}
+                                    >
+                                      <span className="morph-switch-thumb" />
+                                    </span>
+                                  </span>
+                                ) : showProOptions ? (
+                                  <ChevronUp className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+                                ) : (
+                                  <ChevronDown className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <ToolIcon className="h-4 w-4 shrink-0" />
+                                {tool.isOn && (
+                                  <Check className="absolute right-1 top-1 h-2.5 w-2.5 text-[var(--accent)]" />
+                                )}
+                              </>
+                            )}
                           </button>
-                        ))}
+                        );
+                      })}
+                    </div>
+
+                    {/* Contextual Panel for the Focused Tool */}
+                    {effectiveFocusedTool === 'trim' && (
+                      <div className="mt-2.5">
+                        {trimEnabled ? (
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[11px] font-semibold text-[var(--muted)]">
+                                {isTr ? 'Başlangıç (dk:sn)' : 'Start (mm:ss)'}
+                              </label>
+                              <input
+                                type="text"
+                                value={trimStart}
+                                onChange={(e) => setTrimStart(e.target.value)}
+                                placeholder="00:15"
+                                className="font-mono-num mt-1 min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-semibold text-[var(--muted)]">
+                                {isTr ? 'Bitiş (dk:sn)' : 'End (mm:ss)'}
+                              </label>
+                              <input
+                                type="text"
+                                value={trimEnd}
+                                onChange={(e) => setTrimEnd(e.target.value)}
+                                placeholder="01:45"
+                                className="font-mono-num mt-1 min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-[var(--muted)]">
+                            {isTr
+                              ? 'Sadece belirli saniye aralığını indirmek için Kesit Seç düğmesine tekrar dokun.'
+                              : 'Tap Trim Range again to download only a specific time slice.'}
+                          </p>
+                        )}
                       </div>
-                    </div>
+                    )}
 
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setEmbedChapters((v) => !v)}
-                        className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
-                          embedChapters
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
-                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                        }`}
-                      >
-                        <Check className={`h-3.5 w-3.5 shrink-0 ${embedChapters ? 'text-[var(--accent)]' : 'opacity-25'}`} />
-                        <span className="truncate">{isTr ? 'Bölümler' : 'Chapters'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEmbedMetadata((v) => !v)}
-                        className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
-                          embedMetadata
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
-                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                        }`}
-                      >
-                        <Check className={`h-3.5 w-3.5 shrink-0 ${embedMetadata ? 'text-[var(--accent)]' : 'opacity-25'}`} />
-                        <span className="truncate">{isTr ? 'Kapak & ID3' : 'Cover & ID3'}</span>
-                      </button>
-                    </div>
+                    {effectiveFocusedTool === 'sponsorblock' && (
+                      <div className="mt-2.5">
+                        {sbEnabled ? (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap gap-1.5">
+                              {SB_CATEGORIES.map((c) => {
+                                const on = sbCats.includes(c.id);
+                                return (
+                                  <button
+                                    key={c.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setSbCats((prev) =>
+                                        prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id]
+                                      )
+                                    }
+                                    className={`min-h-[38px] rounded-xl border px-3 text-[11px] font-bold transition-colors ${
+                                      on
+                                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400'
+                                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                                    }`}
+                                  >
+                                    {isTr ? c.labelTr : c.labelEn}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {sbSegments.length > 0 && (
+                              <p className="font-mono-num text-[11px] text-emerald-400">
+                                {sbSegments
+                                  .slice(0, 4)
+                                  .map((seg) => `${seg.category} ${fmtSec(seg.startSec)}–${fmtSec(seg.endSec)}`)
+                                  .join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-[var(--muted)]">
+                            {isTr
+                              ? 'Sponsor, giriş ve çıkış bölümlerini otomatik atlamak için tekrar dokun.'
+                              : 'Tap SponsorBlock again to auto-skip sponsor, intro & outro segments.'}
+                          </p>
+                        )}
+                      </div>
+                    )}
 
-                    <div>
-                      <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)]">
-                        <Cookie className="h-3.5 w-3.5" />
-                        {isTr
-                          ? 'Çerez (Cookie) Profili (isteğe bağlı)'
-                          : 'Cookie Profile (optional)'}
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={cookieText}
-                        onChange={(e) => setCookieText(e.target.value)}
-                        placeholder="sessionid=...; csrftoken=..."
-                        className="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-                      />
-                    </div>
+                    {effectiveFocusedTool === 'meta' && showProOptions && (
+                      <div className="mt-3 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--muted)]">
+                            <Subtitles className="h-3.5 w-3.5" />
+                            {isTr ? 'Altyazı Göm' : 'Embed Subtitles'}
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            {(['off', 'tr', 'en', 'auto'] as const).map((s) => (
+                              <button
+                                key={s}
+                                type="button"
+                                onClick={() => setEmbedSubtitles(s)}
+                                className={`min-h-[36px] rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+                                  embedSubtitles === s
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                    : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                {s === 'off' ? (isTr ? 'Kapalı' : 'Off') : s.toUpperCase()}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEmbedChapters((v) => !v)}
+                            className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                              embedChapters
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                                : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                            }`}
+                          >
+                            <Check className={`h-3.5 w-3.5 shrink-0 ${embedChapters ? 'text-[var(--accent)]' : 'opacity-25'}`} />
+                            <span className="truncate">{isTr ? 'Bölümler' : 'Chapters'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEmbedMetadata((v) => !v)}
+                            className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                              embedMetadata
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                                : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                            }`}
+                          >
+                            <Check className={`h-3.5 w-3.5 shrink-0 ${embedMetadata ? 'text-[var(--accent)]' : 'opacity-25'}`} />
+                            <span className="truncate">{isTr ? 'Kapak & ID3' : 'Cover & ID3'}</span>
+                          </button>
+                        </div>
+
+                        <div>
+                          <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)]">
+                            <Cookie className="h-3.5 w-3.5" />
+                            {isTr
+                              ? 'Çerez (Cookie) Profili (isteğe bağlı)'
+                              : 'Cookie Profile (optional)'}
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={cookieText}
+                            onChange={(e) => setCookieText(e.target.value)}
+                            placeholder="sessionid=...; csrftoken=..."
+                            className="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 
       {/* ==================== TAB 2: MULTI-LINK QUEUE ==================== */}
-      {activeTab === 'queue' && (
+      {activeTab === 'queue' && showQueueTab && (
         <div className="mt-4 space-y-4">
           <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
             <p className="text-xs font-bold text-[var(--ink)]">
@@ -2300,9 +2365,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       )}
 
       {/* ==================== TAB 3: STREAM SNIFFER ==================== */}
-      {activeTab === 'sniffer' && (isProDownloader || advisorSnifferActive) && (
+      {activeTab === 'sniffer' && (showSnifferTab || advisorSnifferActive) && (
         <div className="mt-4 space-y-4">
-          {!isProDownloader && advisorSnifferActive && (
+          {!showSnifferTab && advisorSnifferActive && (
             <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
               <span className="text-xs font-bold text-[var(--ink)]">
                 {isTr ? 'Kurtarma Modu: Akış Avcısı' : 'Recovery Mode: Stream Sniffer'}
@@ -2316,7 +2381,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                <span>{isTr ? 'Tekli İndirmeye Dön' : 'Back to Single Download'}</span>
+                <span>{isTr ? 'Hızlı İndire Dön' : 'Back to Quick Download'}</span>
               </button>
             </div>
           )}

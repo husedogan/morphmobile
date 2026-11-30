@@ -33,6 +33,7 @@ import {
   Palette,
   PanelBottom,
   Play,
+  Radar,
   RefreshCw,
   RotateCcw,
   RotateCw,
@@ -46,7 +47,9 @@ import {
   Trash2,
   Volume2,
   Wifi,
+  Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {
@@ -448,6 +451,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [expSnifferFocusedTool, setExpSnifferFocusedTool] = useState<
     'expSnifferShowUaToggle' | 'expSnifferShowCurlTool' | 'expSnifferShowStatusBar'
   >('expSnifferShowStatusBar');
+  const [expDlBranch, setExpDlBranch] = useState<'core' | 'modules' | 'tools' | 'sniffer'>('core');
 
   const showShieldToast = useCallback((msg: string) => {
     if (shieldToastTimerRef.current !== null) {
@@ -1082,7 +1086,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         <div className="mt-5 space-y-3.5">
           {/* 1. Basit Mod Toggle */}
-          <section className="rounded-3xl border border-[var(--accent)]/55 bg-[var(--accent)]/10 p-4.5">
+          <section className="overflow-hidden rounded-3xl border border-[var(--accent)]/50 bg-[var(--accent-soft)]/50 p-4">
             <button
               type="button"
               onClick={() => {
@@ -1094,17 +1098,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 );
               }}
               aria-pressed={true}
-              className="flex w-full items-center justify-between gap-3 text-left"
+              className="flex min-h-[48px] w-full items-center justify-between gap-3 text-left"
             >
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold text-[var(--ink)]">
-                  {lang === 'tr' ? 'Basit Mod' : 'Simple Mode'}
-                </p>
-                <p className="mt-0.5 text-xs text-[var(--muted)]">
-                  {lang === 'tr'
-                    ? 'Açık · Kapattığında tüm gelişmiş araçlar ve ayarların geri gelir.'
-                    : 'On · Turn off anytime to restore all advanced tools & settings.'}
-                </p>
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                  <Sparkles className="h-4.5 w-4.5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-extrabold text-[var(--ink)]">
+                    {lang === 'tr' ? 'Basit Mod' : 'Simple Mode'}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--muted)]">
+                    {lang === 'tr'
+                      ? 'Açık · Kapattığında tüm gelişmiş araçlar ve ayarların geri gelir.'
+                      : 'On · Turn off anytime to restore all advanced tools & settings.'}
+                  </p>
+                </div>
               </div>
               <span className="morph-switch shrink-0" data-checked="true">
                 <span className="morph-switch-thumb" />
@@ -1112,63 +1121,72 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </button>
           </section>
 
-          {/* 2. Theme (3 simple buttons) */}
-          <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4.5">
-            <p className="text-sm font-bold text-[var(--ink)]">
-              {lang === 'tr' ? 'Tema' : 'Theme'}
-            </p>
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              {(
-                [
-                  {id: 'system' as const, tr: 'Sistem', en: 'System'},
-                  {id: 'light' as const, tr: 'Açık', en: 'Light'},
-                  {id: 'dark' as const, tr: 'Koyu', en: 'Dark'},
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onChangePrefs((p) => ({...p, theme: opt.id}))}
-                  className={`min-h-[44px] rounded-2xl border text-xs font-bold transition-colors ${
-                    prefs.theme === opt.id
-                      ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--ink)]'
-                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {lang === 'tr' ? opt.tr : opt.en}
-                </button>
-              ))}
+          {/* 2. Theme & Language — Unified Hairline Card with Segmented Tracks */}
+          <section className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
+            <div className="p-4">
+              <p className="mb-2 text-xs font-bold text-[var(--ink)]">
+                {lang === 'tr' ? 'Tema' : 'Theme'}
+              </p>
+              <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
+                {(
+                  [
+                    {id: 'system' as const, tr: 'Sistem', en: 'System'},
+                    {id: 'light' as const, tr: 'Açık', en: 'Light'},
+                    {id: 'dark' as const, tr: 'Koyu', en: 'Dark'},
+                  ] as const
+                ).map((opt) => {
+                  const active = prefs.theme === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangePrefs((p) => ({...p, theme: opt.id}))}
+                      className={`min-h-[40px] rounded-lg border px-2 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                        active
+                          ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {lang === 'tr' ? opt.tr : opt.en}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-4">
+              <p className="mb-2 text-xs font-bold text-[var(--ink)]">{t('Language', lang)}</p>
+              <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
+                {(
+                  [
+                    ['tr', 'Türkçe'],
+                    ['en', 'English'],
+                  ] as const
+                ).map(([code, label]) => {
+                  const active = prefs.lang === code;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangePrefs((p) => ({...p, lang: code}))}
+                      className={`min-h-[40px] rounded-lg border px-2 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                        active
+                          ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </section>
 
-          {/* 3. Language */}
-          <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4.5">
-            <p className="text-sm font-bold text-[var(--ink)]">{t('Language', lang)}</p>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {(
-                [
-                  ['tr', 'Türkçe'],
-                  ['en', 'English'],
-                ] as const
-              ).map(([code, label]) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => onChangePrefs((p) => ({...p, lang: code}))}
-                  className={`min-h-[44px] rounded-2xl border text-xs font-bold transition-colors ${
-                    prefs.lang === code
-                      ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--ink)]'
-                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          {/* 4. Storage & Update */}
-          <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4.5 space-y-3">
+          {/* 3. Storage & Update */}
+          <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <p className="text-sm font-bold text-[var(--ink)]">Morph</p>
@@ -1181,7 +1199,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <button
                   type="button"
                   onClick={onApplyUpdate}
-                  className="morph-accent-btn min-h-[40px] rounded-xl px-3.5 text-xs font-bold"
+                  className="morph-accent-btn min-h-[42px] rounded-xl px-3.5 text-xs font-bold"
                 >
                   {apkReadyOnDevice || isUpdateApkDownloaded(updateInfo)
                     ? t('InstallUpdate', lang)
@@ -1192,7 +1210,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="button"
                   disabled={checkingUpdate}
                   onClick={onCheckUpdate}
-                  className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-60"
+                  className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-60"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
                   <span>{lang === 'tr' ? 'Güncelleme' : 'Updates'}</span>
@@ -1207,7 +1225,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   onClearLibrary();
                   onShowToast?.(lang === 'tr' ? 'Kitaplık temizlendi.' : 'Library cleared.');
                 }}
-                className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-xs font-bold text-[var(--danger)] hover:border-[var(--danger)]"
+                className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] text-xs font-bold text-[var(--danger)] transition-colors hover:border-[var(--danger)]"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>{t('ClearLibrary', lang)}</span>
@@ -1262,7 +1280,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               className={`flex min-h-[44px] items-center justify-center rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-200 ${
                 active
                   ? 'morph-accent-solid shrink-0 gap-1.5 px-3.5 shadow-sm sm:gap-2 sm:px-4'
-                  : 'min-w-[32px] flex-1 px-0 text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)] sm:w-11 sm:flex-none'
+                  : 'min-w-[34px] flex-1 px-0 text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)] sm:w-11 sm:flex-none'
               }`}
             >
               <Icon className="h-4 w-4 shrink-0" />
@@ -1291,26 +1309,30 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             {/* Language Switcher */}
             <div className="flex items-center justify-between gap-3 px-4 py-3">
               <span className="text-xs font-bold text-[var(--ink)]">{t('Language', lang)}</span>
-              <div className="inline-flex rounded-xl border border-[var(--line)] bg-[var(--inset)] p-0.5">
+              <div className="inline-flex gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
                 {(
                   [
                     ['tr', 'Türkçe'],
                     ['en', 'English'],
                   ] as const
-                ).map(([code, label]) => (
-                  <button
-                    key={code}
-                    type="button"
-                    onClick={() => onChangePrefs((p) => ({...p, lang: code}))}
-                    className={`min-h-[32px] rounded-[10px] px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
-                      prefs.lang === code
-                        ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm ring-1 ring-[var(--accent)]/55'
-                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+                ).map(([code, label]) => {
+                  const active = prefs.lang === code;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangePrefs((p) => ({...p, lang: code}))}
+                      className={`min-h-[34px] rounded-lg border px-3 text-xs font-bold transition-all whitespace-nowrap break-normal ${
+                        active
+                          ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -1332,11 +1354,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               }}
               aria-pressed={simpleMode}
               className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
-                simpleMode ? 'bg-[var(--accent)]/10' : 'hover:bg-[var(--inset)]/45'
+                simpleMode ? 'bg-[var(--accent-soft)]/45' : 'hover:bg-[var(--inset)]/45'
               }`}
             >
               <div className="flex min-w-0 items-center gap-2.5">
-                <Sparkles className={`h-4 w-4 shrink-0 ${simpleMode ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}`} />
+                <span
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                    simpleMode
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--inset)] text-[var(--muted)]'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                </span>
                 <div className="min-w-0">
                   <p className="text-xs font-bold leading-snug text-[var(--ink)]">
                     {lang === 'tr' ? 'Basit Mod' : 'Simple Mode'}
@@ -1388,41 +1418,43 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <h2 className="text-sm font-bold text-[var(--ink)] sm:text-base">{t('Themes', lang)}</h2>
               </div>
 
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onChangePrefs((p) => ({...p, theme: 'system'}))}
-                  aria-pressed={prefs.theme === 'system'}
-                  title={t('ThemeModeSystem', lang)}
-                  aria-label={t('ThemeModeSystem', lang)}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-all active:scale-95 ${
-                    prefs.theme === 'system'
-                      ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
-                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <Monitor className="h-4 w-4" />
-                </button>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => onChangePrefs((p) => ({...p, theme: 'system'}))}
+                    aria-pressed={prefs.theme === 'system'}
+                    title={t('ThemeModeSystem', lang)}
+                    aria-label={t('ThemeModeSystem', lang)}
+                    className={`flex h-8 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-95 ${
+                      prefs.theme === 'system'
+                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <Monitor className="h-4 w-4" />
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={toggleDayNightTheme}
-                  aria-pressed={dayNightSelected}
-                  title={dayNightActionLabel}
-                  aria-label={dayNightActionLabel}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-all active:scale-95 ${
-                    dayNightSelected
-                      ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
-                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                </button>
+                  <button
+                    type="button"
+                    onClick={toggleDayNightTheme}
+                    aria-pressed={dayNightSelected}
+                    title={dayNightActionLabel}
+                    aria-label={dayNightActionLabel}
+                    className={`flex h-8 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-95 ${
+                      dayNightSelected
+                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                  </button>
+                </div>
 
                 <button
                   type="button"
                   onClick={() => setShowAllThemes((v) => !v)}
-                  className="min-h-[36px] rounded-full border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] whitespace-nowrap"
+                  className="min-h-[38px] rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] whitespace-nowrap"
                 >
                   {showAllThemes
                     ? lang === 'tr' ? 'Daralt' : 'Less'
@@ -1637,7 +1669,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         nextEnabled ? t('QuickWheelEnabledToast', lang) : t('QuickWheelDisabledToast', lang)
                       );
                     }}
-                    className="flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--inset)] py-1.5 pl-2.5 pr-1.5 transition-colors hover:border-[var(--accent)]/50"
+                    className="flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] py-1.5 pl-2.5 pr-1.5 transition-colors hover:border-[var(--accent)]/50"
                   >
                     <span className="text-[11px] font-semibold text-[var(--ink)]">
                       {wheelEnabled ? (lang === 'tr' ? 'Açık' : 'On') : lang === 'tr' ? 'Gizli' : 'Off'}
@@ -1844,7 +1876,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         <button
                           type="button"
                           onClick={onOpenMainWheelCustomize}
-                          className="morph-tonal-btn flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98]"
+                          className="morph-tonal-btn flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98]"
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                           <span>{t('MainWheelCustomizeBtn', lang)}</span>
@@ -1854,11 +1886,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         <button
                           type="button"
                           onClick={onOpenWheelCustomize}
-                          className="morph-tonal-btn flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98]"
+                          className="morph-tonal-btn flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98]"
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                           <span>{t('WheelCustomizeOpenBtn', lang)}</span>
-                          <span className="rounded bg-[var(--accent)]/18 px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--accent-text)]">
+                          <span aria-hidden="true" className="text-[var(--muted)]">·</span>
+                          <span className="text-[11px] font-bold text-[var(--accent-text)]">
                             {prefs.wheelConfig?.mode === 'all'
                               ? t('WheelModeAll', lang)
                               : prefs.wheelConfig?.mode === 'pinned'
@@ -2062,16 +2095,31 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               })()}
             </div>
 
-            {/* Clean Hairline-Divided Toggles List */}
-            <div className="mt-4 divide-y divide-[var(--line)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+            {/* Clean Hairline-Divided Toggles List with Tinted Icon Badges */}
+            <div className="mt-4 divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
               <button
                 type="button"
+                role="switch"
+                aria-checked={reducedMotion}
                 onClick={() => onChangePrefs((p) => ({...p, reducedMotion: !p.reducedMotion}))}
-                className="flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface)]/55"
+                className={`flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
+                  reducedMotion ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                }`}
               >
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[var(--ink)]">{t('ReducedMotionLabel', lang)}</p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{t('ReducedMotionDesc', lang)}</p>
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      reducedMotion
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="break-normal text-xs font-bold text-[var(--ink)]">{t('ReducedMotionLabel', lang)}</p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{t('ReducedMotionDesc', lang)}</p>
+                  </div>
                 </div>
                 <span className="morph-switch shrink-0" data-checked={reducedMotion ? 'true' : 'false'}>
                   <span className="morph-switch-thumb" />
@@ -2080,14 +2128,29 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
               <button
                 type="button"
+                role="switch"
+                aria-checked={hapticsEnabled}
                 onClick={() =>
                   onChangePrefs((p) => ({...p, hapticsEnabled: p.hapticsEnabled === false}))
                 }
-                className="flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface)]/55"
+                className={`flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
+                  hapticsEnabled ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                }`}
               >
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[var(--ink)]">{t('HapticsLabel', lang)}</p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{t('HapticsDesc', lang)}</p>
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      hapticsEnabled
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="break-normal text-xs font-bold text-[var(--ink)]">{t('HapticsLabel', lang)}</p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{t('HapticsDesc', lang)}</p>
+                  </div>
                 </div>
                 <span className="morph-switch shrink-0" data-checked={hapticsEnabled ? 'true' : 'false'}>
                   <span className="morph-switch-thumb" />
@@ -2096,14 +2159,29 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
               <button
                 type="button"
+                role="switch"
+                aria-checked={showIntegratedEngines}
                 onClick={() =>
                   onChangePrefs((p) => ({...p, showIntegratedEngines: !p.showIntegratedEngines}))
                 }
-                className="flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface)]/55"
+                className={`flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
+                  showIntegratedEngines ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                }`}
               >
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[var(--ink)]">{t('ShowIntegratedEnginesLabel', lang)}</p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{t('ShowIntegratedEnginesDesc', lang)}</p>
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      showIntegratedEngines
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <Cpu className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="break-normal text-xs font-bold text-[var(--ink)]">{t('ShowIntegratedEnginesLabel', lang)}</p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{t('ShowIntegratedEnginesDesc', lang)}</p>
+                  </div>
                 </div>
                 <span className="morph-switch shrink-0" data-checked={showIntegratedEngines ? 'true' : 'false'}>
                   <span className="morph-switch-thumb" />
@@ -2112,20 +2190,35 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
               <button
                 type="button"
+                role="switch"
+                aria-checked={showToolLabels}
                 onClick={() =>
                   onChangePrefs((p) => ({...p, showToolLabels: !p.showToolLabels}))
                 }
-                className="flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface)]/55"
+                className={`flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
+                  showToolLabels ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                }`}
               >
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[var(--ink)]">
-                    {lang === 'tr' ? 'Araçlarda Yazı & Açıklamalar' : 'Tool Labels & Descriptions'}
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                    {lang === 'tr'
-                      ? 'Simge odaklı sade mod yerine uzun etiketleri gösterir.'
-                      : 'Show full tool descriptions and button text.'}
-                  </p>
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      showToolLabels
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="break-normal text-xs font-bold text-[var(--ink)]">
+                      {lang === 'tr' ? 'Araçlarda Yazı & Açıklamalar' : 'Tool Labels & Descriptions'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                      {lang === 'tr'
+                        ? 'Simge odaklı sade mod yerine uzun etiketleri gösterir.'
+                        : 'Show full tool descriptions and button text.'}
+                    </p>
+                  </div>
                 </div>
                 <span className="morph-switch shrink-0" data-checked={showToolLabels ? 'true' : 'false'}>
                   <span className="morph-switch-thumb" />
@@ -2170,23 +2263,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 disabled={testingEngine}
                 onClick={handleTestSelectedEngine}
-                className="morph-tonal-btn flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-full px-4 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98] disabled:opacity-70"
+                className="morph-tonal-btn flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98] disabled:opacity-70"
               >
                 <Play className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                 <span>{testingEngine ? t('TestingEngine', lang) : t('TestSelectedEngine', lang)}</span>
               </button>
             </div>
 
-            {/* Borderless Quick Engine Picker Toggle */}
+            {/* Quick Engine Picker Toggle Row */}
             <button
               type="button"
+              role="switch"
+              aria-checked={Boolean(prefs.quickEnginePicker)}
               onClick={() => onChangePrefs((p) => ({...p, quickEnginePicker: !p.quickEnginePicker}))}
-              className="mt-3.5 flex w-full items-center justify-between gap-3 px-1 py-1 text-left"
+              className={`mt-3.5 flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] px-3.5 py-2.5 text-left transition-colors ${
+                prefs.quickEnginePicker ? 'bg-[var(--accent-soft)]/25' : 'bg-[var(--inset)] hover:bg-[var(--surface)]/45'
+              }`}
             >
-              <span className="min-w-0 text-xs font-semibold leading-snug text-[var(--ink)]">
-                {t('QuickEnginePickerLabel', lang)}
-              </span>
-              <span className="morph-switch" data-checked={prefs.quickEnginePicker ? 'true' : 'false'}>
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                    prefs.quickEnginePicker
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--surface)] text-[var(--muted)]'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                </span>
+                <span className="min-w-0 break-normal text-xs font-semibold leading-snug text-[var(--ink)]">
+                  {t('QuickEnginePickerLabel', lang)}
+                </span>
+              </div>
+              <span className="morph-switch shrink-0" data-checked={prefs.quickEnginePicker ? 'true' : 'false'}>
                 <span className="morph-switch-thumb" />
               </span>
             </button>
@@ -2267,7 +2375,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
                           {isSelected && (
-                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full morph-accent-solid">
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md morph-accent-solid">
                               <Check className="h-3 w-3" />
                             </span>
                           )}
@@ -2340,7 +2448,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             handleInstallOrUpdateEngine(id);
                           }}
                           onKeyDown={(e) => e.stopPropagation()}
-                          className="flex min-h-[38px] min-w-[104px] items-center justify-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-65 whitespace-nowrap shrink-0"
+                          className="flex min-h-[42px] min-w-[104px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-65 whitespace-nowrap shrink-0"
                         >
                           {isInstalling ? (
                             <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
@@ -2371,43 +2479,73 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             badge={`${preferredQuality === 'best' ? t('QualityBest', lang) : preferredQuality} · ${liveNetLabel}`}
             defaultOpen={true}
           >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
               <button
                 type="button"
+                role="switch"
+                aria-checked={wifiOnly}
                 onClick={() => onChangePrefs((p) => ({...p, downloadWifiOnly: !p.downloadWifiOnly}))}
-                className="flex min-h-[72px] items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 text-left transition-colors hover:border-[var(--accent)]/50"
+                className={`flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
+                  wifiOnly ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                }`}
               >
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[var(--ink)]">{t('DownloadWifiOnly', lang)}</p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                    {t('DownloadWifiOnlyDesc', lang)}
-                  </p>
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      wifiOnly
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <Wifi className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="break-normal text-xs font-bold text-[var(--ink)]">{t('DownloadWifiOnly', lang)}</p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                      {t('DownloadWifiOnlyDesc', lang)}
+                    </p>
+                  </div>
                 </div>
-                <span className="morph-switch" data-checked={wifiOnly ? 'true' : 'false'}>
+                <span className="morph-switch shrink-0" data-checked={wifiOnly ? 'true' : 'false'}>
                   <span className="morph-switch-thumb" />
                 </span>
               </button>
 
               <button
                 type="button"
+                role="switch"
+                aria-checked={autoFallback}
                 onClick={() =>
                   onChangePrefs((p) => ({...p, autoFallbackEngine: p.autoFallbackEngine === false}))
                 }
-                className="flex min-h-[72px] items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 text-left transition-colors hover:border-[var(--accent)]/50"
+                className={`flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
+                  autoFallback ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                }`}
               >
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[var(--ink)]">{t('AutoFallbackLabel', lang)}</p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                    {t('AutoFallbackDesc', lang)}
-                  </p>
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      autoFallback
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="break-normal text-xs font-bold text-[var(--ink)]">{t('AutoFallbackLabel', lang)}</p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                      {t('AutoFallbackDesc', lang)}
+                    </p>
+                  </div>
                 </div>
-                <span className="morph-switch" data-checked={autoFallback ? 'true' : 'false'}>
+                <span className="morph-switch shrink-0" data-checked={autoFallback ? 'true' : 'false'}>
                   <span className="morph-switch-thumb" />
                 </span>
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="mt-3 grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--line)]/55 sm:grid-cols-3">
               {/* Mobile Data Size Limit Slider */}
               {(() => {
                 const limitSteps = [50, 100, 150, 250, 500, 0] as const;
@@ -2417,7 +2555,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 const valueLabel =
                   cellularLimitMb === 0 ? t('Unlimited', lang) : `${cellularLimitMb} MB`;
                 return (
-                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5">
+                  <div className="bg-[var(--inset)] p-3.5">
                     <div className="mb-2.5 flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--ink)]">
                         {t('CellularLimitLabel', lang)}
@@ -2468,7 +2606,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 const qLabel =
                   preferredQuality === 'best' ? t('QualityBest', lang) : preferredQuality;
                 return (
-                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5">
+                  <div className="bg-[var(--inset)] p-3.5">
                     <div className="mb-2.5 flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--ink)]">
                         {t('PreferredQualityLabel', lang)}
@@ -2514,7 +2652,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 const clamped = Math.min(8, Math.max(1, concurrentFragments));
                 const pct = ((clamped - 1) / 7) * 100;
                 return (
-                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5">
+                  <div className="bg-[var(--inset)] p-3.5">
                     <div className="mb-2.5 flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--ink)]">
                         {t('ConcurrentFragmentsLabel', lang)}
@@ -2587,7 +2725,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <span className="hidden rounded-full border border-[var(--line)] bg-[var(--inset)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--muted)] sm:inline-block">
+                <span className="hidden text-[11px] font-semibold text-[var(--accent-text)] sm:inline-block">
                   {prefs.serverUrl.trim() ? t('Connected', lang) : t('Optional', lang)}
                 </span>
                 <ChevronDown
@@ -2633,7 +2771,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <button
                     type="button"
                     onClick={onTestServer}
-                    className="flex min-h-[42px] items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--inset)] px-4 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)] whitespace-nowrap shrink-0"
+                    className="flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] whitespace-nowrap shrink-0"
                   >
                     <Cloud className="h-4 w-4 text-[var(--accent)]" />
                     <span>{t('TestConnection', lang)}</span>
@@ -2667,7 +2805,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {reports.length > 0 && (
-                  <span className="font-mono-num rounded-full border border-[var(--line)] bg-[var(--inset)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent)]">
+                  <span className="font-mono-num text-[11px] font-bold text-[var(--accent-text)]">
                     {reports.length}
                   </span>
                 )}
@@ -2689,7 +2827,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <button
                     type="button"
                     onClick={handleCopyDiagnostics}
-                    className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--inset)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                    className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--inset)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
                   >
                     <ClipboardCopy className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                     <span className="text-center leading-tight">
@@ -2703,7 +2841,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <button
                     type="button"
                     onClick={handleShareDiagnostics}
-                    className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                    className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
                   >
                     <Share2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                     <span className="text-center leading-tight">{t('ShareDiagnosticBtn', lang)}</span>
@@ -2715,7 +2853,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowLogDetails((s) => !s)}
-                      className="flex min-h-[38px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap"
+                      className="flex min-h-[42px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap"
                     >
                       {showLogDetails
                         ? t('HideDiagnosticLogs', lang)
@@ -2728,7 +2866,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         setReports([]);
                         setShowLogDetails(false);
                       }}
-                      className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)] whitespace-nowrap"
+                      className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)] whitespace-nowrap"
                     >
                       <Trash2 className="h-3.5 w-3.5 shrink-0" />
                       <span>{t('Clear', lang)}</span>
@@ -2776,14 +2914,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 disabled={requestingPerms}
                 onClick={handleGrantAllPermissions}
-                className="morph-tonal-btn flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full px-4 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98] disabled:opacity-70"
+                className="morph-tonal-btn flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98] disabled:opacity-70"
               >
                 <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" />
                 <span>{t('RequestPermissionsBtn', lang)}</span>
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="mt-4 grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--line)]/55 sm:grid-cols-2">
               {(
                 [
                   {
@@ -2821,14 +2959,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     type="button"
                     disabled={requestingPerms}
                     onClick={() => handleSinglePermission(key)}
-                    className="flex min-h-[68px] items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 text-left transition-colors hover:border-[var(--accent)]/50"
+                    className={`flex min-h-[64px] items-center justify-between gap-3 bg-[var(--inset)] p-3.5 text-left transition-colors hover:bg-[var(--surface)]/55 ${
+                      isGranted ? 'bg-[var(--inset)]' : ''
+                    }`}
                   >
-                    <div className="flex min-w-0 items-start gap-3">
-                      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--accent)]">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <div
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                          isGranted
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
                         <Icon className="h-4 w-4" />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-xs font-bold leading-snug text-[var(--ink)]">{title}</p>
+                        <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">{title}</p>
                         <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{desc}</p>
                       </div>
                     </div>
@@ -2957,7 +3103,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       lang === 'tr' ? 'Kitaplık tamamen temizlendi.' : 'Library completely cleared.'
                     );
                   }}
-                  className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-95"
+                  className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-95"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>{lang === 'tr' ? 'Tümünü Sil' : 'Clear All'}</span>
@@ -3030,7 +3176,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </p>
             </div>
 
-            <div className="space-y-2">
+            <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
               {storageBreakdown.buckets.map((bucket) => {
                 const Icon = bucket.Icon;
                 const pct =
@@ -3038,23 +3184,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     ? Math.round((bucket.bytes / storageBreakdown.totalBytes) * 100)
                     : 0;
                 return (
-                  <div
-                    key={bucket.id}
-                    className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5"
-                  >
+                  <div key={bucket.id} className="p-3.5">
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
                         <div
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
                           style={{
                             backgroundColor: `${bucket.color}1F`,
                             color: bucket.color,
                           }}
                         >
-                          <Icon className="h-4.5 w-4.5" />
+                          <Icon className="h-4 w-4" />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-xs font-bold leading-snug text-[var(--ink)]">
+                          <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
                             {lang === 'tr' ? bucket.labelTr : bucket.labelEn}
                           </p>
                           <p className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
@@ -3075,7 +3218,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 : `${bucket.labelEn} cleared (${bucket.count} files).`
                             );
                           }}
-                          className="flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 text-[11px] font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-95"
+                          className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-[11px] font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-95"
                         >
                           <Trash2 className="h-3 w-3" />
                           <span>{t('Clear', lang)}</span>
@@ -3100,55 +3243,62 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
           </section>
 
-          {/* Projects & App Quota */}
+          {/* Projects & App Quota — Single Hairline Card */}
           <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-3">
             <h2 className="text-sm font-extrabold leading-snug text-[var(--ink)]">
               {lang === 'tr' ? 'Projeler & Alan' : 'Projects & Quota'}
             </h2>
 
-            <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5">
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-[var(--ink)]">
-                  {lang === 'tr' ? 'Video Projeleri' : 'Video Projects'}
-                </p>
-                <p className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
-                  {savedProjectCount} {lang === 'tr' ? 'kayıtlı proje' : 'saved projects'}
-                </p>
+            <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+              <div className="flex items-center justify-between gap-2 px-3.5 py-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                    <Film className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[var(--ink)]">
+                      {lang === 'tr' ? 'Video Projeleri' : 'Video Projects'}
+                    </p>
+                    <p className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
+                      {savedProjectCount} {lang === 'tr' ? 'kayıtlı proje' : 'saved projects'}
+                    </p>
+                  </div>
+                </div>
+                {savedProjectCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={clearingProjects}
+                    onClick={() => void handleClearSavedProjects()}
+                    className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-[11px] font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>{t('Clear', lang)}</span>
+                  </button>
+                )}
               </div>
-              {savedProjectCount > 0 && (
-                <button
-                  type="button"
-                  disabled={clearingProjects}
-                  onClick={() => void handleClearSavedProjects()}
-                  className="flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 text-[11px] font-semibold text-[var(--danger)] hover:border-[var(--danger)] disabled:opacity-50"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  <span>{t('Clear', lang)}</span>
-                </button>
+
+              {storageEstimate && storageEstimate.quota > 0 && (
+                <div className="space-y-2 px-3.5 py-3">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
+                    <span>{lang === 'tr' ? 'Uygulama Alan Kullanımı' : 'App Storage Usage'}</span>
+                    <span className="font-mono-num font-semibold text-[var(--ink)]">
+                      {formatBytes(storageEstimate.usage)} / {formatBytes(storageEstimate.quota)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+                    <div
+                      className="morph-accent-solid h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(
+                          2,
+                          Math.min(100, (storageEstimate.usage / storageEstimate.quota) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
               )}
             </div>
-
-            {storageEstimate && storageEstimate.quota > 0 && (
-              <div className="space-y-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-3">
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
-                  <span>{lang === 'tr' ? 'Uygulama Alan Kullanımı' : 'App Storage Usage'}</span>
-                  <span className="font-mono-num font-semibold text-[var(--ink)]">
-                    {formatBytes(storageEstimate.usage)} / {formatBytes(storageEstimate.quota)}
-                  </span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
-                  <div
-                    className="morph-accent-solid h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${Math.max(
-                        2,
-                        Math.min(100, (storageEstimate.usage / storageEstimate.quota) * 100)
-                      )}%`,
-                    }}
-                  />
-                </div>
-              </div>
-            )}
           </section>
         </div>
       )}
@@ -3188,6 +3338,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expDlSmartDetect === false ||
                 prefs.expDlQualitySheet === false ||
                 prefs.expDlErrorAdvisor === false ||
+                prefs.expDlShowQueueTab !== undefined ||
+                prefs.expDlShowSnifferTab !== undefined ||
+                prefs.expDlShowStudioHandoff !== undefined ||
+                prefs.expDlShowEngineBar !== undefined ||
+                prefs.expDlShowSpeedAndFolder !== undefined ||
+                prefs.expDlShowTrimTool !== undefined ||
+                prefs.expDlShowSponsorBlock !== undefined ||
+                prefs.expDlShowSubtitlesAndCookie !== undefined ||
+                prefs.expDlShowSupportedIcons === false ||
+                prefs.expDlShowHistoryBtn === false ||
+                prefs.expSnifferIframeFollow ||
+                prefs.expSnifferCustomHeaders ||
+                prefs.expSnifferNativeFetch ||
+                prefs.expSnifferHlsMux ||
+                prefs.expSnifferInAppBrowser ||
+                prefs.expSnifferSizeProbe ||
+                prefs.expSnifferMiniPreview ||
+                prefs.expSnifferKeepResults ||
+                prefs.expSnifferShowUaToggle ||
+                prefs.expSnifferShowCurlTool ||
+                prefs.expSnifferShowStatusBar === false ||
+                (prefs.expSnifferBrowserMode && prefs.expSnifferBrowserMode !== 'mobile') ||
                 prefs.expDedicatedStorageTab ||
                 prefs.expExportPipAudio === false ||
                 prefs.expExportOverlapNormalVideo === false ||
@@ -3225,6 +3397,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expDlQualitySheet: true,
                       expDlErrorAdvisor: true,
                       expProDownloader: false,
+                      expDlShowQueueTab: undefined,
+                      expDlShowSnifferTab: undefined,
+                      expDlShowStudioHandoff: undefined,
+                      expDlShowEngineBar: undefined,
+                      expDlShowSpeedAndFolder: undefined,
+                      expDlShowTrimTool: undefined,
+                      expDlShowSponsorBlock: undefined,
+                      expDlShowSubtitlesAndCookie: undefined,
+                      expDlShowSupportedIcons: true,
+                      expDlShowHistoryBtn: true,
+                      expSnifferIframeFollow: false,
+                      expSnifferCustomHeaders: false,
+                      expSnifferNativeFetch: false,
+                      expSnifferHlsMux: false,
+                      expSnifferInAppBrowser: false,
+                      expSnifferSizeProbe: false,
+                      expSnifferMiniPreview: false,
+                      expSnifferKeepResults: false,
+                      expSnifferShowUaToggle: false,
+                      expSnifferShowCurlTool: false,
+                      expSnifferShowStatusBar: true,
+                      expSnifferBrowserMode: 'mobile',
                       expDedicatedStorageTab: false,
                       expExportPipAudio: true,
                       expExportOverlapNormalVideo: true,
@@ -3237,7 +3431,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         : 'Experimental settings restored to defaults.'
                     );
                   }}
-                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+                  className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
                 >
                   <RotateCcw className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                   <span>{lang === 'tr' ? 'Sıfırla' : 'Reset'}</span>
@@ -3247,7 +3441,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <button
                 type="button"
                 onClick={handleExpLock}
-                className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+                className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
               >
                 <Lock className="h-3.5 w-3.5 text-[var(--accent)]" />
                 <span>{lang === 'tr' ? 'Kilitle' : 'Lock'}</span>
@@ -3260,6 +3454,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             const engineBetaItems = [
               {
                 key: 'expExportPipAudio' as const,
+                Icon: Film,
                 defaultOn: true,
                 titleTr: 'PiP Ses Miksajı (V2–V5)',
                 titleEn: 'PiP Audio Mix (V2–V5)',
@@ -3270,6 +3465,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expExportOverlapNormalVideo' as const,
+                Icon: Layers,
                 defaultOn: true,
                 titleTr: 'Çakışan Katman Birleştirme',
                 titleEn: 'Overlapping Layer Composite',
@@ -3280,6 +3476,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expAudioLiveDspPreview' as const,
+                Icon: Volume2,
                 defaultOn: true,
                 titleTr: 'Canlı DSP Önizleme',
                 titleEn: 'Live DSP Preview',
@@ -3290,6 +3487,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expAudioMultiFormatExport' as const,
+                Icon: Music,
                 defaultOn: true,
                 titleTr: 'Çoklu Ses Dışa Aktarımı',
                 titleEn: 'Multi-Format Audio Export',
@@ -3313,9 +3511,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 defaultOpen={false}
                 accentBorder={true}
               >
-                <div className="space-y-2.5">
+                <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
                   {engineBetaItems.map((item) => {
                     const checked = prefs[item.key] !== false;
+                    const ItemIcon = item.Icon;
                     return (
                       <button
                         key={item.key}
@@ -3328,15 +3527,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             [item.key]: p[item.key] === false,
                           }))
                         }
-                        className="flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 text-left transition-colors hover:border-[var(--accent)]/50"
+                        className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
+                          checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                        }`}
                       >
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-[var(--ink)]">
-                            {lang === 'tr' ? item.titleTr : item.titleEn}
-                          </p>
-                          <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                            {lang === 'tr' ? item.descTr : item.descEn}
-                          </p>
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                          <span
+                            className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                              checked
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'bg-[var(--surface)] text-[var(--muted)]'
+                            }`}
+                          >
+                            <ItemIcon className="h-3.5 w-3.5" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                              {lang === 'tr' ? item.titleTr : item.titleEn}
+                            </p>
+                            <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                              {lang === 'tr' ? item.descTr : item.descEn}
+                            </p>
+                          </div>
                         </div>
                         <span className="morph-switch shrink-0" data-checked={checked ? 'true' : 'false'}>
                           <span className="morph-switch-thumb" />
@@ -3381,13 +3593,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 defaultOpen={false}
               >
                 <div className="space-y-3">
-                  <div
-                    className={`rounded-2xl border p-3.5 transition-colors ${
-                      altEnabled
-                        ? 'border-[var(--accent)]/55 bg-[var(--accent)]/[0.06]'
-                        : 'border-[var(--line)] bg-[var(--inset)]'
-                    }`}
-                  >
+                  {/* Block A: Master Toggle + Menu Scope Rail */}
+                  <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
                     <button
                       type="button"
                       role="switch"
@@ -3409,19 +3616,32 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               : 'Classic wheel system restored everywhere.'
                         );
                       }}
-                      className="flex min-h-[56px] w-full items-center justify-between gap-3 text-left"
+                      className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
+                        altEnabled ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                      }`}
                     >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[var(--ink)]">
-                          {lang === 'tr'
-                            ? 'Kademeli Başlatıcı'
-                            : 'Cascading Launcher'}
-                        </p>
-                        <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                          {lang === 'tr'
-                            ? 'Çark düğmesi ve 30 sn yanma efekti korunur; seçtiğin menülerde klasik çark yerine kademeli başlatıcı açılır.'
-                            : 'Your floating Wheel button & 30s burn effect stay intact; selected menus open the cascading launcher.'}
-                        </p>
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <span
+                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                            altEnabled
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'bg-[var(--surface)] text-[var(--muted)]'
+                          }`}
+                        >
+                          <Layers className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                            {lang === 'tr'
+                              ? 'Kademeli Başlatıcı'
+                              : 'Cascading Launcher'}
+                          </p>
+                          <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                            {lang === 'tr'
+                              ? 'Çark düğmesi ve 30 sn yanma efekti korunur; seçtiğin menülerde klasik çark yerine kademeli başlatıcı açılır.'
+                              : 'Your floating Wheel button & 30s burn effect stay intact; selected menus open the cascading launcher.'}
+                          </p>
+                        </div>
                       </div>
                       <span
                         className="morph-switch shrink-0"
@@ -3433,7 +3653,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                     {/* Independent Scope Toggles: Convert/Tools/Actions vs Main Wheel vs Video Editor */}
                     <div
-                      className={`mt-3 border-t border-[var(--line)]/75 pt-3 ${
+                      className={`px-3.5 py-3 ${
                         altEnabled ? 'opacity-100' : 'opacity-65'
                       }`}
                     >
@@ -3505,11 +3725,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               } ${
                                 scope.checked
                                   ? isExpanded
-                                    ? 'border-[var(--accent)]/65 bg-[var(--accent)]/[0.09] text-[var(--ink)]'
+                                    ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
                                     : 'border-[var(--accent)]/45 bg-[var(--surface)] text-[var(--accent-text)]'
                                   : isExpanded
-                                    ? 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]'
-                                    : 'border-[var(--line)] bg-[var(--surface)]/60 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                                    ? 'border-[var(--line)] bg-[var(--surface)]/75 text-[var(--ink)]'
+                                    : 'border-[var(--line)] bg-[var(--surface)]/55 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                               }`}
                             >
                               {isExpanded ? (
@@ -3520,7 +3740,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                         scope.checked ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
                                       }`}
                                     />
-                                    <span className="text-[11px] font-bold leading-[1.15] text-[var(--ink)]">
+                                    <span className="break-normal text-[11px] font-bold leading-[1.15] text-[var(--ink)]">
                                       {lang === 'tr' ? scope.titleTr : scope.titleEn}
                                     </span>
                                   </div>
@@ -3546,12 +3766,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         })}
                       </div>
                     </div>
+                  </div>
 
-                    {/* 5 Selectable Styles */}
+                  {/* Block B: 5 Selectable Styles (Hairline 2-Col Grid) */}
+                  <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                    <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/65 px-3.5 py-2.5">
+                      <span className="text-[11px] font-bold text-[var(--ink)]">
+                        {lang === 'tr' ? 'Başlatıcı Stili' : 'Launcher Style'}
+                      </span>
+                      <span className="font-mono-num text-[10.5px] font-semibold text-[var(--accent-text)]">
+                        5 {lang === 'tr' ? 'tasarım' : 'styles'}
+                      </span>
+                    </div>
                     <div
                       role="radiogroup"
                       aria-label={lang === 'tr' ? 'Başlatıcı stili seç' : 'Choose launcher style'}
-                      className={`mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2 ${
+                      className={`grid grid-cols-1 gap-px bg-[var(--line)]/55 sm:grid-cols-2 ${
                         altEnabled ? 'opacity-100' : 'opacity-65'
                       }`}
                     >
@@ -3570,24 +3800,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 expAltLauncherStyle: st.id,
                               }))
                             }
-                            className={`flex min-h-[54px] items-start gap-2.5 rounded-xl border p-2.5 text-left transition-all ${
+                            className={`flex min-h-[56px] items-start gap-2.5 p-3 text-left transition-colors ${
+                              idx === 4 ? 'sm:col-span-2' : ''
+                            } ${
                               selected
-                                ? 'border-[var(--accent)] bg-[var(--surface)] shadow-xs'
-                                : 'border-[var(--line)] bg-[var(--surface)]/60 hover:border-[var(--accent)]/45'
+                                ? 'bg-[var(--accent-soft)]/35'
+                                : 'bg-[var(--inset)] hover:bg-[var(--surface)]/45'
                             }`}
                           >
                             <span
-                              className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                              className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
                                 selected
                                   ? 'bg-[var(--accent)] text-white'
-                                  : 'bg-[var(--inset)] text-[var(--muted)]'
+                                  : 'bg-[var(--surface)] text-[var(--muted)]'
                               }`}
                             >
                               <StyleIcon className="h-3.5 w-3.5" />
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-1">
-                                <p className="text-xs font-bold leading-snug text-[var(--ink)]">
+                                <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
                                   {idx + 1}. {lang === 'tr' ? st.titleTr : st.titleEn}
                                 </p>
                                 {selected && (
@@ -3602,16 +3834,47 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         );
                       })}
                     </div>
+                  </div>
 
-                    {/* Label & Text Appearance Settings — SINGLE ON/OFF Switch + Symmetric 2x2 Display Mode Grid */}
-                    <div
-                      className={`mt-3.5 border-t border-[var(--line)]/80 pt-3.5 ${
-                        altEnabled ? 'opacity-100' : 'opacity-70'
+                  {/* Block C: Label & Text Appearance Settings — Unified Hairline Card */}
+                  <div
+                    className={`divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] ${
+                      altEnabled ? 'opacity-100' : 'opacity-70'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={labelsEnabled}
+                      aria-label={
+                        lang === 'tr' ? 'Stil yazılarını aç veya kapat' : 'Toggle launcher labels'
+                      }
+                      onClick={() =>
+                        onChangePrefs((p) => ({
+                          ...p,
+                          expAltLauncherLabelsEnabled: !labelsEnabled,
+                          expAltLauncherLabelMode:
+                            p.expAltLauncherLabelMode === 'hidden'
+                              ? 'wrap'
+                              : (p.expAltLauncherLabelMode ?? 'wrap'),
+                        }))
+                      }
+                      className={`flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
+                        labelsEnabled ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <span
+                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                            labelsEnabled
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'bg-[var(--surface)] text-[var(--muted)]'
+                          }`}
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                        </span>
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-[var(--ink)]">
+                          <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
                             {lang === 'tr'
                               ? 'Stil Yazıları ve Etiket Görünümü'
                               : 'Launcher Labels & Text Display'}
@@ -3622,236 +3885,208 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               : 'Turn off for an icon-only look; when on, choose how labels display below.'}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={labelsEnabled}
-                          aria-label={
-                            lang === 'tr' ? 'Stil yazılarını aç veya kapat' : 'Toggle launcher labels'
-                          }
-                          onClick={() =>
-                            onChangePrefs((p) => ({
-                              ...p,
-                              expAltLauncherLabelsEnabled: !labelsEnabled,
-                              expAltLauncherLabelMode:
-                                p.expAltLauncherLabelMode === 'hidden'
-                                  ? 'wrap'
-                                  : (p.expAltLauncherLabelMode ?? 'wrap'),
-                            }))
-                          }
-                          className="flex min-h-[40px] shrink-0 items-center gap-2 pl-2"
-                        >
-                          <span className="text-[11px] font-semibold text-[var(--muted)]">
-                            {labelsEnabled
-                              ? lang === 'tr'
-                                ? 'Açık'
-                                : 'On'
-                              : lang === 'tr'
-                                ? 'Kapalı'
-                                : 'Off'}
-                          </span>
-                          <span
-                            className="morph-switch"
-                            data-checked={labelsEnabled ? 'true' : 'false'}
-                          >
-                            <span className="morph-switch-thumb" />
-                          </span>
-                        </button>
                       </div>
-
-                      {/* Symmetric 2x2 Grid of 4 Label Display Modes (No duplicate OFF button) */}
-                      <div
-                        role="radiogroup"
-                        aria-label={
-                          lang === 'tr' ? 'Yazı gösterim biçimi' : 'Label display mode'
-                        }
-                        className={`mt-2.5 grid grid-cols-2 gap-1.5 transition-opacity ${
-                          labelsEnabled ? 'opacity-100' : 'pointer-events-none opacity-45'
-                        }`}
+                      <span
+                        className="morph-switch shrink-0"
+                        data-checked={labelsEnabled ? 'true' : 'false'}
                       >
-                        {EXP_LAUNCHER_LABEL_MODES.map((m) => {
-                          const ModeIcon = m.icon;
-                          const selected = labelMode === m.id;
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              role="radio"
-                              aria-checked={selected}
-                              onClick={() =>
-                                onChangePrefs((p) => ({
-                                  ...p,
-                                  expAltLauncherLabelsEnabled: true,
-                                  expAltLauncherLabelMode: m.id,
-                                }))
-                              }
-                              className={`flex min-h-[52px] items-start gap-2 rounded-xl border p-2.5 text-left transition-all ${
+                        <span className="morph-switch-thumb" />
+                      </span>
+                    </button>
+
+                    {/* Symmetric 2x2 Hairline Grid of 4 Label Display Modes */}
+                    <div
+                      role="radiogroup"
+                      aria-label={
+                        lang === 'tr' ? 'Yazı gösterim biçimi' : 'Label display mode'
+                      }
+                      className={`grid grid-cols-2 gap-px bg-[var(--line)]/55 transition-opacity ${
+                        labelsEnabled ? 'opacity-100' : 'pointer-events-none opacity-45'
+                      }`}
+                    >
+                      {EXP_LAUNCHER_LABEL_MODES.map((m) => {
+                        const ModeIcon = m.icon;
+                        const selected = labelMode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() =>
+                              onChangePrefs((p) => ({
+                                ...p,
+                                expAltLauncherLabelsEnabled: true,
+                                expAltLauncherLabelMode: m.id,
+                              }))
+                            }
+                            className={`flex min-h-[54px] items-start gap-2 p-3 text-left transition-colors ${
+                              selected
+                                ? 'bg-[var(--accent-soft)]/35'
+                                : 'bg-[var(--inset)] hover:bg-[var(--surface)]/45'
+                            }`}
+                          >
+                            <span
+                              className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition-colors ${
                                 selected
-                                  ? 'border-[var(--accent)] bg-[var(--surface)] shadow-xs'
-                                  : 'border-[var(--line)] bg-[var(--surface)]/55 hover:border-[var(--accent)]/45'
+                                  ? 'bg-[var(--accent)] text-white'
+                                  : 'bg-[var(--surface)] text-[var(--muted)]'
                               }`}
                             >
-                              <span
-                                className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
-                                  selected
-                                    ? 'bg-[var(--accent)] text-white'
-                                    : 'bg-[var(--inset)] text-[var(--muted)]'
+                              <ModeIcon className="h-3.5 w-3.5" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <p className="break-normal text-[11px] font-bold leading-snug text-[var(--ink)]">
+                                  {lang === 'tr' ? m.titleTr : m.titleEn}
+                                </p>
+                                {selected && (
+                                  <Check className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                                )}
+                              </div>
+                              <p className="mt-0.5 text-[10px] leading-snug text-[var(--muted)]">
+                                {lang === 'tr' ? m.descTr : m.descEn}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Text Size + Secondary Descriptions Row */}
+                    <div
+                      className={`grid grid-cols-1 gap-px bg-[var(--line)]/55 sm:grid-cols-2 ${
+                        labelsEnabled ? '' : 'pointer-events-none opacity-45'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 bg-[var(--inset)] px-3.5 py-2.5">
+                        <span className="text-[11px] font-bold text-[var(--ink)]">
+                          {lang === 'tr' ? 'Yazı Boyutu' : 'Text Size'}
+                        </span>
+                        <div className="flex items-center gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-0.5">
+                          {(
+                            [
+                              {id: 'sm' as ExpLauncherTextSize, tr: 'Küçük', en: 'Small'},
+                              {id: 'md' as ExpLauncherTextSize, tr: 'Normal', en: 'Medium'},
+                              {id: 'lg' as ExpLauncherTextSize, tr: 'Büyük', en: 'Large'},
+                            ] as const
+                          ).map((sz) => {
+                            const active = textSize === sz.id;
+                            return (
+                              <button
+                                key={sz.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() =>
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    expAltLauncherTextSize: sz.id,
+                                  }))
+                                }
+                                className={`min-h-[32px] rounded-lg border px-2 text-[11px] font-bold transition-all whitespace-nowrap ${
+                                  active
+                                    ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                                    : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                                 }`}
                               >
-                                <ModeIcon className="h-3.5 w-3.5" />
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-1">
-                                  <p className="text-[11px] font-bold leading-snug text-[var(--ink)]">
-                                    {lang === 'tr' ? m.titleTr : m.titleEn}
-                                  </p>
-                                  {selected && (
-                                    <Check className="h-3 w-3 shrink-0 text-[var(--accent)]" />
-                                  )}
-                                </div>
-                                <p className="mt-0.5 text-[10px] leading-snug text-[var(--muted)]">
-                                  {lang === 'tr' ? m.descTr : m.descEn}
-                                </p>
-                              </div>
-                            </button>
-                          );
-                        })}
+                                {lang === 'tr' ? sz.tr : sz.en}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
 
-                      {/* Text Size + Secondary Descriptions Row */}
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={showDesc}
+                        onClick={() =>
+                          onChangePrefs((p) => ({
+                            ...p,
+                            expAltLauncherShowDesc: !showDesc,
+                          }))
+                        }
+                        className="flex min-h-[48px] items-center justify-between gap-2 bg-[var(--inset)] px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface)]/45"
+                      >
+                        <span className="text-[11px] font-bold text-[var(--ink)]">
+                          {lang === 'tr' ? 'Alt Açıklamalar' : 'Sub-Descriptions'}
+                        </span>
+                        <span
+                          className="morph-switch"
+                          data-checked={showDesc ? 'true' : 'false'}
+                        >
+                          <span className="morph-switch-thumb" />
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* Live Mini-Preview of Long Tool Labels */}
+                    <div className="bg-[var(--paper)]/45 px-3.5 py-3">
+                      <p className="mb-2 text-[10px] font-semibold text-[var(--muted)]">
+                        {lang === 'tr' ? 'Canlı Önizleme' : 'Live Preview'}
+                      </p>
                       <div
-                        className={`mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 ${
-                          labelsEnabled ? '' : 'pointer-events-none opacity-45'
+                        className={`grid gap-2 ${
+                          labelsEnabled ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2 max-w-[144px]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
-                          <span className="text-[11px] font-semibold text-[var(--ink)]">
-                            {lang === 'tr' ? 'Yazı Boyutu' : 'Text Size'}
-                          </span>
-                          <div className="flex items-center gap-1 rounded-lg bg-[var(--inset)] p-0.5">
-                            {(
-                              [
-                                {id: 'sm' as ExpLauncherTextSize, tr: 'Küçük', en: 'Small'},
-                                {id: 'md' as ExpLauncherTextSize, tr: 'Normal', en: 'Medium'},
-                                {id: 'lg' as ExpLauncherTextSize, tr: 'Büyük', en: 'Large'},
-                              ] as const
-                            ).map((sz) => {
-                              const active = textSize === sz.id;
-                              return (
-                                <button
-                                  key={sz.id}
-                                  type="button"
-                                  onClick={() =>
-                                    onChangePrefs((p) => ({
-                                      ...p,
-                                      expAltLauncherTextSize: sz.id,
-                                    }))
-                                  }
-                                  className={`min-h-[30px] rounded-md px-2 text-[11px] font-bold transition-colors whitespace-nowrap ${
-                                    active
-                                      ? 'bg-[var(--accent)] text-white'
-                                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                                  }`}
-                                >
-                                  {lang === 'tr' ? sz.tr : sz.en}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={showDesc}
-                          onClick={() =>
-                            onChangePrefs((p) => ({
-                              ...p,
-                              expAltLauncherShowDesc: !showDesc,
-                            }))
-                          }
-                          className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-3 py-2 text-left transition-colors hover:border-[var(--accent)]/45"
-                        >
-                          <span className="text-[11px] font-semibold text-[var(--ink)]">
-                            {lang === 'tr' ? 'Alt Açıklamalar' : 'Sub-Descriptions'}
-                          </span>
-                          <span
-                            className="morph-switch"
-                            data-checked={showDesc ? 'true' : 'false'}
+                        {[
+                          {
+                            id: 'p1',
+                            label: lang === 'tr' ? 'Ses Normalleştir (LUFS)' : 'Audio Loudness Normalize',
+                            desc: lang === 'tr' ? 'Yayın seviyesine dengeler' : 'Broadcast loudness match',
+                            accent: '#E94F78',
+                            Icon: Volume2,
+                          },
+                          {
+                            id: 'p2',
+                            label: lang === 'tr' ? 'Arka Plan Gürültü Azalt' : 'Background Noise Reduce',
+                            desc: lang === 'tr' ? 'Dip sesleri temizler' : 'Cleans ambient hiss',
+                            accent: '#42C9D9',
+                            Icon: Sparkles,
+                          },
+                        ].map((sample) => (
+                          <div
+                            key={sample.id}
+                            className={`flex overflow-hidden rounded-xl border ${
+                              labelsEnabled && labelMode === 'cloud'
+                                ? 'border-transparent bg-transparent'
+                                : 'border-[var(--line)] bg-[var(--inset)]'
+                            } ${
+                              labelsEnabled
+                                ? 'min-h-[52px] items-center gap-2.5 px-2.5 py-2'
+                                : 'min-h-[46px] items-center justify-center p-2'
+                            }`}
                           >
-                            <span className="morph-switch-thumb" />
-                          </span>
-                        </button>
-                      </div>
-
-                      {/* Live Mini-Preview of Long Tool Labels */}
-                      <div className="mt-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface)]/75 p-2.5">
-                        <p className="mb-2 text-[10px] font-semibold text-[var(--muted)]">
-                          {lang === 'tr' ? 'Canlı Önizleme' : 'Live Preview'}
-                        </p>
-                        <div
-                          className={`grid gap-2 ${
-                            labelsEnabled ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2 max-w-[144px]'
-                          }`}
-                        >
-                          {[
-                            {
-                              id: 'p1',
-                              label: lang === 'tr' ? 'Ses Normalleştir (LUFS)' : 'Audio Loudness Normalize',
-                              desc: lang === 'tr' ? 'Yayın seviyesine dengeler' : 'Broadcast loudness match',
-                              accent: '#E94F78',
-                              Icon: Volume2,
-                            },
-                            {
-                              id: 'p2',
-                              label: lang === 'tr' ? 'Arka Plan Gürültü Azalt' : 'Background Noise Reduce',
-                              desc: lang === 'tr' ? 'Dip sesleri temizler' : 'Cleans ambient hiss',
-                              accent: '#42C9D9',
-                              Icon: Sparkles,
-                            },
-                          ].map((sample) => (
-                            <div
-                              key={sample.id}
-                              className={`flex overflow-hidden rounded-xl border ${
-                                labelsEnabled && labelMode === 'cloud'
-                                  ? 'border-transparent bg-transparent'
-                                  : 'border-[var(--line)] bg-[var(--inset)]'
-                              } ${
-                                labelsEnabled
-                                  ? 'min-h-[52px] items-center gap-2.5 px-2.5 py-2'
-                                  : 'min-h-[46px] items-center justify-center p-2'
-                              }`}
+                            <span
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                              style={{
+                                backgroundColor: `${sample.accent}22`,
+                                color: sample.accent,
+                              }}
                             >
-                              <span
-                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
-                                style={{
-                                  backgroundColor: `${sample.accent}22`,
-                                  color: sample.accent,
-                                }}
-                              >
-                                <sample.Icon className="h-3.5 w-3.5" />
-                              </span>
-                              {labelsEnabled && (
-                                <div className="min-w-0 flex-1 overflow-hidden">
-                                  <LauncherLabel
-                                    text={sample.label}
+                              <sample.Icon className="h-3.5 w-3.5" />
+                            </span>
+                            {labelsEnabled && (
+                              <div className="min-w-0 flex-1 overflow-hidden">
+                                <LauncherLabel
+                                  text={sample.label}
+                                  mode={labelMode}
+                                  enabled={labelsEnabled}
+                                  accent={sample.accent}
+                                  className={`font-bold text-[var(--ink)] ${previewTitleSize}`}
+                                />
+                                {showDesc && (
+                                  <LauncherDesc
+                                    text={sample.desc}
                                     mode={labelMode}
-                                    enabled={labelsEnabled}
-                                    accent={sample.accent}
-                                    className={`font-bold text-[var(--ink)] ${previewTitleSize}`}
+                                    className={`mt-0.5 text-[var(--muted)] ${previewDescSize}`}
                                   />
-                                  {showDesc && (
-                                    <LauncherDesc
-                                      text={sample.desc}
-                                      mode={labelMode}
-                                      className={`mt-0.5 text-[var(--muted)] ${previewDescSize}`}
-                                    />
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ))}
                       </div>
                     </div>
                   </div>
@@ -3887,13 +4122,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 const activeBurnStyle: WheelBurnStylePref = prefs.expWheelBurnStyle ?? 'classic_fire';
 
                 return (
-                  <div
-                    className={`rounded-2xl border p-3.5 transition-colors ${
-                      burnEnabled
-                        ? 'border-[var(--accent)]/55 bg-[var(--accent)]/[0.06]'
-                        : 'border-[var(--line)] bg-[var(--inset)]'
-                    }`}
-                  >
+                  <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
                     <button
                       type="button"
                       role="switch"
@@ -3904,19 +4133,32 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           expWheelBurnEffect: !p.expWheelBurnEffect,
                         }))
                       }
-                      className="flex w-full items-center justify-between gap-3 text-left"
+                      className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
+                        burnEnabled ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                      }`}
                     >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[var(--ink)]">
-                          {lang === 'tr'
-                            ? '30 sn Yanma Efekti'
-                            : '30s Burn Effect'}
-                        </p>
-                        <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                          {lang === 'tr'
-                            ? 'Açıkken seçtiğin çark şeklinin etrafında 30 saniyede bir yanma efekti oynatır. Çark şekillerini Görünüm sekmesinden seçebilirsin.'
-                            : 'Plays a periodic 30s burn effect around your chosen wheel shape. Wheel shapes are configured under Appearance.'}
-                        </p>
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <span
+                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                            burnEnabled
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'bg-[var(--surface)] text-[var(--muted)]'
+                          }`}
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                            {lang === 'tr'
+                              ? '30 sn Yanma Efekti'
+                              : '30s Burn Effect'}
+                          </p>
+                          <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                            {lang === 'tr'
+                              ? 'Açıkken seçtiğin çark şeklinin etrafında 30 saniyede bir yanma efekti oynatır. Çark şekillerini Görünüm sekmesinden seçebilirsin.'
+                              : 'Plays a periodic 30s burn effect around your chosen wheel shape. Wheel shapes are configured under Appearance.'}
+                          </p>
+                        </div>
                       </div>
                       <span className="morph-switch shrink-0" data-checked={burnEnabled ? 'true' : 'false'}>
                         <span className="morph-switch-thumb" />
@@ -3924,12 +4166,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     </button>
 
                     {/* 12 Distinct 30-Second Burn Effects — Balanced 2x6 / 3x4 Grid */}
-                    <div className="mt-3.5 border-t border-[var(--line)]/75 pt-3">
+                    <div className="px-3.5 py-3">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <p className="text-[11px] font-bold text-[var(--ink)]">
                           {lang === 'tr' ? 'Yanma Efekti Stili (12 Tasarım)' : 'Burn Effect Style (12 Designs)'}
                         </p>
-                        <span className="text-[10px] font-medium text-[var(--muted)]">
+                        <span className="text-[10px] font-semibold text-[var(--accent-text)]">
                           {burnEnabled
                             ? lang === 'tr'
                               ? 'Aktif'
@@ -3960,10 +4202,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               }
                               className={`flex min-h-[38px] items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left transition-all active:scale-[0.98] ${
                                 selected && burnEnabled
-                                  ? 'border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--ink)]'
+                                  ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
                                   : selected
-                                    ? 'border-[var(--accent)]/50 bg-[var(--surface)] text-[var(--ink)]'
-                                    : 'border-[var(--line)] bg-[var(--surface)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                                    ? 'border-[var(--accent)]/40 bg-[var(--surface)]/75 text-[var(--ink)]'
+                                    : 'border-[var(--line)] bg-[var(--paper)]/55 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                               }`}
                             >
                               <span
@@ -3972,7 +4214,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   background: `linear-gradient(135deg, ${styleItem.accent}, ${styleItem.secondary})`,
                                 }}
                               />
-                              <span className="min-w-0 flex-1 text-[11px] font-semibold leading-snug text-[var(--ink)]">
+                              <span className="min-w-0 flex-1 break-normal text-[11px] font-semibold leading-snug text-[var(--ink)]">
                                 {lang === 'tr' ? styleItem.titleTr : styleItem.titleEn}
                               </span>
                               {selected && burnEnabled && (
@@ -4068,13 +4310,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 };
 
                 return (
-                  <div
-                    className={`rounded-2xl border p-3.5 transition-colors ${
-                      spinEnabled
-                        ? 'border-[var(--accent)]/55 bg-[var(--accent)]/[0.06]'
-                        : 'border-[var(--line)] bg-[var(--inset)]'
-                    }`}
-                  >
+                  <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
                     <button
                       type="button"
                       role="switch"
@@ -4087,19 +4323,32 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         }));
                         if (nextOn) setExpSpinDetailsOpen(true);
                       }}
-                      className="flex w-full items-center justify-between gap-3 text-left"
+                      className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
+                        spinEnabled ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                      }`}
                     >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[var(--ink)]">
-                          {lang === 'tr'
-                            ? 'Çift Katmanlı Dönüş'
-                            : 'Dual-Layer Spin'}
-                        </p>
-                        <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                          {lang === 'tr'
-                            ? 'Seçili çarkın dış gövdesini ve iç simgesini ayrı yönlerde her zaman ya da sadece basılı tutunca döndürür.'
-                            : 'Rotates the Wheel outer shell and inner icon independently, always or strictly while pressed.'}
-                        </p>
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <span
+                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                            spinEnabled
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'bg-[var(--surface)] text-[var(--muted)]'
+                          }`}
+                        >
+                          <RotateCw className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                            {lang === 'tr'
+                              ? 'Çift Katmanlı Dönüş'
+                              : 'Dual-Layer Spin'}
+                          </p>
+                          <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                            {lang === 'tr'
+                              ? 'Seçili çarkın dış gövdesini ve iç simgesini ayrı yönlerde her zaman ya da sadece basılı tutunca döndürür.'
+                              : 'Rotates the Wheel outer shell and inner icon independently, always or strictly while pressed.'}
+                          </p>
+                        </div>
                       </div>
                       <span className="morph-switch shrink-0" data-checked={spinEnabled ? 'true' : 'false'}>
                         <span className="morph-switch-thumb" />
@@ -4111,14 +4360,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       onClick={() => setExpSpinDetailsOpen((v) => !v)}
                       aria-expanded={expSpinDetailsOpen}
-                      className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)]/75 px-3 py-2 text-left transition-colors hover:border-[var(--accent)]/50"
+                      className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface)]/45"
                     >
                       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span className="text-[11px] font-bold text-[var(--ink)]">
                           {lang === 'tr' ? 'Dönüş Detayları' : 'Rotation Details'}
                         </span>
-                        <span className="text-[10.5px] font-medium leading-snug text-[var(--accent-text)]">
-                          {lang === 'tr' ? activeSpinMeta.titleTr : activeSpinMeta.titleEn} (
+                        <span className="text-[10.5px] font-semibold leading-snug text-[var(--accent-text)]">
+                          {lang === 'tr' ? activeSpinMeta.titleTr : activeSpinMeta.titleEn} ·{' '}
                           {activeSpinTrigger === 'press'
                             ? lang === 'tr'
                               ? 'Basınca'
@@ -4126,7 +4375,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             : lang === 'tr'
                               ? 'Her Zaman'
                               : 'Always'}
-                          )
                         </span>
                       </div>
                       <ChevronDown
@@ -4137,9 +4385,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     </button>
 
                     {expSpinDetailsOpen && (
-                      <div className="mt-2.5 space-y-2.5">
-                        {/* Always vs Press/Hover Trigger Selector */}
-                        <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)]/75 p-1">
+                      <div className="space-y-2.5 bg-[var(--paper)]/45 px-3.5 py-3">
+                        {/* Always vs Press/Hover Trigger Segmented Track */}
+                        <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
                           {(
                             [
                               {
@@ -4159,6 +4407,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               <button
                                 key={trig.id}
                                 type="button"
+                                aria-pressed={active}
                                 onClick={() =>
                                   onChangePrefs((p) => ({
                                     ...p,
@@ -4166,10 +4415,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     expWheelSpinTrigger: trig.id,
                                   }))
                                 }
-                                className={`min-h-[34px] rounded-lg px-2 text-[11px] font-bold transition-colors ${
+                                className={`min-h-[36px] rounded-lg border px-2 text-[11px] font-bold transition-all ${
                                   active
-                                    ? 'bg-[var(--accent)] text-white shadow-sm'
-                                    : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                                    ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                                    : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                                 }`}
                               >
                                 {lang === 'tr' ? trig.labelTr : trig.labelEn}
@@ -4180,7 +4429,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                         {/* 8 Dual-Layer Spin Choreographies */}
                         <div
-                          className={`grid grid-cols-2 gap-2 sm:grid-cols-4 transition-opacity ${
+                          className={`grid grid-cols-2 gap-1.5 sm:grid-cols-4 transition-opacity ${
                             spinEnabled ? 'opacity-100' : 'opacity-80'
                           }`}
                         >
@@ -4199,23 +4448,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 }
                                 className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
                                   selected && spinEnabled
-                                    ? 'border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--ink)]'
+                                    ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
                                     : selected
-                                      ? 'border-[var(--accent)]/50 bg-[var(--surface)] text-[var(--ink)]'
-                                      : 'border-[var(--line)] bg-[var(--surface)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                                      ? 'border-[var(--accent)]/40 bg-[var(--surface)]/75 text-[var(--ink)]'
+                                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                                 }`}
                               >
                                 <span
                                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
                                     selected && spinEnabled
                                       ? 'bg-[var(--accent)] text-white'
-                                      : 'bg-[var(--inset)] text-[var(--accent-text)]'
+                                      : 'bg-[var(--surface)] text-[var(--accent-text)]'
                                   }`}
                                 >
                                   {renderSpinGlyph(modeItem.id)}
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                  <p className="text-[10.5px] font-bold leading-tight text-[var(--ink)]">
+                                  <p className="break-normal text-[10.5px] font-bold leading-tight text-[var(--ink)]">
                                     {lang === 'tr' ? modeItem.titleTr : modeItem.titleEn}
                                   </p>
                                   <p className="mt-0.5 text-[9.5px] leading-tight text-[var(--muted)]">
@@ -4239,6 +4488,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             const uiExpItems = [
               {
                 key: 'expDedicatedStorageTab' as const,
+                Icon: HardDrive,
                 titleTr: 'Depolama Yönetimi',
                 titleEn: 'Storage Management',
                 descTr:
@@ -4248,6 +4498,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expFolderLabels' as const,
+                Icon: FolderOpen,
                 titleTr: 'Klasör Etiketlerini Göster',
                 titleEn: 'Show Folder Labels',
                 descTr:
@@ -4257,6 +4508,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expAmbientAurora' as const,
+                Icon: Sparkles,
                 titleTr: 'Ortam Işığı (Aurora)',
                 titleEn: 'Ambient Aurora Glow',
                 descTr:
@@ -4266,6 +4518,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expTerminal' as const,
+                Icon: Terminal,
                 titleTr: 'Morph Terminali',
                 titleEn: 'Morph Terminal',
                 descTr:
@@ -4275,6 +4528,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expUiSounds' as const,
+                Icon: Volume2,
                 titleTr: 'Dokunma Sesleri',
                 titleEn: 'Tactile Touch Sounds',
                 descTr:
@@ -4284,6 +4538,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expVideoExtraTimecodes' as const,
+                Icon: Activity,
                 titleTr: 'Ek Zaman Kodları',
                 titleEn: 'Extra Timecode Badges',
                 descTr:
@@ -4293,6 +4548,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expTouchTooltips' as const,
+                Icon: Info,
                 titleTr: 'Dokunmatik İpuçları',
                 titleEn: 'Touch Editor Tooltips',
                 descTr:
@@ -4302,6 +4558,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expSpinningGear' as const,
+                Icon: RotateCw,
                 titleTr: 'Dönen Ayarlar Dişlisi',
                 titleEn: 'Spinning Settings Gear',
                 descTr: 'Üst çubuktaki Ayarlar ikonunu sürekli döndürür.',
@@ -4309,6 +4566,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expWheelCenterHoldCustomize' as const,
+                Icon: SlidersHorizontal,
                 titleTr: 'Basılı Tutarak Özelleştir',
                 titleEn: '3s Hold to Customize',
                 descTr:
@@ -4318,6 +4576,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'expLegacySliders' as const,
+                Icon: SlidersHorizontal,
                 titleTr: 'Ek Kaydırıcılar',
                 titleEn: 'Extra Range Sliders',
                 descTr:
@@ -4346,11 +4605,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 }
                 defaultOpen={true}
               >
-                <div className="space-y-2.5">
+                <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
                   {uiExpItems.map((item) => {
                     const checked = Boolean(prefs[item.key]);
+                    const ItemIcon = item.Icon;
                     return (
-                      <div key={item.key} className="space-y-2">
+                      <div key={item.key}>
                         <button
                           type="button"
                           role="switch"
@@ -4376,15 +4636,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               );
                             }
                           }}
-                          className="flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 text-left transition-colors hover:border-[var(--accent)]/50"
+                          className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
+                            checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                          }`}
                         >
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-[var(--ink)]">
-                              {lang === 'tr' ? item.titleTr : item.titleEn}
-                            </p>
-                            <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                              {lang === 'tr' ? item.descTr : item.descEn}
-                            </p>
+                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                            <span
+                              className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                checked
+                                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                  : 'bg-[var(--surface)] text-[var(--muted)]'
+                              }`}
+                            >
+                              <ItemIcon className="h-3.5 w-3.5" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                                {lang === 'tr' ? item.titleTr : item.titleEn}
+                              </p>
+                              <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                                {lang === 'tr' ? item.descTr : item.descEn}
+                              </p>
+                            </div>
                           </div>
                           <span className="morph-switch shrink-0" data-checked={checked ? 'true' : 'false'}>
                             <span className="morph-switch-thumb" />
@@ -4392,7 +4665,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         </button>
 
                         {item.key === 'expUiSounds' && checked && (
-                          <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)]/65 p-3">
+                          <div className="border-t border-[var(--line)]/45 bg-[var(--paper)]/45 px-3.5 py-3">
                             <div className="mb-2 flex items-center justify-between gap-2">
                               <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
                                 <Volume2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
@@ -4420,11 +4693,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     }}
                                     className={`flex min-h-[48px] flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left transition active:scale-[0.98] ${
                                       isSel
-                                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
                                     }`}
                                   >
-                                    <span className="text-[11px] font-bold leading-tight">
+                                    <span className="break-normal text-[11px] font-bold leading-tight">
                                       {lang === 'tr' ? model.labelTr : model.labelEn}
                                     </span>
                                     <span
@@ -4448,363 +4721,1302 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             );
           })()}
 
-          {/* Experimental Link Downloader Controls */}
+          {/* Experimental Link Downloader Controls — Branched & Modular */}
           {(() => {
-            const dlExpItems = [
+            const basePro = Boolean(prefs.expProDownloader);
+            const modQueue = prefs.expDlShowQueueTab ?? basePro;
+            const modSniffer = prefs.expDlShowSnifferTab ?? basePro;
+            const modHandoff = prefs.expDlShowStudioHandoff ?? basePro;
+            const modEngineBar = prefs.expDlShowEngineBar ?? basePro;
+            const modSpeedFolder = prefs.expDlShowSpeedAndFolder ?? basePro;
+            const modTrim = prefs.expDlShowTrimTool ?? basePro;
+            const modSponsorBlock = prefs.expDlShowSponsorBlock ?? basePro;
+            const modSubCookie = prefs.expDlShowSubtitlesAndCookie ?? basePro;
+
+            const isLitePreset =
+              !modQueue &&
+              !modSniffer &&
+              !modHandoff &&
+              !modEngineBar &&
+              !modSpeedFolder &&
+              !modTrim &&
+              !modSponsorBlock &&
+              !modSubCookie;
+            const isHunterPreset =
+              !modQueue &&
+              modSniffer &&
+              !modHandoff &&
+              modEngineBar &&
+              modSpeedFolder &&
+              !modTrim &&
+              !modSponsorBlock &&
+              !modSubCookie;
+            const isFullProPreset =
+              modQueue &&
+              modSniffer &&
+              modHandoff &&
+              modEngineBar &&
+              modSpeedFolder &&
+              modTrim &&
+              modSponsorBlock &&
+              modSubCookie;
+
+            const activeModulesCount = [
+              modQueue,
+              modSniffer,
+              modHandoff,
+              modEngineBar,
+              modSpeedFolder,
+            ].filter(Boolean).length;
+            const activeToolsCount = [modTrim, modSponsorBlock, modSubCookie].filter(Boolean).length;
+            const totalUiModules = activeModulesCount + activeToolsCount;
+
+            const coreSwitches = [
               {
                 key: 'expDlSmartDetect' as const,
+                Icon: Radar,
+                tone: 'primary' as const,
                 defaultOn: true,
                 titleTr: 'Akıllı Platform Algılama',
                 titleEn: 'Smart Platform Detection',
                 descTr:
-                  'Bağlantı yapıştırıldığında platformu ve içerik türünü (Reels, Shorts, Müzik vb.) simgeleriyle anında tanır ve uygun formatı seçer.',
+                  'Bağlantı yapıştırıldığında platformu ve içerik türünü (Reels, Shorts, Müzik) simgeyle tanır.',
                 descEn:
-                  'Detects platform and media type (Reels, Shorts, Music, etc.) with brand icons and auto-matches format.',
+                  'Detects platform and media type (Reels, Shorts, Music) and auto-matches format.',
               },
               {
                 key: 'expDlQualitySheet' as const,
+                Icon: SlidersHorizontal,
+                tone: 'secondary' as const,
                 defaultOn: true,
                 titleTr: 'Alt Kutucuk Kalite Seçici',
                 titleEn: 'Bottom Sheet Quality Picker',
                 descTr:
-                  'Çözünürlük ve tahmini boyut seçimini tek satır tetikleyici + açılır alt kutucuk olarak gösterir; kapalıyken klasik ızgara kullanılır.',
+                  'Çözünürlük ve tahmini boyut seçimini tek satır tetikleyici + alt kutucuk olarak açar.',
                 descEn:
-                  'Shows a compact trigger row that opens a clean bottom sheet for quality & size; turn off for the classic inline grid.',
+                  'Opens resolution & size selection in a clean bottom sheet instead of an inline grid.',
               },
               {
                 key: 'expDlErrorAdvisor' as const,
+                Icon: ShieldCheck,
+                tone: 'primary' as const,
                 defaultOn: true,
                 titleTr: 'Akıllı Hata & Motor Önerici',
                 titleEn: 'Smart Engine Error Advisor',
                 descTr:
-                  'İndirme başarısız olduğunda denenen yedek motorları listeler, tek dokunuşla alternatif indirici ve platforma özel çözüm önerir.',
+                  'İndirme başarısız olduğunda denenen yedek motorları ve tek dokunuşla alternatif önerileri sunar.',
                 descEn:
-                  'Shows attempted fallback engines on failures with 1-tap alternative engine retries and platform-specific recovery tips.',
+                  'Shows attempted fallback engines on failures with 1-tap alternative engine retries.',
+              },
+            ] as const;
+
+            const coreDisplayCheckboxes = [
+              {
+                key: 'expDlShowSupportedIcons' as const,
+                Icon: MonitorSmartphone,
+                tone: 'primary' as const,
+                checked: prefs.expDlShowSupportedIcons !== false,
+                labelTr: 'Platform Simgeleri',
+                labelEn: 'Platform Icons',
+                subTr: 'Boş adres çubuğu altında desteklenen simgeler',
+                subEn: 'Supported platform icons under empty input',
               },
               {
-                key: 'expProDownloader' as const,
-                defaultOn: false,
-                titleTr: 'Gelişmiş İndirici Modu',
-                titleEn: 'Advanced Downloader Mode',
-                descTr:
-                  'Kuyruk, Akış Avcısı, kesit seçici, SponsorBlock, altyazı/çerez profili ve manuel motor çubuğunu açar.',
-                descEn:
-                  'Unlocks Queue, Stream Sniffer, Trim, SponsorBlock, Subtitles/Cookies, and the manual engine bar.',
+                key: 'expDlShowHistoryBtn' as const,
+                Icon: Archive,
+                tone: 'secondary' as const,
+                checked: prefs.expDlShowHistoryBtn !== false,
+                labelTr: 'Geçmiş Düğmesi',
+                labelEn: 'History Button',
+                subTr: 'Üst başlıkta son indirilen bağlantılar',
+                subEn: 'Recent downloads button in header bar',
               },
+            ] as const;
+
+            const coreActiveCount =
+              coreSwitches.filter((s) => (s.defaultOn ? prefs[s.key] !== false : Boolean(prefs[s.key]))).length +
+              coreDisplayCheckboxes.filter((c) => c.checked).length;
+
+            const moduleCheckboxes = [
+              {
+                key: 'expDlShowQueueTab' as const,
+                Icon: Layers,
+                checked: modQueue,
+                labelTr: 'Kuyruk',
+                labelEn: 'Queue Tab',
+                subTr: 'Toplu bağlantı listesi indir',
+                subEn: 'Batch link queue',
+              },
+              {
+                key: 'expDlShowSnifferTab' as const,
+                Icon: Radar,
+                checked: modSniffer,
+                labelTr: 'Akış Avcısı',
+                labelEn: 'Stream Sniffer',
+                subTr: 'Sayfa içi gömülü akış yakala',
+                subEn: 'Embedded stream capture',
+              },
+              {
+                key: 'expDlShowStudioHandoff' as const,
+                Icon: Sparkles,
+                checked: modHandoff,
+                labelTr: 'Stüdyo Kısayolları',
+                labelEn: 'Studio Handoff',
+                subTr: 'Video Editör ve Ses Stüdyosu geçişi',
+                subEn: 'Quick send to Editor & Audio',
+              },
+              {
+                key: 'expDlShowEngineBar' as const,
+                Icon: Cpu,
+                checked: modEngineBar,
+                labelTr: 'Motor Çubuğu',
+                labelEn: 'Engine Bar',
+                subTr: 'Ekrandan hızlı motor seçici',
+                subEn: 'Inline 4-engine selector',
+              },
+              {
+                key: 'expDlShowSpeedAndFolder' as const,
+                Icon: Zap,
+                checked: modSpeedFolder,
+                labelTr: 'Hız & Oto-Klasör',
+                labelEn: 'Speed & Auto-Folder',
+                subTr: 'Çoklu parça hızı ve otomatik klasörleme',
+                subEn: 'Multi-part speed & auto-folder',
+              },
+            ] as const;
+
+            const toolCheckboxes = [
+              {
+                key: 'expDlShowTrimTool' as const,
+                Icon: Film,
+                checked: modTrim,
+                labelTr: 'Kesit Seç',
+                labelEn: 'Trim Range',
+                subTr: 'Süre aralığı kes',
+                subEn: 'Start/end slice',
+              },
+              {
+                key: 'expDlShowSponsorBlock' as const,
+                Icon: ShieldCheck,
+                checked: modSponsorBlock,
+                labelTr: 'SponsorBlock',
+                labelEn: 'SponsorBlock',
+                subTr: 'Reklam & giriş atla',
+                subEn: 'Skip sponsor/intro',
+              },
+              {
+                key: 'expDlShowSubtitlesAndCookie' as const,
+                Icon: FileText,
+                checked: modSubCookie,
+                labelTr: 'Altyazı & Çerez',
+                labelEn: 'Subs & Cookies',
+                subTr: 'Altyazı, bölüm, profil',
+                subEn: 'Subs, chapters, cookies',
+              },
+            ] as const;
+
+            const snifferEngineItems = [
               {
                 key: 'expSnifferIframeFollow' as const,
-                defaultOn: false,
-                titleTr: 'Akış Avcısı: Otomatik iframe Takibi',
-                titleEn: 'Sniffer: Auto <iframe> Follow',
-                descTr:
-                  'Sayfa içindeki gömülü <iframe> / embed oynatıcı katmanlarını (2 seviyeye kadar) otomatik takip ederek gizli akışları arar.',
-                descEn:
-                  'Automatically follows embedded <iframe> / player layers (up to 2 levels deep) to locate hidden media streams.',
+                Icon: Layers,
+                titleTr: 'Otomatik <iframe> Takibi',
+                titleEn: 'Auto <iframe> Follow',
+                descTr: 'Gömülü oynatıcı katmanlarını (2 seviyeye kadar) takip ederek gizli akışları arar.',
+                descEn: 'Follows embedded <iframe> / player layers (up to 2 levels deep) for hidden streams.',
               },
               {
                 key: 'expSnifferCustomHeaders' as const,
-                defaultOn: false,
-                titleTr: 'Akış Avcısı: Özel Referer & User-Agent',
-                titleEn: 'Sniffer: Custom Referer & User-Agent',
-                descTr:
-                  'Oynatıcıların 403 engeline takılmamak için tarama ve indirmede otomatik veya manuel Referer / User-Agent başlığı gönderir.',
-                descEn:
-                  'Sends automatic or custom Referer and User-Agent headers during sniffing and downloading to avoid 403 blocks.',
+                Icon: SlidersHorizontal,
+                titleTr: 'Özel Referer & User-Agent',
+                titleEn: 'Custom Referer & User-Agent',
+                descTr: '403 engellerini aşmak için tarama ve indirmede otomatik veya özel başlıklar gönderir.',
+                descEn: 'Sends matching Referer and User-Agent headers during sniffing and downloads.',
               },
               {
                 key: 'expSnifferNativeFetch' as const,
-                defaultOn: false,
-                titleTr: 'Akış Avcısı: Android Yerel Tarama',
-                titleEn: 'Sniffer: Native Android Fetch',
-                descTr:
-                  'Android APK içinde tarayıcı CORS kısıtlaması olmadan doğrudan CapacitorHttp ile sayfa ve oynatıcı kaynağını çeker.',
-                descEn:
-                  'Fetches page and player HTML directly via native CapacitorHttp on Android APK, bypassing browser CORS limits.',
+                Icon: Smartphone,
+                titleTr: 'Android Yerel Tarama (CapacitorHttp)',
+                titleEn: 'Native Android Fetch',
+                descTr: 'Android APK içinde CORS sınırı olmadan sayfa ve oynatıcı kaynağını doğrudan çeker.',
+                descEn: 'Fetches page and player HTML natively via CapacitorHttp on Android APK.',
               },
               {
                 key: 'expSnifferHlsMux' as const,
-                defaultOn: false,
-                titleTr: 'Akış Avcısı: HLS (.m3u8) → Tek MP4',
-                titleEn: 'Sniffer: HLS (.m3u8) → Single MP4',
-                descTr:
-                  'Bulunan şifresiz .m3u8 akışlarının segmentlerini uygun Referer ile indirip FFmpeg üzerinden tek MP4 dosyasına birleştirir.',
-                descEn:
-                  'Downloads unencrypted .m3u8 segments with matching Referer and muxes them into a single MP4 via FFmpeg.',
-              },
-              {
-                key: 'expSnifferInAppBrowser' as const,
-                defaultOn: false,
-                titleTr: 'Akış Avcısı: Uygulama İçi Tarayıcı',
-                titleEn: 'Sniffer: In-App Browser Capture',
-                descTr:
-                  'Android APK içinde sayfayı yerleşik tarayıcıda açar; JS ve iframe oynatıcılarının çektiği .m3u8 / .mp4 ağ isteklerini canlı yakalar.',
-                descEn:
-                  'Opens the page in an in-app Android WebView and live-captures .m3u8 / .mp4 network requests from JS/iframe players.',
+                Icon: Film,
+                titleTr: 'HLS (.m3u8) → Tek MP4 Birleştir',
+                titleEn: 'HLS (.m3u8) → Single MP4',
+                descTr: 'Şifresiz .m3u8 parçalarını uygun Referer ile indirip FFmpeg ile tek MP4 yapar.',
+                descEn: 'Downloads unencrypted .m3u8 segments and muxes them into MP4 via FFmpeg.',
               },
               {
                 key: 'expSnifferSizeProbe' as const,
-                defaultOn: false,
-                titleTr: 'Akış Avcısı: Boyut & Kalite Ölçer',
-                titleEn: 'Sniffer: Stream Size & Quality Probe',
-                descTr:
-                  'Yakalanan .mp4/.mp3 dosyalarının MB boyutunu ve .m3u8 akışlarının süre/çözünürlük bilgisini otomatik ölçüp kartta gösterir.',
-                descEn:
-                  'Probes file size (MB) for direct streams and duration/resolution for .m3u8 playlists automatically.',
+                Icon: Activity,
+                titleTr: 'Boyut & Kalite Ölçer',
+                titleEn: 'Stream Size & Quality Probe',
+                descTr: 'Yakalanan akışların MB boyutunu ve .m3u8 süre/çözünürlüğünü kartta gösterir.',
+                descEn: 'Probes file size (MB), duration and resolution for captured streams.',
+              },
+            ] as const;
+
+            const snifferUiItems = [
+              {
+                key: 'expSnifferInAppBrowser' as const,
+                Icon: MonitorSmartphone,
+                titleTr: 'Uygulama İçi Canlı Tarayıcı',
+                titleEn: 'In-App Live Capture Browser',
+                descTr: 'Sayfayı yerleşik tarayıcıda açar; oynatıcının çektiği .m3u8 / .mp4 isteklerini canlı yakalar.',
+                descEn: 'Opens pages in an in-app browser and live-captures .m3u8 / .mp4 network streams.',
               },
               {
                 key: 'expSnifferMiniPreview' as const,
-                defaultOn: false,
-                titleTr: 'Akış Avcısı: Küçük Akış Önizleme',
-                titleEn: 'Sniffer: Compact Stream Mini Preview',
-                descTr:
-                  'Bulunan akış kartlarında indirmeden önce hızlı kontrol için küçük yerleşik video/ses önizleme oynatıcısı açar.',
-                descEn:
-                  'Adds a compact inline video/audio mini preview player on detected stream cards before downloading.',
+                Icon: Play,
+                titleTr: 'Küçük Akış Önizleme Oynatıcısı',
+                titleEn: 'Compact Stream Mini Preview',
+                descTr: 'Bulunan akış kartlarında indirmeden önce hızlı kontrol için mini oynatıcı açar.',
+                descEn: 'Adds an inline mini video/audio preview player on captured stream cards.',
               },
               {
                 key: 'expSnifferKeepResults' as const,
-                defaultOn: false,
-                titleTr: 'Akış Avcısı: Yakalanan Akışları Koru',
-                titleEn: 'Sniffer: Keep Captured Streams on Return',
-                descTr:
-                  'İndirme başlattıktan sonra geri dönüldüğünde bulunan akış listesini korur; başarısız olursa baştan taramak gerekmez.',
-                descEn:
-                  'Preserves the captured stream list when returning from a download or error so you do not have to re-capture.',
+                Icon: Archive,
+                titleTr: 'Yakalanan Akışları Koru',
+                titleEn: 'Keep Captured Streams',
+                descTr: 'İndirme sonrası geri dönüldüğünde bulunan akış listesini silmez.',
+                descEn: 'Preserves the captured stream list across retries and navigation.',
               },
             ] as const;
-            const activeDlCount = dlExpItems.filter((it) =>
-              it.defaultOn ? prefs[it.key] !== false : Boolean(prefs[it.key])
+
+            const snifferActiveCount = [...snifferEngineItems, ...snifferUiItems].filter((s) =>
+              Boolean(prefs[s.key])
             ).length;
+
+            const accelConnections =
+              prefs.proDlRangeAccel === false ? 0 : prefs.proDlRangeConnections ?? 4;
+            const currentEngine: DownloadEngineId = prefs.downloadEngine ?? 'builtin';
+            const currentSubs: 'off' | 'tr' | 'en' | 'auto' = prefs.proDlDefaultSubtitles ?? 'off';
+
+            const branches = [
+              {
+                id: 'core' as const,
+                Icon: SlidersHorizontal,
+                labelTr: 'Temel',
+                labelEn: 'Core',
+                badge: `${coreActiveCount}/5`,
+              },
+              {
+                id: 'modules' as const,
+                Icon: Layers,
+                labelTr: 'Modüller',
+                labelEn: 'Modules',
+                badge: `${activeModulesCount}/5`,
+              },
+              {
+                id: 'tools' as const,
+                Icon: Wrench,
+                labelTr: 'Araçlar',
+                labelEn: 'Tools',
+                badge: `${activeToolsCount}/3`,
+              },
+              {
+                id: 'sniffer' as const,
+                Icon: Radar,
+                labelTr: 'Avcı',
+                labelEn: 'Sniffer',
+                badge: `${snifferActiveCount}/8`,
+              },
+            ] as const;
+
             return (
               <SettingsAccordionCard
                 icon={<Download className="h-4.5 w-4.5" />}
                 title={lang === 'tr' ? 'Bağlantı İndirici' : 'Link Downloader'}
                 subtitle={
                   lang === 'tr'
-                    ? 'Akıllı algılama, alt kutucuk seçici ve motor önerileri'
-                    : 'Smart detection, quality sheet & engine advisor'
+                    ? 'Hazır bir profil seçin veya modülleri tek tek özelleştirin'
+                    : 'Pick a preset profile or customize individual modules & tools'
                 }
-                badge={`${activeDlCount}/${dlExpItems.length} ${lang === 'tr' ? 'aktif' : 'on'}`}
+                badge={`${totalUiModules}/8 ${lang === 'tr' ? 'modül' : 'mod'}`}
                 defaultOpen={true}
               >
-                <div className="space-y-2.5">
-                  {dlExpItems.map((item) => {
-                    const checked = item.defaultOn ? prefs[item.key] !== false : Boolean(prefs[item.key]);
-                    return (
+                <div className="space-y-3">
+                  {/* Quick Profile Segmented Bar */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <span className="text-[11px] font-bold text-[var(--ink)]">
+                        {lang === 'tr' ? 'Hızlı Profil' : 'Quick Profile'}
+                      </span>
+                      <span className="font-mono-num text-[10.5px] font-semibold text-[var(--accent-text)]">
+                        {isLitePreset
+                          ? lang === 'tr'
+                            ? 'Sade · 0/8 modül'
+                            : 'Minimal · 0/8'
+                          : isHunterPreset
+                            ? lang === 'tr'
+                              ? 'Avcı & Hız · 3/8 modül'
+                              : 'Hunter & Speed · 3/8'
+                            : isFullProPreset
+                              ? lang === 'tr'
+                                ? 'Gelişmiş · 8/8 modül'
+                                : 'Advanced · 8/8'
+                              : lang === 'tr'
+                                ? `Özel seçim · ${totalUiModules}/8 modül`
+                                : `Custom · ${totalUiModules}/8`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1">
                       <button
-                        key={item.key}
                         type="button"
-                        role="switch"
-                        aria-checked={checked}
-                        onClick={() => {
+                        aria-pressed={isLitePreset}
+                        onClick={() =>
                           onChangePrefs((p) => ({
                             ...p,
-                            [item.key]: !checked,
-                          }));
-                        }}
-                        className="flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 text-left transition-colors hover:border-[var(--accent)]/50"
+                            expProDownloader: false,
+                            expDlShowQueueTab: false,
+                            expDlShowSnifferTab: false,
+                            expDlShowStudioHandoff: false,
+                            expDlShowEngineBar: false,
+                            expDlShowSpeedAndFolder: false,
+                            expDlShowTrimTool: false,
+                            expDlShowSponsorBlock: false,
+                            expDlShowSubtitlesAndCookie: false,
+                          }))
+                        }
+                        className={`flex min-h-[40px] items-center justify-center rounded-xl border px-2 text-center transition-all active:scale-[0.98] ${
+                          isLitePreset
+                            ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                            : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
                       >
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-[var(--ink)]">
-                            {lang === 'tr' ? item.titleTr : item.titleEn}
-                          </p>
-                          <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                            {lang === 'tr' ? item.descTr : item.descEn}
-                          </p>
-                        </div>
-                        <span className="morph-switch shrink-0" data-checked={checked ? 'true' : 'false'}>
-                          <span className="morph-switch-thumb" />
+                        <span
+                          className={`whitespace-nowrap break-normal text-[11.5px] font-bold ${
+                            isLitePreset ? 'text-[var(--accent-text)]' : ''
+                          }`}
+                        >
+                          {lang === 'tr' ? 'Sade' : 'Minimal'}
                         </span>
                       </button>
-                    );
-                  })}
-                  {/* Expanding/shrinking experimental Capture Browser toolbar controls */}
-                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)]/65 p-3">
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-[var(--ink)]">
-                        {lang === 'tr' ? 'Akış Tarayıcısı Araç Çubuğu' : 'Capture Browser Toolbar'}
-                      </span>
-                      <span className="text-[10px] font-medium text-[var(--muted)]">
-                        {lang === 'tr' ? 'Göster / Gizle' : 'Show / Hide'}
-                      </span>
-                    </div>
-                    <p className="mb-2 text-[10px] leading-snug text-[var(--muted)]">
-                      {lang === 'tr'
-                        ? 'Bir simgeye dokunup genişlet, tekrar dokunarak görünürlüğünü aç veya kapat.'
-                        : 'Tap an icon to expand it, then tap again to show or hide it in the browser.'}
-                    </p>
-                    <div className="flex w-full items-stretch gap-1.5">
-                      {(
-                        [
-                          {
-                            key: 'expSnifferShowUaToggle' as const,
-                            defaultOn: false,
-                            Icon: MonitorSmartphone,
-                            labelTr: 'Mobil / PC',
-                            labelEn: 'Mobile / PC',
-                          },
-                          {
-                            key: 'expSnifferShowCurlTool' as const,
-                            defaultOn: false,
-                            Icon: Terminal,
-                            labelTr: 'cURL / M3U8',
-                            labelEn: 'cURL / M3U8',
-                          },
-                          {
-                            key: 'expSnifferShowStatusBar' as const,
-                            defaultOn: true,
-                            Icon: PanelBottom,
-                            labelTr: 'Alt Durum',
-                            labelEn: 'Status Bar',
-                          },
-                        ] as const
-                      ).map((btn) => {
-                        const isOn = btn.defaultOn ? prefs[btn.key] !== false : Boolean(prefs[btn.key]);
-                        const isExpanded = expSnifferFocusedTool === btn.key;
-                        const BtnIcon = btn.Icon;
-                        const label = lang === 'tr' ? btn.labelTr : btn.labelEn;
-                        return (
-                          <button
-                            key={btn.key}
-                            type="button"
-                            aria-expanded={isExpanded}
-                            aria-pressed={isOn}
-                            aria-label={`${label}: ${
-                              isOn ? (lang === 'tr' ? 'Görünür' : 'Shown') : lang === 'tr' ? 'Gizli' : 'Hidden'
-                            }`}
-                            title={label}
-                            onClick={() => {
-                              if (!isExpanded) {
-                                setExpSnifferFocusedTool(btn.key);
-                              } else {
-                                onChangePrefs((p) => ({
-                                  ...p,
-                                  [btn.key]: !isOn,
-                                }));
-                              }
-                            }}
-                            className={`relative flex min-h-[46px] min-w-[44px] basis-0 items-center overflow-hidden rounded-xl border transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] focus:outline-none active:scale-[0.98] ${
-                              isExpanded
-                                ? 'grow-[3.8] justify-between gap-1.5 px-2.5 py-1.5 text-left'
-                                : 'grow-[0.8] justify-center p-1.5'
-                            } ${
-                              isOn
-                                ? isExpanded
-                                  ? 'border-[var(--accent)]/70 bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                                  : 'border-[var(--accent)]/45 bg-[var(--surface)] text-[var(--accent-text)]'
-                                : isExpanded
-                                  ? 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-sm'
-                                  : 'border-[var(--line)] bg-[var(--inset)]/80 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
-                            }`}
-                          >
-                            {isExpanded ? (
-                              <>
-                                <div className="flex min-w-0 flex-1 items-center gap-2">
-                                  <BtnIcon
-                                    className={`h-4 w-4 shrink-0 ${
-                                      isOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                                    }`}
-                                  />
-                                  <span className="truncate whitespace-nowrap break-normal text-[11px] font-bold leading-tight text-[var(--ink)]">
-                                    {label}
-                                  </span>
-                                </div>
-                                <span className="inline-flex w-[36px] shrink-0 items-center justify-end">
-                                  <span
-                                    className="morph-switch origin-right scale-[0.76]"
-                                    data-checked={isOn ? 'true' : 'false'}
-                                  >
-                                    <span className="morph-switch-thumb" />
-                                  </span>
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <BtnIcon className="h-4 w-4 shrink-0" />
-                                {isOn && (
-                                  <Check className="absolute right-1 top-1 h-2.5 w-2.5 text-[var(--accent)]" />
-                                )}
-                              </>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
 
-                    <div className="mt-3 border-t border-[var(--line)]/60 pt-2.5">
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-[var(--ink)]">
-                          {lang === 'tr' ? 'Varsayılan Tarayıcı Görünümü' : 'Default Browser Mode'}
+                      <button
+                        type="button"
+                        aria-pressed={isHunterPreset}
+                        onClick={() =>
+                          onChangePrefs((p) => ({
+                            ...p,
+                            expProDownloader: false,
+                            expDlShowQueueTab: false,
+                            expDlShowSnifferTab: true,
+                            expDlShowStudioHandoff: false,
+                            expDlShowEngineBar: true,
+                            expDlShowSpeedAndFolder: true,
+                            expDlShowTrimTool: false,
+                            expDlShowSponsorBlock: false,
+                            expDlShowSubtitlesAndCookie: false,
+                          }))
+                        }
+                        className={`flex min-h-[40px] items-center justify-center rounded-xl border px-2 text-center transition-all active:scale-[0.98] ${
+                          isHunterPreset
+                            ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                            : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        <span
+                          className={`whitespace-nowrap break-normal text-[11.5px] font-bold ${
+                            isHunterPreset ? 'text-[var(--accent-text)]' : ''
+                          }`}
+                        >
+                          {lang === 'tr' ? 'Avcı & Hız' : 'Hunter'}
                         </span>
-                      </div>
-                      <div className="flex w-full items-stretch gap-1.5">
-                        {(
-                          [
-                            {
-                              id: 'mobile' as const,
-                              Icon: Smartphone,
-                              labelTr: 'Mobil',
-                              labelEn: 'Mobile',
-                              tagTr: 'Telefon',
-                              tagEn: 'Phone',
-                            },
-                            {
-                              id: 'desktop' as const,
-                              Icon: Monitor,
-                              labelTr: 'PC',
-                              labelEn: 'Desktop',
-                              tagTr: 'Masaüstü',
-                              tagEn: 'Desktop',
-                            },
-                          ] as const
-                        ).map((modeOpt) => {
-                          const activeMode = (prefs.expSnifferBrowserMode || 'mobile') === modeOpt.id;
-                          const ModeIcon = modeOpt.Icon;
-                          const modeTitle = lang === 'tr' ? modeOpt.labelTr : modeOpt.labelEn;
-                          const modeSub = lang === 'tr' ? modeOpt.tagTr : modeOpt.tagEn;
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={isFullProPreset}
+                        onClick={() =>
+                          onChangePrefs((p) => ({
+                            ...p,
+                            expProDownloader: true,
+                            expDlShowQueueTab: true,
+                            expDlShowSnifferTab: true,
+                            expDlShowStudioHandoff: true,
+                            expDlShowEngineBar: true,
+                            expDlShowSpeedAndFolder: true,
+                            expDlShowTrimTool: true,
+                            expDlShowSponsorBlock: true,
+                            expDlShowSubtitlesAndCookie: true,
+                          }))
+                        }
+                        className={`flex min-h-[40px] items-center justify-center rounded-xl border px-2 text-center transition-all active:scale-[0.98] ${
+                          isFullProPreset
+                            ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                            : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        <span
+                          className={`whitespace-nowrap break-normal text-[11.5px] font-bold ${
+                            isFullProPreset ? 'text-[var(--accent-text)]' : ''
+                          }`}
+                        >
+                          {lang === 'tr' ? 'Gelişmiş' : 'Advanced'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Expanding 4-Branch Category Rail */}
+                  <div
+                    role="tablist"
+                    aria-label={lang === 'tr' ? 'Bağlantı indirici ayar dalları' : 'Downloader setting branches'}
+                    className="flex w-full items-stretch gap-1.5"
+                  >
+                    {branches.map((br) => {
+                      const active = expDlBranch === br.id;
+                      const BrIcon = br.Icon;
+                      const brLabel = lang === 'tr' ? br.labelTr : br.labelEn;
+                      return (
+                        <button
+                          key={br.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          aria-label={`${brLabel} (${br.badge})`}
+                          title={brLabel}
+                          onClick={() => setExpDlBranch(br.id)}
+                          className={`flex min-h-[46px] min-w-[44px] basis-0 items-center overflow-hidden rounded-xl border transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] focus:outline-none active:scale-[0.98] ${
+                            active
+                              ? 'grow-[3.2] justify-between gap-2 border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-1.5 text-left text-[var(--ink)] shadow-sm'
+                              : 'grow-[0.85] justify-center border-[var(--line)] bg-[var(--inset)]/80 p-1.5 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {active ? (
+                            <>
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <BrIcon className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                                <span className="whitespace-nowrap break-normal text-[11px] font-bold leading-tight text-[var(--ink)]">
+                                  {brLabel}
+                                </span>
+                              </div>
+                              <span className="shrink-0 font-mono-num text-[10px] font-bold text-[var(--accent-text)]">
+                                {br.badge}
+                              </span>
+                            </>
+                          ) : (
+                            <BrIcon className="h-4 w-4 shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Branch 1: Core Flow & Header/Input Checkboxes */}
+                  {expDlBranch === 'core' && (
+                    <div className="space-y-2.5">
+                      <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                        {coreSwitches.map((item) => {
+                          const checked = item.defaultOn ? prefs[item.key] !== false : Boolean(prefs[item.key]);
+                          const CoreIcon = item.Icon;
+                          const isSecondary = item.tone === 'secondary';
                           return (
                             <button
-                              key={modeOpt.id}
+                              key={item.key}
                               type="button"
-                              aria-pressed={activeMode}
-                              aria-label={`${modeTitle} (${modeSub})`}
-                              title={`${modeTitle} · ${modeSub}`}
+                              role="switch"
+                              aria-checked={checked}
                               onClick={() =>
                                 onChangePrefs((p) => ({
                                   ...p,
-                                  expSnifferBrowserMode: modeOpt.id,
+                                  [item.key]: !checked,
                                 }))
                               }
-                              className={`relative flex min-h-[46px] min-w-[48px] basis-0 items-center overflow-hidden rounded-xl border transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] focus:outline-none active:scale-[0.98] ${
-                                activeMode
-                                  ? 'grow-[3.8] justify-between gap-2 border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-1.5 text-left text-[var(--accent-text)] shadow-sm'
-                                  : 'grow-[0.85] justify-center border-[var(--line)] bg-[var(--inset)]/80 p-1.5 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                              className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
+                                checked
+                                  ? isSecondary
+                                    ? 'bg-[var(--accent-end-soft)]/55'
+                                    : 'bg-[var(--accent-soft)]/55'
+                                  : 'hover:bg-[var(--surface)]/45'
                               }`}
                             >
-                              {activeMode ? (
-                                <>
-                                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                                    <ModeIcon className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                                    <div className="min-w-0">
-                                      <span className="block truncate whitespace-nowrap break-normal text-[11px] font-bold leading-tight text-[var(--ink)]">
-                                        {modeTitle}
-                                      </span>
-                                      <span className="block truncate whitespace-nowrap text-[10px] leading-tight text-[var(--accent-text)]/80">
-                                        {modeSub}
-                                      </span>
-                                    </div>
+                              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                <span
+                                  className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                    checked
+                                      ? isSecondary
+                                        ? 'bg-[var(--accent-end-soft)] text-[var(--accent-end)]'
+                                        : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                      : 'bg-[var(--surface)] text-[var(--muted)]'
+                                  }`}
+                                >
+                                  <CoreIcon className="h-3.5 w-3.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                                    {lang === 'tr' ? item.titleTr : item.titleEn}
+                                  </p>
+                                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                                    {lang === 'tr' ? item.descTr : item.descEn}
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="morph-switch shrink-0" data-checked={checked ? 'true' : 'false'}>
+                                <span className="morph-switch-thumb" />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                        <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/65 px-3.5 py-2.5">
+                          <span className="text-[11px] font-bold text-[var(--ink)]">
+                            {lang === 'tr' ? 'Giriş & Başlık Öğeleri' : 'Input & Header Elements'}
+                          </span>
+                          <span className="font-mono-num text-[10.5px] font-bold text-[var(--accent-text)]">
+                            {coreDisplayCheckboxes.filter((c) => c.checked).length}/{coreDisplayCheckboxes.length}
+                          </span>
+                        </div>
+                        <div className="divide-y divide-[var(--line)]/55">
+                          {coreDisplayCheckboxes.map((cb) => {
+                            const DisplayIcon = cb.Icon;
+                            const isSecondary = cb.tone === 'secondary';
+                            return (
+                              <button
+                                key={cb.key}
+                                type="button"
+                                role="checkbox"
+                                aria-checked={cb.checked}
+                                onClick={() =>
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    [cb.key]: !cb.checked,
+                                  }))
+                                }
+                                className={`flex min-h-[50px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-[var(--surface)]/70 ${
+                                  cb.checked
+                                    ? isSecondary
+                                      ? 'bg-[var(--accent-end-soft)]/55'
+                                      : 'bg-[var(--accent-soft)]/55'
+                                    : 'hover:bg-[var(--surface)]/45'
+                                }`}
+                              >
+                                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                  <span
+                                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                      cb.checked
+                                        ? isSecondary
+                                          ? 'bg-[var(--accent-end-soft)] text-[var(--accent-end)]'
+                                          : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                                    }`}
+                                  >
+                                    <DisplayIcon className="h-3.5 w-3.5" />
+                                  </span>
+                                  <div className="min-w-0">
+                                    <span className="block break-normal text-[11.5px] font-bold leading-tight text-[var(--ink)]">
+                                      {lang === 'tr' ? cb.labelTr : cb.labelEn}
+                                    </span>
+                                    <span className="mt-0.5 block break-normal text-[10px] leading-snug text-[var(--muted)]">
+                                      {lang === 'tr' ? cb.subTr : cb.subEn}
+                                    </span>
                                   </div>
-                                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                                </>
-                              ) : (
-                                <ModeIcon className="h-4 w-4 shrink-0" />
-                              )}
+                                </div>
+                                <span
+                                  className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
+                                    cb.checked
+                                      ? isSecondary
+                                        ? 'border-[var(--accent-end)] bg-[var(--accent-end)] text-white shadow-sm'
+                                        : 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
+                                      : 'border-[var(--line)] bg-[var(--surface)]'
+                                  }`}
+                                >
+                                  {cb.checked && <Check className="h-3 w-3 stroke-[2.75]" />}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Branch 2: Modern Single-Level Divider Modules List + Segmented Speed & Engine Bars */}
+                  {expDlBranch === 'modules' && (
+                    <div className="space-y-2.5">
+                      <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                        <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/70 px-3.5 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-bold text-[var(--ink)]">
+                              {lang === 'tr' ? 'Arayüz Modülleri' : 'Interface Modules'}
+                            </span>
+                            <span className="font-mono-num text-[10.5px] font-bold text-[var(--accent-text)]">
+                              {activeModulesCount}/5
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextAll = activeModulesCount < 5;
+                              onChangePrefs((p) => ({
+                                ...p,
+                                expDlShowQueueTab: nextAll,
+                                expDlShowSnifferTab: nextAll,
+                                expDlShowStudioHandoff: nextAll,
+                                expDlShowEngineBar: nextAll,
+                                expDlShowSpeedAndFolder: nextAll,
+                              }));
+                            }}
+                            className="flex min-h-[30px] items-center rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.97]"
+                          >
+                            {activeModulesCount < 5
+                              ? lang === 'tr'
+                                ? 'Tümünü Aç'
+                                : 'Enable All'
+                              : lang === 'tr'
+                                ? 'Tümünü Kapat'
+                                : 'Disable All'}
+                          </button>
+                        </div>
+
+                        <div className="divide-y divide-[var(--line)]/55">
+                          {moduleCheckboxes.map((cb) => {
+                            const ModIcon = cb.Icon;
+                            return (
+                              <button
+                                key={cb.key}
+                                type="button"
+                                role="checkbox"
+                                aria-checked={cb.checked}
+                                onClick={() =>
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    [cb.key]: !cb.checked,
+                                  }))
+                                }
+                                className={`flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors active:bg-[var(--surface)]/70 ${
+                                  cb.checked ? 'bg-[var(--accent-soft)]/35' : 'hover:bg-[var(--surface)]/45'
+                                }`}
+                              >
+                                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                  <span
+                                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                      cb.checked
+                                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                                    }`}
+                                  >
+                                    <ModIcon className="h-3.5 w-3.5" />
+                                  </span>
+                                  <div className="min-w-0">
+                                    <span className="block break-normal text-[11.5px] font-bold leading-tight text-[var(--ink)]">
+                                      {lang === 'tr' ? cb.labelTr : cb.labelEn}
+                                    </span>
+                                    <span className="mt-0.5 block break-normal text-[10px] leading-snug text-[var(--muted)]">
+                                      {lang === 'tr' ? cb.subTr : cb.subEn}
+                                    </span>
+                                  </div>
+                                </div>
+                                <span
+                                  className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
+                                    cb.checked
+                                      ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
+                                      : 'border-[var(--line)] bg-[var(--surface)]'
+                                  }`}
+                                >
+                                  {cb.checked && <Check className="h-3 w-3 stroke-[2.75]" />}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Parallel Range Accelerator Segmented Track Bar */}
+                      <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+                            <Zap className="h-3.5 w-3.5 text-[var(--accent)]" />
+                            {lang === 'tr' ? 'Paralel İndirme Hızı' : 'Parallel Download Speed'}
+                          </span>
+                          <span className="font-mono-num text-[10.5px] font-bold text-[var(--accent-text)]">
+                            {accelConnections === 0
+                              ? lang === 'tr'
+                                ? 'Kapalı'
+                                : 'Off'
+                              : lang === 'tr'
+                                ? `${accelConnections}× Parça`
+                                : `${accelConnections}× Parts`}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-5 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                          {([0, 2, 4, 6, 8] as const).map((level) => {
+                            const active = accelConnections === level;
+                            return (
+                              <button
+                                key={level}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() =>
+                                  onChangePrefs((p) =>
+                                    level === 0
+                                      ? {...p, proDlRangeAccel: false}
+                                      : {
+                                          ...p,
+                                          proDlRangeAccel: true,
+                                          proDlRangeConnections: level,
+                                          concurrentFragments: level,
+                                        }
+                                  )
+                                }
+                                className={`flex min-h-[38px] items-center justify-center rounded-lg border px-1 font-mono-num text-[11px] font-bold transition-all active:scale-[0.97] ${
+                                  active
+                                    ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                                    : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                {level === 0 ? (lang === 'tr' ? 'Kapalı' : 'Off') : `${level}×`}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Default Engine Unified Segmented Track Bar */}
+                      <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[var(--ink)]">
+                            {lang === 'tr' ? 'Varsayılan İndirme Motoru' : 'Default Download Engine'}
+                          </span>
+                          <span className="text-[10.5px] font-bold text-[var(--accent-text)]">
+                            {currentEngine === 'builtin'
+                              ? 'Morph'
+                              : currentEngine === 'newpipe'
+                                ? 'NewPipe'
+                                : currentEngine === 'ytdlp_native'
+                                  ? 'yt-dlp'
+                                  : 'Cobalt'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                          {(
+                            [
+                              {id: 'builtin' as const, label: 'Morph'},
+                              {id: 'newpipe' as const, label: 'NewPipe'},
+                              {id: 'ytdlp_native' as const, label: 'yt-dlp'},
+                              {id: 'cobalt' as const, label: 'Cobalt'},
+                            ] as const
+                          ).map((eng) => {
+                            const active = currentEngine === eng.id;
+                            return (
+                              <button
+                                key={eng.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() =>
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    downloadEngine: eng.id,
+                                  }))
+                                }
+                                className={`flex min-h-[38px] items-center justify-center rounded-lg border px-1 break-normal text-[11px] font-bold transition-all active:scale-[0.97] ${
+                                  active
+                                    ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                                    : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                {eng.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Branch 3: Single-Download Tools & Defaults */}
+                  {expDlBranch === 'tools' && (
+                    <div className="space-y-2.5">
+                      <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                        <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/65 px-3.5 py-2.5">
+                          <span className="text-[11px] font-bold text-[var(--ink)]">
+                            {lang === 'tr'
+                              ? 'İndirme Araç Şeridi'
+                              : 'Download Tool Strip'}
+                          </span>
+                          <span className="font-mono-num text-[10.5px] font-bold text-[var(--accent-text)]">
+                            {activeToolsCount}/3
+                          </span>
+                        </div>
+                        <div className="divide-y divide-[var(--line)]/55">
+                          {toolCheckboxes.map((cb) => {
+                            const ToolIcon = cb.Icon;
+                            return (
+                              <button
+                                key={cb.key}
+                                type="button"
+                                role="checkbox"
+                                aria-checked={cb.checked}
+                                onClick={() =>
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    [cb.key]: !cb.checked,
+                                  }))
+                                }
+                                className={`flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors active:bg-[var(--surface)]/70 ${
+                                  cb.checked ? 'bg-[var(--accent-soft)]/35' : 'hover:bg-[var(--surface)]/45'
+                                }`}
+                              >
+                                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                  <span
+                                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                      cb.checked
+                                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                                    }`}
+                                  >
+                                    <ToolIcon className="h-3.5 w-3.5" />
+                                  </span>
+                                  <div className="min-w-0">
+                                    <span className="block break-normal text-[11.5px] font-bold leading-tight text-[var(--ink)]">
+                                      {lang === 'tr' ? cb.labelTr : cb.labelEn}
+                                    </span>
+                                    <span className="mt-0.5 block break-normal text-[10px] leading-snug text-[var(--muted)]">
+                                      {lang === 'tr' ? cb.subTr : cb.subEn}
+                                    </span>
+                                  </div>
+                                </div>
+                                <span
+                                  className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
+                                    cb.checked
+                                      ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
+                                      : 'border-[var(--line)] bg-[var(--surface)]'
+                                  }`}
+                                >
+                                  {cb.checked && <Check className="h-3 w-3 stroke-[2.75]" />}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Default Subtitles Segmented Track Bar */}
+                      <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[var(--ink)]">
+                            {lang === 'tr' ? 'Varsayılan Altyazı Gömme' : 'Default Subtitle Embed'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                          {(
+                            [
+                              {id: 'off' as const, labelTr: 'Kapalı', labelEn: 'Off'},
+                              {id: 'tr' as const, labelTr: 'Türkçe', labelEn: 'TR'},
+                              {id: 'en' as const, labelTr: 'İngilizce', labelEn: 'EN'},
+                              {id: 'auto' as const, labelTr: 'Oto', labelEn: 'Auto'},
+                            ] as const
+                          ).map((subOpt) => {
+                            const active = currentSubs === subOpt.id;
+                            return (
+                              <button
+                                key={subOpt.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() =>
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    proDlDefaultSubtitles: subOpt.id,
+                                  }))
+                                }
+                                className={`flex min-h-[38px] items-center justify-center rounded-lg border px-1 break-normal text-[11px] font-bold transition-all active:scale-[0.97] ${
+                                  active
+                                    ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                                    : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                {lang === 'tr' ? subOpt.labelTr : subOpt.labelEn}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Tool Defaults Switches — Unified Hairline Card */}
+                      <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                        {(
+                          [
+                            {
+                              key: 'proDlSponsorBlockDefault' as const,
+                              Icon: ShieldCheck,
+                              defaultOn: false,
+                              titleTr: 'SponsorBlock Varsayılan Açık',
+                              titleEn: 'SponsorBlock Enabled by Default',
+                              descTr: 'Yeni açılan videolarda sponsor, giriş ve çıkış bölümlerini otomatik atlamayı açar.',
+                              descEn: 'Enables automatic sponsor/intro/outro skipping by default.',
+                            },
+                            {
+                              key: 'proDlEmbedMetadata' as const,
+                              Icon: FileText,
+                              defaultOn: true,
+                              titleTr: 'Bölüm & ID3 Etiketlerini Göm',
+                              titleEn: 'Embed Chapters & ID3 Tags',
+                              descTr: 'Desteklenen medya dosyalarına video bölümlerini, kapak ve sanatçı bilgisini işler.',
+                              descEn: 'Writes chapter markers, cover art, and ID3 tags when supported.',
+                            },
+                            {
+                              key: 'proDlSaveHistory' as const,
+                              Icon: Archive,
+                              defaultOn: true,
+                              titleTr: 'İndirme Geçmişini Kaydet',
+                              titleEn: 'Save Download History',
+                              descTr: 'Tamamlanan bağlantıları geçmiş listesinde saklayarak tekrar indirmeyi kolaylaştırır.',
+                              descEn: 'Stores completed links in history for quick re-downloads.',
+                            },
+                          ] as const
+                        ).map((sw) => {
+                          const checked = sw.defaultOn ? prefs[sw.key] !== false : Boolean(prefs[sw.key]);
+                          const SwIcon = sw.Icon;
+                          return (
+                            <button
+                              key={sw.key}
+                              type="button"
+                              role="switch"
+                              aria-checked={checked}
+                              onClick={() =>
+                                onChangePrefs((p) => ({
+                                  ...p,
+                                  [sw.key]: !checked,
+                                }))
+                              }
+                              className={`flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
+                                checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                              }`}
+                            >
+                              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                <span
+                                  className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                    checked
+                                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                      : 'bg-[var(--surface)] text-[var(--muted)]'
+                                  }`}
+                                >
+                                  <SwIcon className="h-3.5 w-3.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                                    {lang === 'tr' ? sw.titleTr : sw.titleEn}
+                                  </p>
+                                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                                    {lang === 'tr' ? sw.descTr : sw.descEn}
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="morph-switch shrink-0" data-checked={checked ? 'true' : 'false'}>
+                                <span className="morph-switch-thumb" />
+                              </span>
                             </button>
                           );
                         })}
                       </div>
                     </div>
-                  </div>
+                  )}
+
+                  {/* Branch 4: Stream Sniffer Engine & In-App Capture Browser */}
+                  {expDlBranch === 'sniffer' && (
+                    <div className="space-y-2.5">
+                      <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                        <div className="border-b border-[var(--line)]/65 px-3.5 py-2.5">
+                          <p className="text-[11px] font-bold text-[var(--ink)]">
+                            {lang === 'tr' ? 'Tarama & HLS Motoru' : 'Sniffing & HLS Engine'}
+                          </p>
+                        </div>
+                        <div className="divide-y divide-[var(--line)]/55">
+                          {snifferEngineItems.map((item) => {
+                            const checked = Boolean(prefs[item.key]);
+                            const SniffIcon = item.Icon;
+                            return (
+                              <button
+                                key={item.key}
+                                type="button"
+                                role="switch"
+                                aria-checked={checked}
+                                onClick={() =>
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    [item.key]: !checked,
+                                  }))
+                                }
+                                className={`flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
+                                  checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                                }`}
+                              >
+                                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                  <span
+                                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                      checked
+                                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                                    }`}
+                                  >
+                                    <SniffIcon className="h-3.5 w-3.5" />
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                                      {lang === 'tr' ? item.titleTr : item.titleEn}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                                      {lang === 'tr' ? item.descTr : item.descEn}
+                                    </p>
+                                  </div>
+                                </div>
+                                <span className="morph-switch shrink-0" data-checked={checked ? 'true' : 'false'}>
+                                  <span className="morph-switch-thumb" />
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                        <div className="border-b border-[var(--line)]/65 px-3.5 py-2.5">
+                          <p className="text-[11px] font-bold text-[var(--ink)]">
+                            {lang === 'tr' ? 'Tarayıcı & Yakalama Akışı' : 'Browser & Capture Behavior'}
+                          </p>
+                        </div>
+                        <div className="divide-y divide-[var(--line)]/55">
+                          {snifferUiItems.map((item) => {
+                            const checked = Boolean(prefs[item.key]);
+                            const UiIcon = item.Icon;
+                            return (
+                              <button
+                                key={item.key}
+                                type="button"
+                                role="switch"
+                                aria-checked={checked}
+                                onClick={() =>
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    [item.key]: !checked,
+                                  }))
+                                }
+                                className={`flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
+                                  checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+                                }`}
+                              >
+                                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                  <span
+                                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                      checked
+                                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                                    }`}
+                                  >
+                                    <UiIcon className="h-3.5 w-3.5" />
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                                      {lang === 'tr' ? item.titleTr : item.titleEn}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                                      {lang === 'tr' ? item.descTr : item.descEn}
+                                    </p>
+                                  </div>
+                                </div>
+                                <span className="morph-switch shrink-0" data-checked={checked ? 'true' : 'false'}>
+                                  <span className="morph-switch-thumb" />
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Expanding/shrinking experimental Capture Browser toolbar controls */}
+                      <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[var(--ink)]">
+                            {lang === 'tr' ? 'Akış Tarayıcısı Araç Çubuğu' : 'Capture Browser Toolbar'}
+                          </span>
+                          <span className="text-[10px] font-medium text-[var(--muted)]">
+                            {lang === 'tr' ? 'Göster / Gizle' : 'Show / Hide'}
+                          </span>
+                        </div>
+                        <p className="mb-2 text-[10px] leading-snug text-[var(--muted)]">
+                          {lang === 'tr'
+                            ? 'Bir simgeye dokunup genişlet, tekrar dokunarak görünürlüğünü aç veya kapat.'
+                            : 'Tap an icon to expand it, then tap again to show or hide it in the browser.'}
+                        </p>
+                        <div className="flex w-full items-stretch gap-1.5">
+                          {(
+                            [
+                              {
+                                key: 'expSnifferShowUaToggle' as const,
+                                defaultOn: false,
+                                Icon: MonitorSmartphone,
+                                labelTr: 'Mobil / PC',
+                                labelEn: 'Mobile / PC',
+                              },
+                              {
+                                key: 'expSnifferShowCurlTool' as const,
+                                defaultOn: false,
+                                Icon: Terminal,
+                                labelTr: 'cURL / M3U8',
+                                labelEn: 'cURL / M3U8',
+                              },
+                              {
+                                key: 'expSnifferShowStatusBar' as const,
+                                defaultOn: true,
+                                Icon: PanelBottom,
+                                labelTr: 'Alt Durum',
+                                labelEn: 'Status Bar',
+                              },
+                            ] as const
+                          ).map((btn) => {
+                            const isOn = btn.defaultOn ? prefs[btn.key] !== false : Boolean(prefs[btn.key]);
+                            const isExpanded = expSnifferFocusedTool === btn.key;
+                            const BtnIcon = btn.Icon;
+                            const label = lang === 'tr' ? btn.labelTr : btn.labelEn;
+                            return (
+                              <button
+                                key={btn.key}
+                                type="button"
+                                aria-expanded={isExpanded}
+                                aria-pressed={isOn}
+                                aria-label={`${label}: ${
+                                  isOn ? (lang === 'tr' ? 'Görünür' : 'Shown') : lang === 'tr' ? 'Gizli' : 'Hidden'
+                                }`}
+                                title={label}
+                                onClick={() => {
+                                  if (!isExpanded) {
+                                    setExpSnifferFocusedTool(btn.key);
+                                  } else {
+                                    onChangePrefs((p) => ({
+                                      ...p,
+                                      [btn.key]: !isOn,
+                                    }));
+                                  }
+                                }}
+                                className={`relative flex min-h-[46px] min-w-[44px] basis-0 items-center overflow-hidden rounded-xl border transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] focus:outline-none active:scale-[0.98] ${
+                                  isExpanded
+                                    ? 'grow-[3.8] justify-between gap-1.5 px-2.5 py-1.5 text-left'
+                                    : 'grow-[0.8] justify-center p-1.5'
+                                } ${
+                                  isOn
+                                    ? isExpanded
+                                      ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                                      : 'border-[var(--accent)]/45 bg-[var(--surface)] text-[var(--accent-text)]'
+                                    : isExpanded
+                                      ? 'border-[var(--line)] bg-[var(--surface)]/75 text-[var(--ink)] shadow-sm'
+                                      : 'border-[var(--line)] bg-[var(--paper)]/60 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                {isExpanded ? (
+                                  <>
+                                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                                      <BtnIcon
+                                        className={`h-4 w-4 shrink-0 ${
+                                          isOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                                        }`}
+                                      />
+                                      <span className="whitespace-nowrap break-normal text-[11px] font-bold leading-tight text-[var(--ink)]">
+                                        {label}
+                                      </span>
+                                    </div>
+                                    <span className="inline-flex w-[36px] shrink-0 items-center justify-end">
+                                      <span
+                                        className="morph-switch origin-right scale-[0.76]"
+                                        data-checked={isOn ? 'true' : 'false'}
+                                      >
+                                        <span className="morph-switch-thumb" />
+                                      </span>
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <BtnIcon className="h-4 w-4 shrink-0" />
+                                    {isOn && (
+                                      <Check className="absolute right-1 top-1 h-2.5 w-2.5 text-[var(--accent)]" />
+                                    )}
+                                  </>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="mt-3 border-t border-[var(--line)]/60 pt-2.5">
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-[var(--ink)]">
+                              {lang === 'tr' ? 'Varsayılan Tarayıcı Görünümü' : 'Default Browser Mode'}
+                            </span>
+                          </div>
+                          <div className="flex w-full items-stretch gap-1.5">
+                            {(
+                              [
+                                {
+                                  id: 'mobile' as const,
+                                  Icon: Smartphone,
+                                  labelTr: 'Mobil',
+                                  labelEn: 'Mobile',
+                                  tagTr: 'Telefon',
+                                  tagEn: 'Phone',
+                                },
+                                {
+                                  id: 'desktop' as const,
+                                  Icon: Monitor,
+                                  labelTr: 'PC',
+                                  labelEn: 'Desktop',
+                                  tagTr: 'Masaüstü',
+                                  tagEn: 'Desktop',
+                                },
+                              ] as const
+                            ).map((modeOpt) => {
+                              const activeMode = (prefs.expSnifferBrowserMode || 'mobile') === modeOpt.id;
+                              const ModeIcon = modeOpt.Icon;
+                              const modeTitle = lang === 'tr' ? modeOpt.labelTr : modeOpt.labelEn;
+                              const modeSub = lang === 'tr' ? modeOpt.tagTr : modeOpt.tagEn;
+                              return (
+                                <button
+                                  key={modeOpt.id}
+                                  type="button"
+                                  aria-pressed={activeMode}
+                                  aria-label={`${modeTitle} (${modeSub})`}
+                                  title={`${modeTitle} · ${modeSub}`}
+                                  onClick={() =>
+                                    onChangePrefs((p) => ({
+                                      ...p,
+                                      expSnifferBrowserMode: modeOpt.id,
+                                    }))
+                                  }
+                                  className={`relative flex min-h-[46px] min-w-[48px] basis-0 items-center overflow-hidden rounded-xl border transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] focus:outline-none active:scale-[0.98] ${
+                                    activeMode
+                                      ? 'grow-[3.8] justify-between gap-2 border-[var(--accent)]/60 bg-[var(--surface)] px-3 py-1.5 text-left text-[var(--accent-text)] shadow-sm'
+                                      : 'grow-[0.85] justify-center border-[var(--line)] bg-[var(--paper)]/60 p-1.5 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                                  }`}
+                                >
+                                  {activeMode ? (
+                                    <>
+                                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                                        <ModeIcon className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                                        <div className="min-w-0">
+                                          <span className="block whitespace-nowrap break-normal text-[11px] font-bold leading-tight text-[var(--ink)]">
+                                            {modeTitle}
+                                          </span>
+                                          <span className="block whitespace-nowrap text-[10px] leading-tight text-[var(--accent-text)]/80">
+                                            {modeSub}
+                                          </span>
+                                        </div>
+                                      </div>
+                                      <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                                    </>
+                                  ) : (
+                                    <ModeIcon className="h-4 w-4 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </SettingsAccordionCard>
             );
@@ -5006,7 +6218,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         href={`${GITHUB_REPO_URL}/releases/latest`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex min-h-[48px] min-w-0 items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                        className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
                       >
                         <Download className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                         <span className="text-center leading-tight">
@@ -5020,7 +6232,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       onClick={onApplyUpdate}
                       disabled={(!isOnline && !apkDownloaded) || Boolean(updateDownload?.active)}
-                      className="flex min-h-[48px] min-w-0 items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-60"
+                      className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-60"
                     >
                       {updateDownload?.active ? (
                         <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-text)]" />
@@ -5047,7 +6259,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   href={normalizeMorphRepoUrl(updateInfo?.repoUrl ?? GITHUB_REPO_URL)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex min-h-[48px] min-w-0 items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                  className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
                 >
                   <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                   <span className="text-center leading-tight">{t('OpenGithubRepo', lang)}</span>

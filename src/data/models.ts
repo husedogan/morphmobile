@@ -664,8 +664,28 @@ export interface Prefs {
   expDlQualitySheet?: boolean;
   /** Experimental (default true): Automatic engine fallback timeline & smart recovery advisor on download errors */
   expDlErrorAdvisor?: boolean;
-  /** Experimental (default false): Show full Pro Link Downloader controls (Queue, Sniffer, Trim, SponsorBlock, Subtitles, Engine Bar) */
+  /** Experimental (default false): Master preset toggle for Pro Link Downloader modules (individual modules below can override independently) */
   expProDownloader?: boolean;
+  /** Experimental modular override: Show Queue tab in Link Downloader (falls back to expProDownloader when undefined) */
+  expDlShowQueueTab?: boolean;
+  /** Experimental modular override: Show Stream Sniffer tab in Link Downloader (falls back to expProDownloader when undefined) */
+  expDlShowSnifferTab?: boolean;
+  /** Experimental modular override: Show quick handoff buttons (To Video Editor / To Audio Studio) */
+  expDlShowStudioHandoff?: boolean;
+  /** Experimental modular override: Show 4-column Download Engine selector bar inside Link Downloader */
+  expDlShowEngineBar?: boolean;
+  /** Experimental modular override: Show Accelerator (2x-8x) & Auto-Folder tiles inside Link Downloader */
+  expDlShowSpeedAndFolder?: boolean;
+  /** Experimental modular override: Show Trim Range tool inside Link Downloader tools strip */
+  expDlShowTrimTool?: boolean;
+  /** Experimental modular override: Show SponsorBlock tool inside Link Downloader tools strip */
+  expDlShowSponsorBlock?: boolean;
+  /** Experimental modular override: Show Subtitles, Chapters & Cookie Profile tool inside Link Downloader */
+  expDlShowSubtitlesAndCookie?: boolean;
+  /** Experimental (default true): Show supported platform icons row under empty link input */
+  expDlShowSupportedIcons?: boolean;
+  /** Experimental (default true): Show History shortcut button in Link Downloader header */
+  expDlShowHistoryBtn?: boolean;
   /** Experimental (default true): Auto-follow <iframe> & embedded players up to 2 levels in Stream Sniffer */
   expSnifferIframeFollow?: boolean;
   /** Experimental (default true): Send/edit custom Referer & User-Agent headers in Stream Sniffer & Downloader */

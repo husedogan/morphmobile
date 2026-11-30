@@ -682,6 +682,11 @@ export function applyThemeTokens(
     : ensureWhiteInkSurface(palette.accentEnd, 4.5);
   const accentText = ensureAccentTextContrast(palette.accent, palette.surface, isDark);
   const dangerColor = isDark ? '#F87171' : '#DC2626';
+  const [ar, ag, ab] = hexToRgb(palette.accent);
+  const [er, eg, eb] = hexToRgb(palette.accentEnd);
+  const softAlpha = isDark ? 0.16 : 0.12;
+  const accentSoft = `rgba(${ar}, ${ag}, ${ab}, ${softAlpha})`;
+  const accentEndSoft = `rgba(${er}, ${eg}, ${eb}, ${softAlpha})`;
 
   if (typeof document === 'undefined') {
     return isDark;
@@ -702,6 +707,8 @@ export function applyThemeTokens(
   root.style.setProperty('--line', palette.line);
   root.style.setProperty('--accent', palette.accent);
   root.style.setProperty('--accent-end', palette.accentEnd);
+  root.style.setProperty('--accent-soft', accentSoft);
+  root.style.setProperty('--accent-end-soft', accentEndSoft);
   root.style.setProperty('--accent-btn-start', accentBtnStart);
   root.style.setProperty('--accent-btn-end', accentBtnEnd);
   root.style.setProperty('--accent-ink', accentInk);

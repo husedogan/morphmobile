@@ -26,6 +26,7 @@ import {
   Sliders,
   Sparkles,
   Trash2,
+  Volume2,
   Workflow,
   Zap,
 } from 'lucide-react';
@@ -235,21 +236,37 @@ interface SettingsProTabProps {
 }
 
 const ToggleRow: React.FC<{
+  icon?: React.ReactNode;
   title: string;
   desc: string;
   checked: boolean;
   onToggle: () => void;
-}> = ({title, desc, checked, onToggle}) => (
+}> = ({icon, title, desc, checked, onToggle}) => (
   <button
     type="button"
     onClick={onToggle}
     role="switch"
     aria-checked={checked}
-    className="flex min-h-[52px] w-full items-center justify-between gap-3 py-2.5 text-left"
+    className={`flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-[var(--surface)]/70 ${
+      checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
+    }`}
   >
-    <div className="min-w-0">
-      <p className="text-xs font-bold text-[var(--ink)]">{title}</p>
-      <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{desc}</p>
+    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      {icon && (
+        <span
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+            checked
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'bg-[var(--surface)] text-[var(--muted)]'
+          }`}
+        >
+          {icon}
+        </span>
+      )}
+      <div className="min-w-0">
+        <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">{title}</p>
+        <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{desc}</p>
+      </div>
     </div>
     <span className="morph-switch shrink-0" data-checked={checked ? 'true' : 'false'}>
       <span className="morph-switch-thumb" />
@@ -316,8 +333,9 @@ export const SettingsDownloadsExtra: React.FC<{
         defaultOpen={false}
       >
         <div className="space-y-3">
-          <div className="divide-y divide-[var(--line)]">
+          <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
             <ToggleRow
+              icon={<Zap className="h-3.5 w-3.5" />}
               title={isTr ? 'Paralel Parçalı Hızlandırıcı (HTTP Range)' : 'Parallel Chunked Accelerator (HTTP Range)'}
               desc={
                 isTr
@@ -330,6 +348,7 @@ export const SettingsDownloadsExtra: React.FC<{
               }
             />
             <ToggleRow
+              icon={<HardDrive className="h-3.5 w-3.5" />}
               title={isTr ? 'Kaldığı Yerden Devam Önbelleği' : 'Resume Checkpoint Cache'}
               desc={
                 isTr
@@ -342,6 +361,7 @@ export const SettingsDownloadsExtra: React.FC<{
               }
             />
             <ToggleRow
+              icon={<FolderOpen className="h-3.5 w-3.5" />}
               title={isTr ? 'İndirilenleri Otomatik Kategorile' : 'Auto-Categorize Downloads'}
               desc={
                 isTr
@@ -357,7 +377,7 @@ export const SettingsDownloadsExtra: React.FC<{
 
           {rangeOn && resumeCacheCount > 0 && (
             <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5">
-              <span className="text-[11px] font-medium text-[var(--muted)]">
+              <span className="font-mono-num text-[11px] font-medium text-[var(--muted)]">
                 {isTr
                   ? `${resumeCacheCount} yarım kalmış indirme önbellekte`
                   : `${resumeCacheCount} paused download(s) in resume cache`}
@@ -369,7 +389,7 @@ export const SettingsDownloadsExtra: React.FC<{
                   setResumeCacheCount(0);
                   onShowToast?.(isTr ? 'Yarım kalan önbellek temizlendi.' : 'Resume cache cleared.');
                 }}
-                className="text-[11px] font-bold text-[var(--danger)] hover:underline"
+                className="min-h-[34px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--danger)] transition-colors hover:border-[var(--danger)]"
               >
                 {isTr ? 'Temizle' : 'Clear'}
               </button>
@@ -377,10 +397,10 @@ export const SettingsDownloadsExtra: React.FC<{
           )}
 
           {autoCatOn && (
-            <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--ink)]">
-                  <FolderOpen className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/70 px-3.5 py-2.5">
+                <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+                  <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
                   {isTr ? 'Otomatik Kategori Kuralları' : 'Auto-Categorization Rules'}
                 </span>
                 <button
@@ -390,16 +410,18 @@ export const SettingsDownloadsExtra: React.FC<{
                     setAutoCatRules(next);
                     onShowToast?.(isTr ? 'Kategori kuralları sıfırlandı.' : 'Category rules reset.');
                   }}
-                  className="text-[11px] font-bold text-[var(--accent-text)] hover:underline"
+                  className="min-h-[30px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
                 >
                   {isTr ? 'Kuralları Sıfırla' : 'Reset Rules'}
                 </button>
               </div>
-              <div className="space-y-1.5">
+              <div className="divide-y divide-[var(--line)]/55">
                 {autoCatRules.map((rule) => (
                   <div
                     key={rule.bucket}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-2"
+                    className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 transition-colors ${
+                      rule.enabled ? '' : 'opacity-50'
+                    }`}
                   >
                     <button
                       type="button"
@@ -410,14 +432,14 @@ export const SettingsDownloadsExtra: React.FC<{
                         setAutoCatRules(next);
                         saveAutoCategoryRules(next);
                       }}
-                      className={`flex min-w-0 items-center gap-2 text-left ${rule.enabled ? '' : 'opacity-45'}`}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                     >
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-full"
                         style={{backgroundColor: rule.folderColor}}
                       />
                       <div className="min-w-0">
-                        <p className="text-[11px] font-bold text-[var(--ink)]">
+                        <p className="break-normal text-[11.5px] font-bold leading-snug text-[var(--ink)]">
                           {isTr ? rule.labelTr : rule.labelEn}
                         </p>
                         <p className="break-words font-mono text-[9.5px] leading-snug text-[var(--muted)]">
@@ -445,7 +467,7 @@ export const SettingsDownloadsExtra: React.FC<{
                         setAutoCatRules(next);
                         saveAutoCategoryRules(next);
                       }}
-                      className="min-w-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 py-1 text-[11px] font-bold text-[var(--ink)] disabled:opacity-40"
+                      className="min-h-[34px] min-w-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--ink)] disabled:opacity-40"
                     >
                       {!folders.some((f) => f.id === rule.folderId) && (
                         <option value={rule.folderId}>{rule.folderName}</option>
@@ -477,14 +499,16 @@ export const SettingsDownloadsExtra: React.FC<{
         defaultOpen={false}
       >
         <div className="space-y-3">
-          <div className="divide-y divide-[var(--line)]">
+          <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
             <ToggleRow
+              icon={<Eye className="h-3.5 w-3.5" />}
               title={isTr ? 'Otomatik Canlı Önizleme Kartı' : 'Auto Live Preview Card'}
               desc={isTr ? 'Link yapıştırıldığında kapak, başlık ve tahmini boyutu otomatik getir' : 'Fetch cover, title & size estimate automatically on URL paste'}
               checked={prefs.proDlLivePreview !== false}
               onToggle={() => onChangePrefs((p) => ({...p, proDlLivePreview: p.proDlLivePreview === false}))}
             />
             <ToggleRow
+              icon={<Shield className="h-3.5 w-3.5" />}
               title={isTr ? 'SponsorBlock Varsayılan Açık' : 'SponsorBlock On by Default'}
               desc={isTr ? 'YouTube indirmelerinde sponsor/giriş/çıkış atlama varsayılan açık gelsin' : 'Enable SponsorBlock skipping automatically for YouTube links'}
               checked={Boolean(prefs.proDlSponsorBlockDefault)}
@@ -493,12 +517,14 @@ export const SettingsDownloadsExtra: React.FC<{
               }
             />
             <ToggleRow
+              icon={<Sparkles className="h-3.5 w-3.5" />}
               title={isTr ? 'Kapak, Bölüm & ID3 Etiketi Gömme' : 'Embed Cover, Chapters & ID3'}
               desc={isTr ? 'İndirilen video ve seslere otomatik kapak ve meta etiket ekle' : 'Auto-embed thumbnails, chapters & music tags'}
               checked={prefs.proDlEmbedMetadata !== false}
               onToggle={() => onChangePrefs((p) => ({...p, proDlEmbedMetadata: p.proDlEmbedMetadata === false}))}
             />
             <ToggleRow
+              icon={<ListVideo className="h-3.5 w-3.5" />}
               title={isTr ? 'İndirme Geçmişini Kaydet' : 'Save Download History'}
               desc={isTr ? 'Son indirilen bağlantıları tek tıkla tekrar yüklemek için sakla' : 'Keep recent links for one-tap reload'}
               checked={prefs.proDlSaveHistory !== false}
@@ -506,69 +532,126 @@ export const SettingsDownloadsExtra: React.FC<{
             />
           </div>
 
-          {/* Default Audio Quality & Subtitles */}
-          <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
-            <div className="min-w-0">
-              <label className="text-[11px] font-bold text-[var(--muted)]">
-                {isTr ? 'Varsayılan Ses Kalitesi' : 'Default Audio Quality'}
-              </label>
-              <select
-                value={prefs.proDlDefaultAudioQuality || 'mp3_320'}
-                onChange={(e) => onChangePrefs((p) => ({...p, proDlDefaultAudioQuality: e.target.value}))}
-                className="mt-1 min-h-[40px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-xs font-bold text-[var(--ink)]"
-              >
-                <option value="mp3_320">MP3 320k</option>
-                <option value="m4a_256">M4A 256k</option>
-                <option value="opus_160">Opus 160k</option>
-                <option value="mp3_192">MP3 192k</option>
-              </select>
+          {/* Default Audio Quality & Subtitles Segmented Track Bars */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[var(--ink)]">
+                  {isTr ? 'Varsayılan Ses Kalitesi' : 'Default Audio Quality'}
+                </span>
+                <span className="font-mono-num text-[10.5px] font-bold text-[var(--accent-text)]">
+                  {audioQualityLabel}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                {(
+                  [
+                    {id: 'mp3_320', label: 'MP3 320k'},
+                    {id: 'm4a_256', label: 'M4A 256k'},
+                    {id: 'opus_160', label: 'Opus 160k'},
+                    {id: 'mp3_192', label: 'MP3 192k'},
+                  ] as const
+                ).map((qOpt) => {
+                  const active = (prefs.proDlDefaultAudioQuality || 'mp3_320') === qOpt.id;
+                  return (
+                    <button
+                      key={qOpt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangePrefs((p) => ({...p, proDlDefaultAudioQuality: qOpt.id}))}
+                      className={`flex min-h-[36px] items-center justify-center rounded-lg border px-1.5 font-mono-num text-[10.5px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                        active
+                          ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {qOpt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="min-w-0">
-              <label className="text-[11px] font-bold text-[var(--muted)]">
-                {isTr ? 'Varsayılan Altyazı' : 'Default Subtitles'}
-              </label>
-              <select
-                value={prefs.proDlDefaultSubtitles || 'off'}
-                onChange={(e) =>
-                  onChangePrefs((p) => ({
-                    ...p,
-                    proDlDefaultSubtitles: e.target.value as 'off' | 'tr' | 'en' | 'auto',
-                  }))
-                }
-                className="mt-1 min-h-[40px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-xs font-bold text-[var(--ink)]"
-              >
-                <option value="off">{isTr ? 'Kapalı' : 'Off'}</option>
-                <option value="tr">Türkçe (TR)</option>
-                <option value="en">English (EN)</option>
-                <option value="auto">{isTr ? 'Otomatik' : 'Auto'}</option>
-              </select>
+
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[var(--ink)]">
+                  {isTr ? 'Varsayılan Altyazı' : 'Default Subtitles'}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                {(
+                  [
+                    {id: 'off' as const, labelTr: 'Kapalı', labelEn: 'Off'},
+                    {id: 'tr' as const, labelTr: 'Türkçe', labelEn: 'TR'},
+                    {id: 'en' as const, labelTr: 'İngilizce', labelEn: 'EN'},
+                    {id: 'auto' as const, labelTr: 'Oto', labelEn: 'Auto'},
+                  ] as const
+                ).map((subOpt) => {
+                  const active = (prefs.proDlDefaultSubtitles || 'off') === subOpt.id;
+                  return (
+                    <button
+                      key={subOpt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        onChangePrefs((p) => ({
+                          ...p,
+                          proDlDefaultSubtitles: subOpt.id,
+                        }))
+                      }
+                      className={`flex min-h-[36px] items-center justify-center rounded-lg border px-1 text-[10.5px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                        active
+                          ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {isTr ? subOpt.labelTr : subOpt.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
           {/* SponsorBlock Default Categories */}
-          <div>
-            <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-[var(--muted)]">
-              <Shield className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-              {isTr ? 'Varsayılan SponsorBlock Kategorileri' : 'Default SponsorBlock Categories'}
-            </p>
-            <div className="flex flex-wrap gap-1.5">
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+                <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
+                {isTr ? 'Varsayılan SponsorBlock Kategorileri' : 'Default SponsorBlock Categories'}
+              </span>
+              <span className="font-mono-num text-[10.5px] font-bold text-[var(--accent-text)]">
+                {sbCats.length}/{SB_CATS.length}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
               {SB_CATS.map((c) => {
                 const on = sbCats.includes(c.id);
                 return (
                   <button
                     key={c.id}
                     type="button"
+                    aria-pressed={on}
                     onClick={() => {
                       const next = on ? sbCats.filter((x) => x !== c.id) : [...sbCats, c.id];
                       onChangePrefs((p) => ({...p, proDlSponsorBlockCats: next}));
                     }}
-                    className={`min-h-[34px] rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap break-normal transition-colors ${
                       on
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                        ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                        : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
-                    {isTr ? c.tr : c.en}
+                    <span
+                      className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
+                        on
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                          : 'border-[var(--line)] bg-[var(--inset)]'
+                      }`}
+                    >
+                      {on && <Check className="h-2.5 w-2.5 stroke-[2.75]" />}
+                    </span>
+                    <span>{isTr ? c.tr : c.en}</span>
                   </button>
                 );
               })}
@@ -576,9 +659,9 @@ export const SettingsDownloadsExtra: React.FC<{
           </div>
 
           {/* Saved Cookie Profile + Queue & History Cleanup */}
-          <div className="space-y-2 border-t border-[var(--line)] pt-3">
-            <label className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--muted)]">
-              <Cookie className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+          <div className="space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+            <label className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+              <Cookie className="h-3.5 w-3.5 text-[var(--accent)]" />
               {isTr ? 'Kayıtlı Çerez (Cookie) Profili' : 'Saved Cookie Profile'}
             </label>
             <div className="flex gap-2">
@@ -587,7 +670,7 @@ export const SettingsDownloadsExtra: React.FC<{
                 value={cookieDraft}
                 onChange={(e) => setCookieDraft(e.target.value)}
                 placeholder="sessionid=...; csrftoken=..."
-                className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-xs text-[var(--ink)]"
+                className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
               <button
                 type="button"
@@ -595,13 +678,13 @@ export const SettingsDownloadsExtra: React.FC<{
                   saveCookieProfile(cookieDraft);
                   onShowToast?.(isTr ? 'Çerez profili kaydedildi.' : 'Cookie profile saved.');
                 }}
-                className="morph-accent-btn min-h-[40px] shrink-0 rounded-xl px-3.5 text-xs font-bold"
+                className="morph-accent-btn min-h-[42px] shrink-0 rounded-xl px-4 text-xs font-bold"
               >
                 {isTr ? 'Kaydet' : 'Save'}
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
               <button
                 type="button"
                 onClick={() => {
@@ -609,10 +692,12 @@ export const SettingsDownloadsExtra: React.FC<{
                   setHistoryCount(0);
                   onShowToast?.(isTr ? 'İndirme geçmişi temizlendi.' : 'Download history cleared.');
                 }}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
               >
                 <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                <span className="text-center leading-tight">{isTr ? `Geçmişi Sil (${historyCount})` : `Clear History (${historyCount})`}</span>
+                <span className="font-mono-num text-center leading-tight break-normal">
+                  {isTr ? `Geçmişi Sil (${historyCount})` : `Clear History (${historyCount})`}
+                </span>
               </button>
               <button
                 type="button"
@@ -621,10 +706,12 @@ export const SettingsDownloadsExtra: React.FC<{
                   setQueueCount(0);
                   onShowToast?.(isTr ? 'İndirme kuyruğu temizlendi.' : 'Download queue cleared.');
                 }}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
               >
                 <ListVideo className="h-3.5 w-3.5 shrink-0" />
-                <span className="text-center leading-tight">{isTr ? `Kuyruğu Sil (${queueCount})` : `Clear Queue (${queueCount})`}</span>
+                <span className="font-mono-num text-center leading-tight break-normal">
+                  {isTr ? `Kuyruğu Sil (${queueCount})` : `Clear Queue (${queueCount})`}
+                </span>
               </button>
             </div>
           </div>
@@ -689,14 +776,15 @@ export const SettingsStudioLayoutCard: React.FC<{
       badge={`${activeStripCount}/6 ${isTr ? 'aktif' : 'active'}`}
       defaultOpen={false}
     >
-      <div className="space-y-4">
-        {/* Studio Strips */}
+      <div className="space-y-3.5">
+        {/* Studio Strips Hairline List */}
         <div>
-          <p className="mb-1 text-[11px] font-extrabold uppercase tracking-wider text-[var(--muted)]">
+          <p className="mb-1.5 px-0.5 text-[11px] font-bold text-[var(--ink)]">
             {isTr ? 'Stüdyo Şeritleri' : 'Studio Strips'}
           </p>
-          <div className="divide-y divide-[var(--line)]">
+          <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
             <ToggleRow
+              icon={<Sparkles className="h-3.5 w-3.5" />}
               title={isTr ? 'Stüdyo Üst Araç Şeridi' : 'Studio Top Tools Bar'}
               desc={
                 isTr
@@ -709,6 +797,7 @@ export const SettingsStudioLayoutCard: React.FC<{
               }
             />
             <ToggleRow
+              icon={<Pin className="h-3.5 w-3.5" />}
               title={isTr ? 'Sabitlenenler & Son Kullanılanlar Şeridi' : 'Pinned & Recent Tools Strip'}
               desc={
                 isTr
@@ -721,6 +810,7 @@ export const SettingsStudioLayoutCard: React.FC<{
               }
             />
             <ToggleRow
+              icon={<Workflow className="h-3.5 w-3.5" />}
               title={isTr ? 'Sonuç Ekranı Zincirleme Paneli' : 'Result Screen Output Chaining'}
               desc={
                 isTr
@@ -733,6 +823,7 @@ export const SettingsStudioLayoutCard: React.FC<{
               }
             />
             <ToggleRow
+              icon={<Download className="h-3.5 w-3.5" />}
               title={isTr ? 'Akıllı Pano Bağlantı Algılama Şeridi' : 'Smart Clipboard Link Banner'}
               desc={
                 isTr
@@ -747,12 +838,12 @@ export const SettingsStudioLayoutCard: React.FC<{
           </div>
         </div>
 
-        {/* Reorder & Show/Hide Individual Studio Suite Buttons */}
-        <div className="border-t border-[var(--line)] pt-3">
-          <p className="mb-2 text-[11px] font-bold text-[var(--muted)]">
+        {/* Reorder & Show/Hide Individual Studio Suite Buttons — Single Hairline Card */}
+        <div>
+          <p className="mb-1.5 px-0.5 text-[11px] font-bold text-[var(--ink)]">
             {isTr ? 'Stüdyo Şerit Modüllerini Sırala veya Gizle' : 'Reorder or Hide Studio Bar Modules'}
           </p>
-          <div className="space-y-1.5">
+          <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
             {suitesOrder.map((id, idx) => {
               const meta = SUITE_META[id];
               const Icon = meta.icon;
@@ -760,15 +851,21 @@ export const SettingsStudioLayoutCard: React.FC<{
               return (
                 <div
                   key={id}
-                  className={`flex items-center gap-2.5 rounded-2xl border px-3 py-2 transition-opacity ${
-                    isHidden
-                      ? 'border-[var(--line)] bg-[var(--inset)]/60 opacity-55'
-                      : 'border-[var(--line)] bg-[var(--inset)]'
+                  className={`flex items-center gap-2.5 px-3.5 py-2.5 transition-opacity ${
+                    isHidden ? 'opacity-55' : ''
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                      isHidden
+                        ? 'bg-[var(--surface)] text-[var(--muted)]'
+                        : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                  </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold leading-snug text-[var(--ink)]">{isTr ? meta.tr : meta.en}</p>
+                    <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">{isTr ? meta.tr : meta.en}</p>
                     <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--muted)]">{isTr ? meta.descTr : meta.descEn}</p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
@@ -776,7 +873,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                       type="button"
                       disabled={idx === 0}
                       onClick={() => moveSuite(idx, -1)}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-30"
                       aria-label="Move Up"
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
@@ -785,7 +882,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                       type="button"
                       disabled={idx === suitesOrder.length - 1}
                       onClick={() => moveSuite(idx, 1)}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-30"
                       aria-label="Move Down"
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
@@ -793,10 +890,10 @@ export const SettingsStudioLayoutCard: React.FC<{
                     <button
                       type="button"
                       onClick={() => toggleSuiteHidden(id)}
-                      className={`flex h-8 w-8 items-center justify-center rounded-lg border ${
+                      className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
                         isHidden
                           ? 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
-                          : 'border-[var(--accent)]/50 bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                          : 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)]'
                       }`}
                       title={isHidden ? (isTr ? 'Göster' : 'Show') : isTr ? 'Gizle' : 'Hide'}
                     >
@@ -810,16 +907,17 @@ export const SettingsStudioLayoutCard: React.FC<{
         </div>
 
         {/* Library View & Project Folders */}
-        <div className="border-t border-[var(--line)] pt-3 space-y-2.5">
-          <div className="flex items-center gap-1.5">
-            <HardDrive className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-            <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--muted)]">
+        <div className="space-y-2.5">
+          <div className="flex items-center gap-1.5 px-0.5">
+            <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <p className="text-[11px] font-bold text-[var(--ink)]">
               {isTr ? 'Kitaplık Görünümü & Proje Klasörleri' : 'Library View & Project Folders'}
             </p>
           </div>
 
-          <div className="divide-y divide-[var(--line)]">
+          <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
             <ToggleRow
+              icon={<HardDrive className="h-3.5 w-3.5" />}
               title={isTr ? 'Görsel Depolama Özet Çubuğu' : 'Visual Storage Breakdown Bar'}
               desc={isTr ? 'Kitaplık üstünde Video/Ses/Görsel/PDF boyut dağılımı ve 7+ gün temizlik butonu' : 'Show media storage breakdown & 7d+ cleanup button'}
               checked={prefs.proLibShowStorageSummary !== false}
@@ -828,6 +926,7 @@ export const SettingsStudioLayoutCard: React.FC<{
               }
             />
             <ToggleRow
+              icon={<FolderOpen className="h-3.5 w-3.5" />}
               title={isTr ? 'Proje Klasörleri & Renkli Etiketler' : 'Project Folders & Color Tags'}
               desc={isTr ? 'Kitaplık dosyalarını klasör etiketlerine göre grupla ve filtrele' : 'Group and filter Library exports by custom folder tags'}
               checked={prefs.proLibShowFoldersBar !== false}
@@ -837,9 +936,9 @@ export const SettingsStudioLayoutCard: React.FC<{
             />
           </div>
 
-          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-2">
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-[var(--muted)]">
+              <span className="font-mono-num text-[11px] font-bold text-[var(--ink)]">
                 {isTr ? `Kayıtlı Proje Klasörleri (${folders.length})` : `Saved Project Folders (${folders.length})`}
               </span>
               <button
@@ -848,7 +947,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                   saveLibraryFolders(DEFAULT_LIB_FOLDERS);
                   setFolders(DEFAULT_LIB_FOLDERS);
                 }}
-                className="text-[11px] font-bold text-[var(--accent-text)] hover:underline"
+                className="min-h-[30px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
               >
                 {isTr ? 'Varsayılanlar' : 'Defaults'}
               </button>
@@ -857,10 +956,10 @@ export const SettingsStudioLayoutCard: React.FC<{
               {folders.map((f) => (
                 <div
                   key={f.id}
-                  className="flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-xs font-bold text-[var(--ink)]"
+                  className="flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-xs font-bold text-[var(--ink)]"
                 >
-                  <span className="h-2.5 w-2.5 rounded-full" style={{backgroundColor: f.color}} />
-                  <span>{f.name}</span>
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{backgroundColor: f.color}} />
+                  <span className="break-normal">{f.name}</span>
                   {folders.length > 1 && (
                     <button
                       type="button"
@@ -881,6 +980,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                         }
                       }}
                       className="ml-0.5 text-[var(--muted)] hover:text-[var(--danger)]"
+                      aria-label={isTr ? 'Klasörü sil' : 'Delete folder'}
                     >
                       ×
                     </button>
@@ -894,7 +994,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
                 placeholder={isTr ? 'Yeni klasör adı…' : 'New folder name…'}
-                className="min-h-[38px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)]"
+                className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
               <button
                 type="button"
@@ -913,7 +1013,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                   setFolders(next);
                   setNewFolderName('');
                 }}
-                className="morph-accent-btn flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl px-3.5 text-xs font-bold"
+                className="morph-accent-btn flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold"
               >
                 <FolderPlus className="h-3.5 w-3.5" />
                 <span>{isTr ? 'Ekle' : 'Add'}</span>
@@ -1009,12 +1109,12 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
 
   return (
     <div className="mt-4 space-y-3.5">
-      {/* Compact Inline Reset Action (no duplicate tab header card) */}
+      {/* Compact Inline Reset Action */}
       <div className="flex items-center justify-end px-0.5">
         <button
           type="button"
           onClick={handleResetAllStudioPrefs}
-          className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+          className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
         >
           <RotateCcw className="h-3.5 w-3.5 text-[var(--accent-text)]" />
           <span>{isTr ? 'Varsayılanlara Dön' : 'Reset Defaults'}</span>
@@ -1033,14 +1133,15 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
         badge={videoBadge}
         defaultOpen={true}
       >
-        <div className="space-y-4">
-          {/* Graduated Stable Mobile Video Editor Controls */}
+        <div className="space-y-3.5">
+          {/* Mobile Video Editor Controls */}
           <div>
-            <p className="mb-1 text-[11px] font-extrabold uppercase tracking-wider text-[var(--muted)]">
+            <p className="mb-1.5 px-0.5 text-[11px] font-bold text-[var(--ink)]">
               {isTr ? 'Mobil Arayüz & Sinema Çarkı' : 'Mobile UI & Cinema Wheel'}
             </p>
-            <div className="divide-y divide-[var(--line)]">
+            <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
               <ToggleRow
+                icon={<Film className="h-3.5 w-3.5" />}
                 title={isTr ? 'Katlanan Armadillo Sinema Çarkı' : 'Armadillo Fold Cinema Wheel'}
                 desc={
                   isTr
@@ -1053,6 +1154,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 }
               />
               <ToggleRow
+                icon={<EyeOff className="h-3.5 w-3.5" />}
                 title={isTr ? 'Tam Önizlemede Sinema Çarkını Gizle' : 'Hide Cinema Wheel in Full Preview'}
                 desc={
                   isTr
@@ -1068,6 +1170,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 }
               />
               <ToggleRow
+                icon={<Eye className="h-3.5 w-3.5" />}
                 title={isTr ? 'Video Oynatırken Sinema Çarkını Gizle' : 'Hide Cinema Wheel While Playing'}
                 desc={
                   isTr
@@ -1083,6 +1186,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 }
               />
               <ToggleRow
+                icon={<Layers className="h-3.5 w-3.5" />}
                 title={isTr ? 'Üst Çubukta 3×3 Izgara & Kıyaslama' : 'Header 3×3 Grid & Split Compare'}
                 desc={
                   isTr
@@ -1098,6 +1202,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 }
               />
               <ToggleRow
+                icon={<Volume2 className="h-3.5 w-3.5" />}
                 title={isTr ? 'Oynatma Çubuğunda Sessize Al (Mute)' : 'Transport Bar Master Mute'}
                 desc={
                   isTr
@@ -1115,26 +1220,26 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
             </div>
           </div>
 
-          {/* Control Sizing */}
-          <div className="border-t border-[var(--line)] pt-3.5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--muted)]">
+          {/* Control Sizing — Unified Segmented Track + Hairline Grid */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <p className="text-[11px] font-bold text-[var(--ink)]">
                 {isTr ? 'Kontrol Boyutları' : 'Control Sizes'}
               </p>
               {isCustomSizing && (
                 <button
                   type="button"
                   onClick={() => patchSizing(DEFAULT_VE_SIZING)}
-                  className="flex min-h-[30px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                  className="flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
                 >
-                  <RotateCcw className="h-3 w-3 text-[var(--accent-text)]" />
+                  <RotateCcw className="h-3 w-3" />
                   <span>{isTr ? 'Sıfırla' : 'Reset'}</span>
                 </button>
               )}
             </div>
 
-            {/* Quick Size Presets */}
-            <div className="grid grid-cols-3 gap-1.5">
+            {/* Quick Size Presets Unified Segmented Bar */}
+            <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
               {(
                 [
                   {
@@ -1163,11 +1268,12 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                   <button
                     key={preset.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => patchSizing(preset.vals)}
-                    className={`min-h-[38px] rounded-xl border text-xs font-bold transition-colors ${
+                    className={`min-h-[38px] rounded-lg border px-2 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                       active
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     {preset.label}
@@ -1176,8 +1282,8 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               })}
             </div>
 
-            {/* Per-element Safe Clamped Size Sliders */}
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {/* Per-element Safe Clamped Size Sliders in Hairline 2x2 Grid */}
+            <div className="grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--line)]/55 sm:grid-cols-2">
               {(
                 [
                   {key: 'dockTabHeight', labelTr: 'Alt Stüdyo Simgeleri', labelEn: 'Bottom Dock Icons'},
@@ -1190,9 +1296,9 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 const cur = veSizing[key];
                 const pct = b.max > b.min ? ((cur - b.min) / (b.max - b.min)) * 100 : 50;
                 return (
-                  <div key={key} className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                  <div key={key} className="bg-[var(--inset)] p-3.5">
                     <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="font-semibold leading-snug text-[var(--ink)]">
+                      <span className="break-normal font-semibold leading-snug text-[var(--ink)]">
                         {isTr ? labelTr : labelEn}
                       </span>
                       <span className="font-mono-num shrink-0 font-bold text-[var(--accent-text)]">
@@ -1205,7 +1311,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                         disabled={cur <= b.min}
                         aria-label={`${labelTr} -`}
                         onClick={() => patchSizing({[key]: Math.max(b.min, cur - b.step)})}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-35"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
@@ -1224,7 +1330,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                         disabled={cur >= b.max}
                         aria-label={`${labelTr} +`}
                         onClick={() => patchSizing({[key]: Math.min(b.max, cur + b.step)})}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-35"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
@@ -1250,22 +1356,29 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
         defaultOpen={false}
       >
         <div className="space-y-3">
-          <div>
-            <label className="text-[11px] font-bold text-[var(--muted)]">
-              {isTr ? 'Varsayılan 10-Bant EQ Profili' : 'Default 10-Band EQ Preset'}
-            </label>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {/* Default 10-Band EQ Preset Unified Track */}
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[var(--ink)]">
+                {isTr ? 'Varsayılan 10-Bant EQ Profili' : 'Default 10-Band EQ Preset'}
+              </span>
+              <span className="text-[10.5px] font-bold text-[var(--accent-text)]">
+                {isTr ? activeEqPreset.labelTr : activeEqPreset.labelEn}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1 sm:grid-cols-3">
               {Object.entries(EQ_PRESETS).map(([k, preset]) => {
                 const active = (prefs.proAudioDefaultEq || 'flat') === k;
                 return (
                   <button
                     key={k}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => onChangePrefs((p) => ({...p, proAudioDefaultEq: k}))}
-                    className={`min-h-[34px] rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    className={`min-h-[36px] rounded-lg border px-2 text-[11px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                       active
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     {isTr ? preset.labelTr : preset.labelEn}
@@ -1275,14 +1388,14 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
             </div>
           </div>
 
-          {/* Sana Özel Audio Studio Default Effect Processing Queue (5 Models) */}
-          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+          {/* Sana Özel Audio Studio Default Effect Processing Queue — Unified Hairline List */}
+          <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/70 px-3.5 py-2.5">
               <div className="min-w-0">
-                <p className="text-xs font-bold text-[var(--ink)]">
+                <p className="text-[11px] font-bold text-[var(--ink)]">
                   {isTr ? 'Varsayılan Efekt İşleme Kuyruğu' : 'Default Effect Processing Queue'}
                 </p>
-                <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                <p className="mt-0.5 text-[10.5px] text-[var(--muted)]">
                   {isTr
                     ? 'Ses Stüdyosu açıldığında otomatik yüklenen efekt zinciri'
                     : 'Effect chain pre-loaded automatically when Audio Studio opens'}
@@ -1292,14 +1405,14 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 <button
                   type="button"
                   onClick={() => onChangePrefs((p) => ({...p, proAudioEffectQueue: []}))}
-                  className="shrink-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+                  className="min-h-[30px] shrink-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
                 >
                   {isTr ? 'Temizle' : 'Clear'}
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            <div className="divide-y divide-[var(--line)]/55">
               {AUDIO_EFFECT_MODELS.map((model) => {
                 const qIdx = defaultFxQueue.indexOf(model.id);
                 const selected = qIdx !== -1;
@@ -1317,25 +1430,34 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                         return {...p, proAudioEffectQueue: next};
                       })
                     }
-                    className={`flex min-h-[48px] items-start justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
-                      selected
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--ink)]'
-                        : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]/45'
+                    className={`flex min-h-[50px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-[var(--surface)]/70 ${
+                      selected ? 'bg-[var(--accent-soft)]/30' : 'hover:bg-[var(--surface)]/45'
                     }`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold leading-snug text-[var(--ink)]">
-                        {isTr ? model.labelTr : model.labelEn}
-                      </p>
-                      <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--muted)]">
-                        {isTr ? model.shortDescTr : model.shortDescEn}
-                      </p>
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                          selected
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
+                        <Music className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="break-normal text-[11.5px] font-bold leading-snug text-[var(--ink)]">
+                          {isTr ? model.labelTr : model.labelEn}
+                        </p>
+                        <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--muted)]">
+                          {isTr ? model.shortDescTr : model.shortDescEn}
+                        </p>
+                      </div>
                     </div>
                     <span
-                      className={`font-mono-num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10px] font-extrabold ${
+                      className={`font-mono-num flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[10px] font-extrabold ${
                         selected
-                          ? 'morph-accent-solid'
-                          : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                          ? 'morph-accent-solid shadow-sm'
+                          : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
                       }`}
                     >
                       {selected ? qIdx + 1 : '+'}
@@ -1346,16 +1468,16 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
             </div>
 
             {defaultFxQueue.length > 1 && (
-              <div className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)]">
+              <div className="divide-y divide-[var(--line)]/55 border-t border-[var(--line)]/70 bg-[var(--paper)]/55">
                 {defaultFxQueue.map((id, idx) => {
                   const meta = getAudioEffectModel(id);
                   return (
-                    <div key={id} className="flex items-center justify-between gap-2 px-3 py-2">
+                    <div key={id} className="flex items-center justify-between gap-2 px-3.5 py-2">
                       <div className="flex min-w-0 items-center gap-2 text-xs">
-                        <span className="font-mono-num font-extrabold text-[var(--accent-text)]">
+                        <span className="font-mono-num shrink-0 font-extrabold text-[var(--accent-text)]">
                           #{idx + 1}
                         </span>
-                        <span className="truncate font-semibold text-[var(--ink)]">
+                        <span className="break-normal font-semibold leading-snug text-[var(--ink)]">
                           {isTr ? meta.labelTr : meta.labelEn}
                         </span>
                       </div>
@@ -1372,7 +1494,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                             })
                           }
                           aria-label={isTr ? 'Yukarı taşı' : 'Move up'}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-30"
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
                         >
                           <ArrowUp className="h-3 w-3" />
                         </button>
@@ -1388,7 +1510,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                             })
                           }
                           aria-label={isTr ? 'Aşağı taşı' : 'Move down'}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-30"
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
                         >
                           <ArrowDown className="h-3 w-3" />
                         </button>
@@ -1400,8 +1522,9 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
             )}
           </div>
 
-          <div className="divide-y divide-[var(--line)]">
+          <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
             <ToggleRow
+              icon={<Volume2 className="h-3.5 w-3.5" />}
               title={isTr ? 'Ses Dengeleme (-1 dB Normalize) Varsayılan Açık' : 'Peak Normalize (-1 dB) On by Default'}
               desc={isTr ? 'Dışa aktarılan sesleri otomatik olarak dengeli ses düzeyine çıkarır' : 'Automatically normalize rendered audio peak loudness'}
               checked={prefs.proAudioNormalizeDefault !== false}
@@ -1410,6 +1533,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               }
             />
             <ToggleRow
+              icon={<Sliders className="h-3.5 w-3.5" />}
               title={isTr ? 'Dinamik Kompresör Varsayılan Açık' : 'Dynamics Compressor On by Default'}
               desc={isTr ? 'Konuşma ve vokal kayıtlarında ani ses patlamalarını dengeler' : 'Even out loud/quiet dynamics automatically'}
               checked={Boolean(prefs.proAudioCompressorDefault)}
@@ -1463,54 +1587,62 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
         defaultOpen={false}
       >
         <div className="space-y-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <p className="mb-1.5 text-[11px] font-bold text-[var(--muted)]">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+              <p className="mb-2 text-[11px] font-bold text-[var(--ink)]">
                 {isTr ? 'Canlı Kıyaslama Çıktı Formatı' : 'Default Compare Format'}
               </p>
-              <div className="grid grid-cols-4 gap-1.5">
-                {(['webp', 'jpeg', 'avif', 'png'] as const).map((fmt) => (
-                  <button
-                    key={fmt}
-                    type="button"
-                    onClick={() => onChangePrefs((p) => ({...p, proImageDefaultFormat: fmt}))}
-                    className={`min-h-[36px] rounded-xl border py-1.5 text-xs font-bold uppercase transition-colors ${
-                      (prefs.proImageDefaultFormat || 'webp') === fmt
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    {fmt}
-                  </button>
-                ))}
+              <div className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                {(['webp', 'jpeg', 'avif', 'png'] as const).map((fmt) => {
+                  const active = (prefs.proImageDefaultFormat || 'webp') === fmt;
+                  return (
+                    <button
+                      key={fmt}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangePrefs((p) => ({...p, proImageDefaultFormat: fmt}))}
+                      className={`min-h-[36px] rounded-lg border px-1 text-[11px] font-bold uppercase whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                        active
+                          ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {fmt}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div>
-              <p className="mb-1.5 text-[11px] font-bold text-[var(--muted)]">
-                {isTr ? 'Varsayılan Hedef Sıkıştırma (KB)' : 'Default Target Size (KB)'}
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+              <p className="mb-2 text-[11px] font-bold text-[var(--ink)]">
+                {isTr ? 'Varsayılan Hedef Sıkıştırma' : 'Default Target Size'}
               </p>
-              <div className="flex flex-wrap gap-1.5">
-                {[150, 300, 500, 1024, 2048].map((kb) => (
-                  <button
-                    key={kb}
-                    type="button"
-                    onClick={() => onChangePrefs((p) => ({...p, proImageDefaultTargetKb: kb}))}
-                    className={`min-h-[36px] rounded-xl border px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors ${
-                      (prefs.proImageDefaultTargetKb ?? 500) === kb
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    {kb >= 1024 ? `${kb / 1024}MB` : `${kb}KB`}
-                  </button>
-                ))}
+              <div className="grid grid-cols-5 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                {[150, 300, 500, 1024, 2048].map((kb) => {
+                  const active = (prefs.proImageDefaultTargetKb ?? 500) === kb;
+                  return (
+                    <button
+                      key={kb}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangePrefs((p) => ({...p, proImageDefaultTargetKb: kb}))}
+                      className={`min-h-[36px] rounded-lg border px-0.5 font-mono-num text-[10.5px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                        active
+                          ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {kb >= 1024 ? `${kb / 1024}MB` : `${kb}KB`}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5">
+          <div className="grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--line)]/55 sm:grid-cols-2">
+            <div className="bg-[var(--inset)] p-3.5">
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--ink)]">
                   {isTr ? 'Varsayılan Kalite' : 'Default Quality'}
@@ -1538,7 +1670,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               </div>
             </div>
 
-            <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5">
+            <div className="bg-[var(--inset)] p-3.5">
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--ink)]">
                   {isTr ? 'Arka Plan Silme Toleransı' : 'BG Remover Tolerance'}
@@ -1581,40 +1713,54 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
         badge={workflowBadge}
         defaultOpen={false}
       >
-        <div className="space-y-3.5">
-          <div>
-            <p className="mb-1.5 text-[11px] font-bold text-[var(--muted)]">
-              {isTr ? 'Stüdyo’da Sabitlenen Kısayolları Seç' : 'Toggle Pinned Studio Shortcuts'}
-            </p>
-            <div className="flex flex-wrap gap-1.5">
+        <div className="space-y-3">
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[var(--ink)]">
+                {isTr ? 'Stüdyo’da Sabitlenen Kısayollar' : 'Pinned Studio Shortcuts'}
+              </span>
+              <span className="font-mono-num text-[10.5px] font-bold text-[var(--accent-text)]">
+                {pinned.length}/{PINNABLE_CATALOG.length}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {PINNABLE_CATALOG.map((item) => {
                 const isPinned = pinned.some((p) => p.id === item.id);
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    aria-pressed={isPinned}
                     onClick={() => {
                       const next = togglePinnedTool(item);
                       setPinned(next);
                       onPinnedChanged?.();
                     }}
-                    className={`flex min-h-[34px] items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    className={`flex min-h-[38px] items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left text-[11px] font-bold transition-colors active:scale-[0.98] ${
                       isPinned
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                        ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--ink)]'
+                        : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
-                    <Check className={`h-3 w-3 ${isPinned ? 'opacity-100' : 'opacity-20'}`} />
-                    <span>{isTr ? item.labelTr : item.labelEn}</span>
+                    <span
+                      className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
+                        isPinned
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                          : 'border-[var(--line)] bg-[var(--inset)]'
+                      }`}
+                    >
+                      {isPinned && <Check className="h-2.5 w-2.5 stroke-[2.75]" />}
+                    </span>
+                    <span className="whitespace-nowrap break-normal">{isTr ? item.labelTr : item.labelEn}</span>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <div className="border-t border-[var(--line)] pt-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-bold text-[var(--muted)]">
+          <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/70 px-3.5 py-2.5">
+              <span className="font-mono-num text-[11px] font-bold text-[var(--ink)]">
                 {isTr ? `Kayıtlı Otomasyon Tarifleri (${pipelines.length})` : `Saved Automation Pipelines (${pipelines.length})`}
               </span>
               <button
@@ -1624,20 +1770,25 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                   setPipelines(DEFAULT_PIPELINES);
                   onShowToast?.(isTr ? 'Varsayılan tarifler geri yüklendi.' : 'Default pipelines restored.');
                 }}
-                className="text-[11px] font-bold text-[var(--accent-text)] hover:underline"
+                className="min-h-[30px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
               >
                 {isTr ? 'Varsayılanları Yükle' : 'Restore Defaults'}
               </button>
             </div>
-            <div className="space-y-1.5">
+            <div className="divide-y divide-[var(--line)]/55">
               {pipelines.map((pipe) => (
                 <div
                   key={pipe.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2"
+                  className="flex items-center justify-between gap-2.5 px-3.5 py-2.5"
                 >
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold leading-snug text-[var(--ink)]">{pipe.name}</p>
-                    <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--muted)]">{pipe.description}</p>
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                      <Workflow className="h-3.5 w-3.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">{pipe.name}</p>
+                      <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--muted)]">{pipe.description}</p>
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -1647,7 +1798,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                       savePipelines(safe);
                       setPipelines(safe);
                     }}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--danger)]"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
                     title={isTr ? 'Tarifi Sil' : 'Delete Pipeline'}
                   >
                     <Trash2 className="h-3.5 w-3.5" />

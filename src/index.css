@@ -11,6 +11,8 @@
   --line: #283648;
   --accent: #E94F78;
   --accent-end: #42C9D9;
+  --accent-soft: rgba(233, 79, 120, 0.16);
+  --accent-end-soft: rgba(66, 201, 217, 0.16);
   --accent-btn-start: #CF446A;
   --accent-btn-end: #298090;
   --accent-ink: #FFFFFF;
@@ -222,6 +224,15 @@ html[data-corners="soft"] .rounded-xl {
   input:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  .overflow-hidden button:focus-visible,
+  .overflow-hidden a:focus-visible,
+  .overflow-hidden [role="button"]:focus-visible,
+  .overflow-hidden [role="switch"]:focus-visible,
+  .overflow-hidden [role="checkbox"]:focus-visible,
+  .overflow-hidden [role="radio"]:focus-visible {
+    outline-offset: -2px;
   }
 
   input,
