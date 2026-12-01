@@ -932,6 +932,24 @@ public class MorphEnginesPlugin extends Plugin {
         File outputFile,
         AtomicBoolean cancelFlag
     ) throws IOException, InterruptedException {
+        try {
+            runMuxMp4VideoAndAudioPass(videoFile, audioFile, outputFile, true, cancelFlag);
+        } catch (IllegalArgumentException | IllegalStateException muxOrderErr) {
+            if (outputFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                outputFile.delete();
+            }
+            runMuxMp4VideoAndAudioPass(videoFile, audioFile, outputFile, false, cancelFlag);
+        }
+    }
+
+    private static void runMuxMp4VideoAndAudioPass(
+        File videoFile,
+        File audioFile,
+        File outputFile,
+        boolean allowOutOfOrderBFrames,
+        AtomicBoolean cancelFlag
+    ) throws IOException, InterruptedException {
         MediaExtractor videoExtractor = new MediaExtractor();
         MediaExtractor audioExtractor = new MediaExtractor();
         MediaMuxer muxer = null;
@@ -953,6 +971,45 @@ public class MorphEnginesPlugin extends Plugin {
             audioExtractor.selectTrack(srcAudioTrack);
             android.media.MediaFormat audioFormat = audioExtractor.getTrackFormat(srcAudioTrack);
 
+            long firstVideoPts = videoExtractor.getSampleTime();
+            long firstAudioPts = audioExtractor.getSampleTime();
+            long videoBasePtsUs = 0L;
+            long audioBasePtsUs = 0L;
+            if (firstVideoPts >= 0L && firstAudioPts >= 0L) {
+                if (Math.abs(firstVideoPts - firstAudioPts) <= 2_000_000L) {
+                    long minPts = Math.min(firstVideoPts, firstAudioPts);
+                    long shared = minPts > 500_000L ? minPts : 0L;
+                    videoBasePtsUs = shared;
+                    audioBasePtsUs = shared;
+                } else {
+                    videoBasePtsUs = firstVideoPts > 500_000L ? firstVideoPts : 0L;
+                    audioBasePtsUs = firstAudioPts > 500_000L ? firstAudioPts : 0L;
+                }
+            } else {
+                if (firstVideoPts > 500_000L) videoBasePtsUs = firstVideoPts;
+                if (firstAudioPts > 500_000L) audioBasePtsUs = firstAudioPts;
+            }
+
+            long videoStepUs = 33_333L;
+            try {
+                if (videoFormat.containsKey(android.media.MediaFormat.KEY_FRAME_RATE)) {
+                    int fps = videoFormat.getInteger(android.media.MediaFormat.KEY_FRAME_RATE);
+                    if (fps > 0 && fps <= 240) {
+                        videoStepUs = Math.max(4_000L, 1_000_000L / fps);
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            long audioStepUs = 21_333L;
+            try {
+                if (audioFormat.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE)) {
+                    int sr = audioFormat.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE);
+                    if (sr >= 8000 && sr <= 192000) {
+                        audioStepUs = Math.max(5_000L, (1024L * 1_000_000L) / sr);
+                    }
+                }
+            } catch (Exception ignored) {}
+
             muxer = new MediaMuxer(outputFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             int dstVideoTrack = muxer.addTrack(videoFormat);
             int dstAudioTrack = muxer.addTrack(audioFormat);
@@ -961,8 +1018,30 @@ public class MorphEnginesPlugin extends Plugin {
             ByteBuffer buffer = ByteBuffer.allocate(2 * 1024 * 1024);
             MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
 
-            buffer = copyExtractorSamples(videoExtractor, muxer, dstVideoTrack, buffer, bufferInfo, cancelFlag);
-            copyExtractorSamples(audioExtractor, muxer, dstAudioTrack, buffer, bufferInfo, cancelFlag);
+            buffer = copyExtractorSamples(
+                videoExtractor,
+                muxer,
+                dstVideoTrack,
+                buffer,
+                bufferInfo,
+                true,
+                videoBasePtsUs,
+                videoStepUs,
+                allowOutOfOrderBFrames,
+                cancelFlag
+            );
+            copyExtractorSamples(
+                audioExtractor,
+                muxer,
+                dstAudioTrack,
+                buffer,
+                bufferInfo,
+                false,
+                audioBasePtsUs,
+                audioStepUs,
+                false,
+                cancelFlag
+            );
 
             muxer.stop();
         } finally {
@@ -998,10 +1077,16 @@ public class MorphEnginesPlugin extends Plugin {
         int muxerTrackIndex,
         ByteBuffer buffer,
         MediaCodec.BufferInfo info,
+        boolean isVideo,
+        long basePtsUs,
+        long defaultStepUs,
+        boolean allowOutOfOrderBFrames,
         AtomicBoolean cancelFlag
     ) throws InterruptedException {
-        long lastPtsUs = -1L;
-        long basePtsUs = Long.MIN_VALUE;
+        long lastWrittenPtsUs = -1L;
+        long prevRawPtsUs = Long.MIN_VALUE;
+        long maxRawPtsUs = Long.MIN_VALUE;
+        long discontinuityOffsetUs = 0L;
         while (true) {
             if (cancelFlag.get()) throw new InterruptedException("Cancelled");
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1011,16 +1096,26 @@ public class MorphEnginesPlugin extends Plugin {
             info.size = extractor.readSampleData(buffer, 0);
             if (info.size < 0) break;
 
-            long pts = extractor.getSampleTime();
-            if (pts < 0) break;
-            if (basePtsUs == Long.MIN_VALUE) {
-                basePtsUs = pts > 1_000_000L ? pts : 0L;
+            long rawPts = extractor.getSampleTime();
+            if (rawPts < 0) break;
+
+            if (prevRawPtsUs != Long.MIN_VALUE && rawPts + 2_000_000L < prevRawPtsUs) {
+                discontinuityOffsetUs += (maxRawPtsUs + defaultStepUs) - rawPts;
             }
-            pts = Math.max(0L, pts - basePtsUs);
-            if (pts <= lastPtsUs) {
-                pts = lastPtsUs + 1L;
+            prevRawPtsUs = rawPts;
+            if (rawPts > maxRawPtsUs) {
+                maxRawPtsUs = rawPts;
             }
-            lastPtsUs = pts;
+
+            long pts = Math.max(0L, (rawPts - basePtsUs) + discontinuityOffsetUs);
+            if (isVideo && allowOutOfOrderBFrames) {
+                if (pts == lastWrittenPtsUs) {
+                    pts = lastWrittenPtsUs + 1L;
+                }
+            } else if (pts <= lastWrittenPtsUs) {
+                pts = lastWrittenPtsUs + defaultStepUs;
+            }
+            lastWrittenPtsUs = pts;
             info.presentationTimeUs = pts;
 
             int exFlags = extractor.getSampleFlags();
@@ -2875,13 +2970,27 @@ public class MorphEnginesPlugin extends Plugin {
             sheetHeader.setGravity(Gravity.CENTER_VERTICAL);
             sheetHeader.setPadding(dp(activity, 4), 0, dp(activity, 2), dp(activity, 8));
 
+            LinearLayout sheetTitleBox = new LinearLayout(activity);
+            sheetTitleBox.setOrientation(LinearLayout.VERTICAL);
+            sheetTitleBox.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
             final TextView sheetTitle = new TextView(activity);
             sheetTitle.setText("Yakalanan Medya");
             sheetTitle.setTextColor(Color.WHITE);
             sheetTitle.setTextSize(14f);
             sheetTitle.setSingleLine(true);
             sheetTitle.setEllipsize(TextUtils.TruncateAt.END);
-            sheetTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            final TextView sheetSubTitle = new TextView(activity);
+            sheetSubTitle.setTextColor(Color.parseColor("#6EE7B7"));
+            sheetSubTitle.setTextSize(11f);
+            sheetSubTitle.setSingleLine(true);
+            sheetSubTitle.setEllipsize(TextUtils.TruncateAt.END);
+            sheetSubTitle.setVisibility(View.GONE);
+            sheetSubTitle.setPadding(0, dp(activity, 2), 0, 0);
+
+            sheetTitleBox.addView(sheetTitle);
+            sheetTitleBox.addView(sheetSubTitle);
 
             Button sheetCloseBtn = new Button(activity);
             sheetCloseBtn.setText("✕");
@@ -2890,9 +2999,9 @@ public class MorphEnginesPlugin extends Plugin {
             sheetCloseBtn.setBackground(makeRoundedBg(Color.parseColor("#1D1D2C"), dp(activity, 18), Color.parseColor("#32324A"), dp(activity, 1)));
             sheetCloseBtn.setPadding(0, 0, 0, 0);
             sheetCloseBtn.setMinimumWidth(0);
-            sheetCloseBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 38), dp(activity, 38)));
+            sheetCloseBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 40), dp(activity, 40)));
 
-            sheetHeader.addView(sheetTitle);
+            sheetHeader.addView(sheetTitleBox);
             sheetHeader.addView(sheetCloseBtn);
 
             final LinearLayout sheetActionsBar = new LinearLayout(activity);
@@ -2951,6 +3060,65 @@ public class MorphEnginesPlugin extends Plugin {
             final Map<String, String> hlsChildVideoToAudio = new ConcurrentHashMap<>();
             final Set<String> hlsAudioTrackUrls = Collections.synchronizedSet(new HashSet<>());
 
+            final class SniffSnapshot {
+                final List<JSObject> visible = new ArrayList<>();
+                int rawCount = 0;
+                int mergedSubCount = 0;
+                int pairedCount = 0;
+                String bestStandaloneAudioUrl = "";
+            }
+
+            final java.util.function.Supplier<SniffSnapshot> buildSnapshot = () -> {
+                SniffSnapshot snap = new SniffSnapshot();
+                boolean hasMasterHls = false;
+                synchronized (captured) {
+                    snap.rawCount = captured.size();
+                    for (JSObject cand : captured.values()) {
+                        if (cand.optBoolean("isMasterHls", false)) {
+                            hasMasterHls = true;
+                        }
+                        if ("audio".equals(cand.optString("kind", "")) && !cand.optBoolean("isHls", false)) {
+                            if (snap.bestStandaloneAudioUrl.isEmpty()) {
+                                snap.bestStandaloneAudioUrl = cand.optString("url", "");
+                            }
+                        }
+                    }
+                    for (JSObject cand : captured.values()) {
+                        String u = cand.optString("url", "");
+                        if (hasMasterHls && (hlsAudioTrackUrls.contains(u) || hlsChildVideoToAudio.containsKey(u))) {
+                            snap.mergedSubCount++;
+                            continue;
+                        }
+                        boolean isAudioItem = "audio".equals(cand.optString("kind", ""));
+                        boolean isHlsItem = cand.optBoolean("isHls", "M3U8".equalsIgnoreCase(cand.optString("ext", "")));
+                        if (!isAudioItem && isHlsItem && (!cand.optString("audioUrl", "").isEmpty() || cand.optBoolean("isMasterHls", false))) {
+                            snap.pairedCount++;
+                        } else if (!isAudioItem && !isHlsItem && (!cand.optString("audioUrl", "").isEmpty() || !snap.bestStandaloneAudioUrl.isEmpty())) {
+                            if (cand.optString("pairedAudioUrl", "").isEmpty() && !snap.bestStandaloneAudioUrl.isEmpty()) {
+                                try {
+                                    cand.put("pairedAudioUrl", snap.bestStandaloneAudioUrl);
+                                } catch (Exception ignored) {}
+                            }
+                            snap.pairedCount++;
+                        }
+                        snap.visible.add(cand);
+                    }
+                }
+                Collections.sort(snap.visible, (a, b) -> {
+                    int pa = a.optBoolean("isMasterHls", false) ? 0
+                        : ("audio".equals(a.optString("kind", "")) ? 4
+                        : (a.optBoolean("isHls", false) ? 1
+                        : ("video".equals(a.optString("kind", "")) ? 2 : 3)));
+                    int pb = b.optBoolean("isMasterHls", false) ? 0
+                        : ("audio".equals(b.optString("kind", "")) ? 4
+                        : (b.optBoolean("isHls", false) ? 1
+                        : ("video".equals(b.optString("kind", "")) ? 2 : 3)));
+                    if (pa != pb) return Integer.compare(pa, pb);
+                    return Long.compare(b.optLong("sizeBytes", 0L), a.optLong("sizeBytes", 0L));
+                });
+                return snap;
+            };
+
             final class FinishHelper {
                 void complete(final JSObject autoDownloadObj) {
                     if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -2964,24 +3132,9 @@ public class MorphEnginesPlugin extends Plugin {
                         }
                     } catch (Throwable ignored) {
                     }
-                    List<JSObject> ordered = new ArrayList<>();
-                    synchronized (captured) {
-                        ordered.addAll(captured.values());
-                    }
-                    Collections.sort(ordered, (a, b) -> {
-                        int pa = a.optBoolean("isMasterHls", false) ? 0
-                            : ("audio".equals(a.optString("kind", "")) ? 4
-                            : (a.optBoolean("isHls", false) ? 1
-                            : ("video".equals(a.optString("kind", "")) ? 2 : 3)));
-                        int pb = b.optBoolean("isMasterHls", false) ? 0
-                            : ("audio".equals(b.optString("kind", "")) ? 4
-                            : (b.optBoolean("isHls", false) ? 1
-                            : ("video".equals(b.optString("kind", "")) ? 2 : 3)));
-                        if (pa != pb) return Integer.compare(pa, pb);
-                        return Long.compare(b.optLong("sizeBytes", 0L), a.optLong("sizeBytes", 0L));
-                    });
+                    SniffSnapshot finalSnap = buildSnapshot.get();
                     JSArray arr = new JSArray();
-                    for (JSObject obj : ordered) {
+                    for (JSObject obj : finalSnap.visible) {
                         arr.put(obj);
                     }
                     // 1. Halt active media/renderers BEFORE detaching or destroying WebView
@@ -3035,14 +3188,13 @@ public class MorphEnginesPlugin extends Plugin {
             final Runnable[] refreshSheetRef = new Runnable[1];
             final Runnable updateFabUi = () -> {
                 if (resolved.get()) return;
-                final int count;
-                synchronized (captured) {
-                    count = captured.size();
-                }
+                final SniffSnapshot snap = buildSnapshot.get();
+                final int count = snap.visible.size();
+                final boolean merged = snap.mergedSubCount > 0 || snap.pairedCount > 0;
                 activity.runOnUiThread(() -> {
                     if (resolved.get() || activity.isFinishing() || activity.isDestroyed()) return;
                     if (count > 0) {
-                        idmFab.setText("⬇ " + count + " Medya • İndir");
+                        idmFab.setText(merged ? ("⬇ " + count + " Video+Ses") : ("⬇ " + count + " Medya • İndir"));
                         GradientDrawable activeFabBg = new GradientDrawable(
                             GradientDrawable.Orientation.LEFT_RIGHT,
                             new int[]{Color.parseColor("#10B981"), Color.parseColor("#059669")}
@@ -3050,9 +3202,17 @@ public class MorphEnginesPlugin extends Plugin {
                         activeFabBg.setCornerRadius(dp(activity, 22));
                         activeFabBg.setStroke(dp(activity, 1), Color.parseColor("#6EE7B7"));
                         idmFab.setBackground(activeFabBg);
+                        bottomFeed.setText(
+                            merged
+                                ? ("Yakalandı (" + count + ") • Ses + video birleştirildi")
+                                : ("Yakalandı (" + count + ") • Hazır")
+                        );
+                        bottomFeed.setTextColor(Color.parseColor("#6EE7B7"));
                     } else {
                         idmFab.setText("⬇ 0 Akış");
                         idmFab.setBackground(makeRoundedBg(Color.parseColor("#252538"), dp(activity, 22), Color.parseColor("#4C4C70"), dp(activity, 1)));
+                        bottomFeed.setText("Canlı yakalayıcı hazır • Videoyu oynat, akışlar anında algılanır.");
+                        bottomFeed.setTextColor(Color.parseColor("#9CA3AF"));
                     }
                     if (sheetOpen.get() && refreshSheetRef[0] != null) {
                         refreshSheetRef[0].run();
@@ -3062,43 +3222,17 @@ public class MorphEnginesPlugin extends Plugin {
 
             refreshSheetRef[0] = () -> {
                 sheetList.removeAllViews();
-                List<JSObject> snapshot = new ArrayList<>();
-                boolean hasMasterHls = false;
-                String bestStandaloneAudioUrl = "";
-                synchronized (captured) {
-                    for (JSObject cand : captured.values()) {
-                        if (cand.optBoolean("isMasterHls", false)) {
-                            hasMasterHls = true;
-                        }
-                        if ("audio".equals(cand.optString("kind", "")) && !cand.optBoolean("isHls", false)) {
-                            if (bestStandaloneAudioUrl.isEmpty()) {
-                                bestStandaloneAudioUrl = cand.optString("url", "");
-                            }
-                        }
-                    }
-                    for (JSObject cand : captured.values()) {
-                        String u = cand.optString("url", "");
-                        // Hide raw redundant HLS audio/video sub-playlists when their Master HLS (with all variants + audio) is already listed
-                        if (hasMasterHls && (hlsAudioTrackUrls.contains(u) || hlsChildVideoToAudio.containsKey(u))) {
-                            continue;
-                        }
-                        snapshot.add(cand);
-                    }
-                }
-                Collections.sort(snapshot, (a, b) -> {
-                    int pa = a.optBoolean("isMasterHls", false) ? 0
-                        : ("audio".equals(a.optString("kind", "")) ? 4
-                        : (a.optBoolean("isHls", false) ? 1
-                        : ("video".equals(a.optString("kind", "")) ? 2 : 3)));
-                    int pb = b.optBoolean("isMasterHls", false) ? 0
-                        : ("audio".equals(b.optString("kind", "")) ? 4
-                        : (b.optBoolean("isHls", false) ? 1
-                        : ("video".equals(b.optString("kind", "")) ? 2 : 3)));
-                    if (pa != pb) return Integer.compare(pa, pb);
-                    return Long.compare(b.optLong("sizeBytes", 0L), a.optLong("sizeBytes", 0L));
-                });
+                final SniffSnapshot snap = buildSnapshot.get();
+                final List<JSObject> snapshot = snap.visible;
+                final String bestStandaloneAudioUrl = snap.bestStandaloneAudioUrl;
 
                 sheetTitle.setText("Yakalanan Medya (" + snapshot.size() + ")");
+                if (snap.mergedSubCount > 0 || snap.pairedCount > 0) {
+                    sheetSubTitle.setText("Ses + video birleştirildi · " + snapshot.size() + " oynatılabilir akış");
+                    sheetSubTitle.setVisibility(View.VISIBLE);
+                } else {
+                    sheetSubTitle.setVisibility(View.GONE);
+                }
                 sheetActionsBar.setVisibility(snapshot.isEmpty() ? View.GONE : View.VISIBLE);
 
                 if (snapshot.isEmpty()) {
@@ -3298,15 +3432,16 @@ public class MorphEnginesPlugin extends Plugin {
                     });
 
                     Button copyBtn = new Button(activity);
-                    copyBtn.setText("Kopyala");
+                    copyBtn.setText("⧉");
+                    copyBtn.setContentDescription("URL Kopyala");
                     copyBtn.setAllCaps(false);
                     copyBtn.setSingleLine(true);
-                    copyBtn.setTextSize(11f);
+                    copyBtn.setTextSize(14f);
                     copyBtn.setTextColor(Color.parseColor("#D4D4E4"));
                     copyBtn.setBackground(makeRoundedBg(Color.parseColor("#232336"), dp(activity, 10), Color.parseColor("#3B3B58"), dp(activity, 1)));
-                    copyBtn.setPadding(dp(activity, 10), 0, dp(activity, 10), 0);
+                    copyBtn.setPadding(0, 0, 0, 0);
                     copyBtn.setMinimumWidth(0);
-                    copyBtn.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 42)));
+                    copyBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 44), dp(activity, 42)));
                     copyBtn.setOnClickListener(view -> {
                         try {
                             ClipboardManager cb = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
@@ -3339,7 +3474,6 @@ public class MorphEnginesPlugin extends Plugin {
                     if (resolved.get()) return;
                     if (reqUrl == null || !reqUrl.startsWith("http")) return;
                     if (isLikelyAdOrRedirectUrl(reqUrl)) return;
-                    final int countNow;
                     final String effUa = activeUa[0];
                     final String effCookie = getMergedCookieForUrl(reqUrl, referer);
                     final String pathPart = Uri.parse(reqUrl).getLastPathSegment();
@@ -3369,15 +3503,7 @@ public class MorphEnginesPlugin extends Plugin {
                     synchronized (captured) {
                         if (resolved.get() || captured.containsKey(reqUrl)) return;
                         captured.put(reqUrl, item);
-                        countNow = captured.size();
                     }
-
-                    final String badgeText = (initiallyHls ? "HLS" : effInitialExt) + " • " + label;
-                    activity.runOnUiThread(() -> {
-                        if (resolved.get()) return;
-                        bottomFeed.setText("Yakalandı (" + countNow + "): " + badgeText);
-                        bottomFeed.setTextColor(Color.parseColor("#6EE7B7"));
-                    });
                     updateFabUi.run();
 
                     // Background lightweight IDM probe (HEAD/Range + HLS master variant + audio group parser)
@@ -4439,6 +4565,23 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private void remuxTsToMp4(File tsFile, File mp4File, AtomicBoolean cancelFlag) throws IOException, InterruptedException {
+        try {
+            runRemuxTsToMp4Pass(tsFile, mp4File, true, cancelFlag);
+        } catch (IllegalArgumentException | IllegalStateException muxOrderErr) {
+            if (mp4File.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                mp4File.delete();
+            }
+            runRemuxTsToMp4Pass(tsFile, mp4File, false, cancelFlag);
+        }
+    }
+
+    private void runRemuxTsToMp4Pass(
+        File tsFile,
+        File mp4File,
+        boolean allowOutOfOrderBFrames,
+        AtomicBoolean cancelFlag
+    ) throws IOException, InterruptedException {
         MediaExtractor extractor = new MediaExtractor();
         MediaMuxer muxer = null;
         try {
@@ -4448,16 +4591,32 @@ public class MorphEnginesPlugin extends Plugin {
             if (vIdx < 0 && aIdx < 0) {
                 throw new IOException("No video/audio tracks in stream");
             }
+            long videoStepUs = 33_333L;
+            long audioStepUs = 21_333L;
             muxer = new MediaMuxer(mp4File.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             int dstV = -1;
             int dstA = -1;
             if (vIdx >= 0) {
+                android.media.MediaFormat vFmt = extractor.getTrackFormat(vIdx);
+                try {
+                    if (vFmt.containsKey(android.media.MediaFormat.KEY_FRAME_RATE)) {
+                        int fps = vFmt.getInteger(android.media.MediaFormat.KEY_FRAME_RATE);
+                        if (fps > 0 && fps <= 240) videoStepUs = Math.max(4_000L, 1_000_000L / fps);
+                    }
+                } catch (Exception ignored) {}
                 extractor.selectTrack(vIdx);
-                dstV = muxer.addTrack(extractor.getTrackFormat(vIdx));
+                dstV = muxer.addTrack(vFmt);
             }
             if (aIdx >= 0) {
+                android.media.MediaFormat aFmt = extractor.getTrackFormat(aIdx);
+                try {
+                    if (aFmt.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE)) {
+                        int sr = aFmt.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE);
+                        if (sr >= 8000 && sr <= 192000) audioStepUs = Math.max(5_000L, (1024L * 1_000_000L) / sr);
+                    }
+                } catch (Exception ignored) {}
                 extractor.selectTrack(aIdx);
-                dstA = muxer.addTrack(extractor.getTrackFormat(aIdx));
+                dstA = muxer.addTrack(aFmt);
             }
             muxer.start();
 
@@ -4465,6 +4624,12 @@ public class MorphEnginesPlugin extends Plugin {
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             long lastV = -1L;
             long lastA = -1L;
+            long prevRawV = Long.MIN_VALUE;
+            long maxRawV = Long.MIN_VALUE;
+            long vDiscOffsetUs = 0L;
+            long prevRawA = Long.MIN_VALUE;
+            long maxRawA = Long.MIN_VALUE;
+            long aDiscOffsetUs = 0L;
             long basePtsUs = Long.MIN_VALUE;
             while (true) {
                 if (cancelFlag.get()) throw new InterruptedException("Cancelled");
@@ -4479,16 +4644,34 @@ public class MorphEnginesPlugin extends Plugin {
                 long rawPts = extractor.getSampleTime();
                 if (rawPts < 0) break;
                 if (basePtsUs == Long.MIN_VALUE) {
-                    basePtsUs = rawPts > 1_000_000L ? rawPts : 0L;
+                    basePtsUs = rawPts > 1_000_000L ? Math.max(0L, rawPts - 150_000L) : 0L;
                 }
-                long pts = Math.max(0L, rawPts - basePtsUs);
                 int dstTrack;
+                long pts;
                 if (trackIdx == vIdx) {
-                    if (pts <= lastV) pts = lastV + 1L;
+                    if (prevRawV != Long.MIN_VALUE && rawPts + 2_000_000L < prevRawV) {
+                        vDiscOffsetUs += (maxRawV + videoStepUs) - rawPts;
+                    }
+                    prevRawV = rawPts;
+                    if (rawPts > maxRawV) maxRawV = rawPts;
+                    pts = Math.max(0L, (rawPts - basePtsUs) + vDiscOffsetUs);
+                    if (allowOutOfOrderBFrames) {
+                        if (pts == lastV) pts = lastV + 1L;
+                    } else if (pts <= lastV) {
+                        pts = lastV + videoStepUs;
+                    }
                     lastV = pts;
                     dstTrack = dstV;
                 } else if (trackIdx == aIdx) {
-                    if (pts <= lastA) pts = lastA + 1L;
+                    if (prevRawA != Long.MIN_VALUE && rawPts + 2_000_000L < prevRawA) {
+                        aDiscOffsetUs += (maxRawA + audioStepUs) - rawPts;
+                    }
+                    prevRawA = rawPts;
+                    if (rawPts > maxRawA) maxRawA = rawPts;
+                    pts = Math.max(0L, (rawPts - basePtsUs) + aDiscOffsetUs);
+                    if (pts <= lastA) {
+                        pts = lastA + audioStepUs;
+                    }
                     lastA = pts;
                     dstTrack = dstA;
                 } else {

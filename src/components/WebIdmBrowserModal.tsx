@@ -366,11 +366,51 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
     return `/api/idm-proxy?url=${encodeURIComponent(activeUrl)}${refParam}&mode=${uaMode}&_r=${reloadNonce}`;
   }, [activeUrl, customReferer, uaMode, reloadNonce]);
 
-  const hlsCount = streams.filter((s) => s.isHls || s.ext === 'M3U8' || s.kind === 'stream').length;
-  const videoCount = streams.filter((s) => s.kind === 'video').length;
-  const audioCount = streams.filter((s) => s.kind === 'audio').length;
+  const {displayStreams, mergedSubCount, pairedCount} = useMemo(() => {
+    const childCoveredUrls = new Set<string>();
+    for (const item of streams) {
+      if (item.isMasterHls || (item.variants && item.variants.length > 0)) {
+        if (item.audioUrl) childCoveredUrls.add(item.audioUrl);
+        for (const v of item.variants ?? []) {
+          if (v.url) childCoveredUrls.add(v.url);
+          if (v.audioUrl) childCoveredUrls.add(v.audioUrl);
+        }
+      }
+    }
+    const visible: SniffedMediaItem[] = [];
+    let merged = 0;
+    let paired = 0;
+    for (const item of streams) {
+      if (childCoveredUrls.has(item.url)) {
+        merged += 1;
+        continue;
+      }
+      const isHls = Boolean(item.isHls || item.ext === 'M3U8');
+      const hasStandaloneAudio =
+        item.kind === 'video' &&
+        !isHls &&
+        Boolean(
+          item.pairedAudioUrl ||
+            streams.find((x) => x.kind === 'audio' && !x.isHls && x.sourceFrame === item.sourceFrame)?.url ||
+            streams.find((x) => x.kind === 'audio' && !x.isHls)?.url
+        );
+      if (
+        (isHls && (item.audioUrl || item.isMasterHls || (item.variants && item.variants.length > 0))) ||
+        hasStandaloneAudio
+      ) {
+        paired += 1;
+      }
+      visible.push(item);
+    }
+    return {displayStreams: visible, mergedSubCount: merged, pairedCount: paired};
+  }, [streams]);
 
-  const filteredStreams = streams.filter((s) => {
+  const hlsCount = displayStreams.filter((s) => s.isHls || s.ext === 'M3U8' || s.kind === 'stream').length;
+  const videoCount = displayStreams.filter((s) => s.kind === 'video').length;
+  const audioCount = displayStreams.filter((s) => s.kind === 'audio').length;
+  const hasMergedAudioVideo = mergedSubCount > 0 || pairedCount > 0;
+
+  const filteredStreams = displayStreams.filter((s) => {
     if (filterKind === 'all') return true;
     if (filterKind === 'hls') return Boolean(s.isHls || s.ext === 'M3U8' || s.kind === 'stream');
     if (filterKind === 'video') return s.kind === 'video';
@@ -384,10 +424,14 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
   const displayAddressValue = addressFocused ? urlInput : formatCompactDisplayUrl(urlInput);
 
   const compactStatusLabel =
-    streams.length > 0
-      ? isTr
-        ? `${streams.length} medya yakalandı`
-        : `${streams.length} media captured`
+    displayStreams.length > 0
+      ? hasMergedAudioVideo
+        ? isTr
+          ? `${displayStreams.length} akış · ses+video birleşti`
+          : `${displayStreams.length} streams · audio+video paired`
+        : isTr
+          ? `${displayStreams.length} medya yakalandı`
+          : `${displayStreams.length} media captured`
       : challengeWarning
         ? isTr
           ? 'Doğrulama algılandı'
@@ -728,21 +772,25 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
           type="button"
           onClick={() => setSheetOpen(true)}
           className={`absolute bottom-4 right-4 z-20 flex min-h-[46px] items-center gap-2 rounded-2xl border px-3.5 text-xs font-extrabold shadow-2xl backdrop-blur-xl transition-all active:scale-95 ${
-            streams.length > 0
+            displayStreams.length > 0
               ? 'morph-accent-btn border-white/20 shadow-[var(--accent)]/25'
               : 'border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] hover:border-[var(--accent)]'
           }`}
         >
-          {streams.length > 0 ? (
+          {displayStreams.length > 0 ? (
             <Download className="h-4 w-4 shrink-0" />
           ) : (
             <Radar className="h-4 w-4 shrink-0 text-[var(--accent)]" />
           )}
           <span className="font-mono-num whitespace-nowrap break-normal">
-            {streams.length > 0
-              ? isTr
-                ? `${streams.length} Akış · İndir`
-                : `${streams.length} Streams · Save`
+            {displayStreams.length > 0
+              ? hasMergedAudioVideo
+                ? isTr
+                  ? `${displayStreams.length} Video+Ses`
+                  : `${displayStreams.length} Video+Audio`
+                : isTr
+                  ? `${displayStreams.length} Akış · İndir`
+                  : `${displayStreams.length} Streams · Save`
               : isTr
                 ? '0 Akış'
                 : '0 Streams'}
@@ -770,21 +818,27 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                       {isTr ? 'Yakalanan Medya' : 'Captured Media'}
                     </h3>
                     <span className="font-mono-num shrink-0 text-xs font-bold text-[var(--accent-text)]">
-                      · {streams.length}
+                      · {displayStreams.length}
                     </span>
                   </div>
                   <p className="mt-0.5 truncate text-[11px] font-medium text-[var(--muted)]">
-                    {isTr ? 'Kalite seç veya tek dokunuşla indir' : 'Pick quality or download in one tap'}
+                    {hasMergedAudioVideo
+                      ? isTr
+                        ? `Ses + video birleştirildi · ${displayStreams.length} oynatılabilir akış`
+                        : `Audio + video paired · ${displayStreams.length} playable streams`
+                      : isTr
+                        ? 'Kalite seç veya tek dokunuşla indir'
+                        : 'Pick quality or download in one tap'}
                   </p>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
-                  {streams.length > 0 && (
+                  {displayStreams.length > 0 && (
                     <>
                       <button
                         type="button"
                         onClick={() => {
-                          onExportAll(streams);
+                          onExportAll(displayStreams);
                           onClose();
                         }}
                         aria-label={isTr ? 'Tümünü Listeye Aktar' : 'Export All to List'}
@@ -823,9 +877,9 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
               {/* Single-Row Icon-First Expanding Filter Rail (only shown when multiple media types exist) */}
               {(() => {
                 const distinctTypes = [hlsCount > 0, videoCount > 0, audioCount > 0].filter(Boolean).length;
-                if (streams.length === 0 || distinctTypes <= 1) return null;
+                if (displayStreams.length === 0 || distinctTypes <= 1) return null;
                 const filterTabs = [
-                  {id: 'all' as const, Icon: Layers, label: isTr ? 'Tümü' : 'All', count: streams.length},
+                  {id: 'all' as const, Icon: Layers, label: isTr ? 'Tümü' : 'All', count: displayStreams.length},
                   ...(hlsCount > 0 ? [{id: 'hls' as const, Icon: Radio, label: 'HLS', count: hlsCount}] : []),
                   ...(videoCount > 0 ? [{id: 'video' as const, Icon: Film, label: 'Video', count: videoCount}] : []),
                   ...(audioCount > 0
@@ -958,7 +1012,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                                 key={`${v.url}-${vi}`}
                                 type="button"
                                 onClick={() => {
-                                  onExportAll(streams);
+                                  onExportAll(displayStreams);
                                   onClose();
                                   onQuickDownload(item, v.url, true, v.audioUrl);
                                 }}
@@ -971,11 +1025,11 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                           </div>
                         )}
 
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <div className="mt-3 flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() => {
-                              onExportAll(streams);
+                              onExportAll(displayStreams);
                               onClose();
                               const enriched = standaloneAudio
                                 ? {...item, pairedAudioUrl: standaloneAudio}

@@ -364,8 +364,12 @@ export async function muxVideoAndAudioBlobs(
     }
 
     const argsCopy = [
+      '-fflags',
+      '+genpts',
       '-i',
       vName,
+      '-fflags',
+      '+genpts',
       '-i',
       aName,
       '-map',
@@ -374,6 +378,8 @@ export async function muxVideoAndAudioBlobs(
       '1:a:0',
       '-c',
       'copy',
+      '-avoid_negative_ts',
+      'make_zero',
       '-shortest',
       '-movflags',
       '+faststart',
@@ -401,8 +407,12 @@ export async function muxVideoAndAudioBlobs(
     const resultsFallback = await execSingle(
       ffmpeg,
       [
+        '-fflags',
+        '+genpts',
         '-i',
         vName,
+        '-fflags',
+        '+genpts',
         '-i',
         aName,
         '-map',
@@ -415,6 +425,8 @@ export async function muxVideoAndAudioBlobs(
         'aac',
         '-b:a',
         '192k',
+        '-avoid_negative_ts',
+        'make_zero',
         '-shortest',
         '-movflags',
         '+faststart',

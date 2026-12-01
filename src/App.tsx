@@ -3275,7 +3275,13 @@ export default function App() {
         onShowToast={showToast}
       />
 
-      <JobOverlay job={job} lang={lang} onCancel={handleCancelJob} />
+      <JobOverlay
+        job={job}
+        lang={lang}
+        floatingDefault={prefs.expJobFloatingDefault !== false}
+        detailedMetrics={Boolean(prefs.expJobDetailedMetrics)}
+        onCancel={handleCancelJob}
+      />
       <OfflineBanner lang={lang} />
 
       {/* Manage Tools / Morph Engine Modal */}

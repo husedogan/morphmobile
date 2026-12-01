@@ -1,5 +1,13 @@
 # Sürüm Geçmişi
 
+## [1.2.79] — Beta
+- **Yüzen İndirme / İşlem Çubuğu & Simge Öncelikli Tasarım (`JobOverlay.tsx`, `SettingsScreen.tsx`, `models.ts`, `libraryDb.ts`, `App.tsx`):**
+  - İndirme ve dönüştürme işlemleri artık ekranı kilitlemeyen kompakt **yüzen çubuk** olarak başlar; isteyen kartın üzerine veya genişlet simgesine dokunarak detay penceresini açabilir.
+  - Süre/kalan süre metinleri (`Geçen:`/`Kalan:`) yerine tek satırlı simge + sayısal gösterge (`Clock` / `Hourglass`) ve `42px` simge aksiyon butonları kullanılarak alt satıra taşma sorunu tamamen giderildi; **Ayarlar → Deneysel → Bağlantı İndirici → Temel** bölümüne `Yüzen İndirme / İşlem Çubuğu` ve `Yüzen Çubukta Süre & Adım Detayı` seçenekleri eklendi.
+- **Akış Sayacı Tutarlılığı & Video B-Frame PTS Akıcılık Düzeltmesi (`MorphEnginesPlugin.java`, `WebIdmBrowserModal.tsx`, `LinkDownloaderPro.tsx`, `ffmpegOps.ts`, `server.ts`):**
+  - Canlı tarayıcı düğmesi, alt bilgi şeridi ve akış listesi başlığı artık birleştirilmiş/görünür akış sayısıyla birebir eşleşir ve ayrık izler birleştirildiğinde **Ses + video birleştirildi** bilgisini gösterir.
+  - Android `MediaMuxer` (`muxMp4VideoAndAudio`, `remuxTsToMp4`) üzerindeki B-frame zaman damgası sıkıştırması (`+1µs` mikro atlama) ve HLS segment kesinti senkron hatası düzeltilerek gerçek B-frame `presentationTimeUs` değerleri korundu; Web/Sunucu FFmpeg birleştirmelerine `-fflags +genpts` ve `-avoid_negative_ts make_zero` eklendi.
+
 ## [1.2.77] — Beta
 - **Tam Video + Ses Birleştirme (Muxing) & Akış Avcısı İyileştirmeleri (`MorphEnginesPlugin.java`, `ffmpegOps.ts`, `linkDownloader.ts`, `linkMetadata.ts`, `server.ts`, `WebIdmBrowserModal.tsx`, `LinkDownloaderPro.tsx`):**
   - Android yerel akış avcısı, Web canlı tarayıcı ve HLS/DASH ayrıştırıcılarında yalnızca ses veya yalnızca görüntü indiren ayrık akışlar (`#EXT-X-MEDIA:TYPE=AUDIO`, eşleşen ayrık `.mp4`/`.m4a` video+ses çiftleri, `.mpd` DASH ve `yt-dlp` tekil formatları) otomatik tespit edilip birleştirilerek eksiksiz **Video + Ses** MP4 çıktısı üretilir hale getirildi; alt kalite seçiciler `3` sütunlu ızgara ve öncelikli sıralamayla (`Master HLS → HLS → Video → Dosya → Ses`) düzenlendi.

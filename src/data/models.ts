@@ -730,6 +730,10 @@ export interface Prefs {
   expDlQualitySheet?: boolean;
   /** Experimental (default true): Automatic engine fallback timeline & smart recovery advisor on download errors */
   expDlErrorAdvisor?: boolean;
+  /** Experimental (default true): Start downloads and background jobs in a compact floating progress bar instead of a full modal */
+  expJobFloatingDefault?: boolean;
+  /** Experimental (default false): Show detailed elapsed/ETA metrics and step labels in the floating progress bar */
+  expJobDetailedMetrics?: boolean;
   /** Experimental (default false): Master preset toggle for Pro Link Downloader modules (individual modules below can override independently) */
   expProDownloader?: boolean;
   /** Experimental modular override: Show Queue tab in Link Downloader (falls back to expProDownloader when undefined) */

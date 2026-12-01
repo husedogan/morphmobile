@@ -683,7 +683,7 @@ async function startServer() {
         if (effCookie) ffmpegHeaderLines.push(`Cookie: ${effCookie}`);
 
         const pushInputWithHeaders = (targetArgs: string[], inputUrl: string) => {
-          targetArgs.push('-user_agent', effUa);
+          targetArgs.push('-fflags', '+genpts', '-user_agent', effUa);
           if (ffmpegHeaderLines.length > 0) {
             targetArgs.push('-headers', `${ffmpegHeaderLines.join('\r\n')}\r\n`);
           }
@@ -697,7 +697,7 @@ async function startServer() {
             pushInputWithHeaders(args, parsedAudio.toString());
             args.push('-map', '0:v:0', '-map', '1:a:0');
           }
-          args.push('-c', 'copy');
+          args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero');
           if (useAdtsBsf) {
             args.push('-bsf:a', 'aac_adtstoasc');
           }

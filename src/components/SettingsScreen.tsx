@@ -3387,6 +3387,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expDlSmartDetect === false ||
                 prefs.expDlQualitySheet === false ||
                 prefs.expDlErrorAdvisor === false ||
+                prefs.expJobFloatingDefault === false ||
+                prefs.expJobDetailedMetrics ||
                 prefs.expDlShowQueueTab !== undefined ||
                 prefs.expDlShowSnifferTab !== undefined ||
                 prefs.expDlShowStudioHandoff !== undefined ||
@@ -3445,6 +3447,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expDlSmartDetect: true,
                       expDlQualitySheet: true,
                       expDlErrorAdvisor: true,
+                      expJobFloatingDefault: true,
+                      expJobDetailedMetrics: false,
                       expProDownloader: false,
                       expDlShowQueueTab: undefined,
                       expDlShowSnifferTab: undefined,
@@ -4851,6 +4855,30 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Shows attempted fallback engines on failures with 1-tap alternative engine retries.',
               },
+              {
+                key: 'expJobFloatingDefault' as const,
+                Icon: PanelBottom,
+                tone: 'secondary' as const,
+                defaultOn: true,
+                titleTr: 'Yüzen İndirme / İşlem Çubuğu',
+                titleEn: 'Floating Progress Bar',
+                descTr:
+                  'İndirme ve işlemleri tam ekran yerine kompakt yüzen kartla başlatır; dokununca detaylar açılır.',
+                descEn:
+                  'Starts downloads in a compact non-blocking floating card; tap to expand details.',
+              },
+              {
+                key: 'expJobDetailedMetrics' as const,
+                Icon: Activity,
+                tone: 'primary' as const,
+                defaultOn: false,
+                titleTr: 'Yüzen Çubukta Süre & Adım Detayı',
+                titleEn: 'Detailed Progress Metrics',
+                descTr:
+                  'Yüzen çubukta geçen/kalan süre ve işlem adımını da gösterir; kapalıyken simge ve yüzde önceliklidir.',
+                descEn:
+                  'Shows elapsed/ETA duration and step label inside the floating bar; when off, keeps an icon-first % view.',
+              },
             ] as const;
 
             const coreDisplayCheckboxes = [
@@ -5043,7 +5071,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Icon: SlidersHorizontal,
                 labelTr: 'Temel',
                 labelEn: 'Core',
-                badge: `${coreActiveCount}/5`,
+                badge: `${coreActiveCount}/${coreSwitches.length + coreDisplayCheckboxes.length}`,
               },
               {
                 id: 'modules' as const,

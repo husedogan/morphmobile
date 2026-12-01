@@ -297,6 +297,17 @@ function renderContentKindIcon(kind: SmartContentKind, className = 'h-3.5 w-3.5'
 }
 
 function sortSniffedStreams(list: SniffedMediaItem[]): SniffedMediaItem[] {
+  const coveredUrls = new Set<string>();
+  for (const s of list) {
+    if (s.isMasterHls || (s.variants && s.variants.length > 0)) {
+      if (s.audioUrl) coveredUrls.add(s.audioUrl);
+      for (const v of s.variants ?? []) {
+        if (v.url) coveredUrls.add(v.url);
+        if (v.audioUrl) coveredUrls.add(v.audioUrl);
+      }
+    }
+  }
+  const deduped = list.filter((s) => !coveredUrls.has(s.url));
   const rank = (s: SniffedMediaItem): number => {
     if (s.isMasterHls || (s.variants && s.variants.length > 0)) return 0;
     if (s.isHls || s.ext === 'M3U8' || s.kind === 'stream') return 1;
@@ -305,7 +316,7 @@ function sortSniffedStreams(list: SniffedMediaItem[]): SniffedMediaItem[] {
     if (s.kind === 'audio') return 4;
     return 5;
   };
-  return [...list].sort((a, b) => {
+  return [...deduped].sort((a, b) => {
     const diff = rank(a) - rank(b);
     if (diff !== 0) return diff;
     return (b.sizeBytes || 0) - (a.sizeBytes || 0);
@@ -2909,19 +2920,32 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               filteredStreams.length > 0 && filteredStreams.every((item) => selectedSniffUrls.has(item.url));
             const selectedStreams = sniffedItems.filter((item) => selectedSniffUrls.has(item.url));
 
+            const pairedStreamsCount = sniffedItems.filter(
+              (item) =>
+                Boolean(item.audioUrl || item.pairedAudioUrl || item.isMasterHls) ||
+                (!item.isHls &&
+                  item.ext !== 'M3U8' &&
+                  item.kind === 'video' &&
+                  Boolean(resolvePairedAudioForStream(item, sniffedItems)))
+            ).length;
+
             return (
               <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
                 <div className="mb-2.5 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-extrabold text-[var(--ink)]">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-extrabold text-[var(--ink)]">
                       {isTr
                         ? `Yakalanan Öğeler (${filteredStreams.length}/${sniffedItems.length})`
                         : `Captured Items (${filteredStreams.length}/${sniffedItems.length})`}
                     </p>
-                    <p className="text-[10px] text-[var(--muted)]">
-                      {isTr
-                        ? `Çoklu Parça (${dlConns}×) + Oturum/Referer korumalı`
-                        : `Multi-Part (${dlConns}×) + Session/Referer preserved`}
+                    <p className="truncate text-[10px] text-[var(--muted)]">
+                      {pairedStreamsCount > 0
+                        ? isTr
+                          ? `Ses + video birleştirildi · Çoklu Parça (${dlConns}×)`
+                          : `Audio + video paired · Multi-Part (${dlConns}×)`
+                        : isTr
+                          ? `Çoklu Parça (${dlConns}×) + Oturum/Referer korumalı`
+                          : `Multi-Part (${dlConns}×) + Session/Referer preserved`}
                     </p>
                   </div>
                   <button
