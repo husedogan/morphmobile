@@ -302,6 +302,30 @@ html[data-corners="soft"] .rounded-xl {
   animation: morph-spin 8s linear infinite;
 }
 
+.morph-live-spin {
+  animation: morph-spin 0.9s linear infinite;
+  will-change: transform;
+}
+
+@keyframes morph-progress-sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+.morph-progress-fill {
+  background: linear-gradient(90deg, var(--accent-btn-start, var(--accent)) 0%, var(--accent-btn-end, var(--accent-end)) 100%);
+}
+
+.morph-progress-sheen {
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.36) 50%, transparent 100%);
+  animation: morph-progress-sheen 1.4s ease-in-out infinite;
+  will-change: transform;
+}
+
 @keyframes morph-flame-flicker {
   0%,
   100% {
@@ -725,6 +749,14 @@ html.reduce-motion *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  html:not(.reduce-motion) .morph-live-spin {
+    animation-duration: 0.9s !important;
+    animation-iteration-count: infinite !important;
+  }
+  html:not(.reduce-motion) .morph-progress-sheen {
+    animation-duration: 1.4s !important;
+    animation-iteration-count: infinite !important;
   }
 }
 

@@ -926,33 +926,322 @@ public class MorphEnginesPlugin extends Plugin {
         return ByteBuffer.allocate(target);
     }
 
+    private static final class VideoTimestampSchedule {
+        final long[] dtsUs;
+        final long[] ctsOffsetUs;
+        final long ctsShiftUs;
+        final boolean hasBFrames;
+
+        VideoTimestampSchedule(long[] dtsUs, long[] ctsOffsetUs, long ctsShiftUs, boolean hasBFrames) {
+            this.dtsUs = dtsUs;
+            this.ctsOffsetUs = ctsOffsetUs;
+            this.ctsShiftUs = ctsShiftUs;
+            this.hasBFrames = hasBFrames;
+        }
+    }
+
+    private static long[] scanTrackSampleTimes(File mediaFile, int trackIndex, AtomicBoolean cancelFlag)
+        throws IOException, InterruptedException {
+        MediaExtractor ex = new MediaExtractor();
+        try {
+            ex.setDataSource(mediaFile.getAbsolutePath());
+            ex.selectTrack(trackIndex);
+            long[] buf = new long[1024];
+            int count = 0;
+            while (true) {
+                if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                long t = ex.getSampleTime();
+                if (t < 0L) break;
+                if (count == buf.length) {
+                    buf = java.util.Arrays.copyOf(buf, buf.length * 2);
+                }
+                buf[count++] = t;
+                if (!ex.advance()) break;
+            }
+            return java.util.Arrays.copyOf(buf, count);
+        } finally {
+            try { ex.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static VideoTimestampSchedule computeVideoDtsSchedule(long[] rawPts, long basePtsUs, long stepUs) {
+        int n = rawPts.length;
+        if (n == 0) {
+            return new VideoTimestampSchedule(new long[0], null, 0L, false);
+        }
+        long[] truePts = new long[n];
+        long prevRaw = Long.MIN_VALUE;
+        long maxRaw = Long.MIN_VALUE;
+        long discOffset = 0L;
+        long maxTrueSoFar = Long.MIN_VALUE;
+        boolean hasOutOfOrder = false;
+
+        for (int i = 0; i < n; i++) {
+            long rp = rawPts[i];
+            if (prevRaw != Long.MIN_VALUE && rp + 2_000_000L < prevRaw) {
+                discOffset += (maxRaw + stepUs) - rp;
+            }
+            prevRaw = rp;
+            if (rp > maxRaw) maxRaw = rp;
+            long tp = Math.max(0L, (rp - basePtsUs) + discOffset);
+            truePts[i] = tp;
+            if (tp < maxTrueSoFar) {
+                hasOutOfOrder = true;
+            }
+            if (tp > maxTrueSoFar) {
+                maxTrueSoFar = tp;
+            }
+        }
+
+        if (!hasOutOfOrder) {
+            long[] monotonic = java.util.Arrays.copyOf(truePts, n);
+            for (int i = 1; i < n; i++) {
+                if (monotonic[i] <= monotonic[i - 1]) {
+                    monotonic[i] = monotonic[i - 1] + stepUs;
+                }
+            }
+            return new VideoTimestampSchedule(monotonic, null, 0L, false);
+        }
+
+        long[] dtsUs = java.util.Arrays.copyOf(truePts, n);
+        java.util.Arrays.sort(dtsUs);
+        long minTickStepUs = Math.max(1000L, Math.min(stepUs, 1000L));
+        for (int i = 1; i < n; i++) {
+            if (dtsUs[i] <= dtsUs[i - 1]) {
+                dtsUs[i] = dtsUs[i - 1] + minTickStepUs;
+            }
+        }
+
+        long minDelta = 0L;
+        for (int i = 0; i < n; i++) {
+            long delta = truePts[i] - dtsUs[i];
+            if (delta < minDelta) minDelta = delta;
+        }
+        long ctsShiftUs = -minDelta;
+        long[] ctsOffsetUs = new long[n];
+        for (int i = 0; i < n; i++) {
+            ctsOffsetUs[i] = Math.max(0L, (truePts[i] - dtsUs[i]) + ctsShiftUs);
+        }
+        return new VideoTimestampSchedule(dtsUs, ctsOffsetUs, ctsShiftUs, true);
+    }
+
+    private static long readUint32BE(RandomAccessFile raf, long pos) throws IOException {
+        raf.seek(pos);
+        int b0 = raf.readUnsignedByte();
+        int b1 = raf.readUnsignedByte();
+        int b2 = raf.readUnsignedByte();
+        int b3 = raf.readUnsignedByte();
+        return ((long) b0 << 24) | ((long) b1 << 16) | ((long) b2 << 8) | (long) b3;
+    }
+
+    private static String readFourCC(RandomAccessFile raf, long pos) throws IOException {
+        raf.seek(pos);
+        byte[] b = new byte[4];
+        raf.readFully(b);
+        return new String(b, StandardCharsets.US_ASCII);
+    }
+
+    private static void writeUint32BE(RandomAccessFile raf, long pos, long val) throws IOException {
+        raf.seek(pos);
+        raf.write((int) ((val >>> 24) & 0xFF));
+        raf.write((int) ((val >>> 16) & 0xFF));
+        raf.write((int) ((val >>> 8) & 0xFF));
+        raf.write((int) (val & 0xFF));
+    }
+
+    private static long[] findChildAtom(RandomAccessFile raf, long start, long end, String targetType) throws IOException {
+        long cursor = start;
+        while (cursor + 8 <= end) {
+            long sz = readUint32BE(raf, cursor);
+            String type = readFourCC(raf, cursor + 4);
+            long hdr = 8;
+            if (sz == 1L && cursor + 16 <= end) {
+                raf.seek(cursor + 8);
+                long hi = readUint32BE(raf, cursor + 8);
+                long lo = readUint32BE(raf, cursor + 12);
+                sz = (hi << 32) | (lo & 0xFFFFFFFFL);
+                hdr = 16;
+            } else if (sz == 0L) {
+                sz = end - cursor;
+            }
+            if (sz < hdr || cursor + sz > end) break;
+            if (targetType.equals(type)) {
+                return new long[]{cursor, cursor + sz, hdr};
+            }
+            cursor += sz;
+        }
+        return null;
+    }
+
+    private static void injectVideoCttsBox(File mp4File, long[] ctsOffsetUs) {
+        if (mp4File == null || !mp4File.exists() || ctsOffsetUs == null || ctsOffsetUs.length == 0) return;
+        try (RandomAccessFile raf = new RandomAccessFile(mp4File, "rw")) {
+            long fileLen = raf.length();
+            if (fileLen < 64L) return;
+
+            long[] moov = null;
+            long[] mdat = null;
+            long cursor = 0L;
+            while (cursor + 8 <= fileLen) {
+                long sz = readUint32BE(raf, cursor);
+                String type = readFourCC(raf, cursor + 4);
+                long hdr = 8;
+                if (sz == 1L && cursor + 16 <= fileLen) {
+                    long hi = readUint32BE(raf, cursor + 8);
+                    long lo = readUint32BE(raf, cursor + 12);
+                    sz = (hi << 32) | (lo & 0xFFFFFFFFL);
+                    hdr = 16;
+                } else if (sz == 0L) {
+                    sz = fileLen - cursor;
+                }
+                if (sz < hdr || cursor + sz > fileLen) break;
+                if ("moov".equals(type)) moov = new long[]{cursor, cursor + sz, hdr};
+                else if ("mdat".equals(type)) mdat = new long[]{cursor, cursor + sz, hdr};
+                cursor += sz;
+            }
+
+            // Safety: Only inject when moov is after mdat (so mdat stco offsets remain 100% untouched) and uses 32-bit box header
+            if (moov == null || moov[2] != 8L || (mdat != null && moov[0] < mdat[0])) return;
+
+            long trakCursor = moov[0] + 8L;
+            long moovEnd = moov[1];
+            while (trakCursor + 8 <= moovEnd) {
+                long trakSz = readUint32BE(raf, trakCursor);
+                String trakType = readFourCC(raf, trakCursor + 4);
+                long trakHdr = 8L;
+                if (trakSz == 1L && trakCursor + 16 <= moovEnd) {
+                    long hi = readUint32BE(raf, trakCursor + 8);
+                    long lo = readUint32BE(raf, trakCursor + 12);
+                    trakSz = (hi << 32) | (lo & 0xFFFFFFFFL);
+                    trakHdr = 16L;
+                }
+                if (trakSz < trakHdr || trakCursor + trakSz > moovEnd) break;
+                long trakEnd = trakCursor + trakSz;
+                if ("trak".equals(trakType) && trakHdr == 8L) {
+                    long[] mdia = findChildAtom(raf, trakCursor + 8L, trakEnd, "mdia");
+                    if (mdia != null && mdia[2] == 8L) {
+                        long[] hdlr = findChildAtom(raf, mdia[0] + 8L, mdia[1], "hdlr");
+                        if (hdlr != null && (hdlr[1] - hdlr[0]) >= 20L && "vide".equals(readFourCC(raf, hdlr[0] + 16L))) {
+                            long timescale = 90000L;
+                            long[] mdhd = findChildAtom(raf, mdia[0] + 8L, mdia[1], "mdhd");
+                            if (mdhd != null && (mdhd[1] - mdhd[0]) >= 24L) {
+                                raf.seek(mdhd[0] + 8L);
+                                int ver = raf.readUnsignedByte();
+                                long tsOffset = (ver == 1 && (mdhd[1] - mdhd[0]) >= 32L) ? (mdhd[0] + 28L) : (mdhd[0] + 20L);
+                                long readTs = readUint32BE(raf, tsOffset);
+                                if (readTs > 0L && readTs <= 10_000_000L) timescale = readTs;
+                            }
+
+                            long[] minf = findChildAtom(raf, mdia[0] + 8L, mdia[1], "minf");
+                            if (minf != null && minf[2] == 8L) {
+                                long[] stbl = findChildAtom(raf, minf[0] + 8L, minf[1], "stbl");
+                                if (stbl != null && stbl[2] == 8L) {
+                                    if (findChildAtom(raf, stbl[0] + 8L, stbl[1], "ctts") != null) return;
+                                    long[] stts = findChildAtom(raf, stbl[0] + 8L, stbl[1], "stts");
+                                    if (stts != null && (stts[1] - stts[0]) >= 16L) {
+                                        long sttsTotal = 0L;
+                                        long sttsEntries = readUint32BE(raf, stts[0] + 12L);
+                                        for (long ei = 0; ei < sttsEntries; ei++) {
+                                            long ePos = stts[0] + 16L + ei * 8L;
+                                            if (ePos + 8L <= stts[1]) {
+                                                sttsTotal += readUint32BE(raf, ePos);
+                                            }
+                                        }
+                                        int targetCount = sttsTotal > 0L ? (int) sttsTotal : ctsOffsetUs.length;
+                                        if (targetCount <= 0) return;
+
+                                        // Build RLE-compressed ctts v0 entries matching exact targetCount
+                                        List<int[]> rle = new ArrayList<>();
+                                        for (int i = 0; i < targetCount; i++) {
+                                            long us = i < ctsOffsetUs.length ? ctsOffsetUs[i] : 0L;
+                                            long ticks = Math.round((us * (double) timescale) / 1_000_000.0);
+                                            if (ticks < 0L) ticks = 0L;
+                                            if (ticks > 0x7FFF_FFFFL) ticks = 0x7FFF_FFFFL;
+                                            int tInt = (int) ticks;
+                                            if (!rle.isEmpty() && rle.get(rle.size() - 1)[1] == tInt) {
+                                                rle.get(rle.size() - 1)[0] += 1;
+                                            } else {
+                                                rle.add(new int[]{1, tInt});
+                                            }
+                                        }
+
+                                        int cttsSize = 16 + rle.size() * 8;
+                                        ByteArrayOutputStream bos = new ByteArrayOutputStream(cttsSize);
+                                        bos.write((cttsSize >>> 24) & 0xFF);
+                                        bos.write((cttsSize >>> 16) & 0xFF);
+                                        bos.write((cttsSize >>> 8) & 0xFF);
+                                        bos.write(cttsSize & 0xFF);
+                                        bos.write('c'); bos.write('t'); bos.write('t'); bos.write('s');
+                                        bos.write(0); bos.write(0); bos.write(0); bos.write(0);
+                                        int ec = rle.size();
+                                        bos.write((ec >>> 24) & 0xFF);
+                                        bos.write((ec >>> 16) & 0xFF);
+                                        bos.write((ec >>> 8) & 0xFF);
+                                        bos.write(ec & 0xFF);
+                                        for (int[] pair : rle) {
+                                            int sc = pair[0];
+                                            int off = pair[1];
+                                            bos.write((sc >>> 24) & 0xFF);
+                                            bos.write((sc >>> 16) & 0xFF);
+                                            bos.write((sc >>> 8) & 0xFF);
+                                            bos.write(sc & 0xFF);
+                                            bos.write((off >>> 24) & 0xFF);
+                                            bos.write((off >>> 16) & 0xFF);
+                                            bos.write((off >>> 8) & 0xFF);
+                                            bos.write(off & 0xFF);
+                                        }
+                                        byte[] cttsBytes = bos.toByteArray();
+
+                                        long insertPos = stts[1];
+                                        long tailLen = fileLen - insertPos;
+                                        if (tailLen < 0L || tailLen > 32L * 1024L * 1024L) return;
+                                        byte[] tail = new byte[(int) tailLen];
+                                        raf.seek(insertPos);
+                                        raf.readFully(tail);
+                                        raf.seek(insertPos);
+                                        raf.write(cttsBytes);
+                                        raf.write(tail);
+
+                                        writeUint32BE(raf, stbl[0], (stbl[1] - stbl[0]) + cttsBytes.length);
+                                        writeUint32BE(raf, minf[0], (minf[1] - minf[0]) + cttsBytes.length);
+                                        writeUint32BE(raf, mdia[0], (mdia[1] - mdia[0]) + cttsBytes.length);
+                                        writeUint32BE(raf, trakCursor, trakSz + cttsBytes.length);
+                                        writeUint32BE(raf, moov[0], (moov[1] - moov[0]) + cttsBytes.length);
+                                    }
+                                }
+                            }
+                            return;
+                        }
+                    }
+                }
+                trakCursor += trakSz;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static int selectTrackByPrefix(MediaExtractor extractor, String mimePrefix) {
+        int count = extractor.getTrackCount();
+        for (int i = 0; i < count; i++) {
+            android.media.MediaFormat fmt = extractor.getTrackFormat(i);
+            String mime = fmt.getString(android.media.MediaFormat.KEY_MIME);
+            if (mime != null && mime.startsWith(mimePrefix)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     private static void muxMp4VideoAndAudio(
         File videoFile,
         File audioFile,
         File outputFile,
         AtomicBoolean cancelFlag
     ) throws IOException, InterruptedException {
-        try {
-            runMuxMp4VideoAndAudioPass(videoFile, audioFile, outputFile, true, cancelFlag);
-        } catch (IllegalArgumentException | IllegalStateException muxOrderErr) {
-            if (outputFile.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                outputFile.delete();
-            }
-            runMuxMp4VideoAndAudioPass(videoFile, audioFile, outputFile, false, cancelFlag);
-        }
-    }
-
-    private static void runMuxMp4VideoAndAudioPass(
-        File videoFile,
-        File audioFile,
-        File outputFile,
-        boolean allowOutOfOrderBFrames,
-        AtomicBoolean cancelFlag
-    ) throws IOException, InterruptedException {
         MediaExtractor videoExtractor = new MediaExtractor();
         MediaExtractor audioExtractor = new MediaExtractor();
         MediaMuxer muxer = null;
+        VideoTimestampSchedule vSchedule = null;
 
         try {
             videoExtractor.setDataSource(videoFile.getAbsolutePath());
@@ -1010,6 +1299,9 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             } catch (Exception ignored) {}
 
+            long[] rawVideoTimes = scanTrackSampleTimes(videoFile, srcVideoTrack, cancelFlag);
+            vSchedule = computeVideoDtsSchedule(rawVideoTimes, videoBasePtsUs, videoStepUs);
+
             muxer = new MediaMuxer(outputFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             int dstVideoTrack = muxer.addTrack(videoFormat);
             int dstAudioTrack = muxer.addTrack(audioFormat);
@@ -1018,30 +1310,85 @@ public class MorphEnginesPlugin extends Plugin {
             ByteBuffer buffer = ByteBuffer.allocate(2 * 1024 * 1024);
             MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
 
-            buffer = copyExtractorSamples(
-                videoExtractor,
-                muxer,
-                dstVideoTrack,
-                buffer,
-                bufferInfo,
-                true,
-                videoBasePtsUs,
-                videoStepUs,
-                allowOutOfOrderBFrames,
-                cancelFlag
-            );
-            copyExtractorSamples(
-                audioExtractor,
-                muxer,
-                dstAudioTrack,
-                buffer,
-                bufferInfo,
-                false,
-                audioBasePtsUs,
-                audioStepUs,
-                false,
-                cancelFlag
-            );
+            int vIdx = 0;
+            long lastV = -1L;
+            boolean hasV = videoExtractor.getSampleTime() >= 0L;
+
+            long lastA = -1L;
+            long prevRawA = Long.MIN_VALUE;
+            long maxRawA = Long.MIN_VALUE;
+            long aDiscOffsetUs = 0L;
+            long nextRawA = audioExtractor.getSampleTime();
+            boolean hasA = nextRawA >= 0L;
+
+            while (hasV || hasA) {
+                if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+
+                long candVPts = Long.MAX_VALUE;
+                if (hasV) {
+                    candVPts = vIdx < vSchedule.dtsUs.length ? vSchedule.dtsUs[vIdx] : (lastV + videoStepUs);
+                }
+
+                long candAPts = Long.MAX_VALUE;
+                long nextAPrevRaw = prevRawA;
+                long nextAMaxRaw = maxRawA;
+                long nextADisc = aDiscOffsetUs;
+                if (hasA) {
+                    if (nextAPrevRaw != Long.MIN_VALUE && nextRawA + 2_000_000L < nextAPrevRaw) {
+                        nextADisc += (nextAMaxRaw + audioStepUs) - nextRawA;
+                    }
+                    nextAPrevRaw = nextRawA;
+                    if (nextRawA > nextAMaxRaw) nextAMaxRaw = nextRawA;
+                    candAPts = Math.max(0L, (nextRawA - audioBasePtsUs) + nextADisc) + vSchedule.ctsShiftUs;
+                    if (candAPts <= lastA) candAPts = lastA + audioStepUs;
+                }
+
+                if (hasV && (!hasA || candVPts <= candAPts)) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        buffer = ensureSampleBuffer(buffer, videoExtractor.getSampleSize());
+                    }
+                    bufferInfo.offset = 0;
+                    bufferInfo.size = videoExtractor.readSampleData(buffer, 0);
+                    if (bufferInfo.size < 0) {
+                        hasV = false;
+                        continue;
+                    }
+                    long pts = candVPts;
+                    if (pts <= lastV) pts = lastV + 1000L;
+                    lastV = pts;
+                    bufferInfo.presentationTimeUs = pts;
+                    int exFlags = videoExtractor.getSampleFlags();
+                    bufferInfo.flags = ((exFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
+                        ? MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        : 0;
+                    muxer.writeSampleData(dstVideoTrack, buffer, bufferInfo);
+                    vIdx++;
+                    hasV = videoExtractor.advance() && videoExtractor.getSampleTime() >= 0L;
+                } else if (hasA) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        buffer = ensureSampleBuffer(buffer, audioExtractor.getSampleSize());
+                    }
+                    bufferInfo.offset = 0;
+                    bufferInfo.size = audioExtractor.readSampleData(buffer, 0);
+                    if (bufferInfo.size < 0) {
+                        hasA = false;
+                        continue;
+                    }
+                    prevRawA = nextAPrevRaw;
+                    maxRawA = nextAMaxRaw;
+                    aDiscOffsetUs = nextADisc;
+                    lastA = candAPts;
+                    bufferInfo.presentationTimeUs = candAPts;
+                    int exFlags = audioExtractor.getSampleFlags();
+                    bufferInfo.flags = ((exFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
+                        ? MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        : 0;
+                    muxer.writeSampleData(dstAudioTrack, buffer, bufferInfo);
+                    hasA = audioExtractor.advance();
+                    nextRawA = hasA ? audioExtractor.getSampleTime() : -1L;
+                    if (nextRawA < 0L) hasA = false;
+                }
+            }
 
             muxer.stop();
         } finally {
@@ -1057,78 +1404,10 @@ public class MorphEnginesPlugin extends Plugin {
                 audioExtractor.release();
             } catch (Exception ignored) {}
         }
-    }
 
-    private static int selectTrackByPrefix(MediaExtractor extractor, String mimePrefix) {
-        int count = extractor.getTrackCount();
-        for (int i = 0; i < count; i++) {
-            android.media.MediaFormat fmt = extractor.getTrackFormat(i);
-            String mime = fmt.getString(android.media.MediaFormat.KEY_MIME);
-            if (mime != null && mime.startsWith(mimePrefix)) {
-                return i;
-            }
+        if (vSchedule != null && vSchedule.hasBFrames && vSchedule.ctsOffsetUs != null) {
+            injectVideoCttsBox(outputFile, vSchedule.ctsOffsetUs);
         }
-        return -1;
-    }
-
-    private static ByteBuffer copyExtractorSamples(
-        MediaExtractor extractor,
-        MediaMuxer muxer,
-        int muxerTrackIndex,
-        ByteBuffer buffer,
-        MediaCodec.BufferInfo info,
-        boolean isVideo,
-        long basePtsUs,
-        long defaultStepUs,
-        boolean allowOutOfOrderBFrames,
-        AtomicBoolean cancelFlag
-    ) throws InterruptedException {
-        long lastWrittenPtsUs = -1L;
-        long prevRawPtsUs = Long.MIN_VALUE;
-        long maxRawPtsUs = Long.MIN_VALUE;
-        long discontinuityOffsetUs = 0L;
-        while (true) {
-            if (cancelFlag.get()) throw new InterruptedException("Cancelled");
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                buffer = ensureSampleBuffer(buffer, extractor.getSampleSize());
-            }
-            info.offset = 0;
-            info.size = extractor.readSampleData(buffer, 0);
-            if (info.size < 0) break;
-
-            long rawPts = extractor.getSampleTime();
-            if (rawPts < 0) break;
-
-            if (prevRawPtsUs != Long.MIN_VALUE && rawPts + 2_000_000L < prevRawPtsUs) {
-                discontinuityOffsetUs += (maxRawPtsUs + defaultStepUs) - rawPts;
-            }
-            prevRawPtsUs = rawPts;
-            if (rawPts > maxRawPtsUs) {
-                maxRawPtsUs = rawPts;
-            }
-
-            long pts = Math.max(0L, (rawPts - basePtsUs) + discontinuityOffsetUs);
-            if (isVideo && allowOutOfOrderBFrames) {
-                if (pts == lastWrittenPtsUs) {
-                    pts = lastWrittenPtsUs + 1L;
-                }
-            } else if (pts <= lastWrittenPtsUs) {
-                pts = lastWrittenPtsUs + defaultStepUs;
-            }
-            lastWrittenPtsUs = pts;
-            info.presentationTimeUs = pts;
-
-            int exFlags = extractor.getSampleFlags();
-            int codecFlags = 0;
-            if ((exFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
-                codecFlags |= MediaCodec.BUFFER_FLAG_KEY_FRAME;
-            }
-            info.flags = codecFlags;
-
-            muxer.writeSampleData(muxerTrackIndex, buffer, info);
-            extractor.advance();
-        }
-        return buffer;
     }
 
     private static boolean mediaHasAudioTrack(File file) {
@@ -4565,25 +4844,9 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private void remuxTsToMp4(File tsFile, File mp4File, AtomicBoolean cancelFlag) throws IOException, InterruptedException {
-        try {
-            runRemuxTsToMp4Pass(tsFile, mp4File, true, cancelFlag);
-        } catch (IllegalArgumentException | IllegalStateException muxOrderErr) {
-            if (mp4File.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                mp4File.delete();
-            }
-            runRemuxTsToMp4Pass(tsFile, mp4File, false, cancelFlag);
-        }
-    }
-
-    private void runRemuxTsToMp4Pass(
-        File tsFile,
-        File mp4File,
-        boolean allowOutOfOrderBFrames,
-        AtomicBoolean cancelFlag
-    ) throws IOException, InterruptedException {
         MediaExtractor extractor = new MediaExtractor();
         MediaMuxer muxer = null;
+        VideoTimestampSchedule vSchedule = null;
         try {
             extractor.setDataSource(tsFile.getAbsolutePath());
             int vIdx = selectTrackByPrefix(extractor, "video/");
@@ -4618,19 +4881,26 @@ public class MorphEnginesPlugin extends Plugin {
                 extractor.selectTrack(aIdx);
                 dstA = muxer.addTrack(aFmt);
             }
+
+            long firstRawPts = extractor.getSampleTime();
+            long basePtsUs = firstRawPts > 1_000_000L ? Math.max(0L, firstRawPts - 150_000L) : 0L;
+            if (vIdx >= 0) {
+                long[] rawVideoTimes = scanTrackSampleTimes(tsFile, vIdx, cancelFlag);
+                vSchedule = computeVideoDtsSchedule(rawVideoTimes, basePtsUs, videoStepUs);
+            }
+            long ctsShiftUs = vSchedule != null ? vSchedule.ctsShiftUs : 0L;
+
             muxer.start();
 
             ByteBuffer buffer = ByteBuffer.allocate(2 * 1024 * 1024);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            int vSampleIdx = 0;
             long lastV = -1L;
             long lastA = -1L;
-            long prevRawV = Long.MIN_VALUE;
-            long maxRawV = Long.MIN_VALUE;
-            long vDiscOffsetUs = 0L;
             long prevRawA = Long.MIN_VALUE;
             long maxRawA = Long.MIN_VALUE;
             long aDiscOffsetUs = 0L;
-            long basePtsUs = Long.MIN_VALUE;
+
             while (true) {
                 if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                 int trackIdx = extractor.getSampleTrackIndex();
@@ -4643,24 +4913,15 @@ public class MorphEnginesPlugin extends Plugin {
                 if (info.size < 0) break;
                 long rawPts = extractor.getSampleTime();
                 if (rawPts < 0) break;
-                if (basePtsUs == Long.MIN_VALUE) {
-                    basePtsUs = rawPts > 1_000_000L ? Math.max(0L, rawPts - 150_000L) : 0L;
-                }
                 int dstTrack;
                 long pts;
                 if (trackIdx == vIdx) {
-                    if (prevRawV != Long.MIN_VALUE && rawPts + 2_000_000L < prevRawV) {
-                        vDiscOffsetUs += (maxRawV + videoStepUs) - rawPts;
-                    }
-                    prevRawV = rawPts;
-                    if (rawPts > maxRawV) maxRawV = rawPts;
-                    pts = Math.max(0L, (rawPts - basePtsUs) + vDiscOffsetUs);
-                    if (allowOutOfOrderBFrames) {
-                        if (pts == lastV) pts = lastV + 1L;
-                    } else if (pts <= lastV) {
-                        pts = lastV + videoStepUs;
-                    }
+                    pts = (vSchedule != null && vSampleIdx < vSchedule.dtsUs.length)
+                        ? vSchedule.dtsUs[vSampleIdx]
+                        : (lastV + videoStepUs);
+                    if (pts <= lastV) pts = lastV + 1000L;
                     lastV = pts;
+                    vSampleIdx++;
                     dstTrack = dstV;
                 } else if (trackIdx == aIdx) {
                     if (prevRawA != Long.MIN_VALUE && rawPts + 2_000_000L < prevRawA) {
@@ -4668,7 +4929,7 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                     prevRawA = rawPts;
                     if (rawPts > maxRawA) maxRawA = rawPts;
-                    pts = Math.max(0L, (rawPts - basePtsUs) + aDiscOffsetUs);
+                    pts = Math.max(0L, (rawPts - basePtsUs) + aDiscOffsetUs) + ctsShiftUs;
                     if (pts <= lastA) {
                         pts = lastA + audioStepUs;
                     }
@@ -4690,6 +4951,10 @@ public class MorphEnginesPlugin extends Plugin {
                 try { muxer.release(); } catch (Exception ignored) {}
             }
             try { extractor.release(); } catch (Exception ignored) {}
+        }
+
+        if (vSchedule != null && vSchedule.hasBFrames && vSchedule.ctsOffsetUs != null) {
+            injectVideoCttsBox(mp4File, vSchedule.ctsOffsetUs);
         }
     }
 

@@ -1,5 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.2.81] — Beta
+- **Yüzen İndirme Çubuğu Animasyon & Buton Onarımı (`JobOverlay.tsx`, `index.css`):**
+  - Android / MIUI pil tasarrufu ve sistem `prefers-reduced-motion` kuralının `Loader2` döndürme animasyonunu dondurması (dönen halkanın sabit `C` harfi gibi kalması) giderildi; özel `.morph-live-spin` dairesel ilerleme halkası ve `.morph-progress-sheen` akıcı ilerleme ışığı yalnızca Morph içi "Hareketi Azalt" seçeneği kapalıyken aktif kalacak şekilde ayrıştırıldı.
+  - Dar mobil ekranlarda sıkışan/bozulan yüzen çubuk kartı, iç içe `<button>` yapısı yerine bağımsız genişletme (`Maximize2`/`Minimize2`) ve iptal (`X`) düğmeleri (`44×44px`) ile yeniden düzenlendi.
+- **Video Kare Donması / Ses Kayması B-Frame DTS & `ctts` Düzeltmesi (`MorphEnginesPlugin.java`):**
+  - Android `MediaMuxer` (`muxMp4VideoAndAudio`, `remuxTsToMp4`) üzerinde B-frame içeren akışlarda ham PTS değerlerinin `stts` kutusunda işaret taşmasına yol açıp görüntünün bir karede takılı kalmasına (ses akarken videonun donmasına) neden olan zaman damgası sorunu giderildi: video kareleri ön-taranıp tekdüze sıralı DTS (`dtsUs`) çizelgesine alındı, ses zaman damgası `+ctsShiftUs` ile hizalandı ve çıktı MP4 dosyasının video `stbl` kutusuna RLE sıkıştırmalı standart ISO BMFF `ctts` (v0) atomu enjekte edildi.
+- **Deneysel → Bağlantı İndirici Simge Öncelikli Yeniden Düzenleme (`SettingsScreen.tsx`):**
+  - Dağınık ayar grupları simge-öncelikli, 3'lü hızlı profil çubuğu (`Sade`, `Avcı`, `Tam Pro`) ve simetrik 4 sekmeli (`Görünüm`, `Motor`, `Avcı`, `Araçlar`) düzenli kart yapısına dönüştürüldü.
+
 ## [1.2.79] — Beta
 - **Yüzen İndirme / İşlem Çubuğu & Simge Öncelikli Tasarım (`JobOverlay.tsx`, `SettingsScreen.tsx`, `models.ts`, `libraryDb.ts`, `App.tsx`):**
   - İndirme ve dönüştürme işlemleri artık ekranı kilitlemeyen kompakt **yüzen çubuk** olarak başlar; isteyen kartın üzerine veya genişlet simgesine dokunarak detay penceresini açabilir.
