@@ -23,6 +23,7 @@ export interface SponsorBlockSegment {
 export interface SniffedStreamVariant {
   label: string;
   url: string;
+  audioUrl?: string;
   bandwidth?: number;
   resolution?: string;
 }
@@ -38,6 +39,9 @@ export interface SniffedMediaItem {
   userAgent?: string;
   mimeType?: string;
   isHls?: boolean;
+  isMasterHls?: boolean;
+  audioUrl?: string;
+  pairedAudioUrl?: string;
   frameUrl?: string;
   sourceFrame?: string;
   sizeBytes?: number;
@@ -81,6 +85,8 @@ export interface DownloadQueueItem {
   cookie?: string;
   userAgent?: string;
   isHls?: boolean;
+  audioUrl?: string;
+  pairedAudioUrl?: string;
 }
 
 export const DL_HISTORY_KEY = 'morph_dl_history_v1';
@@ -1583,10 +1589,13 @@ export async function probeSniffedStreamInfo(
             return {isHtmlJunk: true};
           }
           const topRes = p.variants?.[0]?.label;
+          const topAudioUrl = p.variants?.[0]?.audioUrl;
           return {
             sizeBytes: p.sizeBytes && p.sizeBytes > 0 ? p.sizeBytes : undefined,
             mimeType: p.contentType || undefined,
             isHls: p.isHls ? true : item.isHls,
+            isMasterHls: Boolean(p.variants && p.variants.length > 0) || item.isMasterHls,
+            audioUrl: topAudioUrl || item.audioUrl,
             ext: p.isHls ? 'M3U8' : item.ext,
             kind: p.isHls ? 'stream' : item.kind,
             durationSec: p.durationSec && p.durationSec > 0 ? p.durationSec : undefined,
@@ -1620,25 +1629,66 @@ export async function probeSniffedStreamInfo(
       let mediaUrl = item.url;
       let bestBandwidth = 0;
       const variants: SniffedStreamVariant[] = [];
+      const audioGroups = new Map<string, string>();
+      const preferredAudioGroups = new Set<string>();
+      let defaultAudioUrl = '';
+
+      // Parse #EXT-X-MEDIA:TYPE=AUDIO first so demuxed HLS variants retain their companion audio playlist
+      const lines = manifest.split(/\r?\n/);
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('#EXT-X-MEDIA') || !/TYPE=AUDIO/i.test(line)) continue;
+        const uriMatch = line.match(/URI="([^"]+)"/i);
+        const grpMatch = line.match(/GROUP-ID="([^"]+)"/i);
+        if (!uriMatch?.[1]) continue;
+        try {
+          const absAudio = new URL(uriMatch[1], item.url).toString();
+          const grpId = grpMatch?.[1] || '';
+          const isDef = /DEFAULT=YES/i.test(line) || /AUTOSELECT=YES/i.test(line);
+          if (grpId) {
+            if (!audioGroups.has(grpId) || (isDef && !preferredAudioGroups.has(grpId))) {
+              audioGroups.set(grpId, absAudio);
+              if (isDef) preferredAudioGroups.add(grpId);
+            }
+          }
+          if (!defaultAudioUrl || isDef) defaultAudioUrl = absAudio;
+        } catch {
+          // ignore invalid audio track uri
+        }
+      }
 
       // If master playlist, collect all quality variants & pick highest-bandwidth variant to probe duration
+      let isMasterHls = false;
       if (/#EXT-X-STREAM-INF/i.test(manifest)) {
-        const lines = manifest.split(/\r?\n/);
+        isMasterHls = true;
         let bestVariantRel = '';
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i].trim();
           if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
           const bwMatch = line.match(/(?:AVERAGE-)?BANDWIDTH=(\d+)/i);
           const rMatch = line.match(/RESOLUTION=(\d+x\d+)/i);
+          const audGrpMatch = line.match(/AUDIO="([^"]+)"/i);
           const bw = bwMatch ? Number(bwMatch[1]) : 0;
-          const nextLine = (lines[i + 1] || '').trim();
-          if (nextLine && !nextLine.startsWith('#')) {
+          let nextLine = '';
+          for (let j = i + 1; j < lines.length; j++) {
+            const candidate = lines[j].trim();
+            if (!candidate) continue;
+            if (candidate.startsWith('#EXT-X-STREAM-INF')) break;
+            if (!candidate.startsWith('#')) {
+              nextLine = candidate;
+              break;
+            }
+          }
+          if (nextLine) {
             try {
               const absUrl = new URL(nextLine, item.url).toString();
               const height = rMatch?.[1] ? rMatch[1].split('x')[1] : '';
+              const matchedAudio =
+                (audGrpMatch?.[1] ? audioGroups.get(audGrpMatch[1]) : undefined) || defaultAudioUrl || undefined;
               variants.push({
                 label: height ? `${height}p` : bw > 0 ? `${Math.round(bw / 1000)}k` : `Akış ${variants.length + 1}`,
                 url: absUrl,
+                audioUrl: matchedAudio,
                 bandwidth: bw || undefined,
                 resolution: rMatch?.[1],
               });
@@ -1699,8 +1749,11 @@ export async function probeSniffedStreamInfo(
         }
       }
 
+      const masterAudioUrl = variants[0]?.audioUrl || defaultAudioUrl || item.audioUrl;
       return {
         isHls: true,
+        isMasterHls,
+        audioUrl: masterAudioUrl,
         resolution,
         durationSec: durationSec > 0 ? Math.round(durationSec) : undefined,
         sizeBytes: sizeBytes && sizeBytes > 0 ? sizeBytes : undefined,

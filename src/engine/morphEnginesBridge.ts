@@ -103,12 +103,24 @@ export interface MorphEnginesPlugin {
   }): Promise<NativeYtDlpDownloadResult>;
   downloadHlsToMp4(options: {
     url: string;
+    audioUrl?: string;
     title?: string;
     referer?: string;
     origin?: string;
     cookie?: string;
     userAgent?: string;
     concurrentFragments?: number;
+    processId: string;
+  }): Promise<NativeNewPipeDownloadResult>;
+  downloadMuxedStreamsToMp4(options: {
+    videoUrl: string;
+    audioUrl?: string;
+    title?: string;
+    referer?: string;
+    origin?: string;
+    cookie?: string;
+    userAgent?: string;
+    strictAudio?: boolean;
     processId: string;
   }): Promise<NativeNewPipeDownloadResult>;
   cancelYtDlp(options: {processId: string}): Promise<{cancelled: boolean}>;
@@ -191,11 +203,14 @@ export interface MorphEnginesPlugin {
       userAgent?: string;
       mimeType?: string;
       isHls?: boolean;
+      isMasterHls?: boolean;
+      audioUrl?: string;
+      pairedAudioUrl?: string;
       sizeBytes?: number;
       durationSec?: number;
       frameUrl?: string;
       sourceFrame?: string;
-      variants?: Array<{label: string; url: string; bandwidth?: number; resolution?: string}>;
+      variants?: Array<{label: string; url: string; audioUrl?: string; bandwidth?: number; resolution?: string}>;
     }>;
     autoDownloadStream?: {
       url: string;
@@ -208,6 +223,9 @@ export interface MorphEnginesPlugin {
       userAgent?: string;
       mimeType?: string;
       isHls?: boolean;
+      isMasterHls?: boolean;
+      audioUrl?: string;
+      pairedAudioUrl?: string;
       sizeBytes?: number;
       durationSec?: number;
       frameUrl?: string;

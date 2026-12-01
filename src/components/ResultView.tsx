@@ -103,13 +103,13 @@ export const ResultView: React.FC<ResultViewProps> = ({
       : t('Download', lang);
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-4 pb-28 pt-6 sm:px-6 lg:pb-12 [@media(max-height:500px)]:pb-10 [@media(max-height:500px)]:pt-4">
-      <div className="flex items-center gap-4">
-        <div className="morph-accent-btn flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl shadow-lg">
-          <Check className="h-7 w-7" />
+    <div className="mx-auto w-full max-w-2xl overflow-x-hidden px-4 pb-28 pt-6 sm:px-6 lg:pb-12 [@media(max-height:500px)]:pb-10 [@media(max-height:500px)]:pt-4">
+      <div className="flex items-center gap-3.5 sm:gap-4">
+        <div className="morph-accent-btn flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-lg sm:h-14 sm:w-14">
+          <Check className="h-6 w-6 sm:h-7 sm:w-7" />
         </div>
-        <div className="min-w-0">
-          <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)] sm:text-3xl">
+        <div className="min-w-0 flex-1">
+          <h1 className="break-normal text-xl font-extrabold tracking-tight text-[var(--ink)] sm:text-3xl">
             {t('JobDoneTitle', lang)}
           </h1>
           <p className="mt-0.5 truncate text-sm text-[var(--muted)]">
@@ -159,28 +159,28 @@ export const ResultView: React.FC<ResultViewProps> = ({
             : 'text-[var(--muted)]';
 
         return (
-          <div className="mt-4 grid grid-cols-3 divide-x divide-[var(--line)]/70 rounded-2xl border border-[var(--line)] bg-[var(--surface)]/85 py-2.5">
-            <div className="flex flex-col items-center justify-center px-2 text-center">
-              <span className="text-[10px] font-medium whitespace-nowrap text-[var(--muted)]">
+          <div className="mt-4 grid grid-cols-3 divide-x divide-[var(--line)]/70 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)]/85 py-2.5">
+            <div className="flex min-w-0 flex-col items-center justify-center px-1.5 text-center sm:px-2">
+              <span className="break-normal text-[10px] font-medium text-[var(--muted)]">
                 {lang === 'tr' ? 'Kaynak' : 'Source'}
               </span>
-              <span className="font-mono-num mt-0.5 whitespace-nowrap text-xs font-bold text-[var(--ink)]/75 sm:text-sm">
+              <span className="font-mono-num mt-0.5 truncate text-xs font-bold text-[var(--ink)]/75 sm:text-sm">
                 {formatBytes(sourceBytes)}
               </span>
             </div>
-            <div className="flex flex-col items-center justify-center px-2 text-center">
-              <span className="text-[10px] font-medium whitespace-nowrap text-[var(--muted)]">
+            <div className="flex min-w-0 flex-col items-center justify-center px-1.5 text-center sm:px-2">
+              <span className="break-normal text-[10px] font-medium text-[var(--muted)]">
                 {lang === 'tr' ? 'Çıktı' : 'Output'}
               </span>
-              <span className="font-mono-num mt-0.5 whitespace-nowrap text-xs font-extrabold text-[var(--ink)] sm:text-sm">
+              <span className="font-mono-num mt-0.5 truncate text-xs font-extrabold text-[var(--ink)] sm:text-sm">
                 {formatBytes(outputBytes)}
               </span>
             </div>
-            <div className="flex flex-col items-center justify-center px-2 text-center">
-              <span className="text-[10px] font-medium whitespace-nowrap text-[var(--muted)]">
+            <div className="flex min-w-0 flex-col items-center justify-center px-1.5 text-center sm:px-2">
+              <span className="break-normal text-[10px] font-medium text-[var(--muted)]">
                 {changeLabel}
               </span>
-              <span className={`font-mono-num mt-0.5 whitespace-nowrap text-xs font-extrabold sm:text-sm ${changeTone}`}>
+              <span className={`font-mono-num mt-0.5 truncate text-xs font-extrabold sm:text-sm ${changeTone}`}>
                 {changeValue}
               </span>
             </div>
@@ -200,7 +200,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
         </div>
       )}
 
-      {/* Clean Icon-First Output Cards (zero KB wrapping, zero squeezed labels) */}
+      {/* Clean Responsive Output Cards (readable filename + full 42px bordered buttons, zero overflow) */}
       <div className="mt-4 space-y-2.5">
         {visibleItems.map((item) => {
           const kind = detectFileKind(item.name, item.mime);
@@ -211,7 +211,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
           return (
             <div
               key={item.id}
-              className="flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3 transition-colors hover:border-[var(--accent)]/40"
+              className="flex flex-col gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3 transition-colors hover:border-[var(--accent)]/40 sm:flex-row sm:items-center"
             >
               <button
                 type="button"
@@ -223,10 +223,10 @@ export const ResultView: React.FC<ResultViewProps> = ({
               >
                 <FileThumb previewUrl={item.previewUrl} kind={kind} alt={item.name} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-bold text-[var(--ink)] group-hover:text-[var(--accent-text)] transition-colors">
+                  <p className="line-clamp-2 break-words text-sm font-bold leading-snug text-[var(--ink)] transition-colors group-hover:text-[var(--accent-text)]">
                     {item.name}
                   </p>
-                  <div className="mt-1 flex items-center gap-1.5">
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <span className="font-mono-num whitespace-nowrap rounded-md bg-[var(--inset)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--ink)]">
                       {formatBytes(item.size)}
                     </span>
@@ -238,14 +238,14 @@ export const ResultView: React.FC<ResultViewProps> = ({
                   </div>
                 </div>
               </button>
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex w-full items-center gap-1.5 sm:w-auto sm:shrink-0">
                 {canPreview && (
                   <button
                     type="button"
                     onClick={() => openPreview(item)}
                     aria-label={t('Preview', lang)}
                     title={t('Preview', lang)}
-                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
+                    className="flex h-[42px] min-w-[42px] flex-1 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] sm:flex-none"
                   >
                     <Eye className="h-4 w-4" />
                   </button>
@@ -261,7 +261,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
                     }
                     aria-label={lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
                     title={lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
-                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                    className="flex h-[42px] min-w-[42px] flex-1 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] sm:flex-none"
                   >
                     <ExternalLink className="h-4 w-4" />
                   </button>
@@ -271,7 +271,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
                   onClick={() => onShareItem(item)}
                   aria-label={t('Share', lang)}
                   title={t('Share', lang)}
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                  className="flex h-[42px] min-w-[42px] flex-1 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] sm:flex-none"
                 >
                   <Share2 className="h-4 w-4" />
                 </button>
@@ -280,7 +280,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
                   onClick={() => onDownloadItem(item)}
                   aria-label={t('Download', lang)}
                   title={t('Download', lang)}
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
+                  className="flex h-[42px] min-w-[42px] flex-1 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] sm:flex-none"
                 >
                   <Download className="h-4 w-4" />
                 </button>
@@ -329,16 +329,16 @@ export const ResultView: React.FC<ResultViewProps> = ({
             <button
               type="button"
               onClick={() => onChainToStudio('studio')}
-              className="flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+              className="flex min-h-[42px] min-w-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] hover:border-[var(--accent)]"
             >
               <span>{lang === 'tr' ? 'Stüdyo’da Kullan' : 'Use in Studio'}</span>
-              <ArrowRight className="h-3 w-3 text-[var(--accent-text)]" />
+              <ArrowRight className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
             </button>
             {result.items.some((i) => detectFileKind(i.name, i.mime) === 'image') && (
               <button
                 type="button"
                 onClick={() => onChainToStudio('image_pro')}
-                className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                className="min-h-[42px] min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] hover:border-[var(--accent)]"
               >
                 {lang === 'tr' ? 'Görsel Stüdyosu’nda Aç' : 'Open in Image Studio'}
               </button>
@@ -350,7 +350,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
               <button
                 type="button"
                 onClick={() => onChainToStudio('audio_studio')}
-                className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                className="min-h-[42px] min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] hover:border-[var(--accent)]"
               >
                 {lang === 'tr' ? 'Ses Stüdyosu’na Al' : 'Send to Audio Studio'}
               </button>
@@ -359,7 +359,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
               <button
                 type="button"
                 onClick={() => onChainToStudio('video_editor')}
-                className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                className="min-h-[42px] min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] hover:border-[var(--accent)]"
               >
                 {lang === 'tr' ? 'Video Editör’de Aç' : 'Open in Video Editor'}
               </button>
@@ -371,7 +371,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
               <button
                 type="button"
                 onClick={() => onChainToStudio('pdf_pro')}
-                className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                className="min-h-[42px] min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] hover:border-[var(--accent)]"
               >
                 {lang === 'tr' ? 'PDF & Arşiv’de Aç' : 'Open in PDF & Archive'}
               </button>
@@ -385,37 +385,37 @@ export const ResultView: React.FC<ResultViewProps> = ({
         <button
           type="button"
           onClick={onDownloadAll}
-          className="morph-accent-btn flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl text-sm font-bold shadow-md transition-transform active:scale-[0.98]"
+          className="morph-accent-btn flex min-h-[50px] w-full min-w-0 items-center justify-center gap-2 rounded-2xl px-4 py-2 text-center text-sm font-bold leading-tight break-normal shadow-md transition-transform active:scale-[0.98]"
         >
-          <Download className="h-4.5 w-4.5" />
+          <Download className="h-4.5 w-4.5 shrink-0" />
           <span>{downloadAllLabel}</span>
         </button>
-        <div className={isNativeApp() ? 'grid grid-cols-2 gap-2.5' : ''}>
+        <div className={isNativeApp() ? 'grid grid-cols-1 gap-2.5 min-[340px]:grid-cols-2' : ''}>
           <button
             type="button"
             onClick={onOpenLibrary}
-            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+            className="flex min-h-[46px] w-full min-w-0 items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-center text-sm font-semibold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
           >
-            <Grid className="h-4 w-4 text-[var(--accent-text)]" />
+            <Grid className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
             <span>{t('OpenLibrary', lang)}</span>
           </button>
           {isNativeApp() && (
             <button
               type="button"
               onClick={() => void MorphEnginesNative.openDownloadsFolder()}
-              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              className="flex min-h-[46px] w-full min-w-0 items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-center text-sm font-semibold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
             >
-              <FolderOpen className="h-4 w-4 text-[var(--accent-text)]" />
+              <FolderOpen className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
               <span>{lang === 'tr' ? 'Klasörü Aç' : 'Open Folder'}</span>
             </button>
           )}
         </div>
-        <div className={onKeepFiles ? 'grid grid-cols-2 gap-2.5 pt-0.5' : 'pt-0.5'}>
+        <div className={onKeepFiles ? 'grid grid-cols-1 gap-2.5 pt-0.5 min-[340px]:grid-cols-2' : 'pt-0.5'}>
           {onKeepFiles && (
             <button
               type="button"
               onClick={onKeepFiles}
-              className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)] transition-all hover:border-[var(--accent)] active:scale-[0.98]"
+              className="flex min-h-[44px] w-full min-w-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-center text-xs font-semibold leading-tight break-normal text-[var(--ink)] transition-all hover:border-[var(--accent)] active:scale-[0.98]"
             >
               {lang === 'tr' ? 'Dosyaları Koru' : 'Keep Files'}
             </button>
@@ -423,7 +423,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
           <button
             type="button"
             onClick={onNewTask}
-            className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/[0.08] px-3 text-xs font-semibold text-[var(--accent-text)] transition-all hover:border-[var(--accent)] hover:bg-[var(--accent)]/[0.14] active:scale-[0.98]"
+            className="flex min-h-[44px] w-full min-w-0 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/[0.08] px-3 py-2 text-center text-xs font-semibold leading-tight break-normal text-[var(--accent-text)] transition-all hover:border-[var(--accent)] hover:bg-[var(--accent)]/[0.14] active:scale-[0.98]"
           >
             {t('NewTask', lang)}
           </button>
@@ -561,28 +561,28 @@ export const ErrorView: React.FC<{
   };
 
   return (
-    <div className="mx-auto flex min-h-[70vh] max-w-lg flex-col items-center justify-center px-5 py-8 text-center">
+    <div className="mx-auto flex min-h-[70vh] w-full max-w-lg flex-col items-center justify-center overflow-x-hidden px-4 py-8 text-center sm:px-5">
       <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 text-[var(--danger)]">
         <AlertTriangle className="h-7 w-7" />
       </div>
-      <h2 className="mt-5 text-xl font-bold text-[var(--ink)]">{t('ProcessFailed', lang)}</h2>
-      <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">{message}</p>
+      <h2 className="mt-5 break-normal text-xl font-bold text-[var(--ink)]">{t('ProcessFailed', lang)}</h2>
+      <p className="mt-2 break-words text-sm leading-relaxed text-[var(--muted)]">{message}</p>
 
       <div className="mt-5 flex w-full max-w-sm flex-wrap items-center justify-center gap-2">
         <button
           type="button"
           onClick={handleCopyReport}
-          className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--inset)] px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+          className="flex min-h-[44px] min-w-[130px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--inset)] px-3 py-2 text-xs font-semibold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
         >
-          <Check className={`h-3.5 w-3.5 text-[var(--accent)] ${copied ? 'opacity-100' : 'opacity-70'}`} />
+          <Check className={`h-3.5 w-3.5 shrink-0 text-[var(--accent)] ${copied ? 'opacity-100' : 'opacity-70'}`} />
           <span>{copied ? (lang === 'tr' ? 'Kopyalandı!' : 'Copied!') : t('CopyErrorReportBtn', lang)}</span>
         </button>
         <button
           type="button"
           onClick={handleShareReport}
-          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+          className="flex min-h-[44px] min-w-[130px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
         >
-          <Share2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+          <Share2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
           <span>{t('ShareDiagnosticBtn', lang)}</span>
         </button>
       </div>
@@ -607,7 +607,7 @@ export const ErrorView: React.FC<{
       <button
         type="button"
         onClick={onDismiss}
-        className="morph-accent-btn mt-6 min-h-[48px] rounded-2xl px-10 text-sm font-bold"
+        className="morph-accent-btn mt-6 min-h-[48px] w-full max-w-xs rounded-2xl px-8 text-sm font-bold"
       >
         {t('Done', lang)}
       </button>

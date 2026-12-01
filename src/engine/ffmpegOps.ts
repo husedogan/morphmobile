@@ -330,6 +330,111 @@ export async function transcodeAudioBlob(
   });
 }
 
+export async function muxVideoAndAudioBlobs(
+  videoBlob: Blob,
+  videoExt: string,
+  audioBlob: Blob,
+  audioExt: string,
+  targetFmt: 'mp4' | 'mp3' = 'mp4',
+  onProgress?: (ratio: number, step: string) => void,
+  signal?: AbortSignal
+): Promise<Blob> {
+  return enqueueFfmpegJob(async () => {
+    const ffmpeg = await getFFmpeg((msg) => onProgress?.(0.05, msg));
+    if (signal?.aborted) throw new Error('Cancelled');
+    const cleanV = (videoExt || 'ts').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'ts';
+    const cleanA = (audioExt || 'ts').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'ts';
+    const ts = Date.now();
+    const vName = `mux_v_${ts}.${cleanV}`;
+    const aName = `mux_a_${ts}.${cleanA}`;
+    const outName = `mux_out_${ts}.${targetFmt}`;
+
+    if (targetFmt === 'mp3') {
+      const results = await execSingle(
+        ffmpeg,
+        ['-i', aName, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName],
+        [{name: aName, blob: audioBlob}],
+        [outName],
+        (r) => onProgress?.(r, 'MP3…'),
+        signal
+      );
+      const out = results[0]?.blob;
+      if (!out || out.size === 0) throw new Error('Audio conversion failed');
+      return out;
+    }
+
+    const argsCopy = [
+      '-i',
+      vName,
+      '-i',
+      aName,
+      '-map',
+      '0:v:0',
+      '-map',
+      '1:a:0',
+      '-c',
+      'copy',
+      '-shortest',
+      '-movflags',
+      '+faststart',
+      '-y',
+      outName,
+    ];
+    try {
+      const results = await execSingle(
+        ffmpeg,
+        argsCopy,
+        [
+          {name: vName, blob: videoBlob},
+          {name: aName, blob: audioBlob},
+        ],
+        [outName],
+        (r) => onProgress?.(r, 'Mux MP4…'),
+        signal
+      );
+      if (results[0]?.blob && results[0].blob.size > 0) return results[0].blob;
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) throw err;
+    }
+
+    // Fallback: copy video, re-encode audio to AAC in case container/codec needs MP4 normalization
+    const resultsFallback = await execSingle(
+      ffmpeg,
+      [
+        '-i',
+        vName,
+        '-i',
+        aName,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-shortest',
+        '-movflags',
+        '+faststart',
+        '-y',
+        outName,
+      ],
+      [
+        {name: vName, blob: videoBlob},
+        {name: aName, blob: audioBlob},
+      ],
+      [outName],
+      (r) => onProgress?.(r, 'Mux AAC→MP4…'),
+      signal
+    );
+    const out = resultsFallback[0]?.blob;
+    if (!out || out.size === 0) throw new Error('Video + Audio muxing failed');
+    return out;
+  });
+}
+
 export async function runLocalFfmpegTool(
   toolId: string,
   files: PickedFile[],

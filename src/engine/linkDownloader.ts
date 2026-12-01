@@ -12,7 +12,7 @@ import {
   mimeFromExt,
 } from '../data/models';
 import {DiagnosticSession} from './downloadDiagnostics';
-import {runLocalFfmpegTool} from './ffmpegOps';
+import {muxVideoAndAudioBlobs, runLocalFfmpegTool} from './ffmpegOps';
 import {sniffMediaStreams} from './linkMetadata';
 import {
   BROWSER_USER_AGENT,
@@ -582,6 +582,9 @@ export interface LinkDownloadExtraOptions {
   origin?: string;
   cookie?: string;
   userAgent?: string;
+  audioUrl?: string;
+  pairedAudioUrl?: string;
+  strictAudio?: boolean;
   hlsMux?: boolean;
   forceHls?: boolean;
   skipHtmlSniff?: boolean;
@@ -615,12 +618,71 @@ async function downloadNativeHlsStream(
 
     const res = await MorphEnginesNative.downloadHlsToMp4({
       url: playlistUrl,
+      audioUrl: extraOptions?.audioUrl?.trim() || undefined,
       title,
       referer: extraOptions?.referer?.trim() || undefined,
       origin: extraOptions?.origin?.trim() || undefined,
       cookie: extraOptions?.cookie?.trim() || undefined,
       userAgent: extraOptions?.userAgent?.trim() || undefined,
       concurrentFragments: prefs.concurrentFragments ?? 4,
+      processId: procId,
+    });
+
+    const finalMime = res.mimeType || mimeFromExt(res.fileName.split('.').pop() || 'mp4');
+    onProgress(0.98, res.fileName);
+    return {
+      id: createId(),
+      name: res.fileName,
+      mime: finalMime,
+      size: res.size,
+      createdAt: Date.now(),
+      tool: title,
+      blob: new Blob([], {type: finalMime}),
+      nativeUri: res.uri,
+      nativePath: `Morph/${res.fileName}`,
+      nativeDirectory: Directory.Documents,
+    };
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    if (listener) await listener.remove().catch(() => {});
+  }
+}
+
+async function downloadNativeMuxedStreams(
+  videoUrl: string,
+  audioUrl: string,
+  title: string,
+  extraOptions: LinkDownloadExtraOptions | undefined,
+  onProgress: (ratio: number, step: string) => void,
+  signal?: AbortSignal
+): Promise<ExportItem> {
+  await ensureStoragePermission(true);
+  const procId = `morph-mux-${Date.now().toString(36)}`;
+  onProgress(0.14, 'Video ve ses akışı birleştiriliyor…');
+
+  let listener: PluginListenerHandle | null = null;
+  const onAbort = () => {
+    MorphEnginesNative.cancelNewPipe({processId: procId}).catch(() => {});
+  };
+  signal?.addEventListener('abort', onAbort, {once: true});
+
+  try {
+    listener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
+      if (ev.processId !== procId || signal?.aborted) return;
+      const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
+      const ratio = Math.min(0.97, 0.16 + (pct / 100) * 0.81);
+      onProgress(ratio, ev.line || `Birleştiriliyor %${Math.round(pct)}`);
+    });
+
+    const res = await MorphEnginesNative.downloadMuxedStreamsToMp4({
+      videoUrl,
+      audioUrl,
+      title,
+      referer: extraOptions?.referer?.trim() || undefined,
+      origin: extraOptions?.origin?.trim() || undefined,
+      cookie: extraOptions?.cookie?.trim() || undefined,
+      userAgent: extraOptions?.userAgent?.trim() || undefined,
+      strictAudio: extraOptions?.strictAudio === true,
       processId: procId,
     });
 
@@ -1299,13 +1361,15 @@ async function runSingleEngineAttempt(
   const webExtraHeaders: Record<string, string> = {};
   if (extraOptions?.referer?.trim()) webExtraHeaders.Referer = extraOptions.referer.trim();
   if (extraOptions?.origin?.trim()) webExtraHeaders.Origin = extraOptions.origin.trim();
+  const hasSplitAudioPair = Boolean(extraOptions?.audioUrl?.trim() || extraOptions?.pairedAudioUrl?.trim());
   if (
     prefs.proDlRangeAccel !== false &&
     !ytId &&
     !isSocialPlatformUrl(normalized) &&
     !debridConfig &&
     !isCloudOrHostPage &&
-    !extraOptions?.forceHls
+    !extraOptions?.forceHls &&
+    !hasSplitAudioPair
   ) {
     const rangeConns = prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4;
     const rangeRes = await downloadWithParallelRange({
@@ -1354,7 +1418,8 @@ async function runSingleEngineAttempt(
     }
   }
 
-  // Built-in Web mode fallback via Express /api/download-link (handles HTML social/cloud extraction, Debrid, HLS muxing & protected headers)
+  // Built-in Web mode fallback via Express /api/download-link (handles HTML social/cloud extraction, Debrid, HLS/split muxing & protected headers)
+  const effectiveAudioUrl = extraOptions?.audioUrl?.trim() || extraOptions?.pairedAudioUrl?.trim() || undefined;
   const res = await fetch('/api/download-link', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
@@ -1366,6 +1431,7 @@ async function runSingleEngineAttempt(
       origin: extraOptions?.origin?.trim() || undefined,
       cookie: extraOptions?.cookie?.trim() || undefined,
       userAgent: extraOptions?.userAgent?.trim() || undefined,
+      audioUrl: effectiveAudioUrl,
       forceHls: extraOptions?.forceHls === true ? true : undefined,
       enableExtraCloudResolvers,
       debrid: debridConfig,
@@ -1522,21 +1588,55 @@ async function downloadAndMuxHlsStream(
     );
   }
 
-  // If Master Playlist, pick highest bandwidth stream
+  // If Master Playlist, resolve matching #EXT-X-MEDIA:TYPE=AUDIO group AND pick highest bandwidth stream
+  let activeAudioPlaylistUrl = extraOptions?.audioUrl?.trim() || '';
   if (/#EXT-X-STREAM-INF:/i.test(manifest)) {
     const lines = manifest.split(/\r?\n/);
+    const audioGroups = new Map<string, string>();
+    let defaultAudioUri = '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('#EXT-X-MEDIA') || !/TYPE=AUDIO/i.test(line)) continue;
+      const uriMatch = line.match(/URI="([^"]+)"/i);
+      const grpMatch = line.match(/GROUP-ID="([^"]+)"/i);
+      if (!uriMatch?.[1]) continue;
+      const isDef = /DEFAULT=YES/i.test(line) || /AUTOSELECT=YES/i.test(line);
+      if (grpMatch?.[1] && (!audioGroups.has(grpMatch[1]) || isDef)) {
+        audioGroups.set(grpMatch[1], uriMatch[1]);
+      }
+      if (!defaultAudioUri || isDef) defaultAudioUri = uriMatch[1];
+    }
+
     let bestBw = -1;
     let bestUri = '';
+    let bestAudGrp = '';
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i].trim();
       if (line.startsWith('#EXT-X-STREAM-INF:')) {
-        const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+        const bwMatch = line.match(/(?:AVERAGE-)?BANDWIDTH=(\d+)/i);
+        const audGrpMatch = line.match(/AUDIO="([^"]+)"/i);
         const bw = bwMatch ? Number(bwMatch[1]) : 0;
-        const nextUri = (lines[i + 1] || '').trim();
-        if (nextUri && !nextUri.startsWith('#') && bw >= bestBw) {
+        let nextUri = '';
+        for (let j = i + 1; j < lines.length; j += 1) {
+          const candidate = lines[j].trim();
+          if (!candidate) continue;
+          if (candidate.startsWith('#EXT-X-STREAM-INF')) break;
+          if (!candidate.startsWith('#')) {
+            nextUri = candidate;
+            break;
+          }
+        }
+        if (nextUri && bw >= bestBw) {
           bestBw = bw;
           bestUri = nextUri;
+          bestAudGrp = audGrpMatch?.[1] || '';
         }
+      }
+    }
+    if (!activeAudioPlaylistUrl) {
+      const matchedRel = (bestAudGrp && audioGroups.get(bestAudGrp)) || defaultAudioUri;
+      if (matchedRel) {
+        activeAudioPlaylistUrl = new URL(matchedRel, activeUrl).href;
       }
     }
     if (bestUri) {
@@ -1552,21 +1652,112 @@ async function downloadAndMuxHlsStream(
     }
   }
 
-  const segUrls: string[] = [];
-  for (const rawLine of manifest.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    segUrls.push(new URL(line, activeUrl).href);
+  const parseMediaPlaylist = (text: string, base: string): {initUrl: string; segs: string[]} => {
+    let initUrl = '';
+    const segs: string[] = [];
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line.startsWith('#EXT-X-MAP')) {
+        const um = line.match(/URI="([^"]+)"/i);
+        if (um?.[1]) initUrl = new URL(um[1], base).href;
+        continue;
+      }
+      if (line.startsWith('#')) continue;
+      segs.push(new URL(line, base).href);
+    }
+    return {initUrl, segs};
+  };
+
+  const detectExt = (urls: string[], fallback: string): string => {
+    const sample = urls.find((u) => !u.startsWith('blob:')) || '';
+    const m = sample.split('?')[0].toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+    if (m?.[1] && ['ts', 'aac', 'mp3', 'm4a', 'm4s', 'mp4'].includes(m[1])) {
+      return m[1] === 'm4s' ? 'mp4' : m[1];
+    }
+    return fallback;
+  };
+
+  const targetFmt: 'mp4' | 'mp3' = mode === 'audio' ? 'mp3' : 'mp4';
+
+  const downloadSegments = async (
+    plUrl: string,
+    labelPrefix: string,
+    progressBase: number,
+    progressSpan: number
+  ): Promise<{blob: Blob; ext: string; byteLength: number}> => {
+    const plText = await fetchTextWithHeaders(plUrl, headers, signal);
+    const {initUrl, segs} = parseMediaPlaylist(plText, plUrl);
+    if (segs.length === 0) throw new Error('No media segments in audio HLS playlist.');
+    const parts: Uint8Array[] = [];
+    let bytesSum = 0;
+    if (initUrl) {
+      const initBytes = await fetchBinaryWithHeaders(initUrl, headers, signal);
+      bytesSum += initBytes.byteLength;
+      parts.push(initBytes);
+    }
+    for (let i = 0; i < segs.length; i += 1) {
+      if (signal?.aborted) throw new Error('Cancelled');
+      const b = await fetchBinaryWithHeaders(segs[i], headers, signal);
+      bytesSum += b.byteLength;
+      if (bytesSum > MAX_FFMPEG_WASM_INPUT_BYTES) {
+        throw new Error(
+          lang === 'tr'
+            ? 'HLS akışı tarayıcı içi FFmpeg.wasm 150 MB sınırını aştı; büyük akışlar için Android uygulamasını, yt-dlp veya sunucu ffmpeg motorunu kullanın.'
+            : 'HLS stream exceeds the 150 MB browser FFmpeg.wasm limit; use the Android app, yt-dlp, or server ffmpeg for large streams.'
+        );
+      }
+      parts.push(b);
+      onProgress(progressBase + ((i + 1) / segs.length) * progressSpan, `${labelPrefix} ${i + 1}/${segs.length}`);
+    }
+    const ext = initUrl ? 'mp4' : detectExt(segs, 'ts');
+    const mime = ext === 'mp4' ? 'video/mp4' : ext === 'aac' ? 'audio/aac' : 'video/mp2t';
+    return {blob: new Blob(parts as unknown as BlobPart[], {type: mime}), ext, byteLength: bytesSum};
+  };
+
+  if (mode === 'audio' && activeAudioPlaylistUrl) {
+    const audioData = await downloadSegments(activeAudioPlaylistUrl, 'HLS Ses', 0.18, 0.56);
+    onProgress(0.78, lang === 'tr' ? 'Ses dönüştürülüyor…' : 'Converting audio…');
+    const audioFile = new File([audioData.blob], `hls-audio.${audioData.ext}`, {type: audioData.blob.type});
+    const outputs = await runLocalFfmpegTool(
+      'convert',
+      [buildPickedFile(audioFile)],
+      {targetFormat: 'mp3'},
+      (r, s) => onProgress(0.78 + r * 0.2, s),
+      signal
+    );
+    const out = outputs[0];
+    if (!out) throw new Error('FFmpeg HLS audio conversion produced no output');
+    const mime = out.blob.type || 'audio/mpeg';
+    return {
+      id: createId(),
+      name: out.name || `morph-hls-${Date.now()}.mp3`,
+      mime,
+      size: out.blob.size,
+      createdAt: Date.now(),
+      tool: title,
+      blob: out.blob,
+      previewUrl: undefined,
+    };
   }
-  if (segUrls.length === 0) {
+
+  const videoParsed = parseMediaPlaylist(manifest, activeUrl);
+  if (videoParsed.segs.length === 0) {
     throw new Error(lang === 'tr' ? 'HLS listesinde indirilebilir segment bulunamadı.' : 'No media segments in HLS playlist.');
   }
 
+  const hasSeparateAudio = Boolean(activeAudioPlaylistUrl && activeAudioPlaylistUrl !== activeUrl);
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
-  for (let i = 0; i < segUrls.length; i += 1) {
+  if (videoParsed.initUrl) {
+    const initBytes = await fetchBinaryWithHeaders(videoParsed.initUrl, headers, signal);
+    totalBytes += initBytes.byteLength;
+    chunks.push(initBytes);
+  }
+  const vProgressSpan = hasSeparateAudio ? 0.36 : 0.56;
+  for (let i = 0; i < videoParsed.segs.length; i += 1) {
     if (signal?.aborted) throw new Error('Cancelled');
-    const bytes = await fetchBinaryWithHeaders(segUrls[i], headers, signal);
+    const bytes = await fetchBinaryWithHeaders(videoParsed.segs[i], headers, signal);
     totalBytes += bytes.byteLength;
     if (totalBytes > MAX_FFMPEG_WASM_INPUT_BYTES) {
       throw new Error(
@@ -1576,14 +1767,54 @@ async function downloadAndMuxHlsStream(
       );
     }
     chunks.push(bytes);
-    const ratio = 0.18 + ((i + 1) / segUrls.length) * 0.56;
-    onProgress(ratio, `HLS ${i + 1}/${segUrls.length} (${formatBytes(totalBytes)})`);
+    const ratio = 0.18 + ((i + 1) / videoParsed.segs.length) * vProgressSpan;
+    onProgress(ratio, `HLS ${i + 1}/${videoParsed.segs.length} (${formatBytes(totalBytes)})`);
   }
 
-  const tsBlob = new Blob(chunks as unknown as BlobPart[], {type: 'video/mp2t'});
-  const tsFile = new File([tsBlob], 'hls-stream.ts', {type: 'video/mp2t'});
+  const vExt = videoParsed.initUrl ? 'mp4' : detectExt(videoParsed.segs, 'ts');
+  const vMime = vExt === 'mp4' ? 'video/mp4' : 'video/mp2t';
+  const vBlob = new Blob(chunks as unknown as BlobPart[], {type: vMime});
+
+  if (hasSeparateAudio && activeAudioPlaylistUrl) {
+    try {
+      const audioData = await downloadSegments(activeAudioPlaylistUrl, 'HLS Ses', 0.54, 0.22);
+      if (totalBytes + audioData.byteLength > MAX_FFMPEG_WASM_INPUT_BYTES) {
+        throw new Error(
+          lang === 'tr'
+            ? 'HLS akışı tarayıcı içi FFmpeg.wasm 150 MB sınırını aştı.'
+            : 'HLS stream exceeds the 150 MB browser FFmpeg.wasm limit.'
+        );
+      }
+      onProgress(0.78, lang === 'tr' ? 'Video ve ses FFmpeg ile birleştiriliyor…' : 'Muxing video + audio via FFmpeg…');
+      const muxedBlob = await muxVideoAndAudioBlobs(
+        vBlob,
+        vExt,
+        audioData.blob,
+        audioData.ext,
+        targetFmt,
+        (r, s) => onProgress(0.78 + r * 0.2, s),
+        signal
+      );
+      return {
+        id: createId(),
+        name: `morph-hls-${Date.now()}.${targetFmt}`,
+        mime: muxedBlob.type || mimeFromExt(targetFmt),
+        size: muxedBlob.size,
+        createdAt: Date.now(),
+        tool: title,
+        blob: muxedBlob,
+        previewUrl: undefined,
+      };
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && (err.message === 'Cancelled' || err.message.includes('150 MB')))) {
+        throw err;
+      }
+      // If separate audio track failed (e.g. non-existent optional track), continue with main video stream muxing
+    }
+  }
+
+  const tsFile = new File([vBlob], `hls-stream.${vExt}`, {type: vMime});
   const picked = buildPickedFile(tsFile);
-  const targetFmt = mode === 'audio' ? 'mp3' : 'mp4';
 
   onProgress(0.78, lang === 'tr' ? `FFmpeg ile .${targetFmt} birleştiriliyor…` : `Muxing .${targetFmt} via FFmpeg…`);
   const outputs = await runLocalFfmpegTool(
@@ -1696,10 +1927,62 @@ export async function downloadBuiltInLink(
     }
   }
 
+  // DASH (.mpd) manifests captured by sniffer: route through native yt-dlp on Android
+  const looksLikeMpd = /\.(?:mpd)(?:[?#&]|$)/i.test(normalized);
+  if (looksLikeMpd && mode !== 'thumbnail' && mode !== 'file' && isNativeApp()) {
+    await ensureStoragePermission(true);
+    const dashItem = await runSingleEngineAttempt(
+      'ytdlp_native',
+      normalized,
+      mode,
+      title,
+      effectivePrefs,
+      net,
+      diag,
+      onProgress,
+      signal,
+      extraOptions
+    );
+    diag.finish('success', {outputBytes: dashItem.size});
+    return dashItem;
+  }
+
   // HLS (.m3u8 or extensionless manifest flagged by IDM sniffer) -> Single MP4/MP3 Muxer
   const looksLikeHls =
     Boolean(extraOptions?.forceHls) ||
     /\.m3u8(?:[?#&]|$)|\/hls2?\//i.test(normalized);
+
+  // Split video + standalone audio stream (DASH / MSE MP4+M4A) on Android APK
+  const nativeSplitAudio = extraOptions?.audioUrl?.trim() || extraOptions?.pairedAudioUrl?.trim() || '';
+  if (
+    isNativeApp() &&
+    !looksLikeHls &&
+    nativeSplitAudio &&
+    mode !== 'audio' &&
+    mode !== 'thumbnail' &&
+    mode !== 'file'
+  ) {
+    try {
+      const muxedItem = await downloadNativeMuxedStreams(
+        normalized,
+        nativeSplitAudio,
+        title,
+        {...extraOptions, strictAudio: Boolean(extraOptions?.audioUrl)},
+        onProgress,
+        signal
+      );
+      diag.step('builtin', `Video + Ses birleştirildi (${formatBytes(muxedItem.size)})`);
+      diag.finish('success', {outputBytes: muxedItem.size});
+      return muxedItem;
+    } catch (muxErr) {
+      if (signal?.aborted || (muxErr instanceof Error && muxErr.message === 'Cancelled')) {
+        throw muxErr;
+      }
+      const msg = muxErr instanceof Error ? muxErr.message : String(muxErr);
+      diag.step('builtin', `Native Mux uyarısı: ${msg}`);
+    }
+  }
+
   if (
     looksLikeHls &&
     (Boolean(extraOptions?.forceHls) || Boolean(effectivePrefs.expSnifferHlsMux) || extraOptions?.hlsMux === true) &&

@@ -82,10 +82,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -1034,6 +1036,94 @@ public class MorphEnginesPlugin extends Plugin {
         return buffer;
     }
 
+    private static boolean mediaHasAudioTrack(File file) {
+        if (file == null || !file.exists() || file.length() <= 0) return false;
+        MediaExtractor ex = new MediaExtractor();
+        try {
+            ex.setDataSource(file.getAbsolutePath());
+            return selectTrackByPrefix(ex, "audio/") >= 0;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            try { ex.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static boolean mediaHasVideoTrack(File file) {
+        if (file == null || !file.exists() || file.length() <= 0) return false;
+        MediaExtractor ex = new MediaExtractor();
+        try {
+            ex.setDataSource(file.getAbsolutePath());
+            return selectTrackByPrefix(ex, "video/") >= 0;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            try { ex.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static String parseHlsAttr(String line, String attrName) {
+        if (line == null || attrName == null) return "";
+        String upper = line.toUpperCase(Locale.ROOT);
+        String key = attrName.toUpperCase(Locale.ROOT) + "=";
+        int idx = upper.indexOf(key);
+        if (idx < 0) return "";
+        int valStart = idx + key.length();
+        if (valStart >= line.length()) return "";
+        if (line.charAt(valStart) == '"') {
+            int endQ = line.indexOf('"', valStart + 1);
+            return endQ > valStart + 1 ? line.substring(valStart + 1, endQ).trim() : "";
+        }
+        String rest = line.substring(valStart);
+        String[] tok = rest.split("[,\\s]");
+        return tok.length > 0 ? tok[0].trim() : "";
+    }
+
+    private static boolean looksLikeAudioOnlyUrl(String urlStr) {
+        if (urlStr == null || urlStr.isEmpty()) return false;
+        String lower = urlStr.toLowerCase(Locale.ROOT);
+        String pathOnly = lower.split("\\?")[0];
+        if (
+            pathOnly.endsWith(".m4a") ||
+            pathOnly.endsWith(".mp3") ||
+            pathOnly.endsWith(".aac") ||
+            pathOnly.endsWith(".ogg") ||
+            pathOnly.endsWith(".opus") ||
+            pathOnly.endsWith(".flac") ||
+            pathOnly.endsWith(".wav")
+        ) {
+            return true;
+        }
+        return (
+            lower.contains("mime=audio") ||
+            lower.contains("dash_audio") ||
+            lower.contains("audio_only") ||
+            lower.contains("audio-only") ||
+            lower.contains("/audio/") ||
+            lower.contains("_audio.") ||
+            lower.contains("-audio.") ||
+            lower.contains("type=audio") ||
+            lower.contains("itag=140") ||
+            lower.contains("itag=139") ||
+            lower.contains("itag=141") ||
+            lower.contains("itag=249") ||
+            lower.contains("itag=250") ||
+            lower.contains("itag=251")
+        );
+    }
+
+    private static String sniffMp4TrackKind(byte[] buf, int len) {
+        if (buf == null || len < 64) return "";
+        int scanLen = Math.min(len, 65536);
+        String ascii = new String(buf, 0, scanLen, StandardCharsets.ISO_8859_1);
+        if (!ascii.contains("moov") && !ascii.contains("trak")) return "";
+        boolean hasVide = ascii.contains("vide");
+        boolean hasSoun = ascii.contains("soun");
+        if (hasSoun && !hasVide) return "audio";
+        if (hasVide && !hasSoun) return "video";
+        return "";
+    }
+
     private static String sha256Hex(String text) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -1840,10 +1930,13 @@ public class MorphEnginesPlugin extends Plugin {
                     if (h > 0) {
                         req.addOption(
                             "-f",
-                            "best[height<=" + h + "][ext=mp4]/best[height<=" + h + "]/best[ext=mp4]/best"
+                            "best[height<=" + h + "][vcodec!=none][acodec!=none][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[height<=" + h + "][ext=mp4]/best[ext=mp4]/best"
                         );
                     } else {
-                        req.addOption("-f", "best[ext=mp4]/best");
+                        req.addOption(
+                            "-f",
+                            "best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[ext=mp4]/best"
+                        );
                     }
                 }
 
@@ -1867,6 +1960,65 @@ public class MorphEnginesPlugin extends Plugin {
                     throw new IOException(
                         "yt-dlp çıktı dosyası oluşturmadı (kod " + response.getExitCode() + ")."
                     );
+                }
+
+                // If video mode yielded a video-only or audio-only file (e.g. DASH site without pre-muxed format),
+                // resolve companion track via yt-dlp --get-url and mux natively with Android MediaMuxer!
+                if (!"audio".equalsIgnoreCase(mode) && !"thumbnail".equalsIgnoreCase(mode)) {
+                    boolean hasV = mediaHasVideoTrack(produced);
+                    boolean hasA = mediaHasAudioTrack(produced);
+                    if ((hasV && !hasA) || (!hasV && hasA)) {
+                        try {
+                            int h = parseQualityHeight(quality);
+                            YoutubeDLRequest pairReq = new YoutubeDLRequest(trimmedUrl);
+                            pairReq.addOption("--no-playlist");
+                            pairReq.addOption("--get-url");
+                            if (referer != null && !referer.trim().isEmpty()) {
+                                pairReq.addOption("--referer", referer.trim());
+                            }
+                            if (customUa != null && !customUa.trim().isEmpty()) {
+                                pairReq.addOption("--user-agent", customUa.trim());
+                            } else {
+                                pairReq.addOption("--user-agent", USER_AGENT);
+                            }
+                            if (hasV && !hasA) {
+                                pairReq.addOption("-f", "bestaudio[ext=m4a]/bestaudio");
+                            } else {
+                                String vf = h > 0
+                                    ? "bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "]"
+                                    : "bestvideo[ext=mp4][vcodec!^=av01]/bestvideo";
+                                pairReq.addOption("-f", vf);
+                            }
+                            YoutubeDLResponse pairRes = YoutubeDL.getInstance().execute(pairReq);
+                            String companionUrl = "";
+                            if (pairRes != null && pairRes.getOut() != null) {
+                                for (String ln : pairRes.getOut().split("\\r?\\n")) {
+                                    String t = ln.trim();
+                                    if (t.startsWith("http://") || t.startsWith("https://")) {
+                                        companionUrl = t;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!companionUrl.isEmpty()) {
+                                AtomicBoolean cancelMux = new AtomicBoolean(false);
+                                File companionFile = new File(stageDir, hasV ? "ytdlp_companion.m4a" : "ytdlp_companion.mp4");
+                                downloadStreamRangeChunked(companionUrl, companionFile, cancelMux, null);
+                                if (companionFile.exists() && companionFile.length() > 0) {
+                                    String muxBase = produced.getName().replaceAll("\\.[a-zA-Z0-9]{2,5}$", "");
+                                    File muxOut = new File(stageDir, muxBase + "-muxed.mp4");
+                                    File vSrc = hasV ? produced : companionFile;
+                                    File aSrc = hasV ? companionFile : produced;
+                                    muxMp4VideoAndAudio(vSrc, aSrc, muxOut, cancelMux);
+                                    if (muxOut.exists() && muxOut.length() > 0) {
+                                        produced = muxOut;
+                                    }
+                                }
+                            }
+                        } catch (Exception ignored) {
+                            // Keep original produced output if companion stream mux is unavailable
+                        }
+                    }
                 }
 
                 File docsMorph = getPublicMorphDir(appCtx);
@@ -2563,18 +2715,22 @@ public class MorphEnginesPlugin extends Plugin {
             urlInput.setImeOptions(EditorInfo.IME_ACTION_GO);
             urlInput.setBackground(makeRoundedBg(Color.parseColor("#141422"), dp(activity, 17), Color.parseColor("#2A2A3E"), dp(activity, 1)));
             urlInput.setPadding(dp(activity, 10), 0, dp(activity, 10), 0);
-            LinearLayout.LayoutParams urlLp = new LinearLayout.LayoutParams(0, dp(activity, 34), 1f);
+            urlInput.setMinWidth(0);
+            LinearLayout.LayoutParams urlLp = new LinearLayout.LayoutParams(0, dp(activity, 36), 1f);
             urlLp.setMargins(0, 0, dp(activity, 6), 0);
             urlInput.setLayoutParams(urlLp);
 
             final Button desktopBtn = new Button(activity);
             desktopBtn.setText(startDesktop ? "PC" : "Mob");
             desktopBtn.setAllCaps(false);
+            desktopBtn.setSingleLine(true);
             desktopBtn.setTextSize(11f);
             desktopBtn.setTextColor(Color.parseColor(startDesktop ? "#6EE7B7" : "#C4B5FD"));
             desktopBtn.setBackground(makeRoundedBg(Color.parseColor("#181826"), dp(activity, 17), Color.parseColor("#3B2E66"), dp(activity, 1)));
             desktopBtn.setPadding(dp(activity, 8), 0, dp(activity, 8), 0);
-            LinearLayout.LayoutParams deskLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 34));
+            desktopBtn.setMinimumWidth(0);
+            desktopBtn.setMinWidth(dp(activity, 38));
+            LinearLayout.LayoutParams deskLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 36));
             deskLp.setMargins(0, 0, dp(activity, 5), 0);
             desktopBtn.setLayoutParams(deskLp);
 
@@ -2584,7 +2740,8 @@ public class MorphEnginesPlugin extends Plugin {
             closeBtn.setTextColor(Color.parseColor("#A1A1B5"));
             closeBtn.setBackground(makeRoundedBg(Color.parseColor("#181826"), dp(activity, 17), Color.parseColor("#2A2A3E"), dp(activity, 1)));
             closeBtn.setPadding(0, 0, 0, 0);
-            closeBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34)));
+            closeBtn.setMinimumWidth(0);
+            closeBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 36), dp(activity, 36)));
 
             bar.addView(backBtn);
             bar.addView(reloadBtn);
@@ -2716,57 +2873,72 @@ public class MorphEnginesPlugin extends Plugin {
             LinearLayout sheetHeader = new LinearLayout(activity);
             sheetHeader.setOrientation(LinearLayout.HORIZONTAL);
             sheetHeader.setGravity(Gravity.CENTER_VERTICAL);
-            sheetHeader.setPadding(dp(activity, 4), 0, dp(activity, 2), dp(activity, 10));
+            sheetHeader.setPadding(dp(activity, 4), 0, dp(activity, 2), dp(activity, 8));
 
             final TextView sheetTitle = new TextView(activity);
             sheetTitle.setText("Yakalanan Medya");
             sheetTitle.setTextColor(Color.WHITE);
             sheetTitle.setTextSize(14f);
+            sheetTitle.setSingleLine(true);
+            sheetTitle.setEllipsize(TextUtils.TruncateAt.END);
             sheetTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button sheetCloseBtn = new Button(activity);
+            sheetCloseBtn.setText("✕");
+            sheetCloseBtn.setTextSize(13f);
+            sheetCloseBtn.setTextColor(Color.parseColor("#D4D4E4"));
+            sheetCloseBtn.setBackground(makeRoundedBg(Color.parseColor("#1D1D2C"), dp(activity, 18), Color.parseColor("#32324A"), dp(activity, 1)));
+            sheetCloseBtn.setPadding(0, 0, 0, 0);
+            sheetCloseBtn.setMinimumWidth(0);
+            sheetCloseBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 38), dp(activity, 38)));
+
+            sheetHeader.addView(sheetTitle);
+            sheetHeader.addView(sheetCloseBtn);
+
+            final LinearLayout sheetActionsBar = new LinearLayout(activity);
+            sheetActionsBar.setOrientation(LinearLayout.HORIZONTAL);
+            sheetActionsBar.setPadding(0, 0, 0, dp(activity, 10));
 
             Button sheetExportAllBtn = new Button(activity);
             sheetExportAllBtn.setText("Tümünü Aktar");
             sheetExportAllBtn.setAllCaps(false);
-            sheetExportAllBtn.setTextSize(11f);
+            sheetExportAllBtn.setSingleLine(true);
+            sheetExportAllBtn.setEllipsize(TextUtils.TruncateAt.END);
+            sheetExportAllBtn.setTextSize(11.5f);
             sheetExportAllBtn.setTextColor(Color.parseColor("#E9D5FF"));
-            sheetExportAllBtn.setBackground(makeRoundedBg(Color.parseColor("#2A1F47"), dp(activity, 14), Color.parseColor("#7C3AED"), dp(activity, 1)));
+            sheetExportAllBtn.setBackground(makeRoundedBg(Color.parseColor("#2A1F47"), dp(activity, 12), Color.parseColor("#7C3AED"), dp(activity, 1)));
             sheetExportAllBtn.setPadding(dp(activity, 10), 0, dp(activity, 10), 0);
-            LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 32));
-            expLp.setMargins(0, 0, dp(activity, 6), 0);
+            sheetExportAllBtn.setMinimumWidth(0);
+            LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(0, dp(activity, 40), 1f);
+            expLp.setMargins(0, 0, dp(activity, 8), 0);
             sheetExportAllBtn.setLayoutParams(expLp);
 
             Button sheetClearBtn = new Button(activity);
-            sheetClearBtn.setText("Temizle");
+            sheetClearBtn.setText("Listeyi Temizle");
             sheetClearBtn.setAllCaps(false);
-            sheetClearBtn.setTextSize(11f);
+            sheetClearBtn.setSingleLine(true);
+            sheetClearBtn.setEllipsize(TextUtils.TruncateAt.END);
+            sheetClearBtn.setTextSize(11.5f);
             sheetClearBtn.setTextColor(Color.parseColor("#FCA5A5"));
-            sheetClearBtn.setBackground(makeRoundedBg(Color.parseColor("#2A161E"), dp(activity, 14), Color.parseColor("#7F1D1D"), dp(activity, 1)));
-            sheetClearBtn.setPadding(dp(activity, 9), 0, dp(activity, 9), 0);
-            LinearLayout.LayoutParams clrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 32));
-            clrLp.setMargins(0, 0, dp(activity, 6), 0);
-            sheetClearBtn.setLayoutParams(clrLp);
+            sheetClearBtn.setBackground(makeRoundedBg(Color.parseColor("#2A161E"), dp(activity, 12), Color.parseColor("#7F1D1D"), dp(activity, 1)));
+            sheetClearBtn.setPadding(dp(activity, 10), 0, dp(activity, 10), 0);
+            sheetClearBtn.setMinimumWidth(0);
+            sheetClearBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(activity, 40), 1f));
 
-            Button sheetCloseBtn = new Button(activity);
-            sheetCloseBtn.setText("✕");
-            sheetCloseBtn.setTextSize(12f);
-            sheetCloseBtn.setTextColor(Color.parseColor("#D4D4E4"));
-            sheetCloseBtn.setBackground(makeRoundedBg(Color.parseColor("#1D1D2C"), dp(activity, 16), Color.parseColor("#32324A"), dp(activity, 1)));
-            sheetCloseBtn.setPadding(0, 0, 0, 0);
-            sheetCloseBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 32), dp(activity, 32)));
+            sheetActionsBar.addView(sheetExportAllBtn);
+            sheetActionsBar.addView(sheetClearBtn);
 
-            sheetHeader.addView(sheetTitle);
-            sheetHeader.addView(sheetExportAllBtn);
-            sheetHeader.addView(sheetClearBtn);
-            sheetHeader.addView(sheetCloseBtn);
-
+            int screenHeightPx = activity.getResources().getDisplayMetrics().heightPixels;
+            int maxSheetScrollPx = Math.min(dp(activity, 400), Math.max(dp(activity, 210), (int) (screenHeightPx * 0.46f)));
             ScrollView sheetScroll = new ScrollView(activity);
             final LinearLayout sheetList = new LinearLayout(activity);
             sheetList.setOrientation(LinearLayout.VERTICAL);
             sheetScroll.addView(sheetList, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 320));
+            LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxSheetScrollPx);
             sheetScroll.setLayoutParams(scrollLp);
 
             sheetCard.addView(sheetHeader);
+            sheetCard.addView(sheetActionsBar);
             sheetCard.addView(sheetScroll);
             sheetBackdrop.addView(sheetCard);
 
@@ -2775,6 +2947,9 @@ public class MorphEnginesPlugin extends Plugin {
             webContainer.addView(errorCard, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             webContainer.addView(idmFab);
             webContainer.addView(sheetBackdrop, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            final Map<String, String> hlsChildVideoToAudio = new ConcurrentHashMap<>();
+            final Set<String> hlsAudioTrackUrls = Collections.synchronizedSet(new HashSet<>());
 
             final class FinishHelper {
                 void complete(final JSObject autoDownloadObj) {
@@ -2789,11 +2964,25 @@ public class MorphEnginesPlugin extends Plugin {
                         }
                     } catch (Throwable ignored) {
                     }
-                    JSArray arr = new JSArray();
+                    List<JSObject> ordered = new ArrayList<>();
                     synchronized (captured) {
-                        for (JSObject obj : captured.values()) {
-                            arr.put(obj);
-                        }
+                        ordered.addAll(captured.values());
+                    }
+                    Collections.sort(ordered, (a, b) -> {
+                        int pa = a.optBoolean("isMasterHls", false) ? 0
+                            : ("audio".equals(a.optString("kind", "")) ? 4
+                            : (a.optBoolean("isHls", false) ? 1
+                            : ("video".equals(a.optString("kind", "")) ? 2 : 3)));
+                        int pb = b.optBoolean("isMasterHls", false) ? 0
+                            : ("audio".equals(b.optString("kind", "")) ? 4
+                            : (b.optBoolean("isHls", false) ? 1
+                            : ("video".equals(b.optString("kind", "")) ? 2 : 3)));
+                        if (pa != pb) return Integer.compare(pa, pb);
+                        return Long.compare(b.optLong("sizeBytes", 0L), a.optLong("sizeBytes", 0L));
+                    });
+                    JSArray arr = new JSArray();
+                    for (JSObject obj : ordered) {
+                        arr.put(obj);
                     }
                     // 1. Halt active media/renderers BEFORE detaching or destroying WebView
                     try {
@@ -2874,11 +3063,43 @@ public class MorphEnginesPlugin extends Plugin {
             refreshSheetRef[0] = () -> {
                 sheetList.removeAllViews();
                 List<JSObject> snapshot = new ArrayList<>();
+                boolean hasMasterHls = false;
+                String bestStandaloneAudioUrl = "";
                 synchronized (captured) {
-                    snapshot.addAll(captured.values());
+                    for (JSObject cand : captured.values()) {
+                        if (cand.optBoolean("isMasterHls", false)) {
+                            hasMasterHls = true;
+                        }
+                        if ("audio".equals(cand.optString("kind", "")) && !cand.optBoolean("isHls", false)) {
+                            if (bestStandaloneAudioUrl.isEmpty()) {
+                                bestStandaloneAudioUrl = cand.optString("url", "");
+                            }
+                        }
+                    }
+                    for (JSObject cand : captured.values()) {
+                        String u = cand.optString("url", "");
+                        // Hide raw redundant HLS audio/video sub-playlists when their Master HLS (with all variants + audio) is already listed
+                        if (hasMasterHls && (hlsAudioTrackUrls.contains(u) || hlsChildVideoToAudio.containsKey(u))) {
+                            continue;
+                        }
+                        snapshot.add(cand);
+                    }
                 }
-                Collections.reverse(snapshot);
+                Collections.sort(snapshot, (a, b) -> {
+                    int pa = a.optBoolean("isMasterHls", false) ? 0
+                        : ("audio".equals(a.optString("kind", "")) ? 4
+                        : (a.optBoolean("isHls", false) ? 1
+                        : ("video".equals(a.optString("kind", "")) ? 2 : 3)));
+                    int pb = b.optBoolean("isMasterHls", false) ? 0
+                        : ("audio".equals(b.optString("kind", "")) ? 4
+                        : (b.optBoolean("isHls", false) ? 1
+                        : ("video".equals(b.optString("kind", "")) ? 2 : 3)));
+                    if (pa != pb) return Integer.compare(pa, pb);
+                    return Long.compare(b.optLong("sizeBytes", 0L), a.optLong("sizeBytes", 0L));
+                });
+
                 sheetTitle.setText("Yakalanan Medya (" + snapshot.size() + ")");
+                sheetActionsBar.setVisibility(snapshot.isEmpty() ? View.GONE : View.VISIBLE);
 
                 if (snapshot.isEmpty()) {
                     TextView emptyTv = new TextView(activity);
@@ -2894,12 +3115,18 @@ public class MorphEnginesPlugin extends Plugin {
                 for (JSObject item : snapshot) {
                     final JSObject finalItem = item;
                     final String itemUrl = item.optString("url", "");
+                    final String itemKind = item.optString("kind", "video");
+                    final boolean isAudioOnly = "audio".equals(itemKind);
                     final String ext = item.optString("ext", "MP4");
                     final String label = item.optString("label", "Medya");
                     final String srcFrame = item.optString("sourceFrame", "WebView");
                     final long sizeBytes = item.optLong("sizeBytes", 0L);
                     final boolean isHls = item.optBoolean("isHls", "M3U8".equalsIgnoreCase(ext));
                     final int durSec = item.optInt("durationSec", 0);
+                    final String itemAudioUrl = item.optString("audioUrl", "");
+                    final String autoPairedAudio = (!isHls && !isAudioOnly && itemAudioUrl.isEmpty() && !bestStandaloneAudioUrl.isEmpty())
+                        ? bestStandaloneAudioUrl
+                        : itemAudioUrl;
                     final String hostStr;
                     String tmpHost = "";
                     try {
@@ -2922,13 +3149,19 @@ public class MorphEnginesPlugin extends Plugin {
                     topRow.setGravity(Gravity.CENTER_VERTICAL);
 
                     TextView badgeTv = new TextView(activity);
-                    badgeTv.setText(isHls ? "HLS" : ext);
+                    badgeTv.setText(isAudioOnly ? (isHls ? "HLS SES" : "SES") : (isHls ? "HLS" : ext));
                     badgeTv.setTextSize(10f);
-                    badgeTv.setTextColor(isHls ? Color.parseColor("#6EE7B7") : Color.parseColor("#E9D5FF"));
+                    badgeTv.setTextColor(
+                        isAudioOnly
+                            ? Color.parseColor("#93C5FD")
+                            : isHls
+                                ? Color.parseColor("#6EE7B7")
+                                : Color.parseColor("#E9D5FF")
+                    );
                     badgeTv.setBackground(makeRoundedBg(
-                        isHls ? Color.parseColor("#064E3B") : Color.parseColor("#3B0764"),
+                        isAudioOnly ? Color.parseColor("#1E3A8A") : isHls ? Color.parseColor("#064E3B") : Color.parseColor("#3B0764"),
                         dp(activity, 6),
-                        isHls ? Color.parseColor("#10B981") : Color.parseColor("#A855F7"),
+                        isAudioOnly ? Color.parseColor("#3B82F6") : isHls ? Color.parseColor("#10B981") : Color.parseColor("#A855F7"),
                         dp(activity, 1)
                     ));
                     badgeTv.setPadding(dp(activity, 6), dp(activity, 2), dp(activity, 6), dp(activity, 2));
@@ -2938,8 +3171,11 @@ public class MorphEnginesPlugin extends Plugin {
 
                     StringBuilder metaSb = new StringBuilder();
                     if (sizeBytes > 0) metaSb.append(formatBytesReadable(sizeBytes));
-                    else if (isHls) metaSb.append("HLS→MP4");
-                    else metaSb.append("Boyut ölçülüyor…");
+                    else if (isHls) metaSb.append(isAudioOnly ? "Ses Akışı" : "HLS→MP4");
+                    else metaSb.append(isAudioOnly ? "Ses İzi" : "Boyut ölçülüyor…");
+                    if (!autoPairedAudio.isEmpty() && !isHls && !isAudioOnly) {
+                        metaSb.append(" · Ses + Video");
+                    }
                     if (durSec > 0) {
                         metaSb.append(" · ").append(durSec / 60).append(":").append(String.format(Locale.US, "%02d", durSec % 60));
                     }
@@ -2967,28 +3203,41 @@ public class MorphEnginesPlugin extends Plugin {
                     card.addView(topRow);
                     card.addView(titleTv);
 
-                    // If HLS Master has resolution variants (1080p, 720p, 480p...), render direct quality download chips!
+                    // If HLS Master has resolution variants (1080p, 720p, 480p...), render full 3-column wrapping grid (zero right-edge clipping!)
                     JSONArray variantsArr = item.optJSONArray("variants");
                     if (variantsArr != null && variantsArr.length() > 0) {
-                        LinearLayout varRow = new LinearLayout(activity);
-                        varRow.setOrientation(LinearLayout.HORIZONTAL);
-                        varRow.setPadding(0, 0, 0, dp(activity, 7));
-                        int maxShow = Math.min(4, variantsArr.length());
+                        int maxShow = Math.min(6, variantsArr.length());
+                        LinearLayout varGrid = new LinearLayout(activity);
+                        varGrid.setOrientation(LinearLayout.VERTICAL);
+                        varGrid.setPadding(0, 0, 0, dp(activity, 5));
+                        LinearLayout curVarRow = null;
                         for (int vi = 0; vi < maxShow; vi++) {
                             JSONObject vObj = variantsArr.optJSONObject(vi);
                             if (vObj == null) continue;
                             final String vLabel = vObj.optString("label", "HD");
                             final String vUrl = vObj.optString("url", "");
+                            final String vAudioUrl = vObj.optString("audioUrl", itemAudioUrl);
                             if (vUrl.isEmpty()) continue;
+                            if (vi % 3 == 0) {
+                                curVarRow = new LinearLayout(activity);
+                                curVarRow.setOrientation(LinearLayout.HORIZONTAL);
+                                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                                rowLp.setMargins(0, 0, 0, dp(activity, 5));
+                                curVarRow.setLayoutParams(rowLp);
+                                varGrid.addView(curVarRow);
+                            }
                             Button vBtn = new Button(activity);
                             vBtn.setText("⬇ " + vLabel);
                             vBtn.setAllCaps(false);
-                            vBtn.setTextSize(10.5f);
+                            vBtn.setSingleLine(true);
+                            vBtn.setEllipsize(TextUtils.TruncateAt.END);
+                            vBtn.setTextSize(11f);
                             vBtn.setTextColor(Color.WHITE);
                             vBtn.setBackground(makeRoundedBg(Color.parseColor("#065F46"), dp(activity, 8), Color.parseColor("#10B981"), dp(activity, 1)));
-                            vBtn.setPadding(dp(activity, 8), 0, dp(activity, 8), 0);
-                            LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 30));
-                            vLp.setMargins(0, 0, dp(activity, 6), 0);
+                            vBtn.setPadding(dp(activity, 6), 0, dp(activity, 6), 0);
+                            vBtn.setMinimumWidth(0);
+                            LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(0, dp(activity, 36), 1f);
+                            if (vi % 3 != 2) vLp.setMargins(0, 0, dp(activity, 6), 0);
                             vBtn.setLayoutParams(vLp);
                             vBtn.setOnClickListener(view -> {
                                 JSObject variantPick = new JSObject();
@@ -2996,6 +3245,9 @@ public class MorphEnginesPlugin extends Plugin {
                                 variantPick.put("kind", "stream");
                                 variantPick.put("ext", "M3U8");
                                 variantPick.put("isHls", true);
+                                if (vAudioUrl != null && !vAudioUrl.isEmpty()) {
+                                    variantPick.put("audioUrl", vAudioUrl);
+                                }
                                 variantPick.put("label", label + " (" + vLabel + ")");
                                 variantPick.put("referer", finalItem.optString("referer", currentPage[0]));
                                 variantPick.put("origin", finalItem.optString("origin", ""));
@@ -3005,17 +3257,24 @@ public class MorphEnginesPlugin extends Plugin {
                                 variantPick.put("sourceFrame", "Akış-" + vLabel);
                                 finishHelper.complete(variantPick);
                             });
-                            varRow.addView(vBtn);
+                            curVarRow.addView(vBtn);
                         }
-                        card.addView(varRow);
+                        card.addView(varGrid);
                     }
 
                     LinearLayout actRow = new LinearLayout(activity);
                     actRow.setOrientation(LinearLayout.HORIZONTAL);
 
                     Button dlBtn = new Button(activity);
-                    dlBtn.setText(isHls ? "⬇ Hızlı İndir (HLS→MP4)" : "⬇ Hızlı İndir");
+                    String dlLabel = isAudioOnly
+                        ? "⬇ Ses İndir"
+                        : isHls
+                            ? "⬇ İndir (HLS→MP4)"
+                            : (!autoPairedAudio.isEmpty() ? "⬇ Video + Ses İndir" : "⬇ Hızlı İndir");
+                    dlBtn.setText(dlLabel);
                     dlBtn.setAllCaps(false);
+                    dlBtn.setSingleLine(true);
+                    dlBtn.setEllipsize(TextUtils.TruncateAt.END);
                     dlBtn.setTextSize(11.5f);
                     dlBtn.setTextColor(Color.WHITE);
                     GradientDrawable dlBg = new GradientDrawable(
@@ -3024,20 +3283,30 @@ public class MorphEnginesPlugin extends Plugin {
                     );
                     dlBg.setCornerRadius(dp(activity, 10));
                     dlBtn.setBackground(dlBg);
-                    dlBtn.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
-                    LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(0, dp(activity, 36), 1f);
+                    dlBtn.setPadding(dp(activity, 10), 0, dp(activity, 10), 0);
+                    dlBtn.setMinimumWidth(0);
+                    LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(0, dp(activity, 42), 1f);
                     dlLp.setMargins(0, 0, dp(activity, 6), 0);
                     dlBtn.setLayoutParams(dlLp);
-                    dlBtn.setOnClickListener(view -> finishHelper.complete(finalItem));
+                    dlBtn.setOnClickListener(view -> {
+                        if (!autoPairedAudio.isEmpty() && !isHls && !isAudioOnly) {
+                            try {
+                                finalItem.put("pairedAudioUrl", autoPairedAudio);
+                            } catch (Exception ignored) {}
+                        }
+                        finishHelper.complete(finalItem);
+                    });
 
                     Button copyBtn = new Button(activity);
                     copyBtn.setText("Kopyala");
                     copyBtn.setAllCaps(false);
+                    copyBtn.setSingleLine(true);
                     copyBtn.setTextSize(11f);
                     copyBtn.setTextColor(Color.parseColor("#D4D4E4"));
                     copyBtn.setBackground(makeRoundedBg(Color.parseColor("#232336"), dp(activity, 10), Color.parseColor("#3B3B58"), dp(activity, 1)));
                     copyBtn.setPadding(dp(activity, 10), 0, dp(activity, 10), 0);
-                    copyBtn.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 36)));
+                    copyBtn.setMinimumWidth(0);
+                    copyBtn.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 42)));
                     copyBtn.setOnClickListener(view -> {
                         try {
                             ClipboardManager cb = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
@@ -3056,7 +3325,7 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             };
 
-            // Async background prober: verifies real MIME/size, rejects HTML junk, parses HLS resolution variants!
+            // Async background prober: verifies real MIME/size, rejects HTML junk, parses HLS resolution variants + audio tracks!
             final class StreamRecorder {
                 void record(
                     final String reqUrl,
@@ -3076,11 +3345,14 @@ public class MorphEnginesPlugin extends Plugin {
                     final String pathPart = Uri.parse(reqUrl).getLastPathSegment();
                     final String label = (pathPart != null && !pathPart.isEmpty()) ? pathPart : (ext + " Stream");
                     final boolean initiallyHls = "M3U8".equalsIgnoreCase(ext);
+                    final boolean urlAudioHint = looksLikeAudioOnlyUrl(reqUrl);
+                    final String effInitialKind = (!initiallyHls && urlAudioHint) ? "audio" : kind;
+                    final String effInitialExt = (!initiallyHls && urlAudioHint && "MP4".equalsIgnoreCase(ext)) ? "M4A" : ext;
 
                     final JSObject item = new JSObject();
                     item.put("url", reqUrl);
-                    item.put("kind", kind);
-                    item.put("ext", ext);
+                    item.put("kind", effInitialKind);
+                    item.put("ext", effInitialExt);
                     item.put("isHls", initiallyHls);
                     item.put("label", label);
                     item.put("referer", referer);
@@ -3089,13 +3361,18 @@ public class MorphEnginesPlugin extends Plugin {
                     item.put("userAgent", effUa);
                     item.put("frameUrl", frameUrl);
                     item.put("sourceFrame", sourceFrame);
+                    if (hlsAudioTrackUrls.contains(reqUrl)) {
+                        item.put("kind", "audio");
+                    } else if (hlsChildVideoToAudio.containsKey(reqUrl)) {
+                        item.put("audioUrl", hlsChildVideoToAudio.get(reqUrl));
+                    }
                     synchronized (captured) {
                         if (resolved.get() || captured.containsKey(reqUrl)) return;
                         captured.put(reqUrl, item);
                         countNow = captured.size();
                     }
 
-                    final String badgeText = (initiallyHls ? "HLS" : ext) + " • " + label;
+                    final String badgeText = (initiallyHls ? "HLS" : effInitialExt) + " • " + label;
                     activity.runOnUiThread(() -> {
                         if (resolved.get()) return;
                         bottomFeed.setText("Yakalandı (" + countNow + "): " + badgeText);
@@ -3103,7 +3380,7 @@ public class MorphEnginesPlugin extends Plugin {
                     });
                     updateFabUi.run();
 
-                    // Background lightweight IDM probe (HEAD/Range + HLS master variant parser)
+                    // Background lightweight IDM probe (HEAD/Range + HLS master variant + audio group parser)
                     if (!executor.isShutdown() && !resolved.get()) {
                         executor.execute(() -> {
                             if (resolved.get()) return;
@@ -3111,7 +3388,7 @@ public class MorphEnginesPlugin extends Plugin {
                             try {
                                 Map<String, String> pHdr = new HashMap<>();
                                 if (!initiallyHls) {
-                                    pHdr.put("Range", "bytes=0-1023");
+                                    pHdr.put("Range", "bytes=0-16383");
                                 }
                                 if (origin != null && !origin.isEmpty()) pHdr.put("Origin", origin);
                                 if (!effCookie.isEmpty()) pHdr.put("Cookie", effCookie);
@@ -3152,13 +3429,12 @@ public class MorphEnginesPlugin extends Plugin {
                                 }
 
                                 boolean detectedHls = initiallyHls || ctRaw.contains("mpegurl");
-                                byte[] sniffBuf = new byte[detectedHls ? 65536 : 1024];
+                                byte[] sniffBuf = new byte[detectedHls ? 65536 : 16384];
                                 int readTotal = 0;
                                 try (InputStream in = conn.getInputStream()) {
                                     int n;
                                     while (readTotal < sniffBuf.length && (n = in.read(sniffBuf, readTotal, sniffBuf.length - readTotal)) > 0) {
                                         readTotal += n;
-                                        if (!detectedHls && readTotal >= 512) break;
                                     }
                                 } catch (Exception ignored) {
                                 }
@@ -3177,7 +3453,7 @@ public class MorphEnginesPlugin extends Plugin {
                                 }
 
                                 // Discard tiny non-HLS sub-40KB probes (usually tracking pixels or icon blobs)
-                                if (!detectedHls && totalLen > 0 && totalLen < 40_000L && !ctRaw.startsWith("audio/")) {
+                                if (!detectedHls && totalLen > 0 && totalLen < 40_000L && !ctRaw.startsWith("audio/") && !urlAudioHint) {
                                     synchronized (captured) {
                                         captured.remove(reqUrl);
                                     }
@@ -3186,6 +3462,8 @@ public class MorphEnginesPlugin extends Plugin {
                                 }
                                 if (resolved.get()) return;
 
+                                String mp4TrackKind = !detectedHls ? sniffMp4TrackKind(sniffBuf, readTotal) : "";
+
                                 synchronized (captured) {
                                     JSObject existing = captured.get(reqUrl);
                                     if (existing != null) {
@@ -3193,13 +3471,14 @@ public class MorphEnginesPlugin extends Plugin {
                                         if (!ctRaw.isEmpty()) existing.put("mimeType", ctRaw.split(";")[0].trim());
                                         if (detectedHls) {
                                             existing.put("ext", "M3U8");
-                                            existing.put("kind", "stream");
+                                            existing.put("kind", hlsAudioTrackUrls.contains(reqUrl) ? "audio" : "stream");
                                             existing.put("isHls", true);
-                                        } else if (ctRaw.startsWith("audio/")) {
+                                        } else if (ctRaw.startsWith("audio/") || "audio".equals(mp4TrackKind) || urlAudioHint) {
                                             existing.put("kind", "audio");
                                             String aExt = extFromMimeSimple(ctRaw);
                                             if (!aExt.isEmpty()) existing.put("ext", aExt.replace(".", "").toUpperCase(Locale.ROOT));
-                                        } else if (ctRaw.startsWith("video/")) {
+                                            else if (urlAudioHint) existing.put("ext", "M4A");
+                                        } else if (ctRaw.startsWith("video/") || "video".equals(mp4TrackKind)) {
                                             existing.put("kind", "video");
                                             String vExt = extFromMimeSimple(ctRaw);
                                             if (!vExt.isEmpty()) existing.put("ext", vExt.replace(".", "").toUpperCase(Locale.ROOT));
@@ -3208,45 +3487,110 @@ public class MorphEnginesPlugin extends Plugin {
                                         if (detectedHls && headTxt.contains("#EXT")) {
                                             String[] lines = headTxt.split("\\r?\\n");
                                             double durAcc = 0;
-                                            JSArray vars = new JSArray();
-                                            for (int li = 0; li < lines.length; li++) {
-                                                String ln = lines[li].trim();
-                                                if (ln.startsWith("#EXTINF:")) {
-                                                    try {
-                                                        durAcc += Double.parseDouble(ln.substring(8).split(",")[0].trim());
-                                                    } catch (Exception ignored) {}
-                                                } else if (ln.startsWith("#EXT-X-STREAM-INF:")) {
-                                                    String nextL = (li + 1 < lines.length) ? lines[li + 1].trim() : "";
-                                                    if (!nextL.isEmpty() && !nextL.startsWith("#")) {
+                                            Map<String, String> audioByGroup = new HashMap<>();
+                                            String defaultAudioUrl = "";
+                                            boolean foundDefaultAudio = false;
+                                            boolean hasStreamInf = false;
+                                            boolean hasAudioSegments = false;
+                                            boolean hasVideoSegments = false;
+
+                                            for (String rawL : lines) {
+                                                String l = rawL.trim();
+                                                String upperL = l.toUpperCase(Locale.ROOT);
+                                                if (upperL.startsWith("#EXT-X-MEDIA:") && upperL.contains("TYPE=AUDIO") && l.contains("URI=\"")) {
+                                                    String aUri = parseHlsAttr(l, "URI");
+                                                    String grp = parseHlsAttr(l, "GROUP-ID");
+                                                    if (!aUri.isEmpty()) {
                                                         try {
-                                                            String absVar = resolveRelativeUrl(rr.finalUrl, nextL);
-                                                            String resLbl = "";
-                                                            int rPos = ln.toUpperCase(Locale.ROOT).indexOf("RESOLUTION=");
-                                                            if (rPos >= 0) {
-                                                                String resTok = ln.substring(rPos + 11).split("[,\\s]")[0];
-                                                                if (resTok.contains("x")) resLbl = resTok.split("x")[1] + "p";
+                                                            String absAudio = resolveRelativeUrl(rr.finalUrl, aUri);
+                                                            hlsAudioTrackUrls.add(absAudio);
+                                                            JSObject childAudio = captured.get(absAudio);
+                                                            if (childAudio != null) {
+                                                                childAudio.put("kind", "audio");
                                                             }
-                                                            long bwVal = 0;
-                                                            int bPos = ln.toUpperCase(Locale.ROOT).indexOf("BANDWIDTH=");
-                                                            if (bPos >= 0) {
-                                                                try {
-                                                                    bwVal = Long.parseLong(ln.substring(bPos + 10).split("[,\\s]")[0]);
-                                                                } catch (Exception ignored) {}
+                                                            if (!grp.isEmpty() && !audioByGroup.containsKey(grp)) {
+                                                                audioByGroup.put(grp, absAudio);
                                                             }
-                                                            if (resLbl.isEmpty()) {
-                                                                resLbl = bwVal > 0 ? (bwVal / 1000) + "k" : ("Akış " + (vars.length() + 1));
+                                                            if (upperL.contains("DEFAULT=YES")) {
+                                                                defaultAudioUrl = absAudio;
+                                                                foundDefaultAudio = true;
+                                                            } else if (!foundDefaultAudio && (defaultAudioUrl.isEmpty() || upperL.contains("AUTOSELECT=YES"))) {
+                                                                defaultAudioUrl = absAudio;
                                                             }
-                                                            JSObject vObj = new JSObject();
-                                                            vObj.put("label", resLbl);
-                                                            vObj.put("url", absVar);
-                                                            if (bwVal > 0) vObj.put("bandwidth", bwVal);
-                                                            vars.put(vObj);
                                                         } catch (Exception ignored) {}
                                                     }
                                                 }
                                             }
+
+                                            JSArray vars = new JSArray();
+                                            for (int li = 0; li < lines.length; li++) {
+                                                String ln = lines[li].trim();
+                                                String upperLn = ln.toUpperCase(Locale.ROOT);
+                                                if (ln.startsWith("#EXTINF:")) {
+                                                    try {
+                                                        durAcc += Double.parseDouble(ln.substring(8).split(",")[0].trim());
+                                                    } catch (Exception ignored) {}
+                                                } else if (upperLn.startsWith("#EXT-X-STREAM-INF:")) {
+                                                    hasStreamInf = true;
+                                                    int nextIdx = li + 1;
+                                                    while (nextIdx < lines.length && (lines[nextIdx].trim().isEmpty() || lines[nextIdx].trim().startsWith("#"))) {
+                                                        nextIdx++;
+                                                    }
+                                                    String nextL = (nextIdx < lines.length) ? lines[nextIdx].trim() : "";
+                                                    if (!nextL.isEmpty() && !nextL.startsWith("#")) {
+                                                        try {
+                                                            String absVar = resolveRelativeUrl(rr.finalUrl, nextL);
+                                                            String resLbl = "";
+                                                            String resAttr = parseHlsAttr(ln, "RESOLUTION");
+                                                            if (resAttr.contains("x")) {
+                                                                resLbl = resAttr.split("x")[1] + "p";
+                                                            }
+                                                            long bwVal = 0;
+                                                            String bwAttr = parseHlsAttr(ln, "BANDWIDTH");
+                                                            if (!bwAttr.isEmpty()) {
+                                                                try { bwVal = Long.parseLong(bwAttr); } catch (Exception ignored) {}
+                                                            }
+                                                            if (resLbl.isEmpty()) {
+                                                                resLbl = bwVal > 0 ? (bwVal / 1000) + "k" : ("Akış " + (vars.length() + 1));
+                                                            }
+                                                            String audioGrp = parseHlsAttr(ln, "AUDIO");
+                                                            String pairedAud = (!audioGrp.isEmpty() && audioByGroup.containsKey(audioGrp))
+                                                                ? audioByGroup.get(audioGrp)
+                                                                : defaultAudioUrl;
+
+                                                            JSObject vObj = new JSObject();
+                                                            vObj.put("label", resLbl);
+                                                            vObj.put("url", absVar);
+                                                            if (bwVal > 0) vObj.put("bandwidth", bwVal);
+                                                            if (pairedAud != null && !pairedAud.isEmpty()) {
+                                                                vObj.put("audioUrl", pairedAud);
+                                                                hlsChildVideoToAudio.put(absVar, pairedAud);
+                                                                JSObject childVid = captured.get(absVar);
+                                                                if (childVid != null) childVid.put("audioUrl", pairedAud);
+                                                            } else {
+                                                                hlsChildVideoToAudio.putIfAbsent(absVar, "");
+                                                            }
+                                                            vars.put(vObj);
+                                                        } catch (Exception ignored) {}
+                                                    }
+                                                } else if (!ln.isEmpty() && !ln.startsWith("#")) {
+                                                    String segL = ln.split("\\?")[0].toLowerCase(Locale.ROOT);
+                                                    if (segL.endsWith(".aac") || segL.endsWith(".mp3") || segL.endsWith(".m4a")) {
+                                                        hasAudioSegments = true;
+                                                    } else if (segL.endsWith(".ts") || segL.endsWith(".m4s") || segL.endsWith(".mp4")) {
+                                                        hasVideoSegments = true;
+                                                    }
+                                                }
+                                            }
                                             if (durAcc > 0) existing.put("durationSec", (int) Math.round(durAcc));
-                                            if (vars.length() > 0) existing.put("variants", vars);
+                                            if (hasStreamInf && vars.length() > 0) {
+                                                existing.put("isMasterHls", true);
+                                                if (!defaultAudioUrl.isEmpty()) existing.put("audioUrl", defaultAudioUrl);
+                                                existing.put("variants", vars);
+                                            } else if (!hasStreamInf && (hlsAudioTrackUrls.contains(reqUrl) || (hasAudioSegments && !hasVideoSegments) || urlAudioHint)) {
+                                                existing.put("kind", "audio");
+                                                existing.put("ext", "M3U8");
+                                            }
                                         }
                                     }
                                 }
@@ -4333,6 +4677,7 @@ public class MorphEnginesPlugin extends Plugin {
     @PluginMethod
     public void downloadHlsToMp4(PluginCall call) {
         final String url = call.getString("url", "");
+        final String explicitAudioUrl = call.getString("audioUrl", "");
         final String referer = call.getString("referer", "");
         final String origin = call.getString("origin", "");
         final String cookie = call.getString("cookie", "");
@@ -4385,21 +4730,25 @@ public class MorphEnginesPlugin extends Plugin {
                 String manifest = rootResp[0];
                 activeUrl = rootResp[1];
 
-                String audioPlaylistUrl = "";
+                String audioPlaylistUrl = explicitAudioUrl != null ? explicitAudioUrl.trim() : "";
 
-                // Follow Master Playlist to highest bandwidth variant + optional separate audio track
+                // Follow Master Playlist to highest bandwidth variant + matched separate audio group
                 if (manifest.toUpperCase(Locale.ROOT).contains("#EXT-X-STREAM-INF")) {
                     String[] lines = manifest.split("\\r?\\n");
+                    Map<String, String> audioByGroup = new HashMap<>();
                     String bestAudio = "";
                     boolean foundDefaultAudio = false;
                     for (String rawL : lines) {
                         String l = rawL.trim();
                         String upperL = l.toUpperCase(Locale.ROOT);
                         if (upperL.startsWith("#EXT-X-MEDIA:") && upperL.contains("TYPE=AUDIO") && l.contains("URI=\"")) {
-                            int uIdx = l.indexOf("URI=\"");
-                            int endQ = l.indexOf('"', uIdx + 5);
-                            if (endQ > uIdx + 5) {
-                                String cand = resolveRelativeUrl(activeUrl, l.substring(uIdx + 5, endQ));
+                            String uriAttr = parseHlsAttr(l, "URI");
+                            String grpAttr = parseHlsAttr(l, "GROUP-ID");
+                            if (!uriAttr.isEmpty()) {
+                                String cand = resolveRelativeUrl(activeUrl, uriAttr);
+                                if (!grpAttr.isEmpty() && !audioByGroup.containsKey(grpAttr)) {
+                                    audioByGroup.put(grpAttr, cand);
+                                }
                                 if (upperL.contains("DEFAULT=YES")) {
                                     bestAudio = cand;
                                     foundDefaultAudio = true;
@@ -4409,24 +4758,33 @@ public class MorphEnginesPlugin extends Plugin {
                             }
                         }
                     }
-                    audioPlaylistUrl = bestAudio;
 
                     long bestBw = -1;
                     String bestRel = "";
+                    String bestAudioGrp = "";
                     for (int i = 0; i < lines.length; i++) {
                         String l = lines[i].trim();
-                        if (!l.startsWith("#EXT-X-STREAM-INF")) continue;
+                        if (!l.toUpperCase(Locale.ROOT).startsWith("#EXT-X-STREAM-INF")) continue;
                         long bw = 0;
-                        int bwPos = l.toUpperCase(Locale.ROOT).indexOf("BANDWIDTH=");
-                        if (bwPos >= 0) {
-                            String sub = l.substring(bwPos + 10).split("[,\\s]")[0];
-                            try { bw = Long.parseLong(sub); } catch (Exception ignored) {}
+                        String bwAttr = parseHlsAttr(l, "BANDWIDTH");
+                        if (!bwAttr.isEmpty()) {
+                            try { bw = Long.parseLong(bwAttr); } catch (Exception ignored) {}
                         }
-                        String nextLine = (i + 1 < lines.length) ? lines[i + 1].trim() : "";
+                        int nextIdx = i + 1;
+                        while (nextIdx < lines.length && (lines[nextIdx].trim().isEmpty() || lines[nextIdx].trim().startsWith("#"))) {
+                            nextIdx++;
+                        }
+                        String nextLine = (nextIdx < lines.length) ? lines[nextIdx].trim() : "";
                         if (!nextLine.isEmpty() && !nextLine.startsWith("#") && bw >= bestBw) {
                             bestBw = bw;
                             bestRel = nextLine;
+                            bestAudioGrp = parseHlsAttr(l, "AUDIO");
                         }
+                    }
+                    if (!bestAudioGrp.isEmpty() && audioByGroup.containsKey(bestAudioGrp)) {
+                        audioPlaylistUrl = audioByGroup.get(bestAudioGrp);
+                    } else if (!bestAudio.isEmpty() && audioPlaylistUrl.isEmpty()) {
+                        audioPlaylistUrl = bestAudio;
                     }
                     if (!bestRel.isEmpty()) {
                         activeUrl = resolveRelativeUrl(activeUrl, bestRel);
@@ -4454,13 +4812,17 @@ public class MorphEnginesPlugin extends Plugin {
                 }
 
                 final AtomicLong totalBytes = new AtomicLong(0);
-                File combinedVideo = new File(stageDir, videoPl.hasFmp4 ? "combined_v.mp4" : "combined_v.ts");
+                String firstVidSeg = videoPl.segUrls.get(0).split("\\?")[0].toLowerCase(Locale.ROOT);
+                String vidExt = videoPl.hasFmp4 ? ".mp4" : (firstVidSeg.endsWith(".aac") ? ".aac" : ".ts");
+                File combinedVideo = new File(stageDir, "combined_v" + vidExt);
                 float vSpan = audioPl != null ? 65f : 90f;
                 downloadHlsTrackFile(videoPl, stageDir, "vseg", combinedVideo, ref, ua, hlsExtraHdr, segPool, cancelFlag, processId, 0f, vSpan, totalBytes);
 
                 File combinedAudio = null;
                 if (audioPl != null) {
-                    combinedAudio = new File(stageDir, audioPl.hasFmp4 ? "combined_a.mp4" : "combined_a.ts");
+                    String firstAudSeg = audioPl.segUrls.get(0).split("\\?")[0].toLowerCase(Locale.ROOT);
+                    String audExt = audioPl.hasFmp4 ? ".mp4" : (firstAudSeg.endsWith(".aac") ? ".aac" : (firstAudSeg.endsWith(".mp3") ? ".mp3" : ".ts"));
+                    combinedAudio = new File(stageDir, "combined_a" + audExt);
                     downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, processId, 65f, 25f, totalBytes);
                 }
 
@@ -4480,7 +4842,9 @@ public class MorphEnginesPlugin extends Plugin {
                         remuxTsToMp4(combinedVideo, outFile, cancelFlag);
                     }
                 } catch (Exception muxErr) {
-                    if (combinedAudio == null && videoPl.hasFmp4 && videoPl.mapInitUrl != null && combinedVideo.length() > 0) {
+                    if (combinedAudio != null && mediaHasVideoTrack(combinedVideo) && mediaHasAudioTrack(combinedVideo)) {
+                        remuxTsToMp4(combinedVideo, outFile, cancelFlag);
+                    } else if (combinedAudio == null && videoPl.hasFmp4 && videoPl.mapInitUrl != null && combinedVideo.length() > 0) {
                         moveOrCopyFile(combinedVideo, outFile);
                     } else {
                         if (outFile.exists()) {
@@ -4527,6 +4891,197 @@ public class MorphEnginesPlugin extends Plugin {
                 stopDownloadServiceSafe(appCtx);
             }
         });
+    }
+
+    @PluginMethod
+    public void downloadMuxedStreamsToMp4(PluginCall call) {
+        final String videoUrl = call.getString("videoUrl", "");
+        final String audioUrl = call.getString("audioUrl", "");
+        final String referer = call.getString("referer", "");
+        final String origin = call.getString("origin", "");
+        final String cookie = call.getString("cookie", "");
+        final String customUa = call.getString("userAgent", "");
+        final String titleHint = call.getString("title", "morph-video");
+        final boolean strictMux = Boolean.TRUE.equals(call.getBoolean("strictAudio", false));
+        final String processId = call.getString("processId", "mux-" + System.currentTimeMillis());
+
+        if (videoUrl == null || !videoUrl.trim().matches("(?i)^https?://.+")) {
+            call.reject("Geçerli bir video bağlantısı girin.");
+            return;
+        }
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx == null) {
+            call.reject("Uygulama bağlamı hazır değil.");
+            return;
+        }
+        if (executor.isShutdown()) {
+            call.reject("İndirme yürütücüsü kapalı.");
+            return;
+        }
+
+        final AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        newPipeJobs.put(processId, cancelFlag);
+
+        executor.execute(() -> {
+            PowerManager.WakeLock wakeLock = acquireWakeLockSafe(appCtx, "mux");
+            startDownloadServiceSafe(appCtx, titleHint != null ? titleHint : "Video + Ses");
+            File stageDir = new File(appCtx.getCacheDir(), "mux-" + processId.replaceAll("[^a-zA-Z0-9_-]", ""));
+            if (!stageDir.exists()) stageDir.mkdirs();
+            try {
+                final String ua = (customUa != null && !customUa.trim().isEmpty()) ? sanitizeHeaderValue(customUa, 512) : USER_AGENT;
+                final String ref = sanitizeHeaderValue(referer, 2048);
+                final String effOrigin = sanitizeHeaderValue(origin, 512);
+                final String effCookie = sanitizeHeaderValue(cookie, 4096);
+                final Map<String, String> extraHdr = new HashMap<>();
+                if (!effOrigin.isEmpty()) extraHdr.put("Origin", effOrigin);
+                if (!effCookie.isEmpty()) extraHdr.put("Cookie", effCookie);
+
+                File videoPart = new File(stageDir, "video_track.mp4");
+                emitNewPipeProgress(processId, 8f, "Video akışı indiriliyor…");
+                downloadStreamWithHeadersToFile(videoUrl.trim(), videoPart, ref, ua, extraHdr, cancelFlag, (dl, tot) -> {
+                    float pct = tot > 0 ? (8f + (dl * 62f / tot)) : 40f;
+                    emitNewPipeProgress(processId, pct, "Video: " + formatBytesReadable(dl));
+                });
+
+                boolean vHasVideo = mediaHasVideoTrack(videoPart);
+                boolean vHasAudio = mediaHasAudioTrack(videoPart);
+
+                File docsMorph = getPublicMorphDir(appCtx);
+                String baseClean = sanitizeFileName((titleHint != null ? titleHint : "morph-video").replaceAll("\\.[a-zA-Z0-9]{2,5}$", ""));
+                File outFile = uniqueDestinationFile(docsMorph, baseClean + ".mp4");
+
+                if (vHasVideo && vHasAudio) {
+                    emitNewPipeProgress(processId, 95f, "Video + ses hazır, kaydediliyor…");
+                    moveOrCopyFile(videoPart, outFile);
+                } else if (audioUrl != null && audioUrl.trim().matches("(?i)^https?://.+")) {
+                    File audioPart = new File(stageDir, "audio_track.m4a");
+                    emitNewPipeProgress(processId, 72f, "Ses izi indiriliyor…");
+                    try {
+                        downloadStreamWithHeadersToFile(audioUrl.trim(), audioPart, ref, ua, extraHdr, cancelFlag, (dl, tot) -> {
+                            float pct = tot > 0 ? (72f + (dl * 18f / tot)) : 82f;
+                            emitNewPipeProgress(processId, pct, "Ses: " + formatBytesReadable(dl));
+                        });
+                        if (vHasVideo) {
+                            emitNewPipeProgress(processId, 92f, "Video + ses MP4 olarak birleştiriliyor…");
+                            muxMp4VideoAndAudio(videoPart, audioPart, outFile, cancelFlag);
+                        } else if (mediaHasVideoTrack(audioPart) && vHasAudio) {
+                            emitNewPipeProgress(processId, 92f, "Video + ses MP4 olarak birleştiriliyor…");
+                            muxMp4VideoAndAudio(audioPart, videoPart, outFile, cancelFlag);
+                        } else {
+                            throw new IOException("Birleştirilecek uyumlu video/ses izi bulunamadı.");
+                        }
+                    } catch (Exception muxErr) {
+                        if (!strictMux && vHasVideo && videoPart.exists() && videoPart.length() > 0) {
+                            moveOrCopyFile(videoPart, outFile);
+                        } else {
+                            throw muxErr;
+                        }
+                    }
+                } else {
+                    moveOrCopyFile(videoPart, outFile);
+                }
+
+                String outMime = guessMimeFromFile(outFile.getName());
+                try {
+                    MediaScannerConnection.scanFile(appCtx, new String[]{outFile.getAbsolutePath()}, new String[]{outMime}, null);
+                } catch (Exception ignored) {}
+
+                JSObject ret = new JSObject();
+                ret.put("filePath", outFile.getAbsolutePath());
+                ret.put("fileName", outFile.getName());
+                ret.put("mimeType", outMime);
+                ret.put("size", outFile.length());
+                ret.put("uri", Uri.fromFile(outFile).toString());
+                call.resolve(ret);
+            } catch (InterruptedException ie) {
+                call.reject("Cancelled", ie);
+            } catch (Throwable t) {
+                Throwable cause = t.getCause() != null ? t.getCause() : t;
+                if (cancelFlag.get()) {
+                    call.reject("Cancelled");
+                } else {
+                    String msg = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+                    call.reject("Video + ses birleştirme hatası: " + msg);
+                }
+            } finally {
+                newPipeJobs.remove(processId);
+                deleteDirRecursive(stageDir);
+                releaseWakeLockSafe(wakeLock);
+                stopDownloadServiceSafe(appCtx);
+            }
+        });
+    }
+
+    private void downloadStreamWithHeadersToFile(
+        String streamUrl,
+        File destFile,
+        String referer,
+        String ua,
+        Map<String, String> baseExtraHdr,
+        AtomicBoolean cancelFlag,
+        ByteProgressListener onProgress
+    ) throws IOException, InterruptedException {
+        long downloaded = 0L;
+        long totalBytes = -1L;
+        boolean append = false;
+        while (true) {
+            if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+            Map<String, String> hdr = new HashMap<>();
+            if (baseExtraHdr != null) hdr.putAll(baseExtraHdr);
+            long rangeEnd = totalBytes > 0
+                ? Math.min(totalBytes - 1, downloaded + RANGE_CHUNK_BYTES - 1)
+                : (downloaded + RANGE_CHUNK_BYTES - 1);
+            hdr.put("Range", "bytes=" + downloaded + "-" + rangeEnd);
+
+            RedirectResult rr = openFollowingRedirectsEx("GET", streamUrl, referer, ua, hdr, 30000);
+            HttpURLConnection conn = rr.conn;
+            boolean isPartial;
+            try {
+                int status = conn.getResponseCode();
+                isPartial = (status == HttpURLConnection.HTTP_PARTIAL);
+                if (isPartial && totalBytes <= 0) {
+                    String cr = conn.getHeaderField("Content-Range");
+                    if (cr != null && cr.contains("/")) {
+                        String totPart = cr.substring(cr.lastIndexOf('/') + 1).trim();
+                        if (!"*".equals(totPart)) {
+                            try { totalBytes = Long.parseLong(totPart); } catch (NumberFormatException ignored) {}
+                        }
+                    }
+                } else if (!isPartial && totalBytes <= 0) {
+                    long cl = conn.getContentLengthLong();
+                    if (cl > 0) totalBytes = cl;
+                    downloaded = 0L;
+                    append = false;
+                }
+                try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(destFile, append)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int r;
+                    boolean firstBlock = !append;
+                    long lastEmit = 0L;
+                    while ((r = in.read(buf)) != -1) {
+                        if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                        if (firstBlock) {
+                            firstBlock = false;
+                            if (isHtmlHeadBytes(buf, r, conn.getContentType())) {
+                                throw new IOException("Sunucu medya yerine HTML yanıtı döndürdü.");
+                            }
+                        }
+                        out.write(buf, 0, r);
+                        downloaded += r;
+                        long now = System.currentTimeMillis();
+                        if (onProgress != null && now - lastEmit >= 160L) {
+                            lastEmit = now;
+                            onProgress.onProgress(downloaded, totalBytes);
+                        }
+                    }
+                }
+            } finally {
+                conn.disconnect();
+            }
+            if (onProgress != null) onProgress.onProgress(downloaded, totalBytes);
+            append = true;
+            if (!isPartial || totalBytes <= 0 || downloaded >= totalBytes) break;
+        }
     }
 
     @Override

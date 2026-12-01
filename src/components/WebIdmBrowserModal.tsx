@@ -46,7 +46,28 @@ interface WebIdmBrowserModalProps {
   defaultBrowserMode?: 'mobile' | 'desktop';
   onClose: () => void;
   onExportAll: (streams: SniffedMediaItem[]) => void;
-  onQuickDownload: (stream: SniffedMediaItem, overrideUrl?: string, forceHls?: boolean) => void;
+  onQuickDownload: (
+    stream: SniffedMediaItem,
+    overrideUrl?: string,
+    forceHls?: boolean,
+    variantAudioUrl?: string
+  ) => void;
+}
+
+function sortBrowserStreams(list: SniffedMediaItem[]): SniffedMediaItem[] {
+  const rank = (s: SniffedMediaItem): number => {
+    if (s.isMasterHls || (s.variants && s.variants.length > 0)) return 0;
+    if (s.isHls || s.ext === 'M3U8' || s.kind === 'stream') return 1;
+    if (s.kind === 'video') return 2;
+    if (s.kind === 'file') return 3;
+    if (s.kind === 'audio') return 4;
+    return 5;
+  };
+  return [...list].sort((a, b) => {
+    const rDiff = rank(a) - rank(b);
+    if (rDiff !== 0) return rDiff;
+    return (b.sizeBytes || 0) - (a.sizeBytes || 0);
+  });
 }
 
 function normalizeNavUrl(raw: string): string {
@@ -129,9 +150,11 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
           info.durationSec ||
           info.resolution ||
           info.isHls ||
+          info.isMasterHls ||
+          info.audioUrl ||
           (info.variants && info.variants.length > 0)
         ) {
-          setStreams((prev) => prev.map((p) => (p.url === item.url ? {...p, ...info} : p)));
+          setStreams((prev) => sortBrowserStreams(prev.map((p) => (p.url === item.url ? {...p, ...info} : p))));
         }
       } finally {
         setProbingUrls((prev) => ({...prev, [item.url]: false}));
@@ -152,7 +175,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
         referer: customReferer?.trim() || incoming.referer || activeUrl || undefined,
         userAgent: customUserAgent?.trim() || incoming.userAgent || undefined,
       };
-      setStreams((prev) => [normalized, ...prev]);
+      setStreams((prev) => sortBrowserStreams([normalized, ...prev]));
       void probeOne(normalized);
     },
     [activeUrl, customReferer, customUserAgent, probeOne]
@@ -379,7 +402,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-[#07070d] text-[var(--ink)]"
+      className="fixed inset-0 z-50 flex flex-col overflow-x-hidden bg-[#07070d] text-[var(--ink)]"
       role="dialog"
       aria-modal="true"
       aria-label={isTr ? 'Canlı Yakalama Tarayıcısı' : 'Live Capture Browser'}
@@ -665,27 +688,23 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                   </span>
                 </button>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 min-[340px]:grid-cols-2">
                   <a
                     href={activeUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                    className="flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
                   >
                     <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                    <span className="whitespace-nowrap break-normal">
-                      {isTr ? 'Tarayıcıda Aç' : 'Open Browser'}
-                    </span>
+                    <span>{isTr ? 'Tarayıcıda Aç' : 'Open Browser'}</span>
                   </a>
                   <button
                     type="button"
                     onClick={handleReload}
-                    className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                    className="flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
                   >
                     <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-                    <span className="whitespace-nowrap break-normal">
-                      {isTr ? 'Tekrar Dene' : 'Try Again'}
-                    </span>
+                    <span>{isTr ? 'Tekrar Dene' : 'Try Again'}</span>
                   </button>
                 </div>
 
@@ -879,6 +898,13 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                   filteredStreams.map((item, idx) => {
                     const isHls = Boolean(item.isHls || item.ext === 'M3U8');
                     const isAudio = item.kind === 'audio';
+                    const standaloneAudio =
+                      item.kind === 'video' && !isHls
+                        ? item.pairedAudioUrl ||
+                          streams.find((x) => x.kind === 'audio' && !x.isHls && x.sourceFrame === item.sourceFrame)
+                            ?.url ||
+                          streams.find((x) => x.kind === 'audio' && !x.isHls)?.url
+                        : undefined;
                     const durLabel =
                       item.durationSec && item.durationSec > 0
                         ? `${Math.floor(item.durationSec / 60)}:${String(item.durationSec % 60).padStart(2, '0')}`
@@ -934,11 +960,11 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                                 onClick={() => {
                                   onExportAll(streams);
                                   onClose();
-                                  onQuickDownload(item, v.url, true);
+                                  onQuickDownload(item, v.url, true, v.audioUrl);
                                 }}
-                                className="font-mono-num flex min-h-[42px] items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20"
+                                className="font-mono-num flex min-h-[42px] items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold break-normal text-emerald-300 hover:bg-emerald-500/20"
                               >
-                                <Download className="h-3 w-3" />
+                                <Download className="h-3 w-3 shrink-0" />
                                 <span>{v.label}</span>
                               </button>
                             ))}
@@ -951,19 +977,26 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                             onClick={() => {
                               onExportAll(streams);
                               onClose();
-                              onQuickDownload(item);
+                              const enriched = standaloneAudio
+                                ? {...item, pairedAudioUrl: standaloneAudio}
+                                : item;
+                              onQuickDownload(enriched);
                             }}
-                            className="morph-accent-btn flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                            className="morph-accent-btn flex min-h-[42px] min-w-[150px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-center text-xs font-extrabold leading-tight break-normal"
                           >
-                            <Download className="h-3.5 w-3.5" />
-                            <span className="break-normal">
+                            <Download className="h-3.5 w-3.5 shrink-0" />
+                            <span>
                               {isHls
                                 ? isTr
                                   ? 'Hızlı İndir (HLS→MP4)'
                                   : 'Quick Download (HLS→MP4)'
-                                : isTr
-                                  ? 'Hızlı İndir'
-                                  : 'Quick Download'}
+                                : standaloneAudio
+                                  ? isTr
+                                    ? 'Video + Ses İndir'
+                                    : 'Download Video + Audio'
+                                  : isTr
+                                    ? 'Hızlı İndir'
+                                    : 'Quick Download'}
                             </span>
                           </button>
                           <button
@@ -973,12 +1006,12 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                               setCopiedUrl(item.url);
                               window.setTimeout(() => setCopiedUrl((c) => (c === item.url ? null : c)), 1500);
                             }}
-                            className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                            className="flex min-h-[42px] min-w-[96px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs font-bold break-normal text-[var(--ink)] hover:border-[var(--accent)]"
                           >
                             {copiedUrl === item.url ? (
-                              <Check className="h-3.5 w-3.5 text-emerald-400" />
+                              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                             ) : (
-                              <Copy className="h-3.5 w-3.5" />
+                              <Copy className="h-3.5 w-3.5 shrink-0" />
                             )}
                             <span>{copiedUrl === item.url ? (isTr ? 'Kopyalandı' : 'Copied') : isTr ? 'Kopyala' : 'Copy'}</span>
                           </button>

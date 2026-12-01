@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.2.77] — Beta
+- **Tam Video + Ses Birleştirme (Muxing) & Akış Avcısı İyileştirmeleri (`MorphEnginesPlugin.java`, `ffmpegOps.ts`, `linkDownloader.ts`, `linkMetadata.ts`, `server.ts`, `WebIdmBrowserModal.tsx`, `LinkDownloaderPro.tsx`):**
+  - Android yerel akış avcısı, Web canlı tarayıcı ve HLS/DASH ayrıştırıcılarında yalnızca ses veya yalnızca görüntü indiren ayrık akışlar (`#EXT-X-MEDIA:TYPE=AUDIO`, eşleşen ayrık `.mp4`/`.m4a` video+ses çiftleri, `.mpd` DASH ve `yt-dlp` tekil formatları) otomatik tespit edilip birleştirilerek eksiksiz **Video + Ses** MP4 çıktısı üretilir hale getirildi; alt kalite seçiciler `3` sütunlu ızgara ve öncelikli sıralamayla (`Master HLS → HLS → Video → Dosya → Ses`) düzenlendi.
+- **İndirme Sonu Ekran & Buton Taşması Düzeltmeleri (`ResultView.tsx`, `LinkDownloaderPro.tsx`, `WebIdmBrowserModal.tsx`, `MorphEnginesPlugin.java`):**
+  - Sonuç, Hata, Bağlantı İndirici ve Canlı Akış Avcısı ekranlarındaki aksiyon butonları, dosya adı satırları, özet/teşhis kartları ve alt çubuk düğmeleri dar mobil ekranlarda sağa taşmayacak ve `42px+` dokunma hedefiyle kırpılmadan alt satıra sığacak biçimde (`overflow-x-hidden`, `min-w-0`, duyarlı ızgara) yeniden düzenlendi.
+
 ## [1.2.75] — Beta
 - **Tarayıcı Akış Avcısı & Hızlı İndir Çökme Düzeltmeleri (`MorphEnginesPlugin.java`, `prepare-android.mjs`, `LinkDownloaderPro.tsx`, `linkDownloader.ts`, `linkMetadata.ts`):**
   - `MorphDownloadService` bildirim simgesinde `<adaptive-icon>` (`ic_launcher`) kullanımının Android 14/15 ve Xiaomi HyperOS üzerinde `startForeground` sırasında yol açtığı `BadNotificationException` çökmesi giderildi (`android.R.drawable.stat_sys_download` ile düzeltildi).

@@ -296,6 +296,22 @@ function renderContentKindIcon(kind: SmartContentKind, className = 'h-3.5 w-3.5'
   }
 }
 
+function sortSniffedStreams(list: SniffedMediaItem[]): SniffedMediaItem[] {
+  const rank = (s: SniffedMediaItem): number => {
+    if (s.isMasterHls || (s.variants && s.variants.length > 0)) return 0;
+    if (s.isHls || s.ext === 'M3U8' || s.kind === 'stream') return 1;
+    if (s.kind === 'video') return 2;
+    if (s.kind === 'file') return 3;
+    if (s.kind === 'audio') return 4;
+    return 5;
+  };
+  return [...list].sort((a, b) => {
+    const diff = rank(a) - rank(b);
+    if (diff !== 0) return diff;
+    return (b.sizeBytes || 0) - (a.sizeBytes || 0);
+  });
+}
+
 export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   lang,
   prefs,
@@ -726,11 +742,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           await Promise.resolve(
             onRun(item.url, {
               ...buildDownloadOptions(item.format, item.quality),
-              ...(item.referer || item.isHls ? {engine: 'builtin'} : {}),
+              ...(item.referer || item.isHls || item.audioUrl || item.pairedAudioUrl ? {engine: 'builtin'} : {}),
               ...(item.referer ? {referer: item.referer} : {}),
               ...(item.origin ? {origin: item.origin} : {}),
               ...(item.cookie ? {cookie: item.cookie} : {}),
               ...(item.userAgent ? {userAgent: item.userAgent} : {}),
+              ...(item.audioUrl ? {audioUrl: item.audioUrl} : {}),
+              ...(item.pairedAudioUrl ? {pairedAudioUrl: item.pairedAudioUrl} : {}),
               ...(item.isHls ? {hlsMux: '1', forceHls: '1'} : {}),
               queueMode: '1',
             })
@@ -762,10 +780,25 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     if (isNativeApp()) void refreshPartialDownloads();
   };
 
+  const resolvePairedAudioForStream = (s: SniffedMediaItem, list: SniffedMediaItem[]): string => {
+    if (s.pairedAudioUrl?.trim()) return s.pairedAudioUrl.trim();
+    const isHlsStream = Boolean(s.isHls || s.ext === 'M3U8');
+    if (isHlsStream || s.kind !== 'video') return '';
+    const sameFrame = list.find(
+      (x) => x.url !== s.url && x.kind === 'audio' && !x.isHls && x.ext !== 'M3U8' && x.sourceFrame === s.sourceFrame
+    );
+    if (sameFrame?.url) return sameFrame.url;
+    const anyStandalone = list.find(
+      (x) => x.url !== s.url && x.kind === 'audio' && !x.isHls && x.ext !== 'M3U8'
+    );
+    return anyStandalone?.url || '';
+  };
+
   const runSniffedStreamDownload = (
     s: SniffedMediaItem,
     overrideUrl?: string,
-    forceHlsOverride?: boolean
+    forceHlsOverride?: boolean,
+    variantAudioUrl?: string
   ) => {
     const targetUrl = (overrideUrl || s.url).trim();
     if (!targetUrl) return;
@@ -775,6 +808,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         : Boolean(s.isHls || s.ext === 'M3U8' || /\.m3u8(?:[?#&]|$)/i.test(targetUrl));
     const sniffFormat: 'video' | 'audio' | 'thumbnail' | 'file' =
       s.kind === 'audio' ? 'audio' : s.kind === 'file' ? 'file' : s.kind === 'image' ? 'thumbnail' : 'video';
+    const explicitAudioUrl =
+      sniffFormat === 'video' ? (variantAudioUrl ?? s.audioUrl ?? '').trim() : '';
+    const pairedAudioUrl =
+      sniffFormat === 'video' && !explicitAudioUrl && !isHlsStream
+        ? resolvePairedAudioForStream(s, sniffedItems)
+        : '';
     onRun(targetUrl, {
       format: sniffFormat,
       // Always route captured direct/HLS streams through builtin IDM disk/HLS engine first
@@ -783,6 +822,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       origin: s.origin || '',
       cookie: s.cookie || '',
       userAgent: snifferUserAgent.trim() || s.userAgent || '',
+      ...(explicitAudioUrl ? {audioUrl: explicitAudioUrl} : {}),
+      ...(pairedAudioUrl ? {pairedAudioUrl} : {}),
       hlsMux: isHlsStream || (sniffFormat !== 'file' && prefs?.expSnifferHlsMux !== false) ? '1' : '0',
       forceHls: isHlsStream ? '1' : '0',
       skipHtmlSniff: '1',
@@ -841,17 +882,19 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     let lastStatus = '';
     try {
       const effectiveReferer = (overrideReferer ?? snifferReferer).trim() || undefined;
-      const results = await sniffMediaStreams(target, undefined, {
-        followIframes: prefs?.expSnifferIframeFollow !== false,
-        useNativeFetch: isNativeApp() || prefs?.expSnifferNativeFetch !== false,
-        grabAllFiles: true,
-        referer: effectiveReferer,
-        userAgent: snifferUserAgent.trim() || undefined,
-        onStatus: (msg) => {
-          lastStatus = msg;
-          setSnifferStatus(msg);
-        },
-      });
+      const results = sortSniffedStreams(
+        await sniffMediaStreams(target, undefined, {
+          followIframes: prefs?.expSnifferIframeFollow !== false,
+          useNativeFetch: isNativeApp() || prefs?.expSnifferNativeFetch !== false,
+          grabAllFiles: true,
+          referer: effectiveReferer,
+          userAgent: snifferUserAgent.trim() || undefined,
+          onStatus: (msg) => {
+            lastStatus = msg;
+            setSnifferStatus(msg);
+          },
+        })
+      );
       setSniffedItems(results);
       if (results.length === 0) {
         if (/cloudflare/i.test(lastStatus)) {
@@ -893,10 +936,16 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         showStatusBar: prefs?.expSnifferShowStatusBar !== false,
         defaultDesktop: prefs?.expSnifferBrowserMode === 'desktop',
       });
-      const captured: SniffedMediaItem[] = Array.isArray(res?.streams) ? res.streams : [];
+      const captured: SniffedMediaItem[] = sortSniffedStreams(
+        Array.isArray(res?.streams) ? res.streams : []
+      );
       setSniffedItems(captured);
       if (res?.autoDownloadStream?.url) {
-        runSniffedStreamDownload(res.autoDownloadStream);
+        const autoItem = res.autoDownloadStream;
+        const autoPair = autoItem.pairedAudioUrl || resolvePairedAudioForStream(autoItem, captured);
+        runSniffedStreamDownload(
+          autoPair ? {...autoItem, pairedAudioUrl: autoPair} : autoItem
+        );
         return;
       }
       if (captured.length === 0) {
@@ -929,7 +978,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     const simpleFmt: 'video' | 'audio' | 'file' =
       format === 'file' ? 'file' : format === 'audio' ? 'audio' : 'video';
     return (
-      <div className="mx-auto w-full max-w-lg px-4 pb-28 pt-5 sm:px-6 lg:pb-12">
+      <div className="mx-auto w-full max-w-lg overflow-x-hidden px-4 pb-28 pt-5 sm:px-6 lg:pb-12">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -1148,7 +1197,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   }
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-4 pb-28 pt-4 sm:px-6 lg:pb-12">
+    <div className="mx-auto w-full max-w-2xl overflow-x-hidden px-4 pb-28 pt-4 sm:px-6 lg:pb-12">
       {/* Compact Header */}
       <div className="flex items-center justify-between gap-2.5">
         <button
@@ -1610,28 +1659,24 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </button>
 
               {showStudioHandoff && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 min-[340px]:grid-cols-2">
                   <button
                     type="button"
                     disabled={!url.trim()}
                     onClick={() => triggerSingleDownload('video_editor')}
-                    className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 text-[11.5px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                    className="flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-center text-[11.5px] font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                   >
                     <Wand2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                    <span className="whitespace-nowrap break-normal">
-                      {isTr ? 'Video Editöre' : 'To Video Editor'}
-                    </span>
+                    <span>{isTr ? 'Video Editöre' : 'To Video Editor'}</span>
                   </button>
                   <button
                     type="button"
                     disabled={!url.trim()}
                     onClick={() => triggerSingleDownload('audio_studio')}
-                    className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 text-[11.5px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                    className="flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-center text-[11.5px] font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                   >
                     <Music className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                    <span className="whitespace-nowrap break-normal">
-                      {isTr ? 'Ses Stüdyosuna' : 'To Audio Studio'}
-                    </span>
+                    <span>{isTr ? 'Ses Stüdyosuna' : 'To Audio Studio'}</span>
                   </button>
                 </div>
               )}
@@ -1849,9 +1894,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               : undefined
                           }
                           onClick={() => openSnifferFromError(linkError.url, linkError.referer)}
-                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
+                          className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
                         >
-                          <Radar className="h-3.5 w-3.5" />
+                          <Radar className="h-3.5 w-3.5 shrink-0" />
                           <span>
                             {isTr ? 'Akış Avcısı (Tarayıcıda Aç & Yakala)' : 'Stream Sniffer (Open & Capture)'}
                           </span>
@@ -1863,9 +1908,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             onClick={() =>
                               triggerSingleDownload('none', linkError.format, linkError.quality, eng.id)
                             }
-                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
+                            className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
                           >
-                            <RefreshCw className="h-3.5 w-3.5" />
+                            <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                             <span>{isTr ? eng.tr : eng.en}</span>
                           </button>
                         ))}
@@ -1878,9 +1923,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 ? 'yt-dlp Yerel Motor yalnızca Android APK içinde çalışır'
                                 : 'yt-dlp Local Engine requires the Android APK'
                             }
-                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--muted)] opacity-60"
+                            className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--muted)] opacity-60"
                           >
-                            <RefreshCw className="h-3.5 w-3.5" />
+                            <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                             <span>
                               {isTr
                                 ? 'yt-dlp Yerel Motor (Android APK gerektirir)'
@@ -2988,7 +3033,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                   origin: item.origin || undefined,
                                   cookie: item.cookie || undefined,
                                   userAgent: snifferUserAgent.trim() || item.userAgent || undefined,
-                                  isHls: itemIsHls,
+                                  audioUrl: item.audioUrl || undefined,
+                                  pairedAudioUrl:
+                                    itemFormat === 'video' && !item.audioUrl && !itemIsHls
+                                      ? resolvePairedAudioForStream(item, sniffedItems) || undefined
+                                      : undefined,
                                 };
                               });
                             const next = [...prev, ...added];
@@ -3019,6 +3068,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     const isPreviewOpen = previewStreamUrl === s.url;
                     const isHlsStream = Boolean(s.isHls || s.ext === 'M3U8');
                     const isSniffSelected = selectedSniffUrls.has(s.url);
+                    const pairedAudioUrl = !isHlsStream && s.kind === 'video'
+                      ? resolvePairedAudioForStream(s, sniffedItems)
+                      : '';
                     const durLabel =
                       s.durationSec && s.durationSec > 0
                         ? s.durationSec >= 60
@@ -3144,10 +3196,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               <button
                                 key={`${v.url}-${vIdx}`}
                                 type="button"
-                                onClick={() => runSniffedStreamDownload(s, v.url, true)}
-                                className="font-mono-num flex min-h-[34px] items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                                onClick={() => runSniffedStreamDownload(s, v.url, true, v.audioUrl)}
+                                className="font-mono-num flex min-h-[42px] items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold break-normal text-emerald-300 transition-colors hover:bg-emerald-500/20"
                               >
-                                <Download className="h-3 w-3" />
+                                <Download className="h-3 w-3 shrink-0" />
                                 <span>{v.label}</span>
                               </button>
                             ))}
@@ -3171,13 +3223,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 setPreviewStreamUrl(isPreviewOpen ? null : s.url);
                               }
                             }}
-                            className={`flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors ${
+                            className={`flex min-h-[42px] min-w-[88px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-[11px] font-semibold break-normal transition-colors ${
                               isPreviewOpen
                                 ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                                 : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]'
                             }`}
                           >
-                            <Eye className="h-3.5 w-3.5" />
+                            <Eye className="h-3.5 w-3.5 shrink-0" />
                             <span>{isTr ? 'Önizle' : 'Preview'}</span>
                           </button>
                           <button
@@ -3207,31 +3259,37 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                     cookie: s.cookie || undefined,
                                     userAgent: snifferUserAgent.trim() || s.userAgent || undefined,
                                     isHls: isHlsStream,
+                                    audioUrl: s.audioUrl || undefined,
+                                    pairedAudioUrl: pairedAudioUrl || undefined,
                                   },
                                 ];
                                 saveDownloadQueue(next);
                                 return next;
                               });
                             }}
-                            className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                            className="flex min-h-[42px] min-w-[88px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-2 text-[11px] font-semibold break-normal text-[var(--ink)] hover:border-[var(--accent)]"
                           >
-                            <Plus className="h-3.5 w-3.5" />
+                            <Plus className="h-3.5 w-3.5 shrink-0" />
                             <span>{isTr ? 'Kuyruk' : 'Queue'}</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => runSniffedStreamDownload(s)}
-                            className="morph-accent-btn flex min-h-[42px] flex-[1.4] items-center justify-center gap-1.5 rounded-xl px-3 text-[11px] font-bold"
+                            className="morph-accent-btn flex min-h-[42px] min-w-[128px] flex-[1.4] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-center text-[11px] font-bold leading-tight break-normal"
                           >
-                            <Download className="h-3.5 w-3.5" />
+                            <Download className="h-3.5 w-3.5 shrink-0" />
                             <span>
                               {isHlsStream
                                 ? isTr
                                   ? 'MP4 İndir'
                                   : 'Get MP4'
-                                : isTr
-                                  ? `İndir (${dlConns}×)`
-                                  : `Download (${dlConns}×)`}
+                                : pairedAudioUrl
+                                  ? isTr
+                                    ? 'Video + Ses İndir'
+                                    : 'Get Video + Audio'
+                                  : isTr
+                                    ? `İndir (${dlConns}×)`
+                                    : `Download (${dlConns}×)`}
                             </span>
                           </button>
                         </div>
@@ -3422,13 +3480,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 for (const item of [...captured, ...prev]) {
                   if (!map.has(item.url)) map.set(item.url, item);
                 }
-                return Array.from(map.values());
+                return sortSniffedStreams(Array.from(map.values()));
               });
               setSnifferNote('');
             }
           }}
-          onQuickDownload={(stream, overrideUrl, forceHls) => {
-            runSniffedStreamDownload(stream, overrideUrl, forceHls);
+          onQuickDownload={(stream, overrideUrl, forceHls, variantAudioUrl) => {
+            runSniffedStreamDownload(stream, overrideUrl, forceHls, variantAudioUrl);
           }}
         />
       )}

@@ -472,6 +472,7 @@ async function startServer() {
     };
     const reqReferer = sanitizeHttpHeaderUrl(req.body?.referer);
     const reqOrigin = sanitizeHttpHeaderUrl(req.body?.origin);
+    const reqAudioUrl = sanitizeHttpHeaderUrl(req.body?.audioUrl);
     const reqUa = sanitizeHeaderVal(req.body?.userAgent, 512);
     const reqCookie = sanitizeHeaderVal(req.body?.cookie, 4096);
 
@@ -649,18 +650,21 @@ async function startServer() {
       const tryServerHlsMux = async (
         hlsUrl: string,
         filenameBase: string,
-        overrideReferer?: string
+        overrideReferer?: string,
+        explicitAudioUrl?: string,
+        useAdtsBsf = true
       ): Promise<boolean> => {
         const parsedHls = parseExternalHttpUrl(hlsUrl, true);
         if (!parsedHls) {
           res.status(400).json({detail: 'Geçersiz HLS adresi.'});
           return true;
         }
+        const parsedAudio = explicitAudioUrl ? parseExternalHttpUrl(explicitAudioUrl, true) : null;
         const ffmpegOk = await hasSystemFfmpeg();
         if (!ffmpegOk) {
           res.status(422).json({
             detail:
-              'Bu bağlantı HLS (.m3u8) akışı döndürüyor; sunucuda ffmpeg kurulu olmadığından MP4 birleştirilemedi. Android uygulamasını veya tarayıcı içi dönüştürmeyi kullanın.',
+              'Bu bağlantı HLS/ayrı akış birleştirme gerektiriyor; sunucuda ffmpeg kurulu olmadığından MP4 birleştirilemedi. Android uygulamasını veya tarayıcı içi dönüştürmeyi kullanın.',
           });
           return true;
         }
@@ -678,33 +682,29 @@ async function startServer() {
         if (effOrigin) ffmpegHeaderLines.push(`Origin: ${effOrigin}`);
         if (effCookie) ffmpegHeaderLines.push(`Cookie: ${effCookie}`);
 
-        await new Promise<void>((resolveMux) => {
-          const args = [
-            '-y',
-            '-nostdin',
-            '-loglevel',
-            'error',
-            '-user_agent',
-            effUa,
-          ];
+        const pushInputWithHeaders = (targetArgs: string[], inputUrl: string) => {
+          targetArgs.push('-user_agent', effUa);
           if (ffmpegHeaderLines.length > 0) {
-            args.push('-headers', `${ffmpegHeaderLines.join('\r\n')}\r\n`);
+            targetArgs.push('-headers', `${ffmpegHeaderLines.join('\r\n')}\r\n`);
           }
-          args.push(
-            '-protocol_whitelist',
-            'file,http,https,tcp,tls,crypto',
-            '-i',
-            parsedHls.toString(),
-            '-c',
-            'copy',
-            '-bsf:a',
-            'aac_adtstoasc',
-            '-f',
-            'mp4',
-            '-movflags',
-            'frag_keyframe+empty_moov',
-            'pipe:1'
-          );
+          targetArgs.push('-protocol_whitelist', 'file,http,https,tcp,tls,crypto', '-i', inputUrl);
+        };
+
+        await new Promise<void>((resolveMux) => {
+          const args = ['-y', '-nostdin', '-loglevel', 'error'];
+          pushInputWithHeaders(args, parsedHls.toString());
+          if (parsedAudio) {
+            pushInputWithHeaders(args, parsedAudio.toString());
+            args.push('-map', '0:v:0', '-map', '1:a:0');
+          }
+          args.push('-c', 'copy');
+          if (useAdtsBsf) {
+            args.push('-bsf:a', 'aac_adtstoasc');
+          }
+          if (parsedAudio) {
+            args.push('-shortest');
+          }
+          args.push('-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov', 'pipe:1');
           const child = spawn('ffmpeg', args, {stdio: ['ignore', 'pipe', 'pipe']});
           let sentBytes = 0;
           let stderrText = '';
@@ -757,7 +757,16 @@ async function startServer() {
           resolvedPlatform?.suggestedName ||
           path.basename(initialUrlObj.pathname) ||
           'morph-hls';
-        await tryServerHlsMux(initialUrlObj.toString(), baseName);
+        await tryServerHlsMux(initialUrlObj.toString(), baseName, undefined, reqAudioUrl || undefined, true);
+        return;
+      }
+
+      if (reqAudioUrl && mode !== 'audio' && mode !== 'thumbnail' && mode !== 'file' && (await hasSystemFfmpeg())) {
+        const baseName =
+          resolvedPlatform?.suggestedName ||
+          path.basename(initialUrlObj.pathname) ||
+          'morph-video';
+        await tryServerHlsMux(initialUrlObj.toString(), baseName, undefined, reqAudioUrl, false);
         return;
       }
 
@@ -1623,13 +1632,45 @@ async function startServer() {
       const isHlsCt = ct.includes('mpegurl') || looksHlsByUrl || ct.includes('text/plain');
       let isHls = ct.includes('mpegurl');
       let durationSec = 0;
-      const variants: Array<{label: string; url: string; bandwidth?: number; resolution?: string}> = [];
+      const variants: Array<{
+        label: string;
+        url: string;
+        audioUrl?: string;
+        bandwidth?: number;
+        resolution?: string;
+      }> = [];
 
       if (!isHtml && isHlsCt) {
         const text = await readTextWithLimit(probeRes, 256_000);
         if (text.trimStart().startsWith('#EXTM3U')) {
           isHls = true;
           const lines = text.split(/\r?\n/);
+          const audioGroups = new Map<string, string>();
+          const preferredAudioGroups = new Set<string>();
+          let defaultAudioUrl = '';
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('#EXT-X-MEDIA') || !/TYPE=AUDIO/i.test(line)) continue;
+            const uriMatch = line.match(/URI="([^"]+)"/i);
+            const grpMatch = line.match(/GROUP-ID="([^"]+)"/i);
+            if (!uriMatch?.[1]) continue;
+            try {
+              const absAudio = new URL(uriMatch[1], finalUrl).toString();
+              const grpId = grpMatch?.[1] || '';
+              const isDef = /DEFAULT=YES/i.test(line) || /AUTOSELECT=YES/i.test(line);
+              if (grpId) {
+                if (!audioGroups.has(grpId) || (isDef && !preferredAudioGroups.has(grpId))) {
+                  audioGroups.set(grpId, absAudio);
+                  if (isDef) preferredAudioGroups.add(grpId);
+                }
+              }
+              if (!defaultAudioUrl || isDef) defaultAudioUrl = absAudio;
+            } catch {
+              // ignore bad audio uri
+            }
+          }
+
           for (let i = 0; i < lines.length; i++) {
             const line = lines[i].trim();
             if (line.startsWith('#EXTINF:')) {
@@ -1638,8 +1679,18 @@ async function startServer() {
             } else if (line.startsWith('#EXT-X-STREAM-INF:')) {
               const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
               const resMatch = line.match(/RESOLUTION=(\d+x\d+)/i);
-              const nextUrlLine = (lines[i + 1] || '').trim();
-              if (nextUrlLine && !nextUrlLine.startsWith('#')) {
+              const audGrpMatch = line.match(/AUDIO="([^"]+)"/i);
+              let nextUrlLine = '';
+              for (let j = i + 1; j < lines.length; j++) {
+                const candidate = lines[j].trim();
+                if (!candidate) continue;
+                if (candidate.startsWith('#EXT-X-STREAM-INF')) break;
+                if (!candidate.startsWith('#')) {
+                  nextUrlLine = candidate;
+                  break;
+                }
+              }
+              if (nextUrlLine) {
                 try {
                   const absVariant = new URL(nextUrlLine, finalUrl).toString();
                   const height = resMatch?.[1] ? resMatch[1].split('x')[1] : '';
@@ -1649,9 +1700,14 @@ async function startServer() {
                     : bw
                       ? `${Math.round(bw / 1000)} kbps`
                       : `Akış ${variants.length + 1}`;
+                  const matchedAudio =
+                    (audGrpMatch?.[1] ? audioGroups.get(audGrpMatch[1]) : undefined) ||
+                    defaultAudioUrl ||
+                    undefined;
                   variants.push({
                     label,
                     url: absVariant,
+                    audioUrl: matchedAudio,
                     bandwidth: bw,
                     resolution: resMatch?.[1],
                   });

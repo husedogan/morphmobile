@@ -1222,6 +1222,8 @@ export default function App() {
             origin: options.origin,
             cookie: options.cookie,
             userAgent: options.userAgent,
+            audioUrl: options.audioUrl,
+            pairedAudioUrl: options.pairedAudioUrl,
             hlsMux: options.hlsMux !== '0',
             forceHls: options.forceHls === '1',
             skipHtmlSniff: options.skipHtmlSniff === '1',
