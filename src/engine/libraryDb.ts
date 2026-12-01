@@ -83,6 +83,7 @@ export const DEFAULT_PREFS: Prefs = {
   expDlErrorAdvisor: true,
   expJobFloatingDefault: true,
   expJobDetailedMetrics: false,
+  expJobDetailLevel: 'standard',
   expProDownloader: false,
   expSnifferIframeFollow: false,
   expSnifferCustomHeaders: false,

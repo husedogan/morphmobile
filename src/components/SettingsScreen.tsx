@@ -57,6 +57,7 @@ import {Lang, t} from '../data/i18n';
 import {
   CornerStylePref,
   DownloadEngineId,
+  ExpJobDetailLevel,
   ExpLauncherLabelMode,
   ExpLauncherStyle,
   ExpLauncherTextSize,
@@ -3387,6 +3388,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expDlErrorAdvisor === false ||
                 prefs.expJobFloatingDefault === false ||
                 prefs.expJobDetailedMetrics ||
+                (prefs.expJobDetailLevel && prefs.expJobDetailLevel !== 'standard') ||
                 prefs.expDlShowQueueTab !== undefined ||
                 prefs.expDlShowSnifferTab !== undefined ||
                 prefs.expDlShowStudioHandoff !== undefined ||
@@ -3447,6 +3449,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expDlErrorAdvisor: true,
                       expJobFloatingDefault: true,
                       expJobDetailedMetrics: false,
+                      expJobDetailLevel: 'standard',
                       expProDownloader: false,
                       expDlShowQueueTab: undefined,
                       expDlShowSnifferTab: undefined,
@@ -4822,19 +4825,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 key: 'expJobFloatingDefault' as const,
                 Icon: PanelBottom,
                 defaultOn: true,
-                titleTr: 'Yüzen İndirme Çubuğu',
-                titleEn: 'Floating Progress Bar',
-                descTr: 'Ekran altında kompakt ilerleme',
-                descEn: 'Compact bottom progress card',
-              },
-              {
-                key: 'expJobDetailedMetrics' as const,
-                Icon: Activity,
-                defaultOn: false,
-                titleTr: 'Süre & Adım Detayı',
-                titleEn: 'Duration & Step Info',
-                descTr: 'Geçen ve kalan süreyi göster',
-                descEn: 'Show elapsed, ETA and step',
+                titleTr: 'Yüzen İndirme Kapsülü',
+                titleEn: 'Floating Progress Capsule',
+                descTr: 'Sürüklenebilir kapsül + üstte detay',
+                descEn: 'Draggable capsule + top detail card',
               },
               {
                 key: 'expDlSmartDetect' as const,
@@ -4855,6 +4849,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn: 'Suggest fallback engines on error',
               },
             ] as const;
+
+            const activeJobDetailLevel: ExpJobDetailLevel =
+              prefs.expJobDetailLevel ?? (prefs.expJobDetailedMetrics ? 'detailed' : 'standard');
 
             const allUiModules = [
               {
@@ -5227,6 +5224,76 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             </button>
                           );
                         })}
+                      </div>
+
+                      {/* Stepped Expanded Job Detail Selector (Temel / Standart / Ayrıntılı) */}
+                      <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Activity className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                            <span className="text-[11px] font-bold text-[var(--ink)]">
+                              {lang === 'tr' ? 'İşlem Penceresi Detayı' : 'Progress Card Detail'}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-medium text-[var(--muted)]">
+                            {lang === 'tr' ? 'Kademeli görünüm' : 'Stepped display'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              {
+                                id: 'basic' as const,
+                                labelTr: 'Temel',
+                                labelEn: 'Basic',
+                                descTr: 'Sade yüzde',
+                                descEn: 'Clean %',
+                              },
+                              {
+                                id: 'standard' as const,
+                                labelTr: 'Standart',
+                                labelEn: 'Standard',
+                                descTr: 'Süre & ETA',
+                                descEn: 'Time & ETA',
+                              },
+                              {
+                                id: 'detailed' as const,
+                                labelTr: 'Ayrıntılı',
+                                labelEn: 'Detailed',
+                                descTr: 'Aşamalar + Hız',
+                                descEn: 'Stages + Pace',
+                              },
+                            ] as const
+                          ).map((lvl) => {
+                            const active = activeJobDetailLevel === lvl.id;
+                            return (
+                              <button
+                                key={lvl.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() =>
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    expJobDetailLevel: lvl.id,
+                                    expJobDetailedMetrics: lvl.id === 'detailed',
+                                  }))
+                                }
+                                className={`flex min-h-[48px] flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition-all active:scale-[0.98] ${
+                                  active
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
+                                    : 'border-[var(--line)] bg-[var(--surface)]/70 text-[var(--ink)] hover:border-[var(--accent)]/40'
+                                }`}
+                              >
+                                <span className="break-normal text-[11px] font-bold leading-tight">
+                                  {lang === 'tr' ? lvl.labelTr : lvl.labelEn}
+                                </span>
+                                <span className="mt-0.5 text-[9.5px] leading-tight text-[var(--muted)]">
+                                  {lang === 'tr' ? lvl.descTr : lvl.descEn}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
 
                       {/* 8-Tile Icon-First Modules Grid */}

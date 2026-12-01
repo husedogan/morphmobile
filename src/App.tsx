@@ -3297,10 +3297,18 @@ export default function App() {
         lang={lang}
         floatingDefault={prefs.expJobFloatingDefault !== false}
         detailedMetrics={Boolean(prefs.expJobDetailedMetrics)}
+        detailLevel={prefs.expJobDetailLevel}
         bottomRaised={
           !toolMode &&
           !isLandscapeFixedWheel &&
           (isSimpleMode || prefs.showQuickWheel === false || tab !== 'settings')
+        }
+        onChangeDetailLevel={(lvl) =>
+          setPrefs((p) => ({
+            ...p,
+            expJobDetailLevel: lvl,
+            expJobDetailedMetrics: lvl === 'detailed',
+          }))
         }
         onExpandedChange={setJobOverlayExpanded}
         onCancel={handleCancelJob}

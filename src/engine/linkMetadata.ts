@@ -1175,7 +1175,7 @@ export function parseCurlSniffInput(rawText: string): SniffedMediaItem | null {
 }
 
 const IFRAME_SKIP_RE =
-  /(?:googlesyndication|doubleclick|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|disqus\.com|recaptcha|hcaptcha|turnstile|ads\.|adservice\.)/i;
+  /(?:googlesyndication|doubleclick|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|disqus\.com|recaptcha|hcaptcha|turnstile|challenges\.cloudflare|cloudflareinsights\.com|beacon\.min\.js|mc\.yandex|clarity\.ms|hotjar|sentry\.io|onesignal|criteo|taboola|outbrain|mgid|scorecardresearch|ads\.|adservice\.|\.(?:js|css|png|jpg|jpeg|webp|gif|svg|woff2?)(?:[?#]|$))/i;
 
 function extractIframeUrls(rawHtml: string, baseUrl: string): string[] {
   const out = new Set<string>();
@@ -1222,10 +1222,58 @@ function extractIframeUrls(rawHtml: string, baseUrl: string): string[] {
   return Array.from(out).slice(0, 6);
 }
 
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal, fallbackValue?: T): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return fallbackValue !== undefined
+      ? Promise.resolve(fallbackValue)
+      : Promise.reject(new Error('Aborted'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      if (fallbackValue !== undefined) resolve(fallbackValue);
+      else reject(new Error('Aborted'));
+    };
+    signal.addEventListener('abort', onAbort, {once: true});
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
+function createTimedAbortSignal(parent?: AbortSignal, timeoutMs = 8000): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const ctrl = new AbortController();
+  const onParentAbort = () => ctrl.abort();
+  if (parent) {
+    if (parent.aborted) ctrl.abort();
+    else parent.addEventListener('abort', onParentAbort, {once: true});
+  }
+  const timer = globalThis.setTimeout(() => ctrl.abort(), timeoutMs);
+  return {
+    signal: ctrl.signal,
+    cleanup: () => {
+      globalThis.clearTimeout(timer);
+      parent?.removeEventListener('abort', onParentAbort);
+    },
+  };
+}
+
 async function fetchHtmlForSniffer(
   targetUrl: string,
   opts: {referer?: string; userAgent?: string; useNativeFetch?: boolean; signal?: AbortSignal; onStatus?: (msg: string) => void}
 ): Promise<string> {
+  if (opts.signal?.aborted) return '';
+  if (IFRAME_SKIP_RE.test(targetUrl)) return '';
   const ua = opts.userAgent?.trim() || BROWSER_USER_AGENT;
   const headers: Record<string, string> = {'User-Agent': ua};
   if (opts.referer?.trim()) {
@@ -1238,13 +1286,16 @@ async function fetchHtmlForSniffer(
   if (isNativeApp() && opts.useNativeFetch !== false) {
     try {
       try {
-        const headRes = await CapacitorHttp.request({
-          method: 'HEAD',
-          url: targetUrl,
-          headers,
-          connectTimeout: 5_000,
-          readTimeout: 5_000,
-        });
+        const headRes = await raceWithAbort(
+          CapacitorHttp.request({
+            method: 'HEAD',
+            url: targetUrl,
+            headers,
+            connectTimeout: 4_500,
+            readTimeout: 4_500,
+          }),
+          opts.signal
+        );
         if (headRes.status >= 200 && headRes.status < 400) {
           const ctEntry = Object.entries(headRes.headers || {}).find(
             ([k]) => k.toLowerCase() === 'content-type'
@@ -1255,7 +1306,7 @@ async function fetchHtmlForSniffer(
           const ctStr = String(Array.isArray(ctEntry) ? ctEntry[0] : ctEntry || '').toLowerCase();
           const clNum = Number(Array.isArray(clEntry) ? clEntry[0] : clEntry || '0');
           if (
-            /^(?:video|audio|image)\/|application\/(?:octet-stream|zip|x-rar|x-7z|pdf|vnd\.android\.package-archive|x-tar|gzip)/i.test(
+            /^(?:video|audio|image)\/|application\/(?:octet-stream|javascript|x-javascript|zip|x-rar|x-7z|pdf|vnd\.android\.package-archive|x-tar|gzip)|text\/(?:css|javascript)/i.test(
               ctStr
             ) ||
             (Number.isFinite(clNum) && clNum > 4 * 1024 * 1024)
@@ -1264,15 +1315,19 @@ async function fetchHtmlForSniffer(
           }
         }
       } catch {
-        // Proceed if HEAD is blocked
+        if (opts.signal?.aborted) return '';
       }
-      const res = await CapacitorHttp.get({
-        url: targetUrl,
-        headers,
-        connectTimeout: 10_000,
-        readTimeout: 10_000,
-        responseType: 'text',
-      });
+      if (opts.signal?.aborted) return '';
+      const res = await raceWithAbort(
+        CapacitorHttp.get({
+          url: targetUrl,
+          headers,
+          connectTimeout: 7_500,
+          readTimeout: 7_500,
+          responseType: 'text',
+        }),
+        opts.signal
+      );
       const text = typeof res.data === 'string' ? res.data : '';
       if (isCf(res.status, text)) {
         opts.onStatus?.('Cloudflare doğrulaması algılandı — "Tarayıcıda Aç & Yakala" ile canlı açın.');
@@ -1282,7 +1337,7 @@ async function fetchHtmlForSniffer(
         return text;
       }
     } catch {
-      // fall through to fetch/CORS proxies
+      if (opts.signal?.aborted) return '';
     }
   }
 
@@ -1294,9 +1349,10 @@ async function fetchHtmlForSniffer(
 
   for (const endpoint of candidates) {
     if (opts.signal?.aborted) break;
+    const timed = createTimedAbortSignal(opts.signal, 7_500);
     try {
       const res = await fetch(endpoint, {
-        signal: opts.signal,
+        signal: timed.signal,
         headers: endpoint === targetUrl && opts.referer?.trim() ? {Referer: opts.referer.trim()} : undefined,
       });
       const text = await res.text().catch(() => '');
@@ -1309,6 +1365,8 @@ async function fetchHtmlForSniffer(
       }
     } catch {
       // try next CORS fallback
+    } finally {
+      timed.cleanup();
     }
   }
   return '';

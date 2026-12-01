@@ -612,7 +612,7 @@ async function downloadNativeHlsStream(
     listener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
       if (ev.processId !== procId || signal?.aborted) return;
       const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
-      const ratio = Math.min(0.97, 0.16 + (pct / 100) * 0.81);
+      const ratio = Math.min(0.99, 0.08 + (pct / 100) * 0.91);
       onProgress(ratio, ev.line || `HLS %${Math.round(pct)}`);
     });
 
@@ -670,7 +670,7 @@ async function downloadNativeMuxedStreams(
     listener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
       if (ev.processId !== procId || signal?.aborted) return;
       const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
-      const ratio = Math.min(0.97, 0.16 + (pct / 100) * 0.81);
+      const ratio = Math.min(0.99, 0.08 + (pct / 100) * 0.91);
       onProgress(ratio, ev.line || `Birleştiriliyor %${Math.round(pct)}`);
     });
 

@@ -1044,7 +1044,7 @@ async function startServer() {
         try {
           const abs = new URL(cleaned.startsWith('//') ? `https:${cleaned}` : cleaned, baseUrl).toString();
           if (!/^https?:\/\//i.test(abs) || seen.has(abs)) return;
-          if (/doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|recaptcha|hcaptcha|turnstile|challenges\.cloudflare|disqus\.com/i.test(abs)) {
+          if (/doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|recaptcha|hcaptcha|turnstile|challenges\.cloudflare|cloudflareinsights\.com|beacon\.min\.js|mc\.yandex|clarity\.ms|hotjar|sentry\.io|onesignal|criteo|taboola|outbrain|mgid|disqus\.com|\.(?:js|css|png|jpg|jpeg|webp|gif|svg|woff2?)(?:[?#]|$)/i.test(abs)) {
             return;
           }
           seen.add(abs);

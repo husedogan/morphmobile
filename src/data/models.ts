@@ -583,6 +583,7 @@ export type ExpLauncherStyle =
 
 export type ExpLauncherLabelMode = 'wrap' | 'marquee' | 'cloud' | 'compact' | 'hidden';
 export type ExpLauncherTextSize = 'sm' | 'md' | 'lg';
+export type ExpJobDetailLevel = 'basic' | 'standard' | 'detailed';
 
 export interface Prefs {
   theme: 'system' | 'dark' | 'light';
@@ -730,10 +731,12 @@ export interface Prefs {
   expDlQualitySheet?: boolean;
   /** Experimental (default true): Automatic engine fallback timeline & smart recovery advisor on download errors */
   expDlErrorAdvisor?: boolean;
-  /** Experimental (default true): Start downloads and background jobs in a compact floating progress bar instead of a full modal */
+  /** Experimental (default true): Start downloads and background jobs in a compact floating capsule instead of a full modal */
   expJobFloatingDefault?: boolean;
-  /** Experimental (default false): Show detailed elapsed/ETA metrics and step labels in the floating progress bar */
+  /** Experimental (default false): Legacy boolean alias for detailed job metrics */
   expJobDetailedMetrics?: boolean;
+  /** Experimental (default 'standard'): Stepped detail level in expanded job panel ('basic' | 'standard' | 'detailed') */
+  expJobDetailLevel?: ExpJobDetailLevel;
   /** Experimental (default false): Master preset toggle for Pro Link Downloader modules (individual modules below can override independently) */
   expProDownloader?: boolean;
   /** Experimental modular override: Show Queue tab in Link Downloader (falls back to expProDownloader when undefined) */

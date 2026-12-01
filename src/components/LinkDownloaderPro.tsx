@@ -483,6 +483,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [showSnifferHelp, setShowSnifferHelp] = useState(false);
   const [snifferStatus, setSnifferStatus] = useState('');
   const [sniffing, setSniffing] = useState(false);
+  const [quickSniffing, setQuickSniffing] = useState(false);
+  const sniffAbortRef = useRef<AbortController | null>(null);
   const [sniffedItems, setSniffedItems] = useState<SniffedMediaItem[]>(() => {
     if (!prefs?.expSnifferKeepResults) return [];
     try {
@@ -502,6 +504,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [copiedFullUrl, setCopiedFullUrl] = useState(false);
   const [webIdmBrowserUrl, setWebIdmBrowserUrl] = useState<string | null>(null);
   const urlHoldTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      sniffAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!prefs?.expSnifferKeepResults) return;
@@ -882,10 +890,30 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     );
   };
 
+  const cancelQuickSniff = () => {
+    if (sniffAbortRef.current && !sniffAbortRef.current.signal.aborted) {
+      sniffAbortRef.current.abort();
+    }
+  };
+
   const handleSniff = async (overrideUrl?: string, overrideReferer?: string) => {
+    if (quickSniffing) {
+      cancelQuickSniff();
+      return;
+    }
     const target = (overrideUrl ?? snifferInput).trim();
     if (!target) return;
+    sniffAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    sniffAbortRef.current = ctrl;
+    let timedOut = false;
+    const watchdog = window.setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, 28_000);
+
     setSniffing(true);
+    setQuickSniffing(true);
     setSnifferNote('');
     setSnifferStatus('');
     setSnifferFilter('all');
@@ -895,7 +923,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     try {
       const effectiveReferer = (overrideReferer ?? snifferReferer).trim() || undefined;
       const results = sortSniffedStreams(
-        await sniffMediaStreams(target, undefined, {
+        await sniffMediaStreams(target, ctrl.signal, {
           followIframes: prefs?.expSnifferIframeFollow !== false,
           useNativeFetch: isNativeApp() || prefs?.expSnifferNativeFetch !== false,
           grabAllFiles: true,
@@ -907,6 +935,18 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           },
         })
       );
+      if (ctrl.signal.aborted) {
+        setSnifferNote(
+          timedOut
+            ? isTr
+              ? 'Tarama zaman aşımına uğradı veya sayfa yanıt vermedi. Videoyu oynatarak yakalamak için "Tarayıcıda Aç & Yakala"yı kullan.'
+              : 'Scan timed out or page stopped responding. Use "Open Browser & Capture" and play the video to grab streams live.'
+            : isTr
+              ? 'Tarama iptal edildi. Canlı oynatıcılar için "Tarayıcıda Aç & Yakala"yı kullanabilirsin.'
+              : 'Scan cancelled. You can use "Open Browser & Capture" for live players.'
+        );
+        return;
+      }
       setSniffedItems(results);
       if (results.length === 0) {
         if (/cloudflare/i.test(lastStatus)) {
@@ -922,7 +962,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         void probeDetectedSizes(results);
       }
     } finally {
+      window.clearTimeout(watchdog);
+      if (sniffAbortRef.current === ctrl) {
+        sniffAbortRef.current = null;
+      }
       setSniffing(false);
+      setQuickSniffing(false);
       setSnifferStatus('');
     }
   };
@@ -2881,17 +2926,32 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </button>
               <button
                 type="button"
-                disabled={sniffing || !snifferInput.trim()}
+                disabled={(!quickSniffing && (sniffing || !snifferInput.trim()))}
                 onClick={() => void handleSniff()}
-                className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 text-xs font-extrabold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
+                className={`flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition-colors disabled:opacity-45 ${
+                  quickSniffing
+                    ? 'border-rose-500/55 bg-rose-500/12 text-rose-400 hover:bg-rose-500/20'
+                    : 'border-[var(--accent)]/50 bg-[var(--accent)]/12 text-[var(--accent-text)] hover:bg-[var(--accent)]/20'
+                }`}
               >
-                {sniffing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />}
-                <span className="break-normal">
-                  {sniffing
-                    ? snifferStatus || (isTr ? 'Taranıyor...' : 'Scanning...')
-                    : isTr
-                      ? 'Hızlı Sayfa & iframe Tara'
-                      : 'Quick Page & iframe Scan'}
+                {quickSniffing ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                ) : (
+                  <Radar className="h-4 w-4 shrink-0" />
+                )}
+                <span className="flex min-w-0 flex-col items-center text-center leading-tight break-normal">
+                  {quickSniffing ? (
+                    <>
+                      <span className="max-w-full truncate">
+                        {snifferStatus || (isTr ? 'Taranıyor…' : 'Scanning…')}
+                      </span>
+                      <span className="mt-0.5 text-[10.5px] font-bold text-rose-300">
+                        {isTr ? 'İptal etmek için dokunun' : 'Tap to cancel'}
+                      </span>
+                    </>
+                  ) : (
+                    <span>{isTr ? 'Hızlı Sayfa & iframe Tara' : 'Quick Page & iframe Scan'}</span>
+                  )}
                 </span>
               </button>
             </div>

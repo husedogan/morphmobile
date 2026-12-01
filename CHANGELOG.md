@@ -1,5 +1,15 @@
 # Sürüm Geçmişi
 
+## [1.2.91] — Beta
+- **Hızlı Sayfa & iframe Tarama Tek Dokunuşla İptal & Zaman Aşımı Koruması (`LinkDownloaderPro.tsx`, `linkMetadata.ts`, `server.ts`):**
+  - `static.cloudflareinsights.com` gibi izleyici/analitik komut dosyaları ve medya dışı kaynaklar iframe tarama filtresinden dışlandı; tüm tarama isteklerine sıkı zaman aşımı ve `AbortSignal` yarış koruması eklendi.
+  - Tarama sürerken düğme kilitlenmek yerine doğrudan tek dokunuşla iptal edilebilir hale getirildi ve üzerinde net `"İptal etmek için dokunun"` uyarısı eklendi.
+- **Kapsül Yüzen İndirme Simgesi, Üst Konum & Kademeli Detay (`JobOverlay.tsx`, `SettingsScreen.tsx`, `models.ts`, `libraryDb.ts`, `App.tsx`):**
+  - Küçültülmüş yüzen indirme göstergesi serbestçe sürüklenebilir kapsül biçimine geçirildi; üst satırda ilerleme halkası ile yüzdeyi, hemen altında ise aktif işlem adımını (`İndiriliyor`, `Birleştiriliyor`, vb.) gösteriyor.
+  - Genişletilmiş işlem penceresi alt kenardan ekranın üst kısmına taşındı; **Ayarlar → Deneysel → Bağlantı İndirici → Görünüm** altına 3 kademeli **İşlem Penceresi Detayı** (`Temel` / `Standart` / `Ayrıntılı`) seçicisi ve pencere içi kademe geçişi eklendi.
+- **MP4 Birleştirme Aşaması İlerleme & ETA Düzeltmesi (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `JobOverlay.tsx`):**
+  - Android yerel HLS/akış birleştirme (`remuxTsToMp4`, `muxMp4VideoAndAudio`, `scanTrackSampleTimes`) sırasında donan `%92` beklemesi yerine örnek bazlı gerçek ilerleme (`80% → 99%`) yayınlanarak akıcı birleştirme takibi sağlandı; aşama değiştikçe tersine artan ETA hatası ve `-` işareti gibi görünen `~` öneki düzeltildi.
+
 ## [1.2.89] — Beta
 - **Serbest Sürüklenebilir Mini İndirme Küresi (`JobOverlay.tsx`):**
   - Küçültülmüş yüzen indirme çubuğu, Hızlı Çark boyutunda (`58×58px`) dairesel mini yüzen küreye dönüştürüldü; ekranın güvenli alan sınırları içinde istenen her yere sürüklenip bırakılabiliyor ve dokunulduğunda tam detay penceresine genişliyor.

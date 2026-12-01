@@ -683,17 +683,19 @@ public class MorphEnginesPlugin extends Plugin {
                         producedFile = new File(stageDir, safeBase + ".mp4");
 
                         downloadStreamRangeChunked(adaptiveVideo.getContent(), videoPart, cancelFlag, (dl, tot) -> {
-                            float pct = tot > 0 ? (10f + (dl * 62f / tot)) : 40f;
+                            float pct = tot > 0 ? (10f + (dl * 54f / tot)) : 38f;
                             emitNewPipeProgress(processId, pct, "Video akışı indiriliyor (" + adaptiveVideo.getHeight() + "p)…");
                         });
 
                         downloadStreamRangeChunked(bestAudio.getContent(), audioPart, cancelFlag, (dl, tot) -> {
-                            float pct = tot > 0 ? (72f + (dl * 19f / tot)) : 82f;
+                            float pct = tot > 0 ? (64f + (dl * 16f / tot)) : 74f;
                             emitNewPipeProgress(processId, pct, "Ses kanalı indiriliyor…");
                         });
 
-                        emitNewPipeProgress(processId, 93f, "Ses ve video birleştiriliyor…");
-                        muxMp4VideoAndAudio(videoPart, audioPart, producedFile, cancelFlag);
+                        emitNewPipeProgress(processId, 80f, "MP4 birleştiriliyor…");
+                        muxMp4VideoAndAudio(videoPart, audioPart, producedFile, cancelFlag, (frac, stage) -> {
+                            emitNewPipeProgress(processId, 80f + frac * 19f, stage);
+                        });
                         finalMime = "video/mp4";
                     } else if (muxed != null) {
                         MediaFormat fmt = muxed.getFormat();
@@ -940,14 +942,35 @@ public class MorphEnginesPlugin extends Plugin {
         }
     }
 
+    private interface MuxProgressListener {
+        void onProgress(float fraction, String stage);
+    }
+
     private static long[] scanTrackSampleTimes(File mediaFile, int trackIndex, AtomicBoolean cancelFlag)
         throws IOException, InterruptedException {
+        return scanTrackSampleTimes(mediaFile, trackIndex, cancelFlag, null);
+    }
+
+    private static long[] scanTrackSampleTimes(
+        File mediaFile,
+        int trackIndex,
+        AtomicBoolean cancelFlag,
+        MuxProgressListener progressCb
+    ) throws IOException, InterruptedException {
         MediaExtractor ex = new MediaExtractor();
         try {
             ex.setDataSource(mediaFile.getAbsolutePath());
             ex.selectTrack(trackIndex);
+            long durationUs = 0L;
+            try {
+                android.media.MediaFormat fmt = ex.getTrackFormat(trackIndex);
+                if (fmt.containsKey(android.media.MediaFormat.KEY_DURATION)) {
+                    durationUs = fmt.getLong(android.media.MediaFormat.KEY_DURATION);
+                }
+            } catch (Exception ignored) {}
             long[] buf = new long[1024];
             int count = 0;
+            long lastEmitMs = android.os.SystemClock.uptimeMillis();
             while (true) {
                 if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                 long t = ex.getSampleTime();
@@ -956,6 +979,16 @@ public class MorphEnginesPlugin extends Plugin {
                     buf = java.util.Arrays.copyOf(buf, buf.length * 2);
                 }
                 buf[count++] = t;
+                if (progressCb != null && (count & 511) == 0) {
+                    long nowMs = android.os.SystemClock.uptimeMillis();
+                    if (nowMs - lastEmitMs >= 180L) {
+                        lastEmitMs = nowMs;
+                        float scanFrac = durationUs > 0L
+                            ? Math.min(0.95f, Math.max(0.05f, (float) t / (float) durationUs))
+                            : Math.min(0.9f, 0.1f + (count / 25000f) * 0.8f);
+                        progressCb.onProgress(scanFrac, "Zaman damgaları analiz ediliyor…");
+                    }
+                }
                 if (!ex.advance()) break;
             }
             return java.util.Arrays.copyOf(buf, count);
@@ -1238,6 +1271,16 @@ public class MorphEnginesPlugin extends Plugin {
         File outputFile,
         AtomicBoolean cancelFlag
     ) throws IOException, InterruptedException {
+        muxMp4VideoAndAudio(videoFile, audioFile, outputFile, cancelFlag, null);
+    }
+
+    private static void muxMp4VideoAndAudio(
+        File videoFile,
+        File audioFile,
+        File outputFile,
+        AtomicBoolean cancelFlag,
+        MuxProgressListener progressCb
+    ) throws IOException, InterruptedException {
         MediaExtractor videoExtractor = new MediaExtractor();
         MediaExtractor audioExtractor = new MediaExtractor();
         MediaMuxer muxer = null;
@@ -1299,18 +1342,29 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             } catch (Exception ignored) {}
 
-            long[] rawVideoTimes = scanTrackSampleTimes(videoFile, srcVideoTrack, cancelFlag);
+            if (progressCb != null) progressCb.onProgress(0.02f, "MP4 izleri analiz ediliyor…");
+            long[] rawVideoTimes = scanTrackSampleTimes(
+                videoFile,
+                srcVideoTrack,
+                cancelFlag,
+                progressCb != null
+                    ? (f, st) -> progressCb.onProgress(0.02f + f * 0.14f, st)
+                    : null
+            );
             vSchedule = computeVideoDtsSchedule(rawVideoTimes, videoBasePtsUs, videoStepUs);
 
             muxer = new MediaMuxer(outputFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             int dstVideoTrack = muxer.addTrack(videoFormat);
             int dstAudioTrack = muxer.addTrack(audioFormat);
             muxer.start();
+            if (progressCb != null) progressCb.onProgress(0.18f, "MP4 birleştiriliyor…");
 
             ByteBuffer buffer = ByteBuffer.allocate(2 * 1024 * 1024);
             MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
 
             int vIdx = 0;
+            int totalV = Math.max(1, vSchedule.dtsUs.length);
+            long lastEmitMs = android.os.SystemClock.uptimeMillis();
             long lastV = -1L;
             boolean hasV = videoExtractor.getSampleTime() >= 0L;
 
@@ -1363,6 +1417,15 @@ public class MorphEnginesPlugin extends Plugin {
                         : 0;
                     muxer.writeSampleData(dstVideoTrack, buffer, bufferInfo);
                     vIdx++;
+                    if (progressCb != null && (vIdx & 127) == 0) {
+                        long nowMs = android.os.SystemClock.uptimeMillis();
+                        if (nowMs - lastEmitMs >= 180L) {
+                            lastEmitMs = nowMs;
+                            float muxFrac = 0.18f + 0.76f * Math.min(1f, (float) vIdx / (float) totalV);
+                            int subPct = Math.min(99, Math.max(1, Math.round((vIdx * 100f) / totalV)));
+                            progressCb.onProgress(muxFrac, "MP4 birleştiriliyor (%" + subPct + ")…");
+                        }
+                    }
                     hasV = videoExtractor.advance() && videoExtractor.getSampleTime() >= 0L;
                 } else if (hasA) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1390,6 +1453,7 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             }
 
+            if (progressCb != null) progressCb.onProgress(0.95f, "MP4 sonlandırılıyor…");
             muxer.stop();
         } finally {
             if (muxer != null) {
@@ -1406,8 +1470,10 @@ public class MorphEnginesPlugin extends Plugin {
         }
 
         if (vSchedule != null && vSchedule.hasBFrames && vSchedule.ctsOffsetUs != null) {
+            if (progressCb != null) progressCb.onProgress(0.98f, "MP4 kare zamanlaması kaydediliyor…");
             injectVideoCttsBox(outputFile, vSchedule.ctsOffsetUs);
         }
+        if (progressCb != null) progressCb.onProgress(1.0f, "MP4 hazır");
     }
 
     private static boolean mediaHasAudioTrack(File file) {
@@ -4863,6 +4929,15 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private void remuxTsToMp4(File tsFile, File mp4File, AtomicBoolean cancelFlag) throws IOException, InterruptedException {
+        remuxTsToMp4(tsFile, mp4File, cancelFlag, null);
+    }
+
+    private void remuxTsToMp4(
+        File tsFile,
+        File mp4File,
+        AtomicBoolean cancelFlag,
+        MuxProgressListener progressCb
+    ) throws IOException, InterruptedException {
         MediaExtractor extractor = new MediaExtractor();
         MediaMuxer muxer = null;
         VideoTimestampSchedule vSchedule = null;
@@ -4904,16 +4979,27 @@ public class MorphEnginesPlugin extends Plugin {
             long firstRawPts = extractor.getSampleTime();
             long basePtsUs = firstRawPts > 1_000_000L ? Math.max(0L, firstRawPts - 150_000L) : 0L;
             if (vIdx >= 0) {
-                long[] rawVideoTimes = scanTrackSampleTimes(tsFile, vIdx, cancelFlag);
+                if (progressCb != null) progressCb.onProgress(0.02f, "MP4 izleri analiz ediliyor…");
+                long[] rawVideoTimes = scanTrackSampleTimes(
+                    tsFile,
+                    vIdx,
+                    cancelFlag,
+                    progressCb != null
+                        ? (f, st) -> progressCb.onProgress(0.02f + f * 0.14f, st)
+                        : null
+                );
                 vSchedule = computeVideoDtsSchedule(rawVideoTimes, basePtsUs, videoStepUs);
             }
             long ctsShiftUs = vSchedule != null ? vSchedule.ctsShiftUs : 0L;
 
             muxer.start();
+            if (progressCb != null) progressCb.onProgress(0.18f, "MP4 birleştiriliyor…");
 
             ByteBuffer buffer = ByteBuffer.allocate(2 * 1024 * 1024);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             int vSampleIdx = 0;
+            int totalVSamples = vSchedule != null ? Math.max(1, vSchedule.dtsUs.length) : 0;
+            long lastEmitMs = android.os.SystemClock.uptimeMillis();
             long lastV = -1L;
             long lastA = -1L;
             long prevRawA = Long.MIN_VALUE;
@@ -4941,6 +5027,15 @@ public class MorphEnginesPlugin extends Plugin {
                     if (pts <= lastV) pts = lastV + 1000L;
                     lastV = pts;
                     vSampleIdx++;
+                    if (progressCb != null && totalVSamples > 0 && (vSampleIdx & 127) == 0) {
+                        long nowMs = android.os.SystemClock.uptimeMillis();
+                        if (nowMs - lastEmitMs >= 180L) {
+                            lastEmitMs = nowMs;
+                            float muxFrac = 0.18f + 0.76f * Math.min(1f, (float) vSampleIdx / (float) totalVSamples);
+                            int subPct = Math.min(99, Math.max(1, Math.round((vSampleIdx * 100f) / totalVSamples)));
+                            progressCb.onProgress(muxFrac, "MP4 birleştiriliyor (%" + subPct + ")…");
+                        }
+                    }
                     dstTrack = dstV;
                 } else if (trackIdx == aIdx) {
                     if (prevRawA != Long.MIN_VALUE && rawPts + 2_000_000L < prevRawA) {
@@ -4964,6 +5059,7 @@ public class MorphEnginesPlugin extends Plugin {
                 muxer.writeSampleData(dstTrack, buffer, info);
                 extractor.advance();
             }
+            if (progressCb != null) progressCb.onProgress(0.95f, "MP4 sonlandırılıyor…");
             muxer.stop();
         } finally {
             if (muxer != null) {
@@ -4973,8 +5069,10 @@ public class MorphEnginesPlugin extends Plugin {
         }
 
         if (vSchedule != null && vSchedule.hasBFrames && vSchedule.ctsOffsetUs != null) {
+            if (progressCb != null) progressCb.onProgress(0.98f, "MP4 kare zamanlaması kaydediliyor…");
             injectVideoCttsBox(mp4File, vSchedule.ctsOffsetUs);
         }
+        if (progressCb != null) progressCb.onProgress(1.0f, "MP4 hazır");
     }
 
     private static final class HlsParsedPlaylist {
@@ -5282,7 +5380,7 @@ public class MorphEnginesPlugin extends Plugin {
                 String firstVidSeg = videoPl.segUrls.get(0).split("\\?")[0].toLowerCase(Locale.ROOT);
                 String vidExt = videoPl.hasFmp4 ? ".mp4" : (firstVidSeg.endsWith(".aac") ? ".aac" : ".ts");
                 File combinedVideo = new File(stageDir, "combined_v" + vidExt);
-                float vSpan = audioPl != null ? 65f : 90f;
+                float vSpan = audioPl != null ? 58f : 80f;
                 downloadHlsTrackFile(videoPl, stageDir, "vseg", combinedVideo, ref, ua, hlsExtraHdr, segPool, cancelFlag, processId, 0f, vSpan, totalBytes);
 
                 File combinedAudio = null;
@@ -5290,27 +5388,25 @@ public class MorphEnginesPlugin extends Plugin {
                     String firstAudSeg = audioPl.segUrls.get(0).split("\\?")[0].toLowerCase(Locale.ROOT);
                     String audExt = audioPl.hasFmp4 ? ".mp4" : (firstAudSeg.endsWith(".aac") ? ".aac" : (firstAudSeg.endsWith(".mp3") ? ".mp3" : ".ts"));
                     combinedAudio = new File(stageDir, "combined_a" + audExt);
-                    downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, processId, 65f, 25f, totalBytes);
+                    downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, processId, 58f, 22f, totalBytes);
                 }
 
-                JSObject muxEv = new JSObject();
-                muxEv.put("processId", processId);
-                muxEv.put("progress", 94f);
-                muxEv.put("line", "MP4 birleştiriliyor…");
-                notifyListeners("newpipeProgress", muxEv);
+                emitNewPipeProgress(processId, 80f, "MP4 birleştiriliyor…");
+                final MuxProgressListener hlsMuxCb = (frac, stage) ->
+                    emitNewPipeProgress(processId, 80f + frac * 19f, stage);
 
                 File docsMorph = getPublicMorphDir(appCtx);
                 String baseClean = sanitizeFileName(titleHint.replaceAll("\\.[a-zA-Z0-9]{2,5}$", ""));
                 File outFile = uniqueDestinationFile(docsMorph, baseClean + ".mp4");
                 try {
                     if (combinedAudio != null) {
-                        muxMp4VideoAndAudio(combinedVideo, combinedAudio, outFile, cancelFlag);
+                        muxMp4VideoAndAudio(combinedVideo, combinedAudio, outFile, cancelFlag, hlsMuxCb);
                     } else {
-                        remuxTsToMp4(combinedVideo, outFile, cancelFlag);
+                        remuxTsToMp4(combinedVideo, outFile, cancelFlag, hlsMuxCb);
                     }
                 } catch (Exception muxErr) {
                     if (combinedAudio != null && mediaHasVideoTrack(combinedVideo) && mediaHasAudioTrack(combinedVideo)) {
-                        remuxTsToMp4(combinedVideo, outFile, cancelFlag);
+                        remuxTsToMp4(combinedVideo, outFile, cancelFlag, hlsMuxCb);
                     } else if (combinedAudio == null && videoPl.hasFmp4 && videoPl.mapInitUrl != null && combinedVideo.length() > 0) {
                         moveOrCopyFile(combinedVideo, outFile);
                     } else {
@@ -5404,9 +5500,9 @@ public class MorphEnginesPlugin extends Plugin {
                 if (!effCookie.isEmpty()) extraHdr.put("Cookie", effCookie);
 
                 File videoPart = new File(stageDir, "video_track.mp4");
-                emitNewPipeProgress(processId, 8f, "Video akışı indiriliyor…");
+                emitNewPipeProgress(processId, 6f, "Video akışı indiriliyor…");
                 downloadStreamWithHeadersToFile(videoUrl.trim(), videoPart, ref, ua, extraHdr, cancelFlag, (dl, tot) -> {
-                    float pct = tot > 0 ? (8f + (dl * 62f / tot)) : 40f;
+                    float pct = tot > 0 ? (6f + (dl * 56f / tot)) : 34f;
                     emitNewPipeProgress(processId, pct, "Video: " + formatBytesReadable(dl));
                 });
 
@@ -5422,18 +5518,20 @@ public class MorphEnginesPlugin extends Plugin {
                     moveOrCopyFile(videoPart, outFile);
                 } else if (audioUrl != null && audioUrl.trim().matches("(?i)^https?://.+")) {
                     File audioPart = new File(stageDir, "audio_track.m4a");
-                    emitNewPipeProgress(processId, 72f, "Ses izi indiriliyor…");
+                    emitNewPipeProgress(processId, 62f, "Ses izi indiriliyor…");
                     try {
                         downloadStreamWithHeadersToFile(audioUrl.trim(), audioPart, ref, ua, extraHdr, cancelFlag, (dl, tot) -> {
-                            float pct = tot > 0 ? (72f + (dl * 18f / tot)) : 82f;
+                            float pct = tot > 0 ? (62f + (dl * 18f / tot)) : 72f;
                             emitNewPipeProgress(processId, pct, "Ses: " + formatBytesReadable(dl));
                         });
+                        final MuxProgressListener streamMuxCb = (frac, stage) ->
+                            emitNewPipeProgress(processId, 80f + frac * 19f, stage);
                         if (vHasVideo) {
-                            emitNewPipeProgress(processId, 92f, "Video + ses MP4 olarak birleştiriliyor…");
-                            muxMp4VideoAndAudio(videoPart, audioPart, outFile, cancelFlag);
+                            emitNewPipeProgress(processId, 80f, "Video + ses MP4 olarak birleştiriliyor…");
+                            muxMp4VideoAndAudio(videoPart, audioPart, outFile, cancelFlag, streamMuxCb);
                         } else if (mediaHasVideoTrack(audioPart) && vHasAudio) {
-                            emitNewPipeProgress(processId, 92f, "Video + ses MP4 olarak birleştiriliyor…");
-                            muxMp4VideoAndAudio(audioPart, videoPart, outFile, cancelFlag);
+                            emitNewPipeProgress(processId, 80f, "Video + ses MP4 olarak birleştiriliyor…");
+                            muxMp4VideoAndAudio(audioPart, videoPart, outFile, cancelFlag, streamMuxCb);
                         } else {
                             throw new IOException("Birleştirilecek uyumlu video/ses izi bulunamadı.");
                         }
