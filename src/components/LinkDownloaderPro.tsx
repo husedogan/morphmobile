@@ -56,6 +56,7 @@ import {
   clearDownloadHistory,
   detectPlatformFromUrl,
   estimateSizeByQuality,
+  extractAllUrlsFromPastedText,
   fetchLinkMediaMeta,
   fetchSponsorBlockSegments,
   loadDownloadHistory,
@@ -67,14 +68,14 @@ import {
   saveDownloadQueue,
   sniffMediaStreams,
 } from '../engine/linkMetadata';
-import {MorphEnginesNative} from '../engine/morphEnginesBridge';
+import {MorphEnginesNative, PartialDownloadEntry} from '../engine/morphEnginesBridge';
 import {isNativeApp} from '../engine/nativeBridge';
 import {WebIdmBrowserModal} from './WebIdmBrowserModal';
 import {resolveAutoCategoryForFile} from '../engine/workspaceProStore';
 
 export interface LinkDownloadFailureState {
   url: string;
-  format: 'video' | 'audio' | 'thumbnail';
+  format: 'video' | 'audio' | 'thumbnail' | 'file';
   quality: string;
   message: string;
   triedEngines: DownloadEngineId[];
@@ -95,6 +96,7 @@ export interface LinkDownloaderProProps {
   onOpenSettings?: () => void;
   onBack: () => void;
   onRun: (url: string, options: Record<string, string>) => void | Promise<void>;
+  onCancelQueue?: () => void;
 }
 
 type DownloaderTab = 'single' | 'queue' | 'sniffer';
@@ -304,6 +306,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   onOpenSettings,
   onBack,
   onRun,
+  onCancelQueue,
 }) => {
   const isTr = lang === 'tr';
   const simpleMode = Boolean(prefs?.simpleMode);
@@ -356,7 +359,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
   // Single Download State
   const [url, setUrl] = useState(initialUrl);
-  const [format, setFormat] = useState<'video' | 'audio' | 'thumbnail'>('video');
+  const [format, setFormat] = useState<'video' | 'audio' | 'thumbnail' | 'file'>('video');
   const [quality, setQuality] = useState<string>(
     prefs?.proDlDefaultQuality
       ? prefs.proDlDefaultQuality
@@ -366,10 +369,31 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   );
   const [meta, setMeta] = useState<LinkMediaMeta | null>(null);
   const [metaLoading, setMetaLoading] = useState(false);
+  const [partialDownloads, setPartialDownloads] = useState<PartialDownloadEntry[]>([]);
+  const [loadingPartials, setLoadingPartials] = useState(false);
 
   useEffect(() => {
     setThumbFailed(false);
   }, [meta?.thumbnailUrl]);
+
+  const refreshPartialDownloads = async () => {
+    if (!isNativeApp()) return;
+    setLoadingPartials(true);
+    try {
+      const res = await MorphEnginesNative.listPartialDownloads();
+      setPartialDownloads(Array.isArray(res?.items) ? res.items : []);
+    } catch {
+      setPartialDownloads([]);
+    } finally {
+      setLoadingPartials(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isNativeApp()) {
+      void refreshPartialDownloads();
+    }
+  }, [activeTab]);
 
   // Trim before download
   const [trimEnabled, setTrimEnabled] = useState(false);
@@ -404,7 +428,15 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [queuePasteText, setQueuePasteText] = useState('');
   const [queueRunning, setQueueRunning] = useState(false);
   const queuePausedRef = useRef(false);
+  const queueStoppedRef = useRef(false);
   const [queuePaused, setQueuePaused] = useState(false);
+  const [queueConcurrency, setQueueConcurrency] = useState<1 | 2 | 3>(() => prefs?.proDlQueueConcurrency ?? 2);
+
+  useEffect(() => {
+    if (prefs?.proDlQueueConcurrency) {
+      setQueueConcurrency(prefs.proDlQueueConcurrency);
+    }
+  }, [prefs?.proDlQueueConcurrency]);
 
   // Sniffer State (optionally persisted when expSnifferKeepResults is enabled)
   const SNIFFER_CACHE_KEY = 'morph_sniffer_cache_v1';
@@ -434,7 +466,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     }
   });
   const [snifferNote, setSnifferNote] = useState('');
-  const [snifferFilter, setSnifferFilter] = useState<'all' | 'hls' | 'video' | 'audio'>('all');
+  const [snifferFilter, setSnifferFilter] = useState<'all' | 'hls' | 'video' | 'audio' | 'file'>('all');
+  const [selectedSniffUrls, setSelectedSniffUrls] = useState<Set<string>>(() => new Set());
   const [previewStreamUrl, setPreviewStreamUrl] = useState<string | null>(null);
   const [probingSizeUrls, setProbingSizeUrls] = useState<Record<string, boolean>>({});
   const [fullUrlModalItem, setFullUrlModalItem] = useState<SniffedMediaItem | null>(null);
@@ -544,7 +577,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     const clean = url.trim();
     if (!clean) return null;
     const fallbackMime =
-      format === 'thumbnail' ? 'image/jpeg' : format === 'audio' ? 'audio/mpeg' : 'video/mp4';
+      format === 'thumbnail'
+        ? 'image/jpeg'
+        : format === 'audio'
+          ? 'audio/mpeg'
+          : format === 'file'
+            ? 'application/octet-stream'
+            : 'video/mp4';
     return resolveAutoCategoryForFile(clean, fallbackMime);
   }, [url, format, prefs?.proDlAutoCategorize]);
 
@@ -561,7 +600,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   };
 
   const buildDownloadOptions = (
-    overrideFormat?: 'video' | 'audio' | 'thumbnail',
+    overrideFormat?: 'video' | 'audio' | 'thumbnail' | 'file',
     overrideQuality?: string,
     overrideEngine?: DownloadEngineId
   ) => {
@@ -588,7 +627,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
   const triggerSingleDownload = (
     overridePostAction?: 'none' | 'video_editor' | 'audio_studio',
-    overrideFormat?: 'video' | 'audio' | 'thumbnail',
+    overrideFormat?: 'video' | 'audio' | 'thumbnail' | 'file',
     overrideQuality?: string,
     overrideEngine?: DownloadEngineId
   ) => {
@@ -614,31 +653,40 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     if (overridePostAction && overridePostAction !== 'none') {
       opts.postAction = overridePostAction;
     }
-    onRun(clean, opts);
+    void Promise.resolve(onRun(clean, opts)).finally(() => {
+      if (isNativeApp()) void refreshPartialDownloads();
+    });
   };
 
   // Queue helpers
   const handleAddQueueUrls = () => {
-    const rawLines = queuePasteText
-      .split(/[\n\r\s]+/)
-      .map((s) => s.trim())
-      .filter((s) => /^https?:\/\/\S+/i.test(s));
-    if (rawLines.length === 0) return;
-    const existing = new Set(queue.map((q) => q.url));
-    const added: DownloadQueueItem[] = rawLines
-      .filter((u) => !existing.has(u))
-      .map((u) => ({
-        id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        url: u,
-        title: detectPlatformFromUrl(u).platform + ' · ' + u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 42),
-        format,
-        quality,
-        selected: true,
-        status: 'pending',
-      }));
-    const next = [...queue, ...added];
-    setQueue(next);
-    saveDownloadQueue(next);
+    const extractedUrls = extractAllUrlsFromPastedText(queuePasteText);
+    if (extractedUrls.length === 0) return;
+    setQueue((prev) => {
+      const existing = new Set(prev.map((q) => q.url));
+      const added: DownloadQueueItem[] = extractedUrls
+        .filter((u) => !existing.has(u))
+        .map((u) => {
+          const analysis = analyzeSmartLink(u);
+          const itemFormat: DownloadQueueItem['format'] =
+            analysis?.suggestedFormat ?? (format === 'audio' ? 'audio' : format === 'file' ? 'file' : 'video');
+          const itemQuality =
+            itemFormat === 'audio' ? (prefs?.proDlDefaultAudioQuality ?? 'mp3_320') : quality;
+          const platformLabel = analysis?.platformName ?? detectPlatformFromUrl(u).platform;
+          return {
+            id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            url: u,
+            title: `${platformLabel} · ${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 42)}`,
+            format: itemFormat,
+            quality: itemQuality,
+            selected: true,
+            status: 'pending',
+          };
+        });
+      const next = [...prev, ...added];
+      saveDownloadQueue(next);
+      return next;
+    });
     setQueuePasteText('');
   };
 
@@ -648,40 +696,70 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     setQueueRunning(true);
     setQueuePaused(false);
     queuePausedRef.current = false;
+    queueStoppedRef.current = false;
 
-    let current = [...queue];
-    for (const item of targets) {
-      while (queuePausedRef.current) {
-        await new Promise((r) => setTimeout(r, 250));
-      }
-      current = current.map((q) => (q.id === item.id ? {...q, status: 'downloading' as const} : q));
-      setQueue(current);
-      saveDownloadQueue(current);
-      try {
-        await Promise.resolve(
-          onRun(item.url, {
-            ...buildDownloadOptions(item.format, item.quality),
-            ...(item.referer || item.isHls ? {engine: 'builtin'} : {}),
-            ...(item.referer ? {referer: item.referer} : {}),
-            ...(item.origin ? {origin: item.origin} : {}),
-            ...(item.cookie ? {cookie: item.cookie} : {}),
-            ...(item.userAgent ? {userAgent: item.userAgent} : {}),
-            ...(item.isHls ? {hlsMux: '1', forceHls: '1'} : {}),
-            queueMode: '1',
-          })
+    const updateQueueState = (updater: (prev: DownloadQueueItem[]) => DownloadQueueItem[]) => {
+      setQueue((prev) => {
+        const next = updater(prev);
+        saveDownloadQueue(next);
+        return next;
+      });
+    };
+
+    let cursor = 0;
+    const workerCount = Math.min(queueConcurrency, targets.length);
+    const runWorker = async () => {
+      while (!queueStoppedRef.current) {
+        while (queuePausedRef.current && !queueStoppedRef.current) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        if (queueStoppedRef.current) break;
+        const myIdx = cursor;
+        cursor += 1;
+        if (myIdx >= targets.length) break;
+        const item = targets[myIdx];
+
+        updateQueueState((prev) =>
+          prev.map((q) => (q.id === item.id ? {...q, status: 'downloading' as const, error: undefined} : q))
         );
-        current = current.map((q) => (q.id === item.id ? {...q, status: 'done' as const} : q));
-      } catch (e) {
-        current = current.map((q) =>
-          q.id === item.id
-            ? {...q, status: 'error' as const, error: e instanceof Error ? e.message : 'Failed'}
-            : q
-        );
+        try {
+          await Promise.resolve(
+            onRun(item.url, {
+              ...buildDownloadOptions(item.format, item.quality),
+              ...(item.referer || item.isHls ? {engine: 'builtin'} : {}),
+              ...(item.referer ? {referer: item.referer} : {}),
+              ...(item.origin ? {origin: item.origin} : {}),
+              ...(item.cookie ? {cookie: item.cookie} : {}),
+              ...(item.userAgent ? {userAgent: item.userAgent} : {}),
+              ...(item.isHls ? {hlsMux: '1', forceHls: '1'} : {}),
+              queueMode: '1',
+            })
+          );
+          updateQueueState((prev) =>
+            prev.map((q) => (q.id === item.id ? {...q, status: 'done' as const, error: undefined} : q))
+          );
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'Failed';
+          const wasStopped = queueStoppedRef.current || msg === 'Cancelled';
+          updateQueueState((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? wasStopped
+                  ? {...q, status: 'pending' as const, error: undefined}
+                  : {...q, status: 'error' as const, error: msg}
+                : q
+            )
+          );
+        }
       }
-      setQueue(current);
-      saveDownloadQueue(current);
-    }
+    };
+
+    await Promise.all(Array.from({length: workerCount}, () => runWorker()));
     setQueueRunning(false);
+    setQueuePaused(false);
+    queuePausedRef.current = false;
+    queueStoppedRef.current = false;
+    if (isNativeApp()) void refreshPartialDownloads();
   };
 
   const runSniffedStreamDownload = (
@@ -695,15 +773,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       typeof forceHlsOverride === 'boolean'
         ? forceHlsOverride
         : Boolean(s.isHls || s.ext === 'M3U8' || /\.m3u8(?:[?#&]|$)/i.test(targetUrl));
+    const sniffFormat: 'video' | 'audio' | 'thumbnail' | 'file' =
+      s.kind === 'audio' ? 'audio' : s.kind === 'file' ? 'file' : s.kind === 'image' ? 'thumbnail' : 'video';
     onRun(targetUrl, {
-      format: s.kind === 'audio' ? 'audio' : 'video',
+      format: sniffFormat,
       // Always route captured direct/HLS streams through builtin IDM disk/HLS engine first
       engine: 'builtin',
       referer: snifferReferer.trim() || s.referer || s.frameUrl || '',
       origin: s.origin || '',
       cookie: s.cookie || '',
       userAgent: snifferUserAgent.trim() || s.userAgent || '',
-      hlsMux: isHlsStream || prefs?.expSnifferHlsMux !== false ? '1' : '0',
+      hlsMux: isHlsStream || (sniffFormat !== 'file' && prefs?.expSnifferHlsMux !== false) ? '1' : '0',
       forceHls: isHlsStream ? '1' : '0',
     });
   };
@@ -755,6 +835,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     setSnifferNote('');
     setSnifferStatus('');
     setSnifferFilter('all');
+    setSelectedSniffUrls(new Set());
     setPreviewStreamUrl(null);
     let lastStatus = '';
     try {
@@ -762,6 +843,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       const results = await sniffMediaStreams(target, undefined, {
         followIframes: prefs?.expSnifferIframeFollow !== false,
         useNativeFetch: isNativeApp() || prefs?.expSnifferNativeFetch !== false,
+        grabAllFiles: true,
         referer: effectiveReferer,
         userAgent: snifferUserAgent.trim() || undefined,
         onStatus: (msg) => {
@@ -843,7 +925,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   };
 
   if (simpleMode && !(advisorSnifferActive && activeTab === 'sniffer')) {
-    const simpleFmt: 'video' | 'audio' = format === 'audio' ? 'audio' : 'video';
+    const simpleFmt: 'video' | 'audio' | 'file' =
+      format === 'file' ? 'file' : format === 'audio' ? 'audio' : 'video';
     return (
       <div className="mx-auto w-full max-w-lg px-4 pb-28 pt-5 sm:px-6 lg:pb-12">
         <div className="flex items-center gap-3">
@@ -913,30 +996,42 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => setFormat('video')}
-              className={`flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border text-sm font-bold transition-colors ${
+              className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl border px-2 text-xs font-bold transition-colors ${
                 simpleFmt === 'video'
                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)]'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
               }`}
             >
-              <Film className="h-4 w-4 text-[var(--accent-text)]" />
-              <span>{isTr ? 'Video' : 'Video'}</span>
+              <Film className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+              <span className="break-normal">Video</span>
             </button>
             <button
               type="button"
               onClick={() => setFormat('audio')}
-              className={`flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border text-sm font-bold transition-colors ${
+              className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl border px-2 text-xs font-bold transition-colors ${
                 simpleFmt === 'audio'
                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)]'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
               }`}
             >
-              <Music className="h-4 w-4 text-[var(--accent-text)]" />
-              <span>{isTr ? 'Ses (MP3)' : 'Audio (MP3)'}</span>
+              <Music className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+              <span className="break-normal">{isTr ? 'Ses' : 'Audio'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormat('file')}
+              className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl border px-2 text-xs font-bold transition-colors ${
+                simpleFmt === 'file'
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)]'
+                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+              }`}
+            >
+              <FileText className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+              <span className="break-normal">{isTr ? 'Dosya' : 'File'}</span>
             </button>
           </div>
 
@@ -1405,6 +1500,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   {id: 'video' as const, icon: Film, fullTr: 'Video', fullEn: 'Video'},
                   {id: 'audio' as const, icon: Music, fullTr: 'Ses / MP3', fullEn: 'Audio / MP3'},
                   {id: 'thumbnail' as const, icon: ImageIcon, fullTr: 'Kapak Görseli', fullEn: 'Cover Art'},
+                  {id: 'file' as const, icon: FileText, fullTr: 'Dosya', fullEn: 'File'},
                 ] as const
               ).map((f) => {
                 const Icon = f.icon;
@@ -1437,6 +1533,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
             {/* Quality & Estimated Size Selector */}
             {format !== 'thumbnail' &&
+              format !== 'file' &&
               (qualitySheetEnabled ? (
                 <button
                   type="button"
@@ -1501,9 +1598,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     ? isTr
                       ? 'Kapak İndir'
                       : 'Download Cover'
-                    : isTr
-                      ? `İndir · ${selectedQualityInfo.shortLabel}`
-                      : `Download · ${selectedQualityInfo.shortLabel}`}
+                    : format === 'file'
+                      ? isTr
+                        ? 'Dosyayı İndir'
+                        : 'Download File'
+                      : isTr
+                        ? `İndir · ${selectedQualityInfo.shortLabel}`
+                        : `Download · ${selectedQualityInfo.shortLabel}`}
                 </span>
               </button>
 
@@ -1535,6 +1636,120 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               )}
             </div>
           </div>
+
+          {/* Resumable Partial Downloads (.morphpart) Manager on Android APK */}
+          {isNativeApp() && partialDownloads.length > 0 && (
+            <div className="space-y-3 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-xs font-extrabold text-[var(--ink)]">
+                    {isTr ? 'Yarım Kalan İndirmeler' : 'Partial Downloads'}{' '}
+                    <span className="font-mono-num text-[var(--accent-text)]">
+                      ({partialDownloads.length})
+                    </span>
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                    {isTr
+                      ? 'Kesilen indirmeleri kaldığı bayttan sürdür veya sil.'
+                      : 'Resume interrupted disk transfers from their saved checkpoint or delete them.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshPartialDownloads()}
+                  disabled={loadingPartials}
+                  aria-label={isTr ? 'Yenile' : 'Refresh'}
+                  className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)] disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-4 w-4 ${loadingPartials ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {partialDownloads.map((p) => {
+                  const pct =
+                    p.totalBytes > 0
+                      ? Math.min(99, Math.max(1, Math.round((p.downloadedBytes / p.totalBytes) * 100)))
+                      : 0;
+                  const resumeFmt: 'video' | 'audio' | 'file' = p.mimeType?.startsWith('audio/')
+                    ? 'audio'
+                    : p.mimeType?.startsWith('video/')
+                      ? 'video'
+                      : 'file';
+                  return (
+                    <div
+                      key={p.hashKey}
+                      className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-[var(--ink)]">{p.fileName}</p>
+                          <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--muted)]">
+                            {p.url}
+                          </p>
+                        </div>
+                        <span className="font-mono-num shrink-0 text-[11px] font-bold text-[var(--accent-text)]">
+                          {p.totalBytes > 0
+                            ? `${formatBytes(p.downloadedBytes)} / ${formatBytes(p.totalBytes)} · %${pct}`
+                            : formatBytes(p.downloadedBytes)}
+                        </span>
+                      </div>
+
+                      {p.totalBytes > 0 && (
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+                          <div
+                            className="h-full rounded-full bg-[var(--accent)] transition-all"
+                            style={{width: `${pct}%`}}
+                          />
+                        </div>
+                      )}
+
+                      <div className="mt-2.5 flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUrl(p.url);
+                            setFormat(resumeFmt);
+                            void Promise.resolve(
+                              onRun(p.url, {
+                                format: resumeFmt,
+                                engine: 'builtin',
+                                ...(p.referer ? {referer: p.referer} : {}),
+                              })
+                            ).finally(() => {
+                              void refreshPartialDownloads();
+                            });
+                          }}
+                          className="morph-accent-btn flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          <span className="break-normal">
+                            {isTr ? 'Devam Et' : 'Resume'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await MorphEnginesNative.deletePartialDownload({hashKey: p.hashKey}).catch(
+                              () => {}
+                            );
+                            setPartialDownloads((prev) =>
+                              prev.filter((item) => item.hashKey !== p.hashKey)
+                            );
+                            void refreshPartialDownloads();
+                          }}
+                          className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--danger)] transition-colors hover:border-[var(--danger)]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span className="break-normal">{isTr ? 'Sil' : 'Delete'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Smart Error & Backup Engine Suggestion Card (shown ONLY when a download fails) */}
           {linkError &&
@@ -2269,98 +2484,216 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             </div>
           </div>
 
-          {queue.length > 0 && (
-            <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[var(--ink)]">
-                  {isTr
-                    ? `Kuyruk (${queue.filter((q) => q.selected).length}/${queue.length} seçili)`
-                    : `Queue (${queue.filter((q) => q.selected).length}/${queue.length} selected)`}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {queueRunning ? (
+          {queue.length > 0 && (() => {
+            const allSelected = queue.every((q) => q.selected);
+            const failedCount = queue.filter((q) => q.status === 'error').length;
+            return (
+              <div className="space-y-3 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono-num text-xs font-bold text-[var(--ink)]">
+                    {isTr
+                      ? `Kuyruk (${queue.filter((q) => q.selected).length}/${queue.length} seçili)`
+                      : `Queue (${queue.filter((q) => q.selected).length}/${queue.length} selected)`}
+                  </span>
+
+                  {/* 1x / 2x / 3x Concurrency Toggle */}
+                  <div className="flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
+                    <span className="px-1.5 text-[10px] font-bold text-[var(--muted)]">
+                      {isTr ? 'Eşzamanlı' : 'Parallel'}
+                    </span>
+                    {([1, 2, 3] as const).map((n) => {
+                      const active = queueConcurrency === n;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          disabled={queueRunning}
+                          onClick={() => {
+                            setQueueConcurrency(n);
+                            onChangePrefs?.((p) => ({...p, proDlQueueConcurrency: n}));
+                          }}
+                          className={`font-mono-num min-h-[32px] min-w-[34px] rounded-lg border px-2 text-[11px] font-bold transition-colors disabled:opacity-50 ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                              : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {n}×
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Action Bar: Select All + Retry Failed + Start / Pause / Stop */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={queueRunning}
+                    onClick={() => {
+                      setQueue((prev) => {
+                        const next = prev.map((q) => ({...q, selected: !allSelected}));
+                        saveDownloadQueue(next);
+                        return next;
+                      });
+                    }}
+                    className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-45"
+                  >
+                    {allSelected ? (
+                      <Square className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    ) : (
+                      <CheckSquare className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    )}
+                    <span className="break-normal">
+                      {allSelected
+                        ? isTr
+                          ? 'Seçimi Kaldır'
+                          : 'Clear Selection'
+                        : isTr
+                          ? 'Tümünü Seç'
+                          : 'Select All'}
+                    </span>
+                  </button>
+
+                  {!queueRunning && failedCount > 0 && (
                     <button
                       type="button"
                       onClick={() => {
-                        queuePausedRef.current = !queuePausedRef.current;
-                        setQueuePaused(queuePausedRef.current);
+                        setQueue((prev) => {
+                          const next = prev.map((q) =>
+                            q.status === 'error'
+                              ? {...q, status: 'pending' as const, error: undefined, selected: true}
+                              : q
+                          );
+                          saveDownloadQueue(next);
+                          return next;
+                        });
                       }}
-                      className="flex items-center gap-1 rounded-xl border border-[var(--accent)] bg-[var(--accent)]/15 px-3 py-1.5 text-xs font-bold text-[var(--accent-text)]"
+                      className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-500/45 bg-amber-500/12 px-3 text-xs font-bold text-amber-400 transition-colors hover:bg-amber-500/20"
                     >
-                      {queuePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                      <span>{queuePaused ? (isTr ? 'Devam Et' : 'Resume') : isTr ? 'Duraklat' : 'Pause'}</span>
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span className="break-normal">
+                        {isTr ? `Hatalıları Tekrar Dene (${failedCount})` : `Retry Failed (${failedCount})`}
+                      </span>
                     </button>
+                  )}
+
+                  {queueRunning ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          queuePausedRef.current = !queuePausedRef.current;
+                          setQueuePaused(queuePausedRef.current);
+                        }}
+                        className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--accent)] bg-[var(--accent)]/15 px-3 text-xs font-bold text-[var(--accent-text)]"
+                      >
+                        {queuePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                        <span className="break-normal">
+                          {queuePaused ? (isTr ? 'Devam Et' : 'Resume') : isTr ? 'Duraklat' : 'Pause'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          queueStoppedRef.current = true;
+                          queuePausedRef.current = false;
+                          setQueuePaused(false);
+                          onCancelQueue?.();
+                        }}
+                        className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--danger)]/50 bg-[var(--danger)]/12 px-3 text-xs font-bold text-[var(--danger)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span className="break-normal">{isTr ? 'Durdur' : 'Stop'}</span>
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
+                      disabled={!queue.some((q) => q.selected && q.status !== 'done')}
                       onClick={handleRunQueue}
-                      className="morph-accent-btn flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold"
+                      className="morph-accent-btn ml-auto flex min-h-[42px] items-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-45"
                     >
                       <Play className="h-3.5 w-3.5" />
-                      <span>{isTr ? 'Kuyruğu Başlat' : 'Start Queue'}</span>
+                      <span className="break-normal">
+                        {isTr ? 'Kuyruğu Başlat' : 'Start Queue'}
+                      </span>
                     </button>
                   )}
                 </div>
-              </div>
 
-              <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
-                {queue.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = queue.map((q) =>
-                          q.id === item.id ? {...q, selected: !q.selected} : q
-                        );
-                        setQueue(next);
-                        saveDownloadQueue(next);
-                      }}
-                      className="text-[var(--accent-text)]"
+                <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                  {queue.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2"
                     >
-                      {item.selected ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4 text-[var(--muted)]" />}
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-[var(--ink)]">{item.title || item.url}</p>
-                      <p className="truncate font-mono text-[10px] text-[var(--muted)]">{item.url}</p>
-                    </div>
-                    <span
-                      className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                        item.status === 'done'
-                          ? 'bg-emerald-500/15 text-emerald-400'
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQueue((prev) => {
+                            const next = prev.map((q) =>
+                              q.id === item.id ? {...q, selected: !q.selected} : q
+                            );
+                            saveDownloadQueue(next);
+                            return next;
+                          });
+                        }}
+                        aria-label={isTr ? 'Öğeyi seç' : 'Select item'}
+                        className="flex min-h-[42px] min-w-[36px] items-center justify-center text-[var(--accent-text)]"
+                      >
+                        {item.selected ? (
+                          <CheckSquare className="h-4 w-4" />
+                        ) : (
+                          <Square className="h-4 w-4 text-[var(--muted)]" />
+                        )}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-[var(--ink)]">{item.title || item.url}</p>
+                        <p className="truncate font-mono text-[10px] text-[var(--muted)]">{item.url}</p>
+                        {item.status === 'error' && item.error && (
+                          <p className="mt-0.5 truncate text-[10px] text-red-400">{item.error}</p>
+                        )}
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                          item.status === 'done'
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : item.status === 'downloading'
+                              ? 'bg-sky-500/15 text-sky-400'
+                              : item.status === 'error'
+                                ? 'bg-red-500/15 text-red-400'
+                                : 'bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
+                        {item.status === 'done'
+                          ? isTr ? 'Tamam' : 'Done'
                           : item.status === 'downloading'
-                            ? 'bg-sky-500/15 text-sky-400'
+                            ? isTr ? 'İniyor...' : 'Running'
                             : item.status === 'error'
-                              ? 'bg-red-500/15 text-red-400'
-                              : 'bg-[var(--surface)] text-[var(--muted)]'
-                      }`}
-                    >
-                      {item.status === 'done'
-                        ? isTr ? 'Tamam' : 'Done'
-                        : item.status === 'downloading'
-                          ? isTr ? 'İniyor...' : 'Running'
-                          : item.status === 'error'
-                            ? isTr ? 'Hata' : 'Error'
-                            : isTr ? 'Bekliyor' : 'Pending'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = queue.filter((q) => q.id !== item.id);
-                        setQueue(next);
-                        saveDownloadQueue(next);
-                      }}
-                      className="text-[var(--muted)] hover:text-[var(--danger)]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
+                              ? isTr ? 'Hata' : 'Error'
+                              : isTr ? 'Bekliyor' : 'Pending'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQueue((prev) => {
+                            const next = prev.filter((q) => q.id !== item.id);
+                            saveDownloadQueue(next);
+                            return next;
+                          });
+                        }}
+                        aria-label={isTr ? 'Kaldır' : 'Remove'}
+                        className="flex min-h-[38px] min-w-[36px] items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--danger)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 
@@ -2516,14 +2849,19 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             const hlsCount = sniffedItems.filter((i) => i.isHls || i.ext === 'M3U8' || i.kind === 'stream').length;
             const videoCount = sniffedItems.filter((i) => i.kind === 'video').length;
             const audioCount = sniffedItems.filter((i) => i.kind === 'audio').length;
+            const fileCount = sniffedItems.filter((i) => i.kind === 'file').length;
             const filteredStreams = sniffedItems.filter((item) => {
               if (snifferFilter === 'all') return true;
               if (snifferFilter === 'hls') return Boolean(item.isHls || item.ext === 'M3U8' || item.kind === 'stream');
               if (snifferFilter === 'video') return item.kind === 'video';
               if (snifferFilter === 'audio') return item.kind === 'audio';
+              if (snifferFilter === 'file') return item.kind === 'file';
               return true;
             });
             const dlConns = prefs?.proDlRangeConnections ?? prefs?.concurrentFragments ?? 4;
+            const allFilteredSelected =
+              filteredStreams.length > 0 && filteredStreams.every((item) => selectedSniffUrls.has(item.url));
+            const selectedStreams = sniffedItems.filter((item) => selectedSniffUrls.has(item.url));
 
             return (
               <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
@@ -2531,8 +2869,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   <div>
                     <p className="text-xs font-extrabold text-[var(--ink)]">
                       {isTr
-                        ? `Yakalanan Akışlar (${filteredStreams.length}/${sniffedItems.length})`
-                        : `Captured Streams (${filteredStreams.length}/${sniffedItems.length})`}
+                        ? `Yakalanan Öğeler (${filteredStreams.length}/${sniffedItems.length})`
+                        : `Captured Items (${filteredStreams.length}/${sniffedItems.length})`}
                     </p>
                     <p className="text-[10px] text-[var(--muted)]">
                       {isTr
@@ -2544,6 +2882,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     type="button"
                     onClick={() => {
                       setSniffedItems([]);
+                      setSelectedSniffUrls(new Set());
                       setPreviewStreamUrl(null);
                       setSnifferFilter('all');
                       try {
@@ -2552,27 +2891,28 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         // ignore
                       }
                     }}
-                    className="min-h-[34px] rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                    className="min-h-[38px] rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
                   >
                     {isTr ? 'Temizle' : 'Clear'}
                   </button>
                 </div>
 
                 {/* Responsive flex-wrap filter bar (never clipped) */}
-                <div className="mb-3 flex flex-wrap gap-1.5">
+                <div className="mb-2.5 flex flex-wrap gap-1.5">
                   {(
                     [
                       {id: 'all', label: isTr ? `Tümü (${sniffedItems.length})` : `All (${sniffedItems.length})`},
                       ...(hlsCount > 0 ? [{id: 'hls', label: `HLS (${hlsCount})`}] : []),
                       ...(videoCount > 0 ? [{id: 'video', label: `Video (${videoCount})`}] : []),
                       ...(audioCount > 0 ? [{id: 'audio', label: isTr ? `Ses (${audioCount})` : `Audio (${audioCount})`}] : []),
-                    ] as Array<{id: 'all' | 'hls' | 'video' | 'audio'; label: string}>
+                      ...(fileCount > 0 ? [{id: 'file', label: isTr ? `Dosya (${fileCount})` : `File (${fileCount})`}] : []),
+                    ] as Array<{id: 'all' | 'hls' | 'video' | 'audio' | 'file'; label: string}>
                   ).map((f) => (
                     <button
                       key={f.id}
                       type="button"
                       onClick={() => setSnifferFilter(f.id)}
-                      className={`font-mono-num min-h-[34px] rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+                      className={`font-mono-num min-h-[36px] rounded-xl border px-3 text-[11px] font-bold transition-colors ${
                         snifferFilter === f.id
                           ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                           : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -2583,10 +2923,101 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   ))}
                 </div>
 
+                {/* Multi-select & Batch Queue Bar */}
+                {filteredStreams.length > 0 && (
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSniffUrls((prev) => {
+                          const next = new Set(prev);
+                          if (allFilteredSelected) {
+                            filteredStreams.forEach((item) => next.delete(item.url));
+                          } else {
+                            filteredStreams.forEach((item) => next.add(item.url));
+                          }
+                          return next;
+                        });
+                      }}
+                      className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                    >
+                      {allFilteredSelected ? (
+                        <Square className="h-3.5 w-3.5 text-[var(--muted)]" />
+                      ) : (
+                        <CheckSquare className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                      )}
+                      <span className="break-normal">
+                        {allFilteredSelected
+                          ? isTr
+                            ? 'Seçimi Kaldır'
+                            : 'Clear Selection'
+                          : isTr
+                            ? 'Tümünü Seç'
+                            : 'Select All'}
+                      </span>
+                    </button>
+
+                    {selectedStreams.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQueue((prev) => {
+                            const existing = new Set(prev.map((q) => q.url));
+                            const added: DownloadQueueItem[] = selectedStreams
+                              .filter((item) => !existing.has(item.url))
+                              .map((item, sIdx) => {
+                                const itemIsHls = Boolean(item.isHls || item.ext === 'M3U8');
+                                const itemFormat: DownloadQueueItem['format'] =
+                                  item.kind === 'audio'
+                                    ? 'audio'
+                                    : item.kind === 'file'
+                                      ? 'file'
+                                      : item.kind === 'image'
+                                        ? 'thumbnail'
+                                        : 'video';
+                                return {
+                                  id: `q_${Date.now()}_${sIdx}_${Math.random().toString(36).slice(2, 5)}`,
+                                  url: item.url,
+                                  title: item.label,
+                                  format: itemFormat,
+                                  quality: itemFormat === 'audio' ? 'mp3_320' : '1080p',
+                                  selected: true,
+                                  status: 'pending',
+                                  referer: snifferReferer.trim() || item.referer || item.frameUrl || undefined,
+                                  origin: item.origin || undefined,
+                                  cookie: item.cookie || undefined,
+                                  userAgent: snifferUserAgent.trim() || item.userAgent || undefined,
+                                  isHls: itemIsHls,
+                                };
+                              });
+                            const next = [...prev, ...added];
+                            saveDownloadQueue(next);
+                            return next;
+                          });
+                          setSelectedSniffUrls(new Set());
+                          if (!showQueueTab && onChangePrefs) {
+                            onChangePrefs((p) => ({...p, expDlShowQueueTab: true}));
+                          }
+                          setActiveTab('queue');
+                        }}
+                        className="morph-accent-btn flex min-h-[42px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span className="break-normal">
+                          {isTr
+                            ? `Seçilenleri Kuyruğa Ekle (${selectedStreams.length})`
+                            : `Add Selected to Queue (${selectedStreams.length})`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="space-y-2.5">
                   {filteredStreams.map((s, idx) => {
                     const isPreviewOpen = previewStreamUrl === s.url;
                     const isHlsStream = Boolean(s.isHls || s.ext === 'M3U8');
+                    const isSniffSelected = selectedSniffUrls.has(s.url);
                     const durLabel =
                       s.durationSec && s.durationSec > 0
                         ? s.durationSec >= 60
@@ -2596,11 +3027,32 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     return (
                       <div
                         key={`${s.url}-${idx}`}
-                        className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3"
+                        className={`rounded-2xl border bg-[var(--inset)] p-3 transition-colors ${
+                          isSniffSelected ? 'border-[var(--accent)]/60' : 'border-[var(--line)]'
+                        }`}
                       >
                         <div className="flex items-start gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSniffUrls((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(s.url)) next.delete(s.url);
+                                else next.add(s.url);
+                                return next;
+                              });
+                            }}
+                            aria-label={isTr ? 'Öğeyi seç' : 'Select item'}
+                            className="flex min-h-[42px] min-w-[36px] shrink-0 items-center justify-center rounded-lg text-[var(--accent-text)]"
+                          >
+                            {isSniffSelected ? (
+                              <CheckSquare className="h-4 w-4" />
+                            ) : (
+                              <Square className="h-4 w-4 text-[var(--muted)]" />
+                            )}
+                          </button>
                           <span
-                            className={`mt-0.5 shrink-0 rounded-lg border px-2 py-1 font-mono text-[10px] font-extrabold ${
+                            className={`mt-2 shrink-0 rounded-lg border px-2 py-1 font-mono text-[10px] font-extrabold ${
                               isHlsStream
                                 ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-400'
                                 : 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]'
@@ -2730,25 +3182,35 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              const next: DownloadQueueItem[] = [
-                                ...queue,
-                                {
-                                  id: `q_${Date.now()}_${idx}`,
-                                  url: s.url,
-                                  title: s.label,
-                                  format: s.kind === 'audio' ? 'audio' : 'video',
-                                  quality: s.kind === 'audio' ? 'mp3_320' : '1080p',
-                                  selected: true,
-                                  status: 'pending',
-                                  referer: snifferReferer.trim() || s.referer || s.frameUrl || undefined,
-                                  origin: s.origin || undefined,
-                                  cookie: s.cookie || undefined,
-                                  userAgent: snifferUserAgent.trim() || s.userAgent || undefined,
-                                  isHls: isHlsStream,
-                                },
-                              ];
-                              setQueue(next);
-                              saveDownloadQueue(next);
+                              const itemFmt: DownloadQueueItem['format'] =
+                                s.kind === 'audio'
+                                  ? 'audio'
+                                  : s.kind === 'file'
+                                    ? 'file'
+                                    : s.kind === 'image'
+                                      ? 'thumbnail'
+                                      : 'video';
+                              setQueue((prev) => {
+                                const next: DownloadQueueItem[] = [
+                                  ...prev,
+                                  {
+                                    id: `q_${Date.now()}_${idx}`,
+                                    url: s.url,
+                                    title: s.label,
+                                    format: itemFmt,
+                                    quality: itemFmt === 'audio' ? 'mp3_320' : '1080p',
+                                    selected: true,
+                                    status: 'pending',
+                                    referer: snifferReferer.trim() || s.referer || s.frameUrl || undefined,
+                                    origin: s.origin || undefined,
+                                    cookie: s.cookie || undefined,
+                                    userAgent: snifferUserAgent.trim() || s.userAgent || undefined,
+                                    isHls: isHlsStream,
+                                  },
+                                ];
+                                saveDownloadQueue(next);
+                                return next;
+                              });
                             }}
                             className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
                           >
@@ -2855,7 +3317,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       )}
 
       {/* Quality & Estimated Size Bottom Sheet ("Alt Kutucuk") */}
-      {qualitySheetOpen && qualitySheetEnabled && format !== 'thumbnail' && (
+      {qualitySheetOpen && qualitySheetEnabled && format !== 'thumbnail' && format !== 'file' && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-[2px] sm:items-center sm:p-4"
           role="dialog"

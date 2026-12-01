@@ -56,6 +56,18 @@ export interface NativeNewPipeDownloadResult {
   title: string;
 }
 
+export interface PartialDownloadEntry {
+  hashKey: string;
+  url: string;
+  fileName: string;
+  referer?: string;
+  mimeType?: string;
+  totalBytes: number;
+  downloadedBytes: number;
+  updatedAt: number;
+  resumable: boolean;
+}
+
 export interface MorphEnginesPlugin {
   getNetworkStatus(): Promise<MorphNetworkStatus>;
   getEnginesStatus(): Promise<NativeEnginesStatusResult>;
@@ -107,6 +119,7 @@ export interface MorphEnginesPlugin {
     origin?: string;
     cookie?: string;
     userAgent?: string;
+    extraHeaders?: Record<string, string>;
     connections?: number;
     processId: string;
   }): Promise<{
@@ -118,6 +131,8 @@ export interface MorphEnginesPlugin {
     finalUrl?: string;
   }>;
   cancelDiskDownload(options: {processId: string}): Promise<{cancelled: boolean}>;
+  listPartialDownloads(): Promise<{items: PartialDownloadEntry[]}>;
+  deletePartialDownload(options: {hashKey: string}): Promise<{deleted: boolean}>;
   checkDownloadedApk(options: {
     fileName: string;
     expectedSize?: number;
@@ -167,7 +182,7 @@ export interface MorphEnginesPlugin {
   }): Promise<{
     streams: Array<{
       url: string;
-      kind: 'video' | 'audio' | 'stream' | 'image';
+      kind: 'video' | 'audio' | 'stream' | 'image' | 'file';
       ext: string;
       label: string;
       referer?: string;
@@ -184,7 +199,7 @@ export interface MorphEnginesPlugin {
     }>;
     autoDownloadStream?: {
       url: string;
-      kind: 'video' | 'audio' | 'stream' | 'image';
+      kind: 'video' | 'audio' | 'stream' | 'image' | 'file';
       ext: string;
       label: string;
       referer?: string;

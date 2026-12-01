@@ -37,6 +37,7 @@ export const DEFAULT_PREFS: Prefs = {
   wheelSide: 'right',
   wheelIconStyle: 'wheel',
   wheelInnerStyle: 'auto',
+  wheelMenuStyle: 'classic',
   devCloudEasterEggEnabled: true,
   devOledBlack: false,
   devCustomAccent: null,
@@ -95,6 +96,17 @@ export const DEFAULT_PREFS: Prefs = {
   expSnifferBrowserMode: 'mobile',
 };
 
+const ACCIDENTAL_8_SLICE_DEFAULT = [
+  'nav:studio',
+  'nav:library',
+  'nav:server',
+  'nav:settings',
+  'open:web',
+  'open:video_editor',
+  'pick:files',
+  'pick:photos',
+];
+
 export function loadPrefs(): Prefs {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
@@ -113,8 +125,12 @@ export function loadPrefs(): Prefs {
       : false;
     const proShowResultChainBar = studioMigrated ? Boolean(parsed.proShowResultChainBar) : false;
     const proShowClipboardBanner = studioMigrated ? Boolean(parsed.proShowClipboardBanner) : false;
+    const isAccidental8 =
+      Array.isArray(parsed.mainWheelItems) &&
+      parsed.mainWheelItems.length === ACCIDENTAL_8_SLICE_DEFAULT.length &&
+      parsed.mainWheelItems.every((id, idx) => id === ACCIDENTAL_8_SLICE_DEFAULT[idx]);
     const mainWheelItems =
-      Array.isArray(parsed.mainWheelItems) && parsed.mainWheelItems.length > 0
+      Array.isArray(parsed.mainWheelItems) && parsed.mainWheelItems.length > 0 && !isAccidental8
         ? parsed.mainWheelItems
         : DEFAULT_MAIN_WHEEL_ITEMS;
     return {
@@ -142,7 +158,11 @@ export function savePrefs(prefs: Prefs): void {
   try {
     localStorage.setItem(
       PREFS_KEY,
-      JSON.stringify({...prefs, enginesDefaultV2: true, studioLayoutDefaultOffV1: true})
+      JSON.stringify({
+        ...prefs,
+        enginesDefaultV2: true,
+        studioLayoutDefaultOffV1: true,
+      })
     );
   } catch {
     // Ignore quota errors

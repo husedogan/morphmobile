@@ -29,7 +29,7 @@ export interface SniffedStreamVariant {
 
 export interface SniffedMediaItem {
   url: string;
-  kind: 'video' | 'audio' | 'stream' | 'image';
+  kind: 'video' | 'audio' | 'stream' | 'image' | 'file';
   ext: string;
   label: string;
   referer?: string;
@@ -50,6 +50,7 @@ export interface SniffedMediaItem {
 export interface SniffMediaOptions {
   followIframes?: boolean;
   useNativeFetch?: boolean;
+  grabAllFiles?: boolean;
   referer?: string;
   userAgent?: string;
   onStatus?: (msg: string) => void;
@@ -70,7 +71,7 @@ export interface DownloadQueueItem {
   id: string;
   url: string;
   title?: string;
-  format: 'video' | 'audio' | 'thumbnail';
+  format: 'video' | 'audio' | 'thumbnail' | 'file';
   quality: string;
   selected: boolean;
   status: 'pending' | 'downloading' | 'done' | 'error';
@@ -110,6 +111,21 @@ export function detectPlatformFromUrl(rawUrl: string): {platform: string; videoI
     if (host.includes('twitch.tv')) return {platform: 'Twitch'};
     if (host.includes('spotify.com')) return {platform: 'Spotify'};
     if (host.includes('pinterest.')) return {platform: 'Pinterest'};
+    if (host.includes('pixeldrain.')) return {platform: 'Pixeldrain'};
+    if (host === 'gofile.io') return {platform: 'Gofile'};
+    if (host.includes('mediafire.com') || host === 'mfi.re') return {platform: 'MediaFire'};
+    if (host.startsWith('disk.yandex.') || host === 'yadi.sk') return {platform: 'Yandex Disk'};
+    if (host.includes('buzzheavier.com') || host === 'bzzhr.co') return {platform: 'Buzzheavier'};
+    if (host === 'drive.google.com') return {platform: 'Google Drive'};
+    if (host.includes('dropbox.com')) return {platform: 'Dropbox'};
+    if (host.includes('krakenfiles.com')) return {platform: 'Krakenfiles'};
+    if (host.includes('1fichier.com')) return {platform: '1fichier'};
+    if (host.includes('qiwi.gg')) return {platform: 'Qiwi.gg'};
+    if (host.includes('workupload.com')) return {platform: 'Workupload'};
+    if (host === 'mega.nz' || host === 'mega.co.nz') return {platform: 'MEGA'};
+    if (host.includes('rapidgator.net') || host === 'rg.to') return {platform: 'Rapidgator'};
+    if (host.includes('turbobit.net')) return {platform: 'Turbobit'};
+    if (host.includes('nitroflare.com')) return {platform: 'Nitroflare'};
     return {platform: host};
   } catch {
     return {platform: 'Web'};
@@ -157,7 +173,7 @@ export interface SmartLinkAnalysis {
   contentTypeTr: string;
   contentTypeEn: string;
   accentHex: string;
-  suggestedFormat: 'video' | 'audio' | 'thumbnail';
+  suggestedFormat: 'video' | 'audio' | 'thumbnail' | 'file';
   badgeText?: string;
   videoId?: string;
   host: string;
@@ -236,7 +252,30 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       host,
     };
   }
-  if (['pdf', 'zip', 'rar', '7z', 'docx', 'xlsx', 'pptx', 'txt', 'apk'].includes(ext)) {
+  if (
+    [
+      'pdf',
+      'zip',
+      'rar',
+      '7z',
+      'tar',
+      'gz',
+      'bz2',
+      'xz',
+      'docx',
+      'xlsx',
+      'pptx',
+      'txt',
+      'csv',
+      'json',
+      'epub',
+      'apk',
+      'exe',
+      'msi',
+      'dmg',
+      'iso',
+    ].includes(ext)
+  ) {
     return {
       valid: true,
       normalizedUrl,
@@ -246,7 +285,7 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       contentTypeTr: `Doğrudan Dosya (${ext.toUpperCase()})`,
       contentTypeEn: `Direct File (${ext.toUpperCase()})`,
       accentHex: '#A78BFA',
-      suggestedFormat: 'video',
+      suggestedFormat: 'file',
       badgeText: ext.toUpperCase(),
       host,
     };
@@ -582,18 +621,80 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
     };
   }
 
-  // 14. Cloud storage links (Google Drive, Dropbox)
-  if (host === 'drive.google.com' || host === 'dropbox.com' || host.endsWith('.dropbox.com')) {
+  // 14. Cloud storage & file hosters
+  if (
+    host === 'drive.google.com' ||
+    host === 'drive.usercontent.google.com' ||
+    host === 'dropbox.com' ||
+    host.endsWith('.dropbox.com') ||
+    host === 'pixeldrain.com' ||
+    host === 'pixeldrain.dev' ||
+    host === 'gofile.io' ||
+    host === 'mediafire.com' ||
+    host.endsWith('.mediafire.com') ||
+    host === 'mfi.re' ||
+    host === 'yadi.sk' ||
+    host.startsWith('disk.yandex.') ||
+    host === 'buzzheavier.com' ||
+    host.endsWith('.buzzheavier.com') ||
+    host === 'bzzhr.co' ||
+    host === 'krakenfiles.com' ||
+    host.endsWith('.krakenfiles.com') ||
+    host === '1fichier.com' ||
+    host.endsWith('.1fichier.com') ||
+    host === 'qiwi.gg' ||
+    host.endsWith('.qiwi.gg') ||
+    host === 'workupload.com' ||
+    host.endsWith('.workupload.com') ||
+    host === 'mega.nz' ||
+    host === 'mega.co.nz' ||
+    host === 'rapidgator.net' ||
+    host.endsWith('.rapidgator.net') ||
+    host === 'rg.to' ||
+    host === 'turbobit.net' ||
+    host.endsWith('.turbobit.net') ||
+    host === 'nitroflare.com' ||
+    host.endsWith('.nitroflare.com')
+  ) {
+    const cloudName = host.includes('google')
+      ? 'Google Drive'
+      : host.includes('dropbox')
+        ? 'Dropbox'
+        : host.includes('pixeldrain')
+          ? 'Pixeldrain'
+          : host === 'gofile.io'
+            ? 'Gofile'
+            : host.includes('mediafire') || host === 'mfi.re'
+              ? 'MediaFire'
+              : host.includes('yandex') || host === 'yadi.sk'
+                ? 'Yandex Disk'
+                : host.includes('buzzheavier') || host === 'bzzhr.co'
+                  ? 'Buzzheavier'
+                  : host.includes('krakenfiles')
+                    ? 'Krakenfiles'
+                    : host.includes('1fichier')
+                      ? '1fichier'
+                      : host.includes('qiwi.gg')
+                        ? 'Qiwi.gg'
+                        : host.includes('workupload')
+                          ? 'Workupload'
+                          : host === 'mega.nz' || host === 'mega.co.nz'
+                            ? 'MEGA'
+                            : host.includes('rapidgator') || host === 'rg.to'
+                              ? 'Rapidgator'
+                              : host.includes('turbobit')
+                                ? 'Turbobit'
+                                : 'Nitroflare';
     return {
       valid: true,
       normalizedUrl,
       platformId: 'cloud',
-      platformName: host.includes('google') ? 'Google Drive' : 'Dropbox',
+      platformName: cloudName,
       contentKind: 'file',
-      contentTypeTr: 'Paylaşılan Bulut Dosyası',
-      contentTypeEn: 'Shared Cloud File',
+      contentTypeTr: 'Doğrudan Bulut Dosyası',
+      contentTypeEn: 'Direct Cloud File',
       accentHex: '#38BDF8',
-      suggestedFormat: 'video',
+      suggestedFormat: 'file',
       badgeText: 'CLOUD',
       host,
     };
@@ -749,7 +850,61 @@ export async function fetchSponsorBlockSegments(
 const UI_IMAGE_NOISE_RE =
   /(?:favicon|apple-touch-icon|logo|sprite|avatar|emoji|icon[-_.]|badge|placeholder|blank\.|spacer|pixel\.|1x1|gravatar|banner-ad)/i;
 
-export function extractMediaUrlsFromText(rawText: string, baseUrl?: string): SniffedMediaItem[] {
+const FILE_GRAB_EXTS = new Set([
+  'pdf',
+  'zip',
+  'rar',
+  '7z',
+  'tar',
+  'gz',
+  'bz2',
+  'xz',
+  'apk',
+  'docx',
+  'xlsx',
+  'pptx',
+  'epub',
+  'iso',
+  'exe',
+  'msi',
+  'dmg',
+  'csv',
+  'txt',
+]);
+
+export function extractAllUrlsFromPastedText(rawText: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const normalized = rawText.replace(/\\u0026/gi, '&').replace(/&amp;/gi, '&');
+  const re = /https?:\/\/[^\s"'<>`[\]{}|\\^]+/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(normalized)) !== null) {
+    let candidate = m[0].trim();
+    candidate = candidate.replace(/[.,;!?:'"]+$/, '');
+    while (candidate.endsWith(')') && (candidate.match(/\(/g)?.length ?? 0) < (candidate.match(/\)/g)?.length ?? 0)) {
+      candidate = candidate.slice(0, -1);
+    }
+    try {
+      const parsed = new URL(candidate);
+      if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname.includes('.')) {
+        const canon = parsed.toString();
+        if (!seen.has(canon)) {
+          seen.add(canon);
+          out.push(canon);
+        }
+      }
+    } catch {
+      // ignore malformed match
+    }
+  }
+  return out;
+}
+
+export function extractMediaUrlsFromText(
+  rawText: string,
+  baseUrl?: string,
+  grabAllFiles = false
+): SniffedMediaItem[] {
   const found = new Map<string, SniffedMediaItem>();
   // Decode escaped HTML/JS URL separators and HTML quote entities before scanning
   const normalizedText = rawText
@@ -793,6 +948,9 @@ export function extractMediaUrlsFromText(rawText: string, baseUrl?: string): Sni
       } else if (['jpg', 'jpeg', 'png', 'webp'].includes(ext)) {
         if (UI_IMAGE_NOISE_RE.test(resolved)) return;
         kind = 'image';
+      } else if (forceKind === 'file' || FILE_GRAB_EXTS.has(ext)) {
+        kind = 'file';
+        if (!forceExt && !FILE_GRAB_EXTS.has(ext)) ext = 'FILE';
       }
       const filePart = decodeURIComponent(resolved.split('?')[0].split('/').pop() || resolved);
       if (!found.has(resolved)) {
@@ -894,14 +1052,58 @@ export function extractMediaUrlsFromText(rawText: string, baseUrl?: string): Sni
     }
   }
 
-  // Sort streams/videos/audio before images (cap images at 8 so real video streams always stay front and center)
-  const order: Record<SniffedMediaItem['kind'], number> = {stream: 0, video: 1, audio: 2, image: 3};
+  // 4. All-File Link Grabber (<a href>, archives, documents, installers, cloud file hosts)
+  if (grabAllFiles) {
+    const fileUrlPattern =
+      /(?:https?:\/\/|\/\/|\/)[^\s"'<>`()\\]+?\.(?:pdf|zip|rar|7z|tar|gz|bz2|xz|apk|docx|xlsx|pptx|epub|iso|exe|msi|dmg|csv|txt)(?:\?[^\s"'<>`()\\]*)?/gi;
+    const fileMatches = scanCorpus.match(fileUrlPattern) ?? [];
+    for (const raw of fileMatches) {
+      addCandidate(raw, 'file');
+    }
+
+    const anchorHrefRe = /<a\b[^>]*\bhref=["']([^"']+)["']/gi;
+    let am: RegExpExecArray | null;
+    while ((am = anchorHrefRe.exec(scanCorpus)) !== null) {
+      const href = am[1];
+      if (!href) continue;
+      if (
+        /\.(?:mp4|webm|mov|mkv|mp3|m4a|ogg|wav|flac|aac|opus|m3u8|mpd|pdf|zip|rar|7z|tar|gz|bz2|xz|apk|docx|xlsx|pptx|epub|iso|exe|msi|dmg|csv|txt)(?:[?#]|$)/i.test(
+          href
+        )
+      ) {
+        addCandidate(href);
+      } else if (
+        /(?:drive\.google\.com\/file\/|dropbox\.com\/s|pixeldrain\.com\/u\/|gofile\.io\/d\/|mediafire\.com\/file\/|disk\.yandex\.|yadi\.sk\/|buzzheavier\.com\/[a-z0-9])/i.test(
+          href
+        )
+      ) {
+        addCandidate(href, 'file', 'CLOUD');
+      }
+    }
+
+    const cloudHostUrlRe =
+      /https?:\/\/(?:drive\.google\.com\/file\/d\/[^\s"'<>]+|dropbox\.com\/s\/[^\s"'<>]+|pixeldrain\.com\/u\/[A-Za-z0-9_-]+|gofile\.io\/d\/[A-Za-z0-9_-]+|(?:www\.)?mediafire\.com\/file\/[^\s"'<>]+|disk\.yandex\.[a-z.]+\/[^\s"'<>]+|yadi\.sk\/d\/[^\s"'<>]+|buzzheavier\.com\/[A-Za-z0-9_-]+)/gi;
+    const cloudMatches = scanCorpus.match(cloudHostUrlRe) ?? [];
+    for (const cu of cloudMatches) {
+      addCandidate(cu, 'file', 'CLOUD');
+    }
+  }
+
+  // Sort streams/videos/audio/files before images (cap images at 8 and files at 40)
+  const order: Record<SniffedMediaItem['kind'], number> = {stream: 0, video: 1, audio: 2, file: 3, image: 4};
   const all = Array.from(found.values()).sort((a, b) => order[a.kind] - order[b.kind]);
   let imgCount = 0;
+  let fileCount = 0;
   return all.filter((item) => {
-    if (item.kind !== 'image') return true;
-    imgCount += 1;
-    return imgCount <= 8;
+    if (item.kind === 'image') {
+      imgCount += 1;
+      return imgCount <= 8;
+    }
+    if (item.kind === 'file') {
+      fileCount += 1;
+      return fileCount <= 40;
+    }
+    return true;
   });
 }
 
@@ -1097,9 +1299,11 @@ export async function sniffMediaStreams(
     ];
   }
 
+  const grabAll = options?.grabAllFiles === true;
+
   // If user pasted HTML or multiple lines, parse directly first
   if (!/^https?:\/\/\S+$/i.test(trimmed)) {
-    const directItems = extractMediaUrlsFromText(trimmed);
+    const directItems = extractMediaUrlsFromText(trimmed, undefined, grabAll);
     if (options?.referer?.trim()) {
       return directItems.map((i) => ({...i, referer: options.referer?.trim()}));
     }
@@ -1107,7 +1311,7 @@ export async function sniffMediaStreams(
   }
 
   // If it's already a direct media link, return it right away
-  const direct = extractMediaUrlsFromText(trimmed);
+  const direct = extractMediaUrlsFromText(trimmed, undefined, grabAll);
   if (direct.length > 0 && direct[0].url === trimmed) {
     return direct.map((i) => ({...i, referer: options?.referer?.trim() || undefined}));
   }
@@ -1128,6 +1332,7 @@ export async function sniffMediaStreams(
 
   const visited = new Set<string>([trimmed]);
   options?.onStatus?.('Ana sayfa taranıyor…');
+  const sortOrder: Record<SniffedMediaItem['kind'], number> = {stream: 0, video: 1, audio: 2, file: 3, image: 4};
 
   // Web/PWA: prefer our own SSRF-safe Express /api/sniff-page endpoint (2-level iframes, zero CORS issues)
   if (!isNativeApp()) {
@@ -1153,12 +1358,11 @@ export async function sniffMediaStreams(
           if (Array.isArray(data.frames)) {
             for (const fr of data.frames) {
               if (!fr.html) continue;
-              addItems(extractMediaUrlsFromText(fr.html, fr.url), fr.referer || fr.url, fr.label);
+              addItems(extractMediaUrlsFromText(fr.html, fr.url, grabAll), fr.referer || fr.url, fr.label);
             }
           }
           if (collected.size > 0) {
-            const order: Record<SniffedMediaItem['kind'], number> = {stream: 0, video: 1, audio: 2, image: 3};
-            return Array.from(collected.values()).sort((a, b) => order[a.kind] - order[b.kind]);
+            return Array.from(collected.values()).sort((a, b) => sortOrder[a.kind] - sortOrder[b.kind]);
           }
           if (data.blockedByChallenge) {
             options?.onStatus?.(
@@ -1185,7 +1389,7 @@ export async function sniffMediaStreams(
     return direct;
   }
 
-  addItems(extractMediaUrlsFromText(rootHtml, trimmed), options?.referer?.trim() || trimmed, 'Ana Sayfa');
+  addItems(extractMediaUrlsFromText(rootHtml, trimmed, grabAll), options?.referer?.trim() || trimmed, 'Ana Sayfa');
 
   if (followIframes && !signal?.aborted) {
     const level1Frames = extractIframeUrls(rootHtml, trimmed).filter((u) => !visited.has(u));
@@ -1208,7 +1412,7 @@ export async function sniffMediaStreams(
       });
       if (!frameHtml) continue;
 
-      addItems(extractMediaUrlsFromText(frameHtml, frameUrl), frameUrl, frameHost);
+      addItems(extractMediaUrlsFromText(frameHtml, frameUrl, grabAll), frameUrl, frameHost);
 
       // Level 2 nested player iframe
       const level2Frames = extractIframeUrls(frameHtml, frameUrl).filter((u) => !visited.has(u)).slice(0, 3);
@@ -1230,13 +1434,12 @@ export async function sniffMediaStreams(
           onStatus: options?.onStatus,
         });
         if (!nestedHtml) continue;
-        addItems(extractMediaUrlsFromText(nestedHtml, nestedUrl), nestedUrl, nestedHost);
+        addItems(extractMediaUrlsFromText(nestedHtml, nestedUrl, grabAll), nestedUrl, nestedHost);
       }
     }
   }
 
-  const order: Record<SniffedMediaItem['kind'], number> = {stream: 0, video: 1, audio: 2, image: 3};
-  return Array.from(collected.values()).sort((a, b) => order[a.kind] - order[b.kind]);
+  return Array.from(collected.values()).sort((a, b) => sortOrder[a.kind] - sortOrder[b.kind]);
 }
 
 async function probeDirectContentLength(

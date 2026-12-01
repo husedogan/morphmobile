@@ -14,6 +14,7 @@ import tls from 'tls';
 import {fileURLToPath} from 'url';
 import {
   BROWSER_USER_AGENT,
+  DebridConfig,
   HttpJsonFetcher,
   extractYouTubeId,
   isInstagramUrl,
@@ -22,6 +23,7 @@ import {
   resolveMediaFromHtmlWithIframes,
   resolvePlatformMedia,
   rewriteCloudDirectUrl,
+  verifyDebridAccount,
 } from './src/engine/mediaUrlResolver';
 
 let cachedSystemFfmpeg: Promise<boolean> | null = null;
@@ -272,12 +274,47 @@ async function startServer() {
     }
   };
 
+  const stripCrossOriginAuthHeaders = (
+    headers: HeadersInit | undefined,
+    crossOrigin: boolean
+  ): Record<string, string> | undefined => {
+    if (!headers) return undefined;
+    const out: Record<string, string> = {};
+    if (headers instanceof Headers) {
+      headers.forEach((v, k) => {
+        out[k] = v;
+      });
+    } else if (Array.isArray(headers)) {
+      for (const [k, v] of headers) {
+        out[k] = v;
+      }
+    } else {
+      Object.assign(out, headers);
+    }
+    if (crossOrigin) {
+      for (const key of Object.keys(out)) {
+        const lk = key.toLowerCase();
+        if (lk === 'authorization' || lk === 'cookie' || lk === 'origin') {
+          delete out[key];
+        }
+      }
+    }
+    return out;
+  };
+
   const safeFetch = async (rawUrl: string, init: RequestInit = {}, maxRedirects = 5): Promise<Response> => {
     let currentUrl = rawUrl;
+    const initialOrigin = new URL(rawUrl).origin;
     for (let hop = 0; hop <= maxRedirects; hop += 1) {
       const parsedUrl = new URL(currentUrl);
       await assertSafeUrl(parsedUrl);
-      const res = await fetch(parsedUrl.toString(), {...init, redirect: 'manual'});
+      const crossOrigin = hop > 0 && parsedUrl.origin !== initialOrigin;
+      const safeHeaders = stripCrossOriginAuthHeaders(init.headers, crossOrigin);
+      const res = await fetch(parsedUrl.toString(), {
+        ...init,
+        ...(safeHeaders ? {headers: safeHeaders} : {}),
+        redirect: 'manual',
+      });
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get('location');
         if (!loc) return res;
@@ -287,6 +324,14 @@ async function startServer() {
       return res;
     }
     throw new Error('Too many redirects');
+  };
+
+  const collectLowerHeaders = (headers: Headers): Record<string, string> => {
+    const map: Record<string, string> = {};
+    headers.forEach((v, k) => {
+      map[k.toLowerCase()] = v;
+    });
+    return map;
   };
 
   const serverHttpFetcher: HttpJsonFetcher = {
@@ -304,6 +349,7 @@ async function startServer() {
         text: await readTextWithLimit(r),
         finalUrl: r.url || url,
         contentType: (r.headers.get('content-type') || '').toLowerCase(),
+        headers: collectLowerHeaders(r.headers),
       };
     },
     async postJson(url: string, body: unknown, headers?: Record<string, string>) {
@@ -316,7 +362,28 @@ async function startServer() {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(10000),
       });
-      return {status: r.status, text: await r.text()};
+      return {
+        status: r.status,
+        text: await r.text(),
+        headers: collectLowerHeaders(r.headers),
+      };
+    },
+    async postForm(url: string, fields: Record<string, string>, headers?: Record<string, string>) {
+      const r = await safeFetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          ...(headers || {}),
+        },
+        body: new URLSearchParams(fields).toString(),
+        signal: AbortSignal.timeout(12000),
+      });
+      return {
+        status: r.status,
+        text: await readTextWithLimit(r),
+        finalUrl: r.url || url,
+        headers: collectLowerHeaders(r.headers),
+      };
     },
   };
 
@@ -346,6 +413,25 @@ async function startServer() {
     nodeStream.pipe(res);
   }
 
+  // Personal Debrid API key verification (Real-Debrid / AllDebrid — key never logged or cached)
+  app.post('/api/debrid-check', proxyApiLimiter, express.json({limit: '16kb'}), async (req, res) => {
+    const provider = req.body?.provider;
+    if (provider !== 'realdebrid' && provider !== 'alldebrid') {
+      res.status(400).json({ok: false, error: 'Desteklenmeyen Debrid sağlayıcısı.'});
+      return;
+    }
+    const rawKey =
+      typeof req.body?.apiKey === 'string'
+        ? req.body.apiKey.replace(/[\r\n\t\0\s]+/g, '').trim().slice(0, 256)
+        : '';
+    if (!rawKey) {
+      res.status(400).json({ok: false, provider, error: 'Debrid API anahtarı boş olamaz.'});
+      return;
+    }
+    const status = await verifyDebridAccount({provider, apiKey: rawKey}, serverHttpFetcher);
+    res.status(status.ok ? 200 : 400).json(status);
+  });
+
   // Built-in social, cloud & direct media link downloader (no external Python server required)
   app.post('/api/download-link', proxyApiLimiter, express.json({limit: '32kb'}), async (req, res) => {
     req.setTimeout(0);
@@ -359,6 +445,16 @@ async function startServer() {
     const mode = String(req.body?.format || 'video').toLowerCase();
     const preferredQuality = String(req.body?.quality || '').trim() || undefined;
     const forceHls = req.body?.forceHls === true || req.body?.forceHls === '1';
+    const enableExtraCloudResolvers = req.body?.enableExtraCloudResolvers !== false;
+    const reqDebridProvider = req.body?.debrid?.provider;
+    const reqDebridKey =
+      typeof req.body?.debrid?.apiKey === 'string'
+        ? req.body.debrid.apiKey.replace(/[\r\n\t\0\s]+/g, '').trim().slice(0, 256)
+        : '';
+    const debridConfig: DebridConfig | undefined =
+      (reqDebridProvider === 'realdebrid' || reqDebridProvider === 'alldebrid') && reqDebridKey
+        ? {provider: reqDebridProvider, apiKey: reqDebridKey}
+        : undefined;
     const sanitizeHeaderVal = (val: unknown, maxLen = 1024): string => {
       if (typeof val !== 'string') return '';
       return val.replace(/[\r\n\0]+/g, ' ').trim().slice(0, maxLen);
@@ -384,7 +480,7 @@ async function startServer() {
       return;
     }
 
-    const parsed = parseExternalHttpUrl(rawUrl, true);
+    const parsed = parseExternalHttpUrl(rawUrl, enableExtraCloudResolvers);
     if (!parsed) {
       res.status(400).json({detail: 'Geçersiz veya desteklenmeyen bağlantı adresi.'});
       return;
@@ -413,27 +509,50 @@ async function startServer() {
         normalizedUrl,
         mode,
         serverHttpFetcher,
-        preferredQuality
+        preferredQuality,
+        {enableExtraCloudResolvers, debrid: debridConfig}
       );
+      if (resolvedPlatform?.debridError) {
+        res.status(401).json({detail: resolvedPlatform.debridError});
+        return;
+      }
+      if (resolvedPlatform?.isCloudflareBlocked) {
+        res.status(422).json({
+          detail:
+            'Site Cloudflare doğrulama koruması döndürdü. Akış Avcısı (Tarayıcıda Aç & Yakala) ile sayfayı açarak yakalayabilirsiniz.',
+        });
+        return;
+      }
       const isSocial = isSocialPlatformUrl(normalizedUrl);
       const isIg = isInstagramUrl(normalizedUrl);
-      const isNonMediaCt = (contentType: string) =>
+      const isHtmlOrWebCt = (contentType: string) =>
         contentType.includes('text/html') ||
         contentType.includes('application/xhtml') ||
+        contentType.includes('text/css') ||
+        contentType.includes('javascript');
+      const isNonMediaCt = (contentType: string) =>
+        isHtmlOrWebCt(contentType) ||
         contentType.includes('application/json') ||
         contentType.includes('text/plain') ||
         contentType.includes('text/xml') ||
-        contentType.includes('application/xml') ||
-        contentType.includes('text/css') ||
-        contentType.includes('javascript');
+        contentType.includes('application/xml');
 
-      const looksLikeTextStub = (bytes: Uint8Array): boolean => {
+      const looksLikeHtmlStub = (bytes: Uint8Array): boolean => {
         const sample = Buffer.from(bytes.slice(0, 256)).toString('utf8').trimStart().toLowerCase();
         return (
           sample.startsWith('<!doctype') ||
           sample.startsWith('<html') ||
           sample.startsWith('<head') ||
           sample.startsWith('<body') ||
+          sample.includes('cf-browser-verification') ||
+          sample.includes('just a moment')
+        );
+      };
+
+      const looksLikeTextStub = (bytes: Uint8Array): boolean => {
+        if (looksLikeHtmlStub(bytes)) return true;
+        const sample = Buffer.from(bytes.slice(0, 256)).toString('utf8').trimStart().toLowerCase();
+        return (
           sample.startsWith('<?xml') ||
           sample.startsWith('{"message"') ||
           sample.startsWith('{"status":"fail"') ||
@@ -459,7 +578,11 @@ async function startServer() {
           return false;
         }
         const firstChunk = firstRead.value;
-        if ((isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail') && looksLikeTextStub(firstChunk)) {
+        const rejectStub =
+          looksLikeHtmlStub(firstChunk) ||
+          ((isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail') &&
+            looksLikeTextStub(firstChunk));
+        if (rejectStub) {
           await reader.cancel().catch(() => {});
           return false;
         }
@@ -657,7 +780,7 @@ async function startServer() {
         return;
       }
 
-      if (ct.includes('text/plain')) {
+      if (ct.includes('text/plain') && (isSocial || mode !== 'file')) {
         const previewText = await readTextWithLimit(upstream, 65_536);
         if (previewText.trimStart().startsWith('#EXTM3U')) {
           const baseName = resolvedPlatform?.suggestedName || path.basename(new URL(upstream.url || initialUrlObj.toString()).pathname) || 'morph-hls';
@@ -716,7 +839,7 @@ async function startServer() {
           );
           return;
         }
-        if (isNonMediaCt(mCt)) {
+        if (isHtmlOrWebCt(mCt) || ((isSocial || mode !== 'file') && isNonMediaCt(mCt))) {
           res.status(422).json({detail: buildBlockedSocialDetail()});
           return;
         }
@@ -733,9 +856,9 @@ async function startServer() {
         res.status(422).json({detail: buildBlockedSocialDetail()});
         return;
       }
-      if ((mode === 'video' || mode === 'audio' || mode === 'thumbnail') && isNonMediaCt(ct)) {
+      if (isHtmlOrWebCt(ct) || ((mode === 'video' || mode === 'audio' || mode === 'thumbnail') && isNonMediaCt(ct))) {
         res.status(422).json({
-          detail: 'Bağlantı medya yerine metin/JSON belgesi döndürdü. Doğrudan medya bağlantısı veya yedek indirici (Cobalt / yt-dlp) kullan.',
+          detail: 'Bağlantı dosya/medya yerine HTML veya metin/JSON belgesi döndürdü. Doğrudan dosya bağlantısı veya yedek indirici (Cobalt / yt-dlp) kullan.',
         });
         return;
       }

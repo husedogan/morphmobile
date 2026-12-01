@@ -1079,7 +1079,101 @@ public class MorphEnginesPlugin extends Plugin {
         if (m.contains("jpeg")) return ".jpg";
         if (m.contains("png")) return ".png";
         if (m.contains("webp")) return ".webp";
+        if (m.contains("application/pdf")) return ".pdf";
+        if (m.contains("application/zip") || m.contains("x-zip-compressed")) return ".zip";
+        if (m.contains("x-rar")) return ".rar";
+        if (m.contains("x-7z")) return ".7z";
+        if (m.contains("android.package-archive")) return ".apk";
+        if (m.contains("epub+zip")) return ".epub";
+        if (m.contains("x-tar")) return ".tar";
+        if (m.contains("gzip")) return ".gz";
+        if (m.contains("text/csv")) return ".csv";
+        if (m.contains("text/plain")) return ".txt";
+        if (m.contains("application/json")) return ".json";
         return "";
+    }
+
+    private static String sanitizeHeaderValue(String val, int maxLen) {
+        if (val == null) return "";
+        String cleaned = val.replaceAll("[\\r\\n\\0]+", " ").trim();
+        return cleaned.length() > maxLen ? cleaned.substring(0, maxLen) : cleaned;
+    }
+
+    private static Map<String, String> parseSafeExtraHeaders(JSObject rawObj) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (rawObj == null) return out;
+        java.util.Iterator<String> keys = rawObj.keys();
+        while (keys != null && keys.hasNext()) {
+            String key = keys.next();
+            if (key == null) continue;
+            String cleanKey = key.replaceAll("[\\r\\n\\0:\\s]+", "").trim();
+            if (cleanKey.isEmpty() || cleanKey.length() > 64) continue;
+            String lower = cleanKey.toLowerCase(Locale.ROOT);
+            if (
+                "host".equals(lower) ||
+                "content-length".equals(lower) ||
+                "range".equals(lower) ||
+                "transfer-encoding".equals(lower) ||
+                "connection".equals(lower) ||
+                "upgrade".equals(lower) ||
+                "proxy-connection".equals(lower) ||
+                "te".equals(lower)
+            ) {
+                continue;
+            }
+            String val = sanitizeHeaderValue(rawObj.optString(key, ""), 4096);
+            if (!val.isEmpty()) {
+                out.put(cleanKey, val);
+            }
+        }
+        return out;
+    }
+
+    private static void writePartialMetaFile(
+        File metaFile,
+        String hashKey,
+        String url,
+        String finalUrl,
+        String fileName,
+        String partFileName,
+        String referer,
+        String origin,
+        String userAgent,
+        String mimeType,
+        long totalBytes,
+        long downloadedBytes,
+        long chunkSize,
+        String etag,
+        String lastModified,
+        boolean[] doneChunks
+    ) {
+        try {
+            JSONObject mj = new JSONObject();
+            mj.put("hashKey", hashKey);
+            mj.put("url", url);
+            mj.put("finalUrl", finalUrl != null ? finalUrl : url);
+            mj.put("fileName", fileName);
+            mj.put("partFileName", partFileName);
+            if (referer != null && !referer.isEmpty()) mj.put("referer", referer);
+            if (origin != null && !origin.isEmpty()) mj.put("origin", origin);
+            if (userAgent != null && !userAgent.isEmpty()) mj.put("userAgent", userAgent);
+            if (mimeType != null && !mimeType.isEmpty()) mj.put("mimeType", mimeType);
+            mj.put("totalBytes", totalBytes);
+            mj.put("downloadedBytes", Math.max(0L, downloadedBytes));
+            if (chunkSize > 0) mj.put("chunkSize", chunkSize);
+            mj.put("etag", etag != null ? etag : "");
+            mj.put("lastModified", lastModified != null ? lastModified : "");
+            mj.put("updatedAt", System.currentTimeMillis());
+            if (doneChunks != null) {
+                JSONArray ja = new JSONArray();
+                for (boolean dc : doneChunks) ja.put(dc);
+                mj.put("done", ja);
+            }
+            try (FileOutputStream mfos = new FileOutputStream(metaFile)) {
+                mfos.write(mj.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void emitDiskProgress(String processId, long bytes, long total, long speedBps, int etaSec, String state) {
@@ -1110,6 +1204,141 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void listPartialDownloads(PluginCall call) {
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx == null) {
+            JSObject ret = new JSObject();
+            ret.put("items", new JSArray());
+            call.resolve(ret);
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                File docsMorph = getPublicMorphDir(appCtx);
+                String docsBase = docsMorph.getCanonicalPath() + File.separator;
+                File cacheDir = appCtx.getCacheDir();
+                File[] metaFiles = cacheDir.listFiles((dir, name) -> name != null && name.matches("^morphpart-[a-f0-9]{8,32}\\.json$"));
+                List<JSONObject> foundList = new ArrayList<>();
+                if (metaFiles != null) {
+                    for (File mf : metaFiles) {
+                        try {
+                            String raw = new String(java.nio.file.Files.readAllBytes(mf.toPath()), StandardCharsets.UTF_8);
+                            JSONObject mj = new JSONObject(raw);
+                            String hashKey = mj.optString("hashKey", "");
+                            if (!hashKey.matches("^[a-f0-9]{8,32}$")) {
+                                String fn = mf.getName();
+                                hashKey = fn.substring("morphpart-".length(), fn.length() - ".json".length());
+                            }
+                            if (!hashKey.matches("^[a-f0-9]{8,32}$")) continue;
+                            String partFileName = mj.optString("partFileName", "");
+                            String url = mj.optString("url", "");
+                            if (partFileName.isEmpty() || url.isEmpty()) continue;
+                            File partCandidate = new File(docsMorph, partFileName).getCanonicalFile();
+                            if (!partCandidate.getPath().startsWith(docsBase) || !partCandidate.exists() || partCandidate.length() <= 0L) {
+                                // Clean up orphaned metadata file if .morphpart is no longer on disk
+                                //noinspection ResultOfMethodCallIgnored
+                                mf.delete();
+                                continue;
+                            }
+                            long totalBytes = mj.optLong("totalBytes", -1L);
+                            long downloadedBytes = mj.optLong("downloadedBytes", 0L);
+                            JSONArray doneArr = mj.optJSONArray("done");
+                            long chunkSize = mj.optLong("chunkSize", 0L);
+                            if (doneArr != null && chunkSize > 0 && totalBytes > 0) {
+                                long sum = 0L;
+                                for (int i = 0; i < doneArr.length(); i++) {
+                                    if (doneArr.optBoolean(i, false)) {
+                                        long s = i * chunkSize;
+                                        long e = Math.min(totalBytes - 1L, s + chunkSize - 1L);
+                                        if (e >= s) sum += (e - s + 1L);
+                                    }
+                                }
+                                downloadedBytes = Math.max(downloadedBytes, sum);
+                            } else {
+                                downloadedBytes = Math.max(downloadedBytes, partCandidate.length());
+                            }
+                            JSONObject entry = new JSONObject();
+                            entry.put("hashKey", hashKey);
+                            entry.put("url", url);
+                            entry.put("fileName", mj.optString("fileName", partFileName));
+                            entry.put("referer", mj.optString("referer", ""));
+                            entry.put("mimeType", mj.optString("mimeType", ""));
+                            entry.put("totalBytes", totalBytes > 0 ? totalBytes : 0L);
+                            entry.put("downloadedBytes", downloadedBytes);
+                            entry.put("updatedAt", mj.optLong("updatedAt", mf.lastModified()));
+                            entry.put("resumable", downloadedBytes > 0L || totalBytes > 0L);
+                            foundList.add(entry);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+                Collections.sort(foundList, (a, b) -> Long.compare(b.optLong("updatedAt", 0L), a.optLong("updatedAt", 0L)));
+                JSArray arr = new JSArray();
+                for (JSONObject obj : foundList) {
+                    arr.put(obj);
+                }
+                JSObject ret = new JSObject();
+                ret.put("items", arr);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Yarım kalan indirmeler listelenemedi: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void deletePartialDownload(PluginCall call) {
+        final String hashKey = call.getString("hashKey", "").trim();
+        if (!hashKey.matches("^[a-f0-9]{8,32}$")) {
+            call.reject("Geçersiz indirme anahtarı.");
+            return;
+        }
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx == null) {
+            call.reject("Uygulama bağlamı hazır değil.");
+            return;
+        }
+        executor.execute(() -> {
+            boolean deletedAny = false;
+            try {
+                File docsMorph = getPublicMorphDir(appCtx);
+                String docsBase = docsMorph.getCanonicalPath() + File.separator;
+                File metaFile = new File(appCtx.getCacheDir(), "morphpart-" + hashKey + ".json").getCanonicalFile();
+                String cacheBase = appCtx.getCacheDir().getCanonicalPath() + File.separator;
+                if (metaFile.getPath().startsWith(cacheBase) && metaFile.exists()) {
+                    try {
+                        String raw = new String(java.nio.file.Files.readAllBytes(metaFile.toPath()), StandardCharsets.UTF_8);
+                        JSONObject mj = new JSONObject(raw);
+                        String partName = mj.optString("partFileName", "");
+                        if (!partName.isEmpty()) {
+                            File pFile = new File(docsMorph, partName).getCanonicalFile();
+                            if (pFile.getPath().startsWith(docsBase) && pFile.getName().endsWith("." + hashKey + ".morphpart") && pFile.exists()) {
+                                if (pFile.delete()) deletedAny = true;
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    if (metaFile.delete()) deletedAny = true;
+                }
+                File[] strayParts = docsMorph.listFiles((dir, name) -> name != null && name.endsWith("." + hashKey + ".morphpart"));
+                if (strayParts != null) {
+                    for (File sp : strayParts) {
+                        File csp = sp.getCanonicalFile();
+                        if (csp.getPath().startsWith(docsBase) && csp.delete()) {
+                            deletedAny = true;
+                        }
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("deleted", deletedAny);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Yarım kalan dosya silinemedi: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    @PluginMethod
     public void downloadUrlToDisk(PluginCall call) {
         final String rawUrl = call.getString("url", "");
         final String requestedName = call.getString("fileName", "");
@@ -1117,6 +1346,7 @@ public class MorphEnginesPlugin extends Plugin {
         final String origin = call.getString("origin", "");
         final String cookie = call.getString("cookie", "");
         final String customUa = call.getString("userAgent", "");
+        final Map<String, String> userExtraHeaders = parseSafeExtraHeaders(call.getObject("extraHeaders"));
         final Integer connObj = call.getInt("connections", 4);
         final int connections = connObj != null ? Math.max(1, Math.min(8, connObj)) : 4;
         final String processId = call.getString("processId", "disk-" + System.currentTimeMillis());
@@ -1144,12 +1374,12 @@ public class MorphEnginesPlugin extends Plugin {
             startDownloadServiceSafe(appCtx, requestedName != null && !requestedName.isEmpty() ? requestedName : "Medya indiriliyor");
             ExecutorService chunkPool = null;
             try {
-                final String ua = (customUa != null && !customUa.trim().isEmpty()) ? customUa.trim() : USER_AGENT;
-                final String ref = referer != null ? referer.trim() : "";
-                final String effOrigin = origin != null ? origin.trim() : "";
-                final String effCookie = cookie != null ? cookie.trim() : "";
+                final String ua = (customUa != null && !customUa.trim().isEmpty()) ? sanitizeHeaderValue(customUa, 512) : USER_AGENT;
+                final String ref = sanitizeHeaderValue(referer, 2048);
+                final String effOrigin = sanitizeHeaderValue(origin, 512);
+                final String effCookie = sanitizeHeaderValue(cookie, 4096);
 
-                // Probe metadata via HEAD then fallback to GET Range 0-0
+                // Probe metadata via HEAD then fallback to GET Range 0-511
                 String finalUrl = trimmedUrl;
                 long totalBytes = -1L;
                 boolean acceptRanges = false;
@@ -1159,7 +1389,7 @@ public class MorphEnginesPlugin extends Plugin {
                 String contentType = "";
 
                 try {
-                    Map<String, String> headHdr = new HashMap<>();
+                    Map<String, String> headHdr = new HashMap<>(userExtraHeaders);
                     if (!effOrigin.isEmpty()) headHdr.put("Origin", effOrigin);
                     if (!effCookie.isEmpty()) headHdr.put("Cookie", effCookie);
                     RedirectResult headRes = openFollowingRedirectsEx("HEAD", trimmedUrl, ref, ua, headHdr, 20000);
@@ -1187,7 +1417,7 @@ public class MorphEnginesPlugin extends Plugin {
                 }
 
                 if (totalBytes <= 0 || !acceptRanges || contentType == null || contentType.isEmpty()) {
-                    Map<String, String> probeHdr = new HashMap<>();
+                    Map<String, String> probeHdr = new HashMap<>(userExtraHeaders);
                     probeHdr.put("Range", "bytes=0-511");
                     if (!effOrigin.isEmpty()) probeHdr.put("Origin", effOrigin);
                     if (!effCookie.isEmpty()) probeHdr.put("Cookie", effCookie);
@@ -1256,6 +1486,7 @@ public class MorphEnginesPlugin extends Plugin {
                 String hashKey = sha256Hex(trimmedUrl).substring(0, 16);
                 File partFile = new File(docsMorph, resolvedName + "." + hashKey + ".morphpart");
                 File metaFile = new File(appCtx.getCacheDir(), "morphpart-" + hashKey + ".json");
+                final String effMime = (contentType != null && !contentType.isEmpty()) ? contentType.split(";")[0].trim() : "";
 
                 boolean useMulti = acceptRanges && totalBytes >= 1_500_000L && connections > 1;
                 long startMs = System.currentTimeMillis();
@@ -1302,7 +1533,13 @@ public class MorphEnginesPlugin extends Plugin {
                     final String effUrl = finalUrl;
                     final String effEtag = etag != null ? etag : "";
                     final String effLastMod = lastMod != null ? lastMod : "";
+                    final String effResolvedName = resolvedName;
                     final long effTotalBytes = totalBytes;
+
+                    writePartialMetaFile(
+                        metaFile, hashKey, trimmedUrl, effUrl, effResolvedName, partFile.getName(),
+                        ref, effOrigin, ua, effMime, effTotalBytes, alreadyBytes, chunkSize, effEtag, effLastMod, doneChunks
+                    );
 
                     chunkPool = Executors.newFixedThreadPool(connections);
                     List<Future<?>> futures = new ArrayList<>();
@@ -1318,7 +1555,7 @@ public class MorphEnginesPlugin extends Plugin {
                                 HttpURLConnection cConn = null;
                                 long chunkRead = 0L;
                                 try {
-                                    Map<String, String> chHdr = new HashMap<>();
+                                    Map<String, String> chHdr = new HashMap<>(userExtraHeaders);
                                     chHdr.put("Range", "bytes=" + cStart + "-" + cEnd);
                                     if (!effOrigin.isEmpty()) chHdr.put("Origin", effOrigin);
                                     if (!effCookie.isEmpty()) chHdr.put("Cookie", effCookie);
@@ -1352,19 +1589,10 @@ public class MorphEnginesPlugin extends Plugin {
                                     }
                                     synchronized (metaLock) {
                                         doneChunks[cIdx] = true;
-                                        try {
-                                            JSONObject mj = new JSONObject();
-                                            mj.put("totalBytes", effTotalBytes);
-                                            mj.put("etag", effEtag);
-                                            mj.put("lastModified", effLastMod);
-                                            JSONArray ja = new JSONArray();
-                                            for (boolean dc : doneChunks) ja.put(dc);
-                                            mj.put("done", ja);
-                                            try (FileOutputStream mfos = new FileOutputStream(metaFile)) {
-                                                mfos.write(mj.toString().getBytes(StandardCharsets.UTF_8));
-                                            }
-                                        } catch (Exception ignored) {
-                                        }
+                                        writePartialMetaFile(
+                                            metaFile, hashKey, trimmedUrl, effUrl, effResolvedName, partFile.getName(),
+                                            ref, effOrigin, ua, effMime, effTotalBytes, downloadedAtomic.get(), chunkSize, effEtag, effLastMod, doneChunks
+                                        );
                                     }
                                     return null;
                                 } catch (IOException ioe) {
@@ -1383,8 +1611,8 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 } else {
                     // Sequential single-stream download (with resume if server supports Range)
-                    long existing = (acceptRanges && partFile.exists() && totalBytes > 0 && partFile.length() < totalBytes) ? partFile.length() : 0L;
-                    Map<String, String> hdr = new HashMap<>();
+                    long existing = (acceptRanges && partFile.exists() && (totalBytes <= 0 || partFile.length() < totalBytes)) ? partFile.length() : 0L;
+                    Map<String, String> hdr = new HashMap<>(userExtraHeaders);
                     if (existing > 0) {
                         hdr.put("Range", "bytes=" + existing + "-");
                     }
@@ -1392,20 +1620,26 @@ public class MorphEnginesPlugin extends Plugin {
                     if (!effCookie.isEmpty()) hdr.put("Cookie", effCookie);
                     RedirectResult rr = openFollowingRedirectsEx("GET", finalUrl, ref, ua, hdr, 45000);
                     HttpURLConnection conn = rr.conn;
+                    long written = 0L;
                     try {
                         finalUrl = rr.finalUrl;
                         int code = conn.getResponseCode();
                         boolean resuming = existing > 0 && code == HttpURLConnection.HTTP_PARTIAL;
-                        long written = resuming ? existing : 0L;
+                        written = resuming ? existing : 0L;
                         if (totalBytes <= 0) {
                             long cl = conn.getContentLengthLong();
-                            if (cl > 0) totalBytes = cl;
+                            if (cl > 0) totalBytes = resuming ? (existing + cl) : cl;
                         }
+                        writePartialMetaFile(
+                            metaFile, hashKey, trimmedUrl, finalUrl, resolvedName, partFile.getName(),
+                            ref, effOrigin, ua, effMime, totalBytes, written, 0L, etag, lastMod, null
+                        );
                         try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(partFile, resuming)) {
                             byte[] buf = new byte[64 * 1024];
                             int n;
                             boolean firstBlock = !resuming;
                             long lastEmit = 0L;
+                            long lastMetaFlushBytes = written;
                             while ((n = in.read(buf)) > 0) {
                                 if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                                 if (firstBlock) {
@@ -1417,6 +1651,13 @@ public class MorphEnginesPlugin extends Plugin {
                                 fos.write(buf, 0, n);
                                 written += n;
                                 long now = System.currentTimeMillis();
+                                if (written - lastMetaFlushBytes >= 524_288L) {
+                                    lastMetaFlushBytes = written;
+                                    writePartialMetaFile(
+                                        metaFile, hashKey, trimmedUrl, finalUrl, resolvedName, partFile.getName(),
+                                        ref, effOrigin, ua, effMime, totalBytes, written, 0L, etag, lastMod, null
+                                    );
+                                }
                                 if (now - lastEmit >= 180L) {
                                     lastEmit = now;
                                     long elapsedMs = Math.max(1L, now - startMs);
@@ -1427,8 +1668,20 @@ public class MorphEnginesPlugin extends Plugin {
                             }
                         }
                         if (written <= 0 || (totalBytes > 0 && written < totalBytes)) {
+                            writePartialMetaFile(
+                                metaFile, hashKey, trimmedUrl, finalUrl, resolvedName, partFile.getName(),
+                                ref, effOrigin, ua, effMime, totalBytes, partFile.exists() ? partFile.length() : written, 0L, etag, lastMod, null
+                            );
                             throw new IOException("İndirme eksik tamamlandı (" + written + "/" + totalBytes + " B).");
                         }
+                    } catch (Exception seqEx) {
+                        if (partFile.exists() && partFile.length() > 0L) {
+                            writePartialMetaFile(
+                                metaFile, hashKey, trimmedUrl, finalUrl, resolvedName, partFile.getName(),
+                                ref, effOrigin, ua, effMime, totalBytes, partFile.length(), 0L, etag, lastMod, null
+                            );
+                        }
+                        throw seqEx;
                     } finally {
                         conn.disconnect();
                     }
@@ -3554,21 +3807,30 @@ public class MorphEnginesPlugin extends Plugin {
         int readTimeoutMs
     ) throws IOException {
         String cur = urlStr;
+        String initialHost = "";
+        try {
+            initialHost = new URL(urlStr).getHost();
+        } catch (Exception ignored) {
+        }
         for (int hop = 0; hop < 7; hop++) {
             URL url = new URL(cur);
+            String curHost = url.getHost();
+            boolean sameHost = initialHost != null && curHost != null && initialHost.equalsIgnoreCase(curHost);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(readTimeoutMs);
             conn.setRequestMethod(method != null ? method : "GET");
-            String explicitOrigin = extraHeaders != null ? extraHeaders.get("Origin") : null;
-            String explicitCookie = extraHeaders != null ? extraHeaders.get("Cookie") : null;
+            String explicitOrigin = (sameHost && extraHeaders != null) ? extraHeaders.get("Origin") : null;
+            String explicitCookie = (sameHost && extraHeaders != null) ? extraHeaders.get("Cookie") : null;
             applyCommonHttpHeaders(conn, cur, referer, ua, explicitOrigin, explicitCookie);
             if (extraHeaders != null) {
                 for (Map.Entry<String, String> e : extraHeaders.entrySet()) {
-                    if (!"Origin".equalsIgnoreCase(e.getKey()) && !"Cookie".equalsIgnoreCase(e.getKey()) && e.getValue() != null) {
-                        conn.setRequestProperty(e.getKey(), e.getValue());
-                    }
+                    String k = e.getKey();
+                    if (k == null || e.getValue() == null) continue;
+                    if ("Origin".equalsIgnoreCase(k) || "Cookie".equalsIgnoreCase(k)) continue;
+                    if (!sameHost && "Authorization".equalsIgnoreCase(k)) continue;
+                    conn.setRequestProperty(k, e.getValue());
                 }
             }
             int code = conn.getResponseCode();

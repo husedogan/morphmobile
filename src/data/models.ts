@@ -173,6 +173,10 @@ export const ALL_MAIN_WHEEL_CATALOG: MainWheelItemDef[] = [
   {id: 'pick:photos', labelKey: 'WheelPhotos', descKey: 'MainWheelDescPickPhotos', category: 'media'},
   {id: 'open:web', labelKey: 'WheelLink', descKey: 'MainWheelDescLink', category: 'media'},
   {id: 'open:video_editor', labelKey: 'MainWheelVideoEditor', descKey: 'MainWheelDescVideoEditor', category: 'media'},
+  {id: 'open:audio_studio', labelKey: 'MainWheelAudioStudio', descKey: 'MainWheelDescAudioStudio', category: 'media'},
+  {id: 'open:image_pro', labelKey: 'MainWheelImagePro', descKey: 'MainWheelDescImagePro', category: 'media'},
+  {id: 'open:pdf_archive', labelKey: 'MainWheelPdfArchive', descKey: 'MainWheelDescPdfArchive', category: 'tools'},
+  {id: 'open:doc_viewer', labelKey: 'MainWheelDocViewer', descKey: 'MainWheelDescDocViewer', category: 'tools'},
   {id: 'open:convert', labelKey: 'Convert', descKey: 'MainWheelDescConvert', category: 'tools'},
   {id: 'open:tools', labelKey: 'Tools', descKey: 'MainWheelDescTools', category: 'tools'},
   {id: 'action:sheet', labelKey: 'FileActions', descKey: 'MainWheelDescFileActions', category: 'tools'},
@@ -254,6 +258,67 @@ export interface WheelShapeMeta {
   descTr: string;
   descEn: string;
 }
+
+export type WheelMenuStylePref =
+  | 'classic'
+  | 'floating_petals'
+  | 'cyber_hex'
+  | 'neon_orbit'
+  | 'cinema_dial'
+  | 'crystal_ring';
+
+export interface WheelMenuStyleMeta {
+  id: WheelMenuStylePref;
+  titleTr: string;
+  titleEn: string;
+  descTr: string;
+  descEn: string;
+}
+
+export const WHEEL_MENU_STYLES: readonly WheelMenuStyleMeta[] = [
+  {
+    id: 'classic',
+    titleTr: 'Klasik',
+    titleEn: 'Classic',
+    descTr: 'Standart tam halka dilimler',
+    descEn: 'Standard radial ring slices',
+  },
+  {
+    id: 'floating_petals',
+    titleTr: 'Ayrık Dilim',
+    titleEn: 'Floating',
+    descTr: 'Yuvarlatılmış ayrık yaprak dilimler',
+    descEn: 'Rounded separated floating petals',
+  },
+  {
+    id: 'cyber_hex',
+    titleTr: 'Geometrik',
+    titleEn: 'Polygon',
+    descTr: 'Keskin köşeli poligon halka ve göbek',
+    descEn: 'Chiseled polygonal ring and hub',
+  },
+  {
+    id: 'neon_orbit',
+    titleTr: 'Yörünge',
+    titleEn: 'Orbit',
+    descTr: 'Yörünge halkası üzerinde uydu düğmeler',
+    descEn: 'Satellite nodes on orbital tracks',
+  },
+  {
+    id: 'cinema_dial',
+    titleTr: 'Kadran',
+    titleEn: 'Chrono Dial',
+    descTr: 'Derece çizgili kadran ve dış vurgu yayı',
+    descEn: 'Degree-ticked bezel with outer accent arcs',
+  },
+  {
+    id: 'crystal_ring',
+    titleTr: 'Kristal',
+    titleEn: 'Crystal Halo',
+    descTr: 'Kesintisiz halka ve ikon rozetleri',
+    descEn: 'Seamless halo ring with icon badges',
+  },
+];
 
 export interface WheelInnerStyleMeta {
   id: WheelInnerStylePref;
@@ -534,6 +599,7 @@ export interface Prefs {
   wheelSide?: WheelSidePref;
   wheelIconStyle?: WheelIconStylePref;
   wheelInnerStyle?: WheelInnerStylePref;
+  wheelMenuStyle?: WheelMenuStylePref;
   uiScale?: UiScalePref;
   cornerStyle?: CornerStylePref;
   reducedMotion?: boolean;
@@ -740,6 +806,7 @@ export interface Prefs {
   proDlRangeAccel?: boolean;
   proDlRangeConnections?: 2 | 4 | 6 | 8;
   proDlRangeResumeCache?: boolean;
+  proDlQueueConcurrency?: 1 | 2 | 3;
   proDlAutoCategorize?: boolean;
   proAudioDefaultEq?: string;
   proAudioEffectQueue?: AudioEffectModelId[];
@@ -750,6 +817,12 @@ export interface Prefs {
   proImageDefaultQuality?: number;
   proImageDefaultTargetKb?: number;
   proImageBgTolerance?: number;
+  /** Experimental (default true): Enable extended direct cloud resolvers (Google Drive, Dropbox, Krakenfiles, 1fichier, Qiwi, Workupload, etc.) */
+  expDlExtraCloudResolvers?: boolean;
+  /** Experimental (default false): Enable user-supplied personal Debrid API resolver (Real-Debrid / AllDebrid) */
+  expDlDebridBridge?: boolean;
+  proDlDebridProvider?: 'none' | 'realdebrid' | 'alldebrid';
+  proDlDebridApiKey?: string;
   proLibShowStorageSummary?: boolean;
   proLibShowFoldersBar?: boolean;
 }

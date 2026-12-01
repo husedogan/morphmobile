@@ -16,6 +16,9 @@ import {runLocalFfmpegTool} from './ffmpegOps';
 import {sniffMediaStreams} from './linkMetadata';
 import {
   BROWSER_USER_AGENT,
+  DebridAccountStatus,
+  DebridConfig,
+  DebridProviderId,
   HttpJsonFetcher,
   ResolvedMediaTarget,
   extractYouTubeId,
@@ -26,6 +29,7 @@ import {
   resolveMediaFromHtmlWithIframes,
   resolvePlatformMedia,
   rewriteCloudDirectUrl,
+  verifyDebridAccount,
 } from './mediaUrlResolver';
 import {
   MorphEnginesNative,
@@ -97,53 +101,63 @@ async function validateDownloadedMediaBlob(
     );
   }
 
-  const isNonMediaMime =
-    lowerMime.includes('text/html') ||
-    lowerMime.includes('application/xhtml') ||
+  const isHtmlMime = lowerMime.includes('text/html') || lowerMime.includes('application/xhtml');
+  const isDocOrXmlMime =
     lowerMime.includes('application/json') ||
     lowerMime.includes('text/plain') ||
     lowerMime.includes('text/xml') ||
     lowerMime.includes('application/xml');
 
-  if ((isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail') && isNonMediaMime) {
+  if (isHtmlMime || ((isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail') && isDocOrXmlMime)) {
     throw new Error(
       isIg
         ? lang === 'tr'
           ? 'Instagram medya yerine metin/sayfa belgesi döndürdü. Yedek indirici (Cobalt / yt-dlp) veya Ayarlar > İndirme Motorları bölümünden çerez kullanabilirsin.'
           : 'Instagram returned a webpage/document instead of media. Try Cobalt / yt-dlp or add cookies in Settings.'
         : lang === 'tr'
-          ? 'Bağlantı doğrudan medya yerine HTML/metin belgesi döndürdü.'
-          : 'The link returned an HTML/text document instead of direct media.'
+          ? 'Bağlantı doğrudan dosya/medya yerine HTML veya geçersiz metin belgesi döndürdü.'
+          : 'The link returned an HTML or invalid text document instead of direct media/file.'
     );
   }
 
-  // Sniff the first 256 bytes of small blobs (< 256 KB) to catch disguised HTML/JSON error stubs
-  if (blob.size <= 256 * 1024 && (isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail')) {
+  // Sniff the first 256 bytes of small blobs (< 256 KB) to catch disguised HTML/Cloudflare/JSON error stubs
+  if (blob.size <= 256 * 1024) {
     try {
       const headText = (await blob.slice(0, 256).text()).trimStart().toLowerCase();
-      if (
+      const isHtmlOrChallengeStub =
         headText.startsWith('<!doctype') ||
         headText.startsWith('<html') ||
         headText.startsWith('<head') ||
         headText.startsWith('<body') ||
-        headText.startsWith('<?xml') ||
-        headText.startsWith('{"message"') ||
-        headText.startsWith('{"status":"fail"') ||
-        headText.startsWith('{"require_login"') ||
-        headText.startsWith('{"error"')
-      ) {
+        headText.includes('cf-browser-verification') ||
+        headText.includes('just a moment');
+      const isApiErrorStub =
+        (isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail') &&
+        (headText.startsWith('<?xml') ||
+          headText.startsWith('{"message"') ||
+          headText.startsWith('{"status":"fail"') ||
+          headText.startsWith('{"require_login"') ||
+          headText.startsWith('{"error"'));
+      if (isHtmlOrChallengeStub || isApiErrorStub) {
         throw new Error(
           isIg
             ? lang === 'tr'
               ? 'Instagram giriş/doğrulama sayfası döndürdü; boş veya geçersiz dosya kaydedilmedi. Yedek indirici (Cobalt / yt-dlp) deneyebilirsin.'
               : 'Instagram returned a login/verification stub; prevented saving an invalid document. Try Cobalt or yt-dlp.'
             : lang === 'tr'
-              ? 'İndirilen içerik geçerli bir medya dosyası değil (HTML/JSON yanıtı tespit edildi).'
-              : 'Downloaded content is not a valid media file (HTML/JSON stub detected).'
+              ? 'İndirilen içerik geçerli bir dosya/medya değil (HTML/koruma sayfası tespit edildi).'
+              : 'Downloaded content is not a valid file/media (HTML/challenge stub detected).'
         );
       }
     } catch (e) {
-      if (e instanceof Error && (e.message.includes('Instagram') || e.message.includes('medya') || e.message.includes('media'))) {
+      if (
+        e instanceof Error &&
+        (e.message.includes('Instagram') ||
+          e.message.includes('medya') ||
+          e.message.includes('dosya') ||
+          e.message.includes('media') ||
+          e.message.includes('file'))
+      ) {
         throw e;
       }
     }
@@ -184,6 +198,19 @@ function sanitizeNativeFilename(name: string): string {
   return name.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').trim() || `morph-${Date.now()}.mp4`;
 }
 
+function normalizeNativeHeaders(
+  headers: Record<string, string | string[] | undefined> | undefined
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers || {})) {
+    const val = Array.isArray(v) ? v[0] : v;
+    if (typeof val === 'string' && val.trim()) {
+      out[k.toLowerCase()] = val;
+    }
+  }
+  return out;
+}
+
 const nativeHttpFetcher: HttpJsonFetcher = {
   async fetchText(url: string, headers?: Record<string, string>) {
     const res = await CapacitorHttp.get({
@@ -209,6 +236,7 @@ const nativeHttpFetcher: HttpJsonFetcher = {
       text,
       finalUrl: res.url || url,
       contentType: headerLookup(res.headers, 'content-type').toLowerCase(),
+      headers: normalizeNativeHeaders(res.headers),
     };
   },
   async postJson(url: string, body: unknown, headers?: Record<string, string>) {
@@ -229,9 +257,78 @@ const nativeHttpFetcher: HttpJsonFetcher = {
         : res.data !== undefined && res.data !== null
           ? JSON.stringify(res.data)
           : '';
-    return {status: res.status, text};
+    return {
+      status: res.status,
+      text,
+      headers: normalizeNativeHeaders(res.headers),
+    };
+  },
+  async postForm(url: string, fields: Record<string, string>, headers?: Record<string, string>) {
+    const encodedBody = new URLSearchParams(fields).toString();
+    const res = await CapacitorHttp.post({
+      url,
+      data: encodedBody,
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        ...(headers || {}),
+      },
+      connectTimeout: 20_000,
+      readTimeout: 30_000,
+      responseType: 'text',
+    });
+    const text =
+      typeof res.data === 'string'
+        ? res.data
+        : res.data !== undefined && res.data !== null
+          ? JSON.stringify(res.data)
+          : '';
+    return {
+      status: res.status,
+      text,
+      finalUrl: res.url || url,
+      headers: normalizeNativeHeaders(res.headers),
+    };
   },
 };
+
+export async function testDebridConnection(
+  provider: DebridProviderId,
+  apiKey: string
+): Promise<DebridAccountStatus> {
+  const cleanedKey = apiKey.replace(/[\r\n\t\0\s]+/g, '').trim().slice(0, 256);
+  if (!cleanedKey) {
+    return {
+      ok: false,
+      provider,
+      error: 'Debrid API anahtarı boş olamaz.',
+    };
+  }
+  if (isNativeApp()) {
+    return verifyDebridAccount({provider, apiKey: cleanedKey}, nativeHttpFetcher);
+  }
+  try {
+    const res = await fetch('/api/debrid-check', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({provider, apiKey: cleanedKey}),
+    });
+    const data = (await res.json().catch(() => null)) as DebridAccountStatus | null;
+    if (data && typeof data.ok === 'boolean') {
+      return data;
+    }
+    return {
+      ok: false,
+      provider,
+      error: `Doğrulama yanıtı alınamadı (HTTP ${res.status}).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      provider,
+      error: err instanceof Error ? err.message : 'Debrid bağlantı hatası.',
+    };
+  }
+}
 
 function guessFilename(urlStr: string, mime: string, headerName?: string | null): string {
   if (headerName) {
@@ -530,19 +627,52 @@ async function finalizeNativeDiskDownload(
   extraOptions?: LinkDownloadExtraOptions
 ): Promise<ExportItem> {
   const lang = prefs.lang || 'tr';
+  if (resolved?.isCloudflareBlocked) {
+    throw new Error(
+      lang === 'tr'
+        ? 'Site Cloudflare doğrulama koruması döndürdü. Akış Avcısı (Tarayıcıda Aç & Yakala) ile doğrulamayı geçip yakalayabilirsiniz.'
+        : 'Site returned a Cloudflare challenge. Use Stream Sniffer (Open Browser & Capture) to pass verification and grab the file.'
+    );
+  }
   if (resolved?.expectedBytes) {
     checkNetworkPolicyAgainstStatus(net, prefs, resolved.expectedBytes, lang);
   }
 
   const targetUrl = resolved?.url || fallbackUrl;
-  const initialGuessMime = mode === 'thumbnail' ? 'image/jpeg' : mode === 'audio' ? 'audio/mp4' : 'video/mp4';
+  const initialGuessMime =
+    mode === 'thumbnail'
+      ? 'image/jpeg'
+      : mode === 'audio'
+        ? 'audio/mp4'
+        : mode === 'file'
+          ? 'application/octet-stream'
+          : 'video/mp4';
   const initialName = guessFilename(targetUrl, initialGuessMime, resolved?.suggestedName);
   onProgress(0.24, initialName);
 
   const effectiveReferer = resolved?.headers?.Referer || resolved?.headers?.referer || extraOptions?.referer || '';
   const effectiveOrigin = resolved?.headers?.Origin || resolved?.headers?.origin || extraOptions?.origin || '';
   const effectiveCookie = resolved?.headers?.Cookie || resolved?.headers?.cookie || extraOptions?.cookie || '';
-  const effectiveUa = resolved?.headers?.['User-Agent'] || extraOptions?.userAgent || '';
+  const effectiveUa = resolved?.headers?.['User-Agent'] || resolved?.headers?.['user-agent'] || extraOptions?.userAgent || '';
+
+  const nativeExtraHeaders: Record<string, string> = {};
+  for (const [k, v] of Object.entries(resolved?.headers || {})) {
+    const lk = k.toLowerCase();
+    if (
+      lk === 'referer' ||
+      lk === 'origin' ||
+      lk === 'cookie' ||
+      lk === 'user-agent' ||
+      lk === 'host' ||
+      lk === 'content-length' ||
+      lk === 'range'
+    ) {
+      continue;
+    }
+    if (typeof v === 'string' && v.trim()) {
+      nativeExtraHeaders[k] = v;
+    }
+  }
 
   // Primary Android native disk downloader (multi-connection Range + pause/resume .morphpart, zero RAM limit)
   const runNativeDiskJob = async (
@@ -577,6 +707,7 @@ async function finalizeNativeDiskDownload(
         origin: effectiveOrigin || undefined,
         cookie: effectiveCookie || undefined,
         userAgent: uaHdr || undefined,
+        extraHeaders: Object.keys(nativeExtraHeaders).length > 0 ? nativeExtraHeaders : undefined,
         connections: prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4,
         processId: procId,
       });
@@ -1031,10 +1162,34 @@ async function runSingleEngineAttempt(
   diag.setEffectiveEngine('builtin', 'Morph Core');
   diag.step('builtin', `Dahili çözücü çalıştırılıyor (${quality})`);
 
+  const enableExtraCloudResolvers = prefs.expDlExtraCloudResolvers !== false;
+  const trimmedDebridKey = (prefs.proDlDebridApiKey || '').replace(/[\r\n\t\0\s]+/g, '').trim().slice(0, 256);
+  const debridConfig: DebridConfig | undefined =
+    prefs.expDlDebridBridge &&
+    (prefs.proDlDebridProvider === 'realdebrid' || prefs.proDlDebridProvider === 'alldebrid') &&
+    trimmedDebridKey
+      ? {provider: prefs.proDlDebridProvider, apiKey: trimmedDebridKey}
+      : undefined;
+
   if (isNativeApp()) {
     if (signal?.aborted) throw new Error('Cancelled');
-    let resolvedPlatform = await resolvePlatformMedia(normalized, mode, nativeHttpFetcher, quality);
+    let resolvedPlatform = await resolvePlatformMedia(normalized, mode, nativeHttpFetcher, quality, {
+      enableExtraCloudResolvers,
+      debrid: debridConfig,
+    });
     if (signal?.aborted) throw new Error('Cancelled');
+
+    if (resolvedPlatform?.debridError) {
+      throw new Error(resolvedPlatform.debridError);
+    }
+
+    if (resolvedPlatform?.isCloudflareBlocked) {
+      throw new Error(
+        lang === 'tr'
+          ? 'Site Cloudflare doğrulama koruması döndürdü. Akış Avcısı (Tarayıcıda Aç & Yakala) ile doğrulamayı geçip yakalayabilirsiniz.'
+          : 'Site returned a Cloudflare challenge. Use Stream Sniffer (Open Browser & Capture) to pass verification and grab the file.'
+      );
+    }
 
     if (ytId && !resolvedPlatform) {
       throw new Error(
@@ -1042,10 +1197,11 @@ async function runSingleEngineAttempt(
       );
     }
 
-    const looksDirectBinary = /\.(?:mp4|m4v|webm|mov|mkv|mp3|m4a|aac|ogg|wav|flac|jpg|jpeg|png|webp|gif|pdf|zip|m3u8)(?:[?#]|$)/i.test(
-      normalized
-    );
-    if (!resolvedPlatform && !looksDirectBinary && mode !== 'thumbnail') {
+    const looksDirectBinary =
+      /\.(?:mp4|m4v|webm|mov|mkv|mp3|m4a|aac|ogg|wav|flac|jpg|jpeg|png|webp|gif|pdf|zip|rar|7z|tar|gz|bz2|xz|apk|docx|xlsx|pptx|epub|iso|exe|msi|dmg|csv|txt|json|m3u8)(?:[?#]|$)/i.test(
+        normalized
+      );
+    if (!resolvedPlatform && !looksDirectBinary && mode !== 'thumbnail' && mode !== 'file') {
       try {
         const sniffed = await sniffMediaStreams(normalized, signal, {
           followIframes: true,
@@ -1101,11 +1257,22 @@ async function runSingleEngineAttempt(
     return finalizeNativeDiskDownload(mergedTarget, normalized, mode, title, net, prefs, onProgress, signal, extraOptions);
   }
 
-  // Built-in Web mode: try Parallel HTTP Range Chunked Accelerator ONLY for direct non-social files (>= 1.5 MB)
+  // Built-in Web mode: try Parallel HTTP Range Chunked Accelerator ONLY for direct non-social, non-cloud/debrid files
+  const isCloudOrHostPage =
+    /(?:drive\.google\.com|dropbox\.com|mediafire\.com|gofile\.io|pixeldrain\.|buzzheavier\.com|bzzhr\.co|disk\.yandex\.|yadi\.sk|krakenfiles\.com|1fichier\.com|qiwi\.gg|workupload\.com|mega\.nz|mega\.co\.nz|rapidgator\.net|turbobit\.net|nitroflare\.com)/i.test(
+      normalized
+    );
   const webExtraHeaders: Record<string, string> = {};
   if (extraOptions?.referer?.trim()) webExtraHeaders.Referer = extraOptions.referer.trim();
   if (extraOptions?.origin?.trim()) webExtraHeaders.Origin = extraOptions.origin.trim();
-  if (prefs.proDlRangeAccel !== false && !ytId && !isSocialPlatformUrl(normalized) && !extraOptions?.forceHls) {
+  if (
+    prefs.proDlRangeAccel !== false &&
+    !ytId &&
+    !isSocialPlatformUrl(normalized) &&
+    !debridConfig &&
+    !isCloudOrHostPage &&
+    !extraOptions?.forceHls
+  ) {
     const rangeConns = prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4;
     const rangeRes = await downloadWithParallelRange({
       url: normalized,
@@ -1153,7 +1320,7 @@ async function runSingleEngineAttempt(
     }
   }
 
-  // Built-in Web mode fallback via Express /api/download-link (handles HTML social extraction, HLS muxing & protected headers)
+  // Built-in Web mode fallback via Express /api/download-link (handles HTML social/cloud extraction, Debrid, HLS muxing & protected headers)
   const res = await fetch('/api/download-link', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
@@ -1166,6 +1333,8 @@ async function runSingleEngineAttempt(
       cookie: extraOptions?.cookie?.trim() || undefined,
       userAgent: extraOptions?.userAgent?.trim() || undefined,
       forceHls: extraOptions?.forceHls === true ? true : undefined,
+      enableExtraCloudResolvers,
+      debrid: debridConfig,
     }),
     signal,
   });
@@ -1436,7 +1605,8 @@ export async function downloadBuiltInLink(
   const mode = (format || 'video').toLowerCase();
 
   const withProto = /^https?:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : `https://${rawUrl.trim()}`;
-  const normalized = rewriteCloudDirectUrl(withProto);
+  const normalized =
+    effectivePrefs.expDlExtraCloudResolvers !== false ? rewriteCloudDirectUrl(withProto) : withProto;
 
   const net = await getLiveNetworkStatus();
   const diag = new DiagnosticSession({

@@ -274,10 +274,12 @@ export default function App() {
   const updateDownloadBusyRef = useRef<boolean>(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const queueAbortsRef = useRef<Set<AbortController>>(new Set());
   const activeServerJobIdRef = useRef<string | null>(null);
   const wheelDocInputRef = useRef<HTMLInputElement>(null);
   const wheelPhotoInputRef = useRef<HTMLInputElement>(null);
   const wheelVideoInputRef = useRef<HTMLInputElement>(null);
+  const wheelRichDocInputRef = useRef<HTMLInputElement>(null);
 
   const lang = prefs.lang;
   const serverReady = prefs.serverUrl.trim().length > 0;
@@ -1154,14 +1156,20 @@ export default function App() {
   const handleRunLink = useCallback(
     async (url: string, options: Record<string, string>) => {
       const title = t('DownloadLink', lang);
-      abortRef.current?.abort();
+      const isQueueItem = options.queueMode === '1';
       const ctrl = new AbortController();
-      abortRef.current = ctrl;
-      setLinkDownloadError(null);
-      setJob({status: 'running', title, progress: 0.08, step: t('Uploading', lang), canCancel: true});
+
+      if (isQueueItem) {
+        queueAbortsRef.current.add(ctrl);
+      } else {
+        abortRef.current?.abort();
+        abortRef.current = ctrl;
+        setLinkDownloadError(null);
+        setJob({status: 'running', title, progress: 0.08, step: t('Uploading', lang), canCancel: true});
+      }
 
       try {
-        if (serverReady) {
+        if (serverReady && !isQueueItem) {
           const jobId = await submitServerUrl(prefs.serverUrl, prefs.serverToken, url, options, ctrl.signal);
           await pollAndFinishServerJob(
             prefs.serverUrl,
@@ -1200,7 +1208,7 @@ export default function App() {
           options.format || 'video',
           title,
           (progress, step) => {
-            if (!ctrl.signal.aborted) {
+            if (!ctrl.signal.aborted && !isQueueItem) {
               if (step.includes('yedek') || step.toLowerCase().includes('backup engine')) {
                 fallbackNotice = step;
               }
@@ -1222,6 +1230,11 @@ export default function App() {
         prependLibraryItems([item]);
         const autoCat = applyAutoCategorization([item], prefs.proDlAutoCategorize !== false);
 
+        if (isQueueItem) {
+          showToast(autoCat.folderName ? `✓ ${item.name} → ${autoCat.folderName}` : `✓ ${item.name}`);
+          return;
+        }
+
         // Item 7: Post-download direct chain to Video Editor or Audio Studio
         if (options.postAction === 'audio_studio' && item.blob && item.blob.size > 0) {
           const downloadedFile = new File([item.blob], item.name, {type: item.mime || 'audio/mpeg'});
@@ -1241,12 +1254,6 @@ export default function App() {
           return;
         }
 
-        if (options.queueMode === '1') {
-          setJob({status: 'idle'});
-          showToast(autoCat.folderName ? `✓ ${item.name} → ${autoCat.folderName}` : `✓ ${item.name}`);
-          return;
-        }
-
         if (fallbackNotice) {
           showToast(fallbackNotice);
         } else if (autoCat.folderName) {
@@ -1258,14 +1265,16 @@ export default function App() {
         }
         setJob({status: 'done', result: {items: [item], tool: title, sourceBytes: item.size}});
       } catch (err) {
+        if (isQueueItem) {
+          if (ctrl.signal.aborted) {
+            throw new Error('Cancelled');
+          }
+          throw err;
+        }
         activeServerJobIdRef.current = null;
         if (ctrl.signal.aborted) {
           setJob({status: 'idle'});
           return;
-        }
-        if (options.queueMode === '1') {
-          setJob({status: 'idle'});
-          throw err;
         }
         const message = err instanceof Error ? err.message : t('ProcessFailed', lang);
         const triedEngines =
@@ -1276,7 +1285,7 @@ export default function App() {
         const isSocial = err instanceof LinkDownloadError ? err.meta.isSocial : true;
         setLinkDownloadError({
           url,
-          format: (options.format as 'video' | 'audio' | 'thumbnail') || 'video',
+          format: (options.format as 'video' | 'audio' | 'thumbnail' | 'file') || 'video',
           quality: options.quality || '720p',
           message,
           triedEngines,
@@ -1286,6 +1295,10 @@ export default function App() {
           referer: options.referer,
         });
         setJob({status: 'idle'});
+      } finally {
+        if (isQueueItem) {
+          queueAbortsRef.current.delete(ctrl);
+        }
       }
     },
     [addFiles, clearFiles, lang, openToolMode, prefs, pollAndFinishServerJob, serverReady, showToast]
@@ -1410,15 +1423,21 @@ export default function App() {
     [handleOpenProSuite, openToolMode]
   );
 
+  const handleCancelQueueDownloads = useCallback(() => {
+    queueAbortsRef.current.forEach((c) => c.abort());
+    queueAbortsRef.current.clear();
+  }, []);
+
   const handleCancelJob = useCallback(() => {
     abortRef.current?.abort();
+    handleCancelQueueDownloads();
     const serverJobId = activeServerJobIdRef.current;
     if (serverJobId && prefs.serverUrl) {
       cancelServerJob(prefs.serverUrl, prefs.serverToken, serverJobId);
       activeServerJobIdRef.current = null;
     }
     setJob({status: 'idle'});
-  }, [prefs.serverToken, prefs.serverUrl]);
+  }, [handleCancelQueueDownloads, prefs.serverToken, prefs.serverUrl]);
 
   const handleSaveOrDownload = useCallback(
     async (item: ExportItem) => {
@@ -1889,6 +1908,14 @@ export default function App() {
           return Download;
         case 'open:video_editor':
           return Film;
+        case 'open:audio_studio':
+          return Music;
+        case 'open:image_pro':
+          return Contrast;
+        case 'open:pdf_archive':
+          return FileArchive;
+        case 'open:doc_viewer':
+          return FileText;
         case 'open:convert':
           return ArrowLeftRight;
         case 'open:tools':
@@ -2418,6 +2445,35 @@ export default function App() {
       }
       return;
     }
+    if (id === 'open:audio_studio') {
+      setJob({status: 'idle'});
+      handleOpenProSuite('audio_studio');
+      return;
+    }
+    if (id === 'open:image_pro') {
+      setJob({status: 'idle'});
+      handleOpenProSuite('image_pro');
+      return;
+    }
+    if (id === 'open:pdf_archive') {
+      setJob({status: 'idle'});
+      const hasZip = files.some((f) => f.kind === 'archive' || fileExtLower(f.name) === 'zip');
+      handleOpenProSuite(hasZip ? 'archive' : 'pdf_organize');
+      return;
+    }
+    if (id === 'open:doc_viewer') {
+      const richDoc = files.find(
+        (f) => f.kind === 'document' || isRichDocumentExt(fileExtLower(f.name))
+      );
+      if (richDoc) {
+        void handleOpenSourcePreview(richDoc);
+      } else {
+        setToolMode(null);
+        setTab('studio');
+        wheelRichDocInputRef.current?.click();
+      }
+      return;
+    }
     if (id.startsWith('fmt:')) {
       const fmt = id.slice(4);
       openToolMode('convert', {format: fmt});
@@ -2539,6 +2595,21 @@ export default function App() {
             if (videoStudioDef) {
               openToolMode('tools', {serverTool: videoStudioDef});
             }
+          }
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={wheelRichDocInputRef}
+        type="file"
+        accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.tsv,.txt,.md,.json,.xml,.html,.htm,.srt,.vtt,.cube,.morph,.zip"
+        className="hidden"
+        onChange={(e) => {
+          const raw = e.target.files?.[0];
+          if (raw) {
+            const picked = buildPickedFile(raw);
+            addFiles([raw]);
+            void handleOpenSourcePreview(picked);
           }
           e.target.value = '';
         }}
@@ -2751,6 +2822,7 @@ export default function App() {
             onRunLocal={handleRunLocal}
             onRunServer={handleRunServer}
             onRunLink={handleRunLink}
+            onCancelQueue={handleCancelQueueDownloads}
             onOpenDocumentPreview={(f) => {
               void handleOpenSourcePreview(f);
             }}
@@ -3102,6 +3174,7 @@ export default function App() {
               title={wheelTitle}
               actions={wheelActions}
               lang={lang}
+              menuStyle={prefs.wheelMenuStyle ?? 'classic'}
               expWheelCenterHoldCustomize={Boolean(prefs.expWheelCenterHoldCustomize)}
               onDismiss={() => setWheelKind(null)}
               onSelect={handleWheelSelect}
@@ -3136,6 +3209,7 @@ export default function App() {
         open={showMainWheelCustomize}
         enabled={prefs.showQuickWheel !== false}
         items={prefs.mainWheelItems ?? DEFAULT_MAIN_WHEEL_ITEMS}
+        menuStyle={prefs.wheelMenuStyle ?? 'classic'}
         lang={lang}
         onToggleEnabled={(nextEnabled) => {
           setPrefs((prev) => ({...prev, showQuickWheel: nextEnabled}));
@@ -3146,11 +3220,15 @@ export default function App() {
         onChangeItems={(nextItems) => {
           setPrefs((prev) => ({...prev, mainWheelItems: nextItems}));
         }}
+        onChangeMenuStyle={(wheelMenuStyle) => {
+          setPrefs((prev) => ({...prev, wheelMenuStyle}));
+        }}
         onResetDefaults={() => {
           setPrefs((prev) => ({
             ...prev,
             showQuickWheel: true,
             mainWheelItems: DEFAULT_MAIN_WHEEL_ITEMS,
+            wheelMenuStyle: 'classic',
           }));
           showToast(t('WheelSettingsSavedToast', lang));
         }}
@@ -3162,6 +3240,7 @@ export default function App() {
         open={customizeModal.open}
         initialTab={customizeModal.tab}
         config={wheelConfig}
+        menuStyle={prefs.wheelMenuStyle ?? 'classic'}
         lang={lang}
         onChangeConfig={(updater) =>
           setPrefs((prev) => ({
@@ -3169,6 +3248,9 @@ export default function App() {
             wheelConfig: updater(prev.wheelConfig ?? DEFAULT_WHEEL_CONFIG),
           }))
         }
+        onChangeMenuStyle={(wheelMenuStyle) => {
+          setPrefs((prev) => ({...prev, wheelMenuStyle}));
+        }}
         onClose={() => setCustomizeModal((s) => ({...s, open: false}))}
         onShowToast={showToast}
       />

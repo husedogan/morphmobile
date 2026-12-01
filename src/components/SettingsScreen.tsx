@@ -24,6 +24,7 @@ import {
   Heart,
   Image as ImageIcon,
   Info,
+  KeyRound,
   Layers,
   Lock,
   Monitor,
@@ -67,11 +68,13 @@ import {
   VideoQualityPref,
   WHEEL_BURN_STYLES,
   WHEEL_INNER_STYLES,
+  WHEEL_MENU_STYLES,
   WHEEL_OUTER_SHAPES,
   WHEEL_SPIN_MODES,
   WheelBurnStylePref,
   WheelIconStylePref,
   WheelInnerStylePref,
+  WheelMenuStylePref,
   WheelSidePref,
   WheelSpinModePref,
   WheelSpinTriggerPref,
@@ -114,6 +117,8 @@ import {
   installOrUpdateEngineModule,
   runEngineSelfTest,
 } from '../engine/morphEnginesBridge';
+import {testDebridConnection} from '../engine/linkDownloader';
+import type {DebridAccountStatus, DebridProviderId} from '../engine/mediaUrlResolver';
 import {
   AppPermissionState,
   AppPermissionsSummary,
@@ -124,6 +129,7 @@ import {
 } from '../engine/nativeBridge';
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
 import {PWAInstallButton} from './PWAInstallButton';
+import {renderWheelMenuStylePreviewSvg} from './WheelMenu';
 import {
   WheelPolygonBorder,
   getWheelOuterShapeGeometry,
@@ -383,6 +389,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [diagExpanded, setDiagExpanded] = useState(false);
   const [serverExpanded, setServerExpanded] = useState(false);
   const [wheelExpanded, setWheelExpanded] = useState(false);
+  const [debridChecking, setDebridChecking] = useState(false);
+  const [debridCheckResult, setDebridCheckResult] = useState<DebridAccountStatus | null>(null);
 
   // Experimental tab visibility (persisted until user taps Lock/Hide) + password gate
   const EXP_UNLOCK_KEY = 'morph_exp_unlocked_v1';
@@ -1353,9 +1361,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 );
               }}
               aria-pressed={simpleMode}
-              className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
-                simpleMode ? 'bg-[var(--accent-soft)]/45' : 'hover:bg-[var(--inset)]/45'
-              }`}
+              data-active={simpleMode ? 'true' : 'false'}
+              className="morph-setting-row flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
             >
               <div className="flex min-w-0 items-center gap-2.5">
                 <span
@@ -1561,6 +1568,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 : legacyRoundInnerMap[wheelIconStyle] ?? 'auto';
             const activeOuterMeta = WHEEL_OUTER_SHAPES.find((s) => s.id === activeOuterId);
             const activeInnerMeta = WHEEL_INNER_STYLES.find((m) => m.id === effectiveInner);
+            const activeMenuStyle: WheelMenuStylePref = prefs.wheelMenuStyle ?? 'classic';
+            const activeMenuStyleMeta =
+              WHEEL_MENU_STYLES.find((m) => m.id === activeMenuStyle) ?? WHEEL_MENU_STYLES[0];
             const wheelEnabled = prefs.showQuickWheel !== false;
 
             const renderInnerSvg = (coreId: WheelInnerStylePref) => renderWheelInnerCoreSvg(coreId);
@@ -1653,6 +1663,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         {activeOuterMeta ? (lang === 'tr' ? activeOuterMeta.titleTr : activeOuterMeta.titleEn) : ''}
                         {' · '}
                         {activeInnerMeta ? (lang === 'tr' ? activeInnerMeta.titleTr : activeInnerMeta.titleEn) : ''}
+                        {' · '}
+                        {lang === 'tr' ? activeMenuStyleMeta.titleTr : activeMenuStyleMeta.titleEn}
                       </p>
                     </div>
                   </button>
@@ -1862,6 +1874,50 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           >
                             {renderInnerSvg(core.id)}
                           </svg>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Opened Pop-up Radial Wheel Design (6 — 3x2 grid across all viewports) */}
+                <div className="mt-3.5 border-t border-[var(--line)]/70 pt-3.5">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--ink)]">
+                      {lang === 'tr' ? 'Açılır Çark Tasarımı' : 'Opened Wheel Design'}
+                    </span>
+                    <span className="text-[11px] font-bold text-[var(--accent-text)]">
+                      {lang === 'tr' ? activeMenuStyleMeta.titleTr : activeMenuStyleMeta.titleEn}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {WHEEL_MENU_STYLES.map((styleItem) => {
+                      const selected = activeMenuStyle === styleItem.id;
+                      const styleTitle = lang === 'tr' ? styleItem.titleTr : styleItem.titleEn;
+                      return (
+                        <button
+                          key={styleItem.id}
+                          type="button"
+                          title={lang === 'tr' ? styleItem.descTr : styleItem.descEn}
+                          aria-label={styleTitle}
+                          onClick={() =>
+                            onChangePrefs((p) => ({
+                              ...p,
+                              wheelMenuStyle: styleItem.id,
+                            }))
+                          }
+                          className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-center transition-colors active:scale-[0.96] ${
+                            selected
+                              ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                              : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          <svg viewBox="0 0 28 28" fill="none" className="h-5.5 w-5.5 shrink-0">
+                            {renderWheelMenuStylePreviewSvg(styleItem.id)}
+                          </svg>
+                          <span className="break-normal text-[11px] font-semibold leading-tight [hyphens:none]">
+                            {styleTitle}
+                          </span>
                         </button>
                       );
                     })}
@@ -2101,10 +2157,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 role="switch"
                 aria-checked={reducedMotion}
+                data-active={reducedMotion ? 'true' : 'false'}
                 onClick={() => onChangePrefs((p) => ({...p, reducedMotion: !p.reducedMotion}))}
-                className={`flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
-                  reducedMotion ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                }`}
+                className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <span
@@ -2130,12 +2185,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 role="switch"
                 aria-checked={hapticsEnabled}
+                data-active={hapticsEnabled ? 'true' : 'false'}
                 onClick={() =>
                   onChangePrefs((p) => ({...p, hapticsEnabled: p.hapticsEnabled === false}))
                 }
-                className={`flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
-                  hapticsEnabled ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                }`}
+                className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <span
@@ -2161,12 +2215,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 role="switch"
                 aria-checked={showIntegratedEngines}
+                data-active={showIntegratedEngines ? 'true' : 'false'}
                 onClick={() =>
                   onChangePrefs((p) => ({...p, showIntegratedEngines: !p.showIntegratedEngines}))
                 }
-                className={`flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
-                  showIntegratedEngines ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                }`}
+                className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <span
@@ -2192,12 +2245,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 role="switch"
                 aria-checked={showToolLabels}
+                data-active={showToolLabels ? 'true' : 'false'}
                 onClick={() =>
                   onChangePrefs((p) => ({...p, showToolLabels: !p.showToolLabels}))
                 }
-                className={`flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
-                  showToolLabels ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                }`}
+                className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <span
@@ -2275,10 +2327,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               type="button"
               role="switch"
               aria-checked={Boolean(prefs.quickEnginePicker)}
+              data-active={prefs.quickEnginePicker ? 'true' : 'false'}
               onClick={() => onChangePrefs((p) => ({...p, quickEnginePicker: !p.quickEnginePicker}))}
-              className={`mt-3.5 flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] px-3.5 py-2.5 text-left transition-colors ${
-                prefs.quickEnginePicker ? 'bg-[var(--accent-soft)]/25' : 'bg-[var(--inset)] hover:bg-[var(--surface)]/45'
-              }`}
+              className="morph-setting-row mt-3.5 flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-left"
             >
               <div className="flex min-w-0 items-center gap-2.5">
                 <span
@@ -2484,10 +2535,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 role="switch"
                 aria-checked={wifiOnly}
+                data-active={wifiOnly ? 'true' : 'false'}
                 onClick={() => onChangePrefs((p) => ({...p, downloadWifiOnly: !p.downloadWifiOnly}))}
-                className={`flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
-                  wifiOnly ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                }`}
+                className="morph-setting-row flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <span
@@ -2515,12 +2565,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 role="switch"
                 aria-checked={autoFallback}
+                data-active={autoFallback ? 'true' : 'false'}
                 onClick={() =>
                   onChangePrefs((p) => ({...p, autoFallbackEngine: p.autoFallbackEngine === false}))
                 }
-                className={`flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
-                  autoFallback ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                }`}
+                className="morph-setting-row flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <span
@@ -3521,15 +3570,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         type="button"
                         role="switch"
                         aria-checked={checked}
+                        data-active={checked ? 'true' : 'false'}
                         onClick={() =>
                           onChangePrefs((p) => ({
                             ...p,
                             [item.key]: p[item.key] === false,
                           }))
                         }
-                        className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
-                          checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                        }`}
+                        className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
                       >
                         <div className="flex min-w-0 flex-1 items-start gap-2.5">
                           <span
@@ -3599,6 +3647,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       role="switch"
                       aria-checked={altEnabled}
+                      data-active={altEnabled ? 'true' : 'false'}
                       onClick={() => {
                         const next = !altEnabled;
                         onChangePrefs((p) => ({
@@ -3616,9 +3665,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               : 'Classic wheel system restored everywhere.'
                         );
                       }}
-                      className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
-                        altEnabled ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                      }`}
+                      className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
                     >
                       <div className="flex min-w-0 flex-1 items-start gap-2.5">
                         <span
@@ -3846,6 +3893,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       role="switch"
                       aria-checked={labelsEnabled}
+                      data-active={labelsEnabled ? 'true' : 'false'}
                       aria-label={
                         lang === 'tr' ? 'Stil yazılarını aç veya kapat' : 'Toggle launcher labels'
                       }
@@ -3859,9 +3907,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               : (p.expAltLauncherLabelMode ?? 'wrap'),
                         }))
                       }
-                      className={`flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
-                        labelsEnabled ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                      }`}
+                      className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
                     >
                       <div className="flex min-w-0 flex-1 items-start gap-2.5">
                         <span
@@ -4127,15 +4173,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       role="switch"
                       aria-checked={burnEnabled}
+                      data-active={burnEnabled ? 'true' : 'false'}
                       onClick={() =>
                         onChangePrefs((p) => ({
                           ...p,
                           expWheelBurnEffect: !p.expWheelBurnEffect,
                         }))
                       }
-                      className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
-                        burnEnabled ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                      }`}
+                      className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
                     >
                       <div className="flex min-w-0 flex-1 items-start gap-2.5">
                         <span
@@ -4315,6 +4360,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       role="switch"
                       aria-checked={spinEnabled}
+                      data-active={spinEnabled ? 'true' : 'false'}
                       onClick={() => {
                         const nextOn = !spinEnabled;
                         onChangePrefs((p) => ({
@@ -4323,9 +4369,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         }));
                         if (nextOn) setExpSpinDetailsOpen(true);
                       }}
-                      className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
-                        spinEnabled ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                      }`}
+                      className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
                     >
                       <div className="flex min-w-0 flex-1 items-start gap-2.5">
                         <span
@@ -4615,6 +4659,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           type="button"
                           role="switch"
                           aria-checked={checked}
+                          data-active={checked ? 'true' : 'false'}
                           onClick={() => {
                             const nextVal = !prefs[item.key];
                             onChangePrefs((p) => ({
@@ -4636,9 +4681,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               );
                             }
                           }}
-                          className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
-                            checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                          }`}
+                          className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
                         >
                           <div className="flex min-w-0 flex-1 items-start gap-2.5">
                             <span
@@ -5213,34 +5256,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         {coreSwitches.map((item) => {
                           const checked = item.defaultOn ? prefs[item.key] !== false : Boolean(prefs[item.key]);
                           const CoreIcon = item.Icon;
-                          const isSecondary = item.tone === 'secondary';
                           return (
                             <button
                               key={item.key}
                               type="button"
                               role="switch"
                               aria-checked={checked}
+                              data-active={checked ? 'true' : 'false'}
                               onClick={() =>
                                 onChangePrefs((p) => ({
                                   ...p,
                                   [item.key]: !checked,
                                 }))
                               }
-                              className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
-                                checked
-                                  ? isSecondary
-                                    ? 'bg-[var(--accent-end-soft)]/55'
-                                    : 'bg-[var(--accent-soft)]/55'
-                                  : 'hover:bg-[var(--surface)]/45'
-                              }`}
+                              className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
                             >
                               <div className="flex min-w-0 flex-1 items-start gap-2.5">
                                 <span
                                   className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
                                     checked
-                                      ? isSecondary
-                                        ? 'bg-[var(--accent-end-soft)] text-[var(--accent-end)]'
-                                        : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                                       : 'bg-[var(--surface)] text-[var(--muted)]'
                                   }`}
                                 >
@@ -5275,34 +5310,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         <div className="divide-y divide-[var(--line)]/55">
                           {coreDisplayCheckboxes.map((cb) => {
                             const DisplayIcon = cb.Icon;
-                            const isSecondary = cb.tone === 'secondary';
                             return (
                               <button
                                 key={cb.key}
                                 type="button"
                                 role="checkbox"
                                 aria-checked={cb.checked}
+                                data-active={cb.checked ? 'true' : 'false'}
                                 onClick={() =>
                                   onChangePrefs((p) => ({
                                     ...p,
                                     [cb.key]: !cb.checked,
                                   }))
                                 }
-                                className={`flex min-h-[50px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-[var(--surface)]/70 ${
-                                  cb.checked
-                                    ? isSecondary
-                                      ? 'bg-[var(--accent-end-soft)]/55'
-                                      : 'bg-[var(--accent-soft)]/55'
-                                    : 'hover:bg-[var(--surface)]/45'
-                                }`}
+                                className="morph-setting-row flex min-h-[50px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
                               >
                                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                                   <span
                                     className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
                                       cb.checked
-                                        ? isSecondary
-                                          ? 'bg-[var(--accent-end-soft)] text-[var(--accent-end)]'
-                                          : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                                         : 'bg-[var(--surface)] text-[var(--muted)]'
                                     }`}
                                   >
@@ -5320,9 +5347,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 <span
                                   className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
                                     cb.checked
-                                      ? isSecondary
-                                        ? 'border-[var(--accent-end)] bg-[var(--accent-end)] text-white shadow-sm'
-                                        : 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
+                                      ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
                                       : 'border-[var(--line)] bg-[var(--surface)]'
                                   }`}
                                 >
@@ -5383,15 +5408,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 type="button"
                                 role="checkbox"
                                 aria-checked={cb.checked}
+                                data-active={cb.checked ? 'true' : 'false'}
                                 onClick={() =>
                                   onChangePrefs((p) => ({
                                     ...p,
                                     [cb.key]: !cb.checked,
                                   }))
                                 }
-                                className={`flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors active:bg-[var(--surface)]/70 ${
-                                  cb.checked ? 'bg-[var(--accent-soft)]/35' : 'hover:bg-[var(--surface)]/45'
-                                }`}
+                                className="morph-setting-row flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
                               >
                                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                                   <span
@@ -5552,15 +5576,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 type="button"
                                 role="checkbox"
                                 aria-checked={cb.checked}
+                                data-active={cb.checked ? 'true' : 'false'}
                                 onClick={() =>
                                   onChangePrefs((p) => ({
                                     ...p,
                                     [cb.key]: !cb.checked,
                                   }))
                                 }
-                                className={`flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors active:bg-[var(--surface)]/70 ${
-                                  cb.checked ? 'bg-[var(--accent-soft)]/35' : 'hover:bg-[var(--surface)]/45'
-                                }`}
+                                className="morph-setting-row flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
                               >
                                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                                   <span
@@ -5678,15 +5701,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               type="button"
                               role="switch"
                               aria-checked={checked}
+                              data-active={checked ? 'true' : 'false'}
                               onClick={() =>
                                 onChangePrefs((p) => ({
                                   ...p,
                                   [sw.key]: !checked,
                                 }))
                               }
-                              className={`flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
-                                checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                              }`}
+                              className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
                             >
                               <div className="flex min-w-0 flex-1 items-start gap-2.5">
                                 <span
@@ -5714,6 +5736,267 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           );
                         })}
                       </div>
+
+                      {/* Cloud & Debrid Resolvers Card */}
+                      {(() => {
+                        const extraCloudOn = prefs.expDlExtraCloudResolvers !== false;
+                        const debridBridgeOn = Boolean(prefs.expDlDebridBridge);
+                        const activeCloudCount = (extraCloudOn ? 1 : 0) + (debridBridgeOn ? 1 : 0);
+                        const activeDebridProvider: DebridProviderId =
+                          prefs.proDlDebridProvider === 'alldebrid' ? 'alldebrid' : 'realdebrid';
+                        const debridKey = prefs.proDlDebridApiKey || '';
+
+                        return (
+                          <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                            <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/65 px-3.5 py-2.5">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <Cloud className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                                <span className="break-normal text-[11px] font-bold text-[var(--ink)]">
+                                  {lang === 'tr' ? 'Bulut & Debrid Çözücüler' : 'Cloud & Debrid Resolvers'}
+                                </span>
+                              </div>
+                              <span className="font-mono-num shrink-0 text-[10.5px] font-bold text-[var(--accent-text)]">
+                                {activeCloudCount}/2
+                              </span>
+                            </div>
+
+                            <div className="divide-y divide-[var(--line)]/55">
+                              {/* Toggle 1: Extended Cloud Resolvers */}
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={extraCloudOn}
+                                data-active={extraCloudOn ? 'true' : 'false'}
+                                onClick={() =>
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    expDlExtraCloudResolvers: !extraCloudOn,
+                                  }))
+                                }
+                                className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
+                              >
+                                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                  <span
+                                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                      extraCloudOn
+                                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                                    }`}
+                                  >
+                                    <Cloud className="h-3.5 w-3.5" />
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                                      {lang === 'tr' ? 'Ek Bulut Çözücüleri' : 'Extended Cloud Resolvers'}
+                                    </p>
+                                    <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
+                                      {lang === 'tr'
+                                        ? 'Google Drive büyük dosya onayı, Dropbox, Krakenfiles, 1fichier, Qiwi ve Workupload için doğrudan çözümleme.'
+                                        : 'Direct resolution for Google Drive confirmation bypass, Dropbox, Krakenfiles, 1fichier, Qiwi & Workupload.'}
+                                    </p>
+                                  </div>
+                                </div>
+                                <span className="morph-switch shrink-0" data-checked={extraCloudOn ? 'true' : 'false'}>
+                                  <span className="morph-switch-thumb" />
+                                </span>
+                              </button>
+
+                              {/* Toggle 2: Personal Debrid Bridge */}
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={debridBridgeOn}
+                                data-active={debridBridgeOn ? 'true' : 'false'}
+                                onClick={() => {
+                                  const nextOn = !debridBridgeOn;
+                                  setDebridCheckResult(null);
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    expDlDebridBridge: nextOn,
+                                    proDlDebridProvider:
+                                      nextOn && (!p.proDlDebridProvider || p.proDlDebridProvider === 'none')
+                                        ? 'realdebrid'
+                                        : p.proDlDebridProvider,
+                                  }));
+                                }}
+                                className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
+                              >
+                                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                  <span
+                                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                      debridBridgeOn
+                                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                                    }`}
+                                  >
+                                    <KeyRound className="h-3.5 w-3.5" />
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                                      {lang === 'tr' ? 'Kişisel Debrid Anahtarı' : 'Personal Debrid API Key'}
+                                    </p>
+                                    <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
+                                      {lang === 'tr'
+                                        ? 'Kendi Real-Debrid veya AllDebrid API anahtarınızla dosya barındırıcıları ve premium bağlantıları açar.'
+                                        : 'Unlocks supported file hosters using your own Real-Debrid or AllDebrid API key.'}
+                                    </p>
+                                  </div>
+                                </div>
+                                <span className="morph-switch shrink-0" data-checked={debridBridgeOn ? 'true' : 'false'}>
+                                  <span className="morph-switch-thumb" />
+                                </span>
+                              </button>
+                            </div>
+
+                            {/* Debrid Provider & Masked Key Configuration Sub-panel */}
+                            {debridBridgeOn && (
+                              <div className="space-y-2.5 border-t border-[var(--line)]/65 bg-[var(--surface)]/45 p-3.5">
+                                <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                                  {(
+                                    [
+                                      {id: 'realdebrid' as const, label: 'Real-Debrid'},
+                                      {id: 'alldebrid' as const, label: 'AllDebrid'},
+                                    ] as const
+                                  ).map((prov) => {
+                                    const active = activeDebridProvider === prov.id;
+                                    return (
+                                      <button
+                                        key={prov.id}
+                                        type="button"
+                                        aria-pressed={active}
+                                        onClick={() => {
+                                          setDebridCheckResult(null);
+                                          onChangePrefs((p) => ({
+                                            ...p,
+                                            proDlDebridProvider: prov.id,
+                                          }));
+                                        }}
+                                        className={`flex min-h-[42px] items-center justify-center rounded-lg border px-2 break-normal text-[11.5px] font-bold transition-all active:scale-[0.98] ${
+                                          active
+                                            ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                                            : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                        }`}
+                                      >
+                                        {prov.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="space-y-1.5">
+                                  <label className="block break-normal text-[10.5px] font-bold text-[var(--muted)]">
+                                    {activeDebridProvider === 'realdebrid'
+                                      ? lang === 'tr'
+                                        ? 'Real-Debrid API Anahtarı'
+                                        : 'Real-Debrid API Token'
+                                      : lang === 'tr'
+                                        ? 'AllDebrid API Anahtarı'
+                                        : 'AllDebrid API Key'}
+                                  </label>
+                                  <input
+                                    type="password"
+                                    autoComplete="off"
+                                    spellCheck={false}
+                                    value={debridKey}
+                                    onChange={(e) => {
+                                      const nextVal = e.target.value;
+                                      setDebridCheckResult(null);
+                                      onChangePrefs((p) => ({
+                                        ...p,
+                                        proDlDebridProvider: activeDebridProvider,
+                                        proDlDebridApiKey: nextVal,
+                                      }));
+                                    }}
+                                    placeholder={
+                                      lang === 'tr'
+                                        ? 'API anahtarınızı buraya yapıştırın'
+                                        : 'Paste your API key here'
+                                    }
+                                    className="min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-mono text-xs text-[var(--ink)] placeholder:font-sans placeholder:text-[var(--muted)]/70 focus:border-[var(--accent)] focus:outline-none"
+                                  />
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={debridChecking || !debridKey.trim()}
+                                    onClick={async () => {
+                                      setDebridChecking(true);
+                                      setDebridCheckResult(null);
+                                      try {
+                                        const res = await testDebridConnection(activeDebridProvider, debridKey);
+                                        setDebridCheckResult(res);
+                                      } finally {
+                                        setDebridChecking(false);
+                                      }
+                                    }}
+                                    className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/55 bg-[var(--accent-soft)] px-3 py-2 break-normal text-[11.5px] font-bold text-[var(--accent-text)] transition-all active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    {debridChecking ? (
+                                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      <ShieldCheck className="h-3.5 w-3.5" />
+                                    )}
+                                    <span>
+                                      {debridChecking
+                                        ? lang === 'tr'
+                                          ? 'Doğrulanıyor…'
+                                          : 'Verifying…'
+                                        : lang === 'tr'
+                                          ? 'Anahtarı Doğrula'
+                                          : 'Verify Key'}
+                                    </span>
+                                  </button>
+
+                                  {debridKey.trim().length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDebridCheckResult(null);
+                                        onChangePrefs((p) => ({
+                                          ...p,
+                                          proDlDebridApiKey: '',
+                                        }));
+                                      }}
+                                      className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 break-normal text-[11.5px] font-bold text-[var(--muted)] transition-all hover:border-rose-400/50 hover:text-rose-400 active:scale-[0.98]"
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                      <span>{lang === 'tr' ? 'Temizle' : 'Clear'}</span>
+                                    </button>
+                                  )}
+                                </div>
+
+                                {debridCheckResult && (
+                                  <div
+                                    className={`rounded-xl border px-3 py-2 text-[11px] leading-snug ${
+                                      debridCheckResult.ok
+                                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                                        : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                                    }`}
+                                  >
+                                    {debridCheckResult.ok ? (
+                                      <p className="break-normal font-semibold">
+                                        {lang === 'tr'
+                                          ? `Bağlandı: ${debridCheckResult.username || 'Hesap'} · ${
+                                              debridCheckResult.isPremium ? 'Premium' : 'Ücretsiz'
+                                            }${debridCheckResult.expiresAt ? ` (${debridCheckResult.expiresAt})` : ''}`
+                                          : `Connected: ${debridCheckResult.username || 'Account'} · ${
+                                              debridCheckResult.isPremium ? 'Premium' : 'Free'
+                                            }${debridCheckResult.expiresAt ? ` (${debridCheckResult.expiresAt})` : ''}`}
+                                      </p>
+                                    ) : (
+                                      <p className="break-normal font-semibold">
+                                        {debridCheckResult.error ||
+                                          (lang === 'tr' ? 'Doğrulama başarısız.' : 'Verification failed.')}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 
@@ -5736,15 +6019,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 type="button"
                                 role="switch"
                                 aria-checked={checked}
+                                data-active={checked ? 'true' : 'false'}
                                 onClick={() =>
                                   onChangePrefs((p) => ({
                                     ...p,
                                     [item.key]: !checked,
                                   }))
                                 }
-                                className={`flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
-                                  checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                                }`}
+                                className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
                               >
                                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
                                   <span
@@ -5790,15 +6072,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 type="button"
                                 role="switch"
                                 aria-checked={checked}
+                                data-active={checked ? 'true' : 'false'}
                                 onClick={() =>
                                   onChangePrefs((p) => ({
                                     ...p,
                                     [item.key]: !checked,
                                   }))
                                 }
-                                className={`flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
-                                  checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-                                }`}
+                                className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
                               >
                                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
                                   <span

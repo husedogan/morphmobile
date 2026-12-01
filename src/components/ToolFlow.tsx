@@ -487,7 +487,8 @@ interface ToolFlowProps {
   onBack: () => void;
   onRunLocal: (tool: ToolId, title: string, options: ToolOptions) => void;
   onRunServer: (tool: ServerToolDef, options: Record<string, string>) => void;
-  onRunLink: (url: string, options: Record<string, string>) => void;
+  onRunLink: (url: string, options: Record<string, string>) => void | Promise<void>;
+  onCancelQueue?: () => void;
   onOpenSettings: () => void;
   onOpenDocumentPreview?: (file: PickedFile) => void;
   onOpenPdfPro?: (tab: 'pdf_organize' | 'pdf_sign', file?: PickedFile) => void;
@@ -665,6 +666,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
   onRunLocal,
   onRunServer,
   onRunLink,
+  onCancelQueue,
   onOpenSettings,
   onOpenDocumentPreview,
   onOpenPdfPro,
@@ -764,6 +766,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         onOpenSettings={onOpenSettings}
         onBack={onBack}
         onRun={onRunLink}
+        onCancelQueue={onCancelQueue}
       />
     );
   }

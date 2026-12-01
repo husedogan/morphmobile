@@ -247,9 +247,8 @@ const ToggleRow: React.FC<{
     onClick={onToggle}
     role="switch"
     aria-checked={checked}
-    className={`flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-[var(--surface)]/70 ${
-      checked ? 'bg-[var(--accent-soft)]/25' : 'hover:bg-[var(--surface)]/45'
-    }`}
+    data-active={checked ? 'true' : 'false'}
+    className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
   >
     <div className="flex min-w-0 flex-1 items-center gap-2.5">
       {icon && (
@@ -1421,6 +1420,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                     key={model.id}
                     type="button"
                     aria-pressed={selected}
+                    data-active={selected ? 'true' : 'false'}
                     onClick={() =>
                       onChangePrefs((p) => {
                         const cur = p.proAudioEffectQueue ?? [];
@@ -1430,9 +1430,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                         return {...p, proAudioEffectQueue: next};
                       })
                     }
-                    className={`flex min-h-[50px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-[var(--surface)]/70 ${
-                      selected ? 'bg-[var(--accent-soft)]/30' : 'hover:bg-[var(--surface)]/45'
-                    }`}
+                    className="morph-setting-row flex min-h-[50px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <span

@@ -14,15 +14,20 @@ import {
   DEFAULT_MAIN_WHEEL_ITEMS,
   MAX_WHEEL_SLICES,
   MainWheelCategory,
+  WHEEL_MENU_STYLES,
+  WheelMenuStylePref,
 } from '../data/models';
+import {renderWheelMenuStylePreviewSvg} from './WheelMenu';
 
 interface MainWheelCustomizeModalProps {
   open: boolean;
   enabled: boolean;
   items: string[];
+  menuStyle?: WheelMenuStylePref;
   lang: Lang;
   onToggleEnabled: (nextEnabled: boolean) => void;
   onChangeItems: (nextItems: string[]) => void;
+  onChangeMenuStyle?: (nextStyle: WheelMenuStylePref) => void;
   onResetDefaults: () => void;
   onClose: () => void;
   onShowToast?: (msg: string) => void;
@@ -38,9 +43,11 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
   open,
   enabled,
   items,
+  menuStyle = 'classic',
   lang,
   onToggleEnabled,
   onChangeItems,
+  onChangeMenuStyle,
   onResetDefaults,
   onClose,
   onShowToast,
@@ -192,6 +199,49 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
               <span className="morph-switch-thumb" />
             </span>
           </button>
+
+          {/* Opened Radial Wheel Design Selector (6 styles in a 3x2 grid) */}
+          {onChangeMenuStyle && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[var(--muted)]">
+                  {lang === 'tr' ? 'Açılır Çark Tasarımı' : 'Opened Wheel Design'}
+                </p>
+                <span className="text-xs font-bold text-[var(--accent-text)]">
+                  {(() => {
+                    const meta =
+                      WHEEL_MENU_STYLES.find((m) => m.id === menuStyle) ?? WHEEL_MENU_STYLES[0];
+                    return lang === 'tr' ? meta.titleTr : meta.titleEn;
+                  })()}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {WHEEL_MENU_STYLES.map((styleItem) => {
+                  const selected = menuStyle === styleItem.id;
+                  const styleTitle = lang === 'tr' ? styleItem.titleTr : styleItem.titleEn;
+                  return (
+                    <button
+                      key={styleItem.id}
+                      type="button"
+                      onClick={() => onChangeMenuStyle(styleItem.id)}
+                      className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-center transition-colors active:scale-[0.97] ${
+                        selected
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <svg viewBox="0 0 28 28" fill="none" className="h-5 w-5 shrink-0">
+                        {renderWheelMenuStylePreviewSvg(styleItem.id)}
+                      </svg>
+                      <span className="break-normal text-[11px] font-semibold leading-tight [hyphens:none]">
+                        {styleTitle}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Active Selected Slices Summary & Quick Remove */}
           <div className="space-y-2">

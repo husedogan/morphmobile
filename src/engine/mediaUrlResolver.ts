@@ -1,3 +1,24 @@
+export type DebridProviderId = 'realdebrid' | 'alldebrid';
+
+export interface DebridConfig {
+  provider: DebridProviderId;
+  apiKey: string;
+}
+
+export interface DebridAccountStatus {
+  ok: boolean;
+  provider: DebridProviderId;
+  username?: string;
+  isPremium?: boolean;
+  expiresAt?: string;
+  error?: string;
+}
+
+export interface ResolvePlatformMediaOptions {
+  enableExtraCloudResolvers?: boolean;
+  debrid?: DebridConfig;
+}
+
 export interface ResolvedMediaTarget {
   url: string;
   suggestedName?: string;
@@ -6,11 +27,30 @@ export interface ResolvedMediaTarget {
   durationSec?: number;
   frameUrl?: string;
   isCloudflareBlocked?: boolean;
+  debridError?: string;
 }
 
 export interface HttpJsonFetcher {
-  fetchText(url: string, headers?: Record<string, string>): Promise<{status: number; text: string; finalUrl: string; contentType: string}>;
-  postJson?(url: string, body: unknown, headers?: Record<string, string>): Promise<{status: number; text: string}>;
+  fetchText(
+    url: string,
+    headers?: Record<string, string>
+  ): Promise<{
+    status: number;
+    text: string;
+    finalUrl: string;
+    contentType: string;
+    headers?: Record<string, string>;
+  }>;
+  postJson?(
+    url: string,
+    body: unknown,
+    headers?: Record<string, string>
+  ): Promise<{status: number; text: string; headers?: Record<string, string>}>;
+  postForm?(
+    url: string,
+    fields: Record<string, string>,
+    headers?: Record<string, string>
+  ): Promise<{status: number; text: string; finalUrl?: string; headers?: Record<string, string>}>;
 }
 
 declare const __MORPH_VERSION__: string | undefined;
@@ -18,7 +58,7 @@ declare const __MORPH_VERSION__: string | undefined;
 const MORPH_AGENT_VERSION =
   typeof __MORPH_VERSION__ === 'string' && __MORPH_VERSION__.trim().length > 0
     ? __MORPH_VERSION__
-    : '1.2.71';
+    : '1.2.73';
 
 export const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
@@ -31,6 +71,21 @@ export function sanitizeSuggestedBase(raw: string, fallback = 'morph-media'): st
     .slice(0, 64)
     .replace(/\s+/g, '-');
   return cleaned || fallback;
+}
+
+export function sanitizeSuggestedFilename(raw: string, fallback = 'morph-file'): string {
+  const trimmed = raw
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+    .trim();
+  if (!trimmed) return fallback;
+  const dotIdx = trimmed.lastIndexOf('.');
+  if (dotIdx > 0 && dotIdx < trimmed.length - 1 && trimmed.length - dotIdx <= 12) {
+    const ext = trimmed.slice(dotIdx).replace(/[^A-Za-z0-9.]/g, '');
+    const base = trimmed.slice(0, dotIdx).slice(0, 88).trim().replace(/\s+/g, '-');
+    return `${base || fallback}${ext}`;
+  }
+  return trimmed.slice(0, 96).replace(/\s+/g, '-') || fallback;
 }
 
 export function rewriteCloudDirectUrl(rawUrl: string): string {
@@ -280,6 +335,24 @@ export function resolveMediaFromHtml(html: string, mode: string, baseUrl: string
     if (vidMatch?.[1]) candidates.push(vidMatch[1].replace(/&amp;/g, '&'));
   }
 
+  // Google Drive virus-scan / large-file confirmation form fallback
+  if (/drive\.google\.com|drive\.usercontent\.google\.com/i.test(baseUrl) && /id=["']download-form["']/i.test(html)) {
+    const formMatch = html.match(/<form[^>]+id=["']download-form["'][^>]+action=["']([^"']+)["'][^>]*>([\s\S]*?)<\/form>/i);
+    if (formMatch?.[1]) {
+      try {
+        const targetAction = new URL(formMatch[1].replace(/&amp;/g, '&'), baseUrl);
+        const inputRe = /<input[^>]+name=["']([^"']+)["'][^>]+value=["']([^"']*)["'][^>]*>/gi;
+        let inp: RegExpExecArray | null;
+        while ((inp = inputRe.exec(formMatch[2])) !== null) {
+          targetAction.searchParams.set(inp[1], inp[2]);
+        }
+        return targetAction.toString();
+      } catch {
+        // Ignore malformed drive form
+      }
+    }
+  }
+
   const isPlaceholderAsset = (u: string): boolean => {
     const lower = u.toLowerCase();
     return (
@@ -394,12 +467,209 @@ function unescapeJsonString(raw: string): string {
     .replace(/&amp;/g, '&');
 }
 
+function sanitizeDebridKey(raw: string): string {
+  return raw.replace(/[\r\n\t\0\s]+/g, '').trim().slice(0, 256);
+}
+
+export async function verifyDebridAccount(
+  debrid: DebridConfig,
+  http: HttpJsonFetcher
+): Promise<DebridAccountStatus> {
+  const key = sanitizeDebridKey(debrid.apiKey || '');
+  if (!key) {
+    return {
+      ok: false,
+      provider: debrid.provider,
+      error: 'Debrid API anahtarı boş olamaz.',
+    };
+  }
+  try {
+    if (debrid.provider === 'realdebrid') {
+      const res = await http.fetchText('https://api.real-debrid.com/rest/1.0/user', {
+        Authorization: `Bearer ${key}`,
+        Accept: 'application/json',
+        'User-Agent': BROWSER_USER_AGENT,
+      });
+      if (res.status === 401 || res.status === 403) {
+        return {
+          ok: false,
+          provider: 'realdebrid',
+          error: 'Real-Debrid API anahtarı geçersiz veya yetkisi iptal edilmiş.',
+        };
+      }
+      if (res.status < 200 || res.status >= 300 || !res.text) {
+        return {
+          ok: false,
+          provider: 'realdebrid',
+          error: `Real-Debrid doğrulama yanıtı alınamadı (HTTP ${res.status}).`,
+        };
+      }
+      const data = JSON.parse(res.text) as {
+        username?: string;
+        type?: string;
+        expiration?: string;
+      };
+      return {
+        ok: true,
+        provider: 'realdebrid',
+        username: data.username || 'Real-Debrid',
+        isPremium: data.type === 'premium',
+        expiresAt: data.expiration ? String(data.expiration).slice(0, 10) : undefined,
+      };
+    }
+
+    const res = await http.fetchText('https://api.alldebrid.com/v4/user?agent=MorphMobile', {
+      Authorization: `Bearer ${key}`,
+      Accept: 'application/json',
+      'User-Agent': BROWSER_USER_AGENT,
+    });
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        provider: 'alldebrid',
+        error: 'AllDebrid API anahtarı geçersiz veya süresi dolmuş.',
+      };
+    }
+    if (!res.text) {
+      return {
+        ok: false,
+        provider: 'alldebrid',
+        error: `AllDebrid doğrulama yanıtı alınamadı (HTTP ${res.status}).`,
+      };
+    }
+    const json = JSON.parse(res.text) as {
+      status?: string;
+      error?: {code?: string; message?: string};
+      data?: {user?: {username?: string; isPremium?: boolean; premiumUntil?: number}};
+    };
+    if (json.status !== 'success') {
+      return {
+        ok: false,
+        provider: 'alldebrid',
+        error: json.error?.message || 'AllDebrid API anahtarı doğrulanamadı.',
+      };
+    }
+    const u = json.data?.user;
+    const expiresAt =
+      typeof u?.premiumUntil === 'number' && u.premiumUntil > 0
+        ? new Date(u.premiumUntil * 1000).toISOString().slice(0, 10)
+        : undefined;
+    return {
+      ok: true,
+      provider: 'alldebrid',
+      username: u?.username || 'AllDebrid',
+      isPremium: Boolean(u?.isPremium),
+      expiresAt,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      provider: debrid.provider,
+      error: err instanceof Error ? err.message : 'Debrid bağlantı hatası.',
+    };
+  }
+}
+
+export async function resolveViaDebrid(
+  normalizedUrl: string,
+  debrid: DebridConfig,
+  http: HttpJsonFetcher
+): Promise<ResolvedMediaTarget | null> {
+  const key = sanitizeDebridKey(debrid.apiKey || '');
+  if (!key) return null;
+
+  try {
+    if (debrid.provider === 'realdebrid') {
+      if (!http.postForm) return null;
+      const res = await http.postForm(
+        'https://api.real-debrid.com/rest/1.0/unrestrict/link',
+        {link: normalizedUrl},
+        {
+          Authorization: `Bearer ${key}`,
+          Accept: 'application/json',
+          'User-Agent': BROWSER_USER_AGENT,
+        }
+      );
+      if (res.status === 401 || res.status === 403) {
+        return {
+          url: normalizedUrl,
+          debridError: 'Real-Debrid API anahtarı geçersiz veya süresi dolmuş. Ayarlar > Deneysel bölümünden kontrol edin.',
+        };
+      }
+      if (res.status >= 200 && res.status < 300 && res.text) {
+        const json = JSON.parse(res.text) as {
+          download?: string;
+          filename?: string;
+          filesize?: number;
+        };
+        if (json.download && /^https?:\/\//i.test(json.download)) {
+          return {
+            url: json.download,
+            suggestedName: json.filename ? sanitizeSuggestedFilename(json.filename, 'debrid-file') : undefined,
+            expectedBytes: typeof json.filesize === 'number' && json.filesize > 0 ? json.filesize : undefined,
+          };
+        }
+      }
+      return null;
+    }
+
+    const apiUrl = `https://api.alldebrid.com/v4/link/unlock?agent=MorphMobile&link=${encodeURIComponent(normalizedUrl)}`;
+    const res = await http.fetchText(apiUrl, {
+      Authorization: `Bearer ${key}`,
+      Accept: 'application/json',
+      'User-Agent': BROWSER_USER_AGENT,
+    });
+    if (res.status === 401 || res.status === 403) {
+      return {
+        url: normalizedUrl,
+        debridError: 'AllDebrid API anahtarı geçersiz veya süresi dolmuş. Ayarlar > Deneysel bölümünden kontrol edin.',
+      };
+    }
+    if (res.text) {
+      const json = JSON.parse(res.text) as {
+        status?: string;
+        error?: {code?: string; message?: string};
+        data?: {link?: string; filename?: string; filesize?: number};
+      };
+      if (
+        json.error?.code === 'AUTH_BAD_APIKEY' ||
+        json.error?.code === 'AUTH_MISSING_APIKEY' ||
+        json.error?.code === 'AUTH_USER_BANNED'
+      ) {
+        return {
+          url: normalizedUrl,
+          debridError: json.error.message || 'AllDebrid API anahtarı geçersiz.',
+        };
+      }
+      if (json.status === 'success' && json.data?.link && /^https?:\/\//i.test(json.data.link)) {
+        return {
+          url: json.data.link,
+          suggestedName: json.data.filename ? sanitizeSuggestedFilename(json.data.filename, 'debrid-file') : undefined,
+          expectedBytes: typeof json.data.filesize === 'number' && json.data.filesize > 0 ? json.data.filesize : undefined,
+        };
+      }
+    }
+  } catch {
+    // Allow direct cloud resolvers to run as fallback on transient errors
+  }
+  return null;
+}
+
 export async function resolvePlatformMedia(
   normalizedUrl: string,
   mode: string,
   http: HttpJsonFetcher,
-  preferredQuality?: string
+  preferredQuality?: string,
+  options?: ResolvePlatformMediaOptions
 ): Promise<ResolvedMediaTarget | null> {
+  // 0. Optional Personal Debrid Bridge (Real-Debrid / AllDebrid) for cloud & file-host links
+  if (options?.debrid?.apiKey?.trim() && mode !== 'thumbnail' && !isSocialPlatformUrl(normalizedUrl)) {
+    const debridResolved = await resolveViaDebrid(normalizedUrl, options.debrid, http);
+    if (debridResolved) {
+      return debridResolved;
+    }
+  }
+
   // 1. TikTok (HD watermark-free MP4, MP3 music, or cover via TikWM API)
   if (isTikTokUrl(normalizedUrl)) {
     try {
@@ -863,6 +1133,454 @@ export async function resolvePlatformMedia(
         }
       }
     }
+  }
+
+  // 6. Pixeldrain (pixeldrain.com/u/<id>, /api/file/<id>)
+  try {
+    const pu = new URL(normalizedUrl);
+    const phost = pu.hostname.toLowerCase().replace(/^www\./, '');
+    if (phost === 'pixeldrain.com' || phost === 'pixeldrain.dev') {
+      const m = pu.pathname.match(/\/(?:u|l|api\/file)\/([A-Za-z0-9_-]{4,32})/i);
+      const fileId = m?.[1];
+      if (fileId) {
+        if (mode === 'thumbnail') {
+          return {
+            url: `https://pixeldrain.com/api/file/${fileId}/thumbnail`,
+            suggestedName: `pixeldrain-${fileId}.jpg`,
+          };
+        }
+        let suggestedName = `pixeldrain-${fileId}`;
+        let expectedBytes: number | undefined;
+        try {
+          const infoRes = await http.fetchText(`https://pixeldrain.com/api/file/${fileId}/info`, {
+            Accept: 'application/json',
+            'User-Agent': BROWSER_USER_AGENT,
+          });
+          if (infoRes.status >= 200 && infoRes.status < 300 && infoRes.text) {
+            const info = JSON.parse(infoRes.text) as {success?: boolean; name?: string; size?: number};
+            if (info?.name) suggestedName = sanitizeSuggestedFilename(String(info.name), suggestedName);
+            if (typeof info?.size === 'number' && info.size > 0) expectedBytes = info.size;
+          }
+        } catch {
+          // Proceed with direct download endpoint
+        }
+        return {
+          url: `https://pixeldrain.com/api/file/${fileId}?download`,
+          suggestedName,
+          expectedBytes,
+          headers: {Referer: 'https://pixeldrain.com/'},
+        };
+      }
+    }
+
+    // 7. Gofile (gofile.io/d/<id> via public guest account + contents API)
+    if (phost === 'gofile.io' && http.postJson) {
+      const gm = pu.pathname.match(/\/d\/([A-Za-z0-9_-]{4,32})/i);
+      const contentId = gm?.[1];
+      if (contentId) {
+        try {
+          const accRes = await http.postJson(
+            'https://api.gofile.io/accounts',
+            {},
+            {Accept: 'application/json', 'User-Agent': BROWSER_USER_AGENT}
+          );
+          if (accRes.status >= 200 && accRes.status < 300 && accRes.text) {
+            const accJson = JSON.parse(accRes.text) as {status?: string; data?: {token?: string}};
+            const token = accJson?.data?.token;
+            if (token) {
+              const cRes = await http.fetchText(
+                `https://api.gofile.io/contents/${encodeURIComponent(contentId)}?wt=4fd6sg89d7s6`,
+                {
+                  Authorization: `Bearer ${token}`,
+                  Accept: 'application/json',
+                  'User-Agent': BROWSER_USER_AGENT,
+                  Origin: 'https://gofile.io',
+                  Referer: 'https://gofile.io/',
+                }
+              );
+              if (cRes.status >= 200 && cRes.status < 300 && cRes.text) {
+                const cJson = JSON.parse(cRes.text) as {
+                  status?: string;
+                  data?: {
+                    children?: Record<string, {type?: string; name?: string; size?: number; link?: string}>;
+                  };
+                };
+                const children = Object.values(cJson?.data?.children || {}).filter(
+                  (c) => c && c.type === 'file' && typeof c.link === 'string' && /^https?:\/\//i.test(c.link)
+                );
+                children.sort((a, b) => (Number(b.size) || 0) - (Number(a.size) || 0));
+                const best = children[0];
+                if (best?.link) {
+                  return {
+                    url: best.link,
+                    suggestedName: best.name ? sanitizeSuggestedFilename(best.name, `gofile-${contentId}`) : `gofile-${contentId}`,
+                    expectedBytes: Number(best.size) || undefined,
+                    headers: {
+                      Authorization: `Bearer ${token}`,
+                      Cookie: `accountToken=${token}`,
+                      Referer: 'https://gofile.io/',
+                    },
+                  };
+                }
+              }
+            }
+          }
+        } catch {
+          // Fall through to generic resolver
+        }
+      }
+    }
+
+    // 8. MediaFire (mediafire.com / mfi.re direct link & data-scrambled-url base64 extractor)
+    if (phost === 'mediafire.com' || phost.endsWith('.mediafire.com') || phost === 'mfi.re') {
+      try {
+        const mfRes = await http.fetchText(normalizedUrl, {
+          'User-Agent': BROWSER_USER_AGENT,
+          Accept: 'text/html,application/xhtml+xml',
+        });
+        if (mfRes.text) {
+          if (looksLikeCloudflareChallenge(mfRes.text)) {
+            return {url: normalizedUrl, isCloudflareBlocked: true};
+          }
+          let directUrl = '';
+          const scrambledMatch =
+            mfRes.text.match(/id=["']downloadButton["'][^>]+data-scrambled-url=["']([^"']+)["']/i) ||
+            mfRes.text.match(/data-scrambled-url=["']([^"']+)["'][^>]+id=["']downloadButton["']/i);
+          if (scrambledMatch?.[1]) {
+            try {
+              const decoded = atob(scrambledMatch[1].trim());
+              if (/^https?:\/\//i.test(decoded)) directUrl = decoded;
+            } catch {
+              // ignore invalid base64
+            }
+          }
+          if (!directUrl) {
+            const hrefMatch =
+              mfRes.text.match(/<a[^>]+id=["']downloadButton["'][^>]+href=["'](https?:\/\/[^"']+)["']/i) ||
+              mfRes.text.match(/<a[^>]+href=["'](https?:\/\/download\d+\.mediafire\.com\/[^"']+)["']/i) ||
+              mfRes.text.match(/(https?:\/\/download\d+\.mediafire\.com\/[^\s"'<>\\]+)/i);
+            if (hrefMatch?.[1]) directUrl = unescapeJsonString(hrefMatch[1]);
+          }
+          if (directUrl && /^https?:\/\//i.test(directUrl)) {
+            const rawTail = decodeURIComponent(directUrl.split('?')[0].split('/').pop() || '');
+            return {
+              url: directUrl,
+              suggestedName: rawTail ? sanitizeSuggestedFilename(rawTail, 'mediafire-file') : undefined,
+              headers: {Referer: mfRes.finalUrl || normalizedUrl},
+            };
+          }
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    // 9. Yandex Disk (disk.yandex.* / yadi.sk public resource API)
+    if (phost === 'yadi.sk' || phost.startsWith('disk.yandex.')) {
+      try {
+        const apiUrl = `https://cloud-api.yandex.net/v1/disk/public/resources?public_key=${encodeURIComponent(normalizedUrl)}`;
+        const yRes = await http.fetchText(apiUrl, {
+          Accept: 'application/json',
+          'User-Agent': BROWSER_USER_AGENT,
+        });
+        if (yRes.status >= 200 && yRes.status < 300 && yRes.text) {
+          const yJson = JSON.parse(yRes.text) as {file?: string; name?: string; size?: number; preview?: string};
+          const targetFile = mode === 'thumbnail' && yJson.preview ? yJson.preview : yJson.file;
+          if (targetFile && /^https?:\/\//i.test(targetFile)) {
+            return {
+              url: targetFile,
+              suggestedName: yJson.name ? sanitizeSuggestedFilename(yJson.name, 'yandex-file') : undefined,
+              expectedBytes: typeof yJson.size === 'number' && yJson.size > 0 ? yJson.size : undefined,
+            };
+          }
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    // 10. Buzzheavier (buzzheavier.com / bzzhr.co HTMX /download redirect)
+    if (phost === 'buzzheavier.com' || phost.endsWith('.buzzheavier.com') || phost === 'bzzhr.co') {
+      try {
+        const cleanPage = `${pu.origin}${pu.pathname}`.replace(/\/+$/, '');
+        const dlProbeUrl = cleanPage.endsWith('/download') ? cleanPage : `${cleanPage}/download`;
+        const bzRes = await http.fetchText(dlProbeUrl, {
+          'Hx-Request': 'true',
+          'Hx-Current-Url': cleanPage,
+          Referer: cleanPage,
+          'User-Agent': BROWSER_USER_AGENT,
+        });
+        const hxRedir = bzRes.headers?.['hx-redirect'] || bzRes.headers?.location || '';
+        let resolvedLink = hxRedir.trim();
+        if (!resolvedLink && bzRes.finalUrl && bzRes.finalUrl !== dlProbeUrl && !bzRes.finalUrl.endsWith('/download')) {
+          resolvedLink = bzRes.finalUrl;
+        }
+        if (!resolvedLink && bzRes.text) {
+          const hrefM = bzRes.text.match(/href=["'](https?:\/\/[^"']+\/dl\/[^"']+|https?:\/\/[^"']+\?[^"']*download[^"']*)["']/i);
+          if (hrefM?.[1]) resolvedLink = unescapeJsonString(hrefM[1]);
+        }
+        if (resolvedLink) {
+          const absUrl = new URL(resolvedLink, cleanPage).toString();
+          if (/^https?:\/\//i.test(absUrl)) {
+            const rawTail = decodeURIComponent(absUrl.split('?')[0].split('/').pop() || '');
+            return {
+              url: absUrl,
+              suggestedName: rawTail && rawTail.includes('.') ? sanitizeSuggestedFilename(rawTail) : undefined,
+              headers: {Referer: cleanPage},
+            };
+          }
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    // Extended Cloud Resolvers (togglable via Experimental > Link Downloader > Tools)
+    if (options?.enableExtraCloudResolvers !== false) {
+      // 11. Google Drive (drive.google.com / drive.usercontent.google.com — safe /view filename lookup + confirm=t direct URL)
+      if (phost === 'drive.google.com' || phost === 'drive.usercontent.google.com') {
+        const fileMatch = pu.pathname.match(/\/file\/d\/([A-Za-z0-9_-]{10,80})/i);
+        const fileId = fileMatch?.[1] || pu.searchParams.get('id');
+        if (fileId && /^[A-Za-z0-9_-]{10,80}$/.test(fileId)) {
+          if (mode === 'thumbnail') {
+            return {
+              url: `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w1600`,
+              suggestedName: `gdrive-${fileId}.jpg`,
+            };
+          }
+          let suggestedName = `gdrive-${fileId}`;
+          try {
+            // Fetch only the lightweight HTML viewer page (never buffers large binary payloads)
+            const viewRes = await http.fetchText(`https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`, {
+              'User-Agent': BROWSER_USER_AGENT,
+              Accept: 'text/html,application/xhtml+xml',
+            });
+            if (viewRes.text) {
+              const ogTitle = extractMetaTag(viewRes.text, ['og:title']);
+              const cleanTitle = ogTitle?.replace(/\s*-\s*Google Drive$/i, '').trim();
+              if (cleanTitle && cleanTitle !== 'Google Drive') {
+                suggestedName = sanitizeSuggestedFilename(cleanTitle, suggestedName);
+              }
+            }
+          } catch {
+            // Continue with direct usercontent download URL
+          }
+          return {
+            url: `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`,
+            suggestedName,
+          };
+        }
+      }
+
+      // 12. Dropbox (dropbox.com /scl/fi/... or /s/... -> dl=1 + clean filename)
+      if (phost === 'dropbox.com' || phost.endsWith('.dropbox.com')) {
+        const directU = new URL(normalizedUrl);
+        directU.searchParams.delete('dl');
+        directU.searchParams.set('dl', '1');
+        const rawTail = decodeURIComponent(directU.pathname.split('/').filter(Boolean).pop() || '');
+        return {
+          url: directU.toString(),
+          suggestedName: rawTail && rawTail.includes('.') ? sanitizeSuggestedFilename(rawTail) : undefined,
+        };
+      }
+
+      // 13. Krakenfiles (krakenfiles.com/view/... -> token form POST -> direct CDN link)
+      if (phost === 'krakenfiles.com' || phost.endsWith('.krakenfiles.com')) {
+        try {
+          const kfRes = await http.fetchText(normalizedUrl, {
+            'User-Agent': BROWSER_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+          });
+          if (kfRes.text) {
+            if (looksLikeCloudflareChallenge(kfRes.text)) {
+              return {url: normalizedUrl, isCloudflareBlocked: true};
+            }
+            const nameMatch = kfRes.text.match(/<span[^>]+class=["'][^"']*coin-name[^"']*["'][^>]*>([^<]+)</i);
+            const rawName = (nameMatch?.[1] || extractMetaTag(kfRes.text, ['og:title']) || '').trim();
+            const suggestedName = rawName ? sanitizeSuggestedFilename(rawName, 'kraken-file') : undefined;
+            const actionMatch =
+              kfRes.text.match(/<form[^>]+id=["']dl-form["'][^>]+action=["']([^"']+)["']/i) ||
+              kfRes.text.match(/action=["']([^"']*\/download\/[^"']+)["']/i);
+            const tokenMatch =
+              kfRes.text.match(/<input[^>]+name=["']token["'][^>]+value=["']([^"']+)["']/i) ||
+              kfRes.text.match(/<input[^>]+value=["']([^"']+)["'][^>]+name=["']token["']/i);
+            if (actionMatch?.[1] && tokenMatch?.[1] && http.postForm) {
+              const postUrl = new URL(actionMatch[1].replace(/&amp;/g, '&'), kfRes.finalUrl || normalizedUrl).toString();
+              const postRes = await http.postForm(
+                postUrl,
+                {token: tokenMatch[1].trim()},
+                {
+                  Referer: kfRes.finalUrl || normalizedUrl,
+                  Origin: 'https://krakenfiles.com',
+                  'X-Requested-With': 'XMLHttpRequest',
+                  Accept: 'application/json',
+                  'User-Agent': BROWSER_USER_AGENT,
+                }
+              );
+              if (postRes.status >= 200 && postRes.status < 300 && postRes.text) {
+                const postJson = JSON.parse(postRes.text) as {status?: string; url?: string};
+                if (postJson.url && /^https?:\/\//i.test(postJson.url)) {
+                  return {
+                    url: postJson.url,
+                    suggestedName,
+                    headers: {Referer: kfRes.finalUrl || normalizedUrl},
+                  };
+                }
+              }
+            }
+          }
+        } catch {
+          // Fall through
+        }
+      }
+
+      // 14. 1fichier (1fichier.com/?... -> adz hidden token submit -> direct CDN link)
+      if (phost === '1fichier.com' || phost.endsWith('.1fichier.com')) {
+        try {
+          const fRes = await http.fetchText(normalizedUrl, {
+            'User-Agent': BROWSER_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+          });
+          if (fRes.text) {
+            if (looksLikeCloudflareChallenge(fRes.text)) {
+              return {url: normalizedUrl, isCloudflareBlocked: true};
+            }
+            const nameMatch = fRes.text.match(/<td[^>]+class=["']normal["'][^>]*>\s*([^<\r\n]+?)\s*<\/td>/i);
+            const suggestedName = nameMatch?.[1]
+              ? sanitizeSuggestedFilename(nameMatch[1].trim(), '1fichier-file')
+              : undefined;
+            const directMatch = fRes.text.match(/href=["'](https?:\/\/[a-z0-9.-]+\.1fichier\.com\/[A-Za-z0-9_-]{8,})["']/i);
+            if (directMatch?.[1]) {
+              return {
+                url: directMatch[1],
+                suggestedName,
+                headers: {Referer: normalizedUrl},
+              };
+            }
+            const adzMatch =
+              fRes.text.match(/<input[^>]+name=["']adz["'][^>]+value=["']([^"']+)["']/i) ||
+              fRes.text.match(/<input[^>]+value=["']([^"']+)["'][^>]+name=["']adz["']/i);
+            if (adzMatch?.[1] && http.postForm) {
+              const postRes = await http.postForm(
+                fRes.finalUrl || normalizedUrl,
+                {adz: adzMatch[1].trim()},
+                {
+                  Referer: fRes.finalUrl || normalizedUrl,
+                  Origin: 'https://1fichier.com',
+                  'User-Agent': BROWSER_USER_AGENT,
+                }
+              );
+              if (postRes.text) {
+                const postLink = postRes.text.match(
+                  /href=["'](https?:\/\/[a-z0-9.-]+\.1fichier\.com\/[A-Za-z0-9_-]{8,})["']/i
+                );
+                if (postLink?.[1]) {
+                  return {
+                    url: postLink[1],
+                    suggestedName,
+                    headers: {Referer: normalizedUrl},
+                  };
+                }
+              }
+            }
+          }
+        } catch {
+          // Fall through
+        }
+      }
+
+      // 15. Qiwi.gg (qiwi.gg/file/<slug> -> spyderrock CDN / download anchor extractor)
+      if (phost === 'qiwi.gg' || phost.endsWith('.qiwi.gg')) {
+        try {
+          const qRes = await http.fetchText(normalizedUrl, {
+            'User-Agent': BROWSER_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+          });
+          if (qRes.text) {
+            if (looksLikeCloudflareChallenge(qRes.text)) {
+              return {url: normalizedUrl, isCloudflareBlocked: true};
+            }
+            const h1Match = qRes.text.match(/<h1[^>]*>([^<]+)<\/h1>/i);
+            const rawName = (h1Match?.[1] || extractMetaTag(qRes.text, ['og:title']) || '').trim();
+            const suggestedName = rawName ? sanitizeSuggestedFilename(rawName, 'qiwi-file') : undefined;
+            const cdnMatch =
+              qRes.text.match(/href=["'](https?:\/\/[^"']*spyderrock\.com\/[^"']+)["']/i) ||
+              qRes.text.match(/(https?:\/\/[a-z0-9.-]*spyderrock\.com\/[A-Za-z0-9._-]+)/i) ||
+              qRes.text.match(/href=["'](https?:\/\/[^"']+\?[^"']*download[^"']*)["']/i);
+            if (cdnMatch?.[1]) {
+              return {
+                url: unescapeJsonString(cdnMatch[1]),
+                suggestedName,
+                headers: {Referer: qRes.finalUrl || normalizedUrl},
+              };
+            }
+          }
+        } catch {
+          // Fall through
+        }
+      }
+
+      // 16. Workupload (workupload.com/file/<id> -> API getDownloadServer/<id>)
+      if (phost === 'workupload.com' || phost.endsWith('.workupload.com')) {
+        const wm = pu.pathname.match(/\/(?:file|start)\/([A-Za-z0-9_-]{5,32})/i);
+        const fileId = wm?.[1];
+        if (fileId) {
+          try {
+            const pageUrl = `https://workupload.com/file/${encodeURIComponent(fileId)}`;
+            const wRes = await http.fetchText(pageUrl, {
+              'User-Agent': BROWSER_USER_AGENT,
+              Accept: 'text/html,application/xhtml+xml',
+            });
+            const cookieHeader = wRes.headers?.['set-cookie']
+              ? wRes.headers['set-cookie']
+                  .split(/,(?=[^;]+=[^;]+)/)
+                  .map((c) => c.split(';')[0].trim())
+                  .filter(Boolean)
+                  .join('; ')
+              : '';
+            let suggestedName: string | undefined;
+            if (wRes.text) {
+              const titleMatch =
+                wRes.text.match(/class=["'][^"']*fileName[^"']*["'][^>]*>([^<]+)</i) ||
+                wRes.text.match(/<h1[^>]*>([^<]+)<\/h1>/i);
+              if (titleMatch?.[1]) {
+                suggestedName = sanitizeSuggestedFilename(titleMatch[1].trim(), `workupload-${fileId}`);
+              }
+            }
+            const apiRes = await http.fetchText(
+              `https://workupload.com/api/file/getDownloadServer/${encodeURIComponent(fileId)}`,
+              {
+                'User-Agent': BROWSER_USER_AGENT,
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                Referer: pageUrl,
+                ...(cookieHeader ? {Cookie: cookieHeader} : {}),
+              }
+            );
+            if (apiRes.status >= 200 && apiRes.status < 300 && apiRes.text) {
+              const apiJson = JSON.parse(apiRes.text) as {
+                success?: boolean;
+                data?: {url?: string};
+              };
+              if (apiJson.success && apiJson.data?.url && /^https?:\/\//i.test(apiJson.data.url)) {
+                return {
+                  url: apiJson.data.url,
+                  suggestedName,
+                  headers: {
+                    Referer: pageUrl,
+                    ...(cookieHeader ? {Cookie: cookieHeader} : {}),
+                  },
+                };
+              }
+            }
+          } catch {
+            // Fall through
+          }
+        }
+      }
+    }
+  } catch {
+    // Keep fallthrough safe
   }
 
   return null;

@@ -22,12 +22,15 @@ import {
   MAX_WHEEL_SLICES,
   SERVER_TOOLS,
   ToolId,
+  WHEEL_MENU_STYLES,
   WheelConfigPrefs,
   WheelDisplayMode,
+  WheelMenuStylePref,
   WheelToolCategory,
   getWheelToolCategory,
   shortWheelToolLabel,
 } from '../data/models';
+import {renderWheelMenuStylePreviewSvg} from './WheelMenu';
 
 export type CustomizeWheelTab = 'convert' | 'tools' | 'actions';
 
@@ -35,8 +38,10 @@ interface WheelCustomizeModalProps {
   open: boolean;
   initialTab?: CustomizeWheelTab;
   config: WheelConfigPrefs;
+  menuStyle?: WheelMenuStylePref;
   lang: Lang;
   onChangeConfig: (updater: (prev: WheelConfigPrefs) => WheelConfigPrefs) => void;
+  onChangeMenuStyle?: (nextStyle: WheelMenuStylePref) => void;
   onClose: () => void;
   onShowToast?: (msg: string) => void;
 }
@@ -45,8 +50,10 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
   open,
   initialTab = 'tools',
   config,
+  menuStyle = 'classic',
   lang,
   onChangeConfig,
+  onChangeMenuStyle,
   onClose,
   onShowToast,
 }) => {
@@ -279,6 +286,49 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4">
+          {/* Opened Radial Wheel Design Selector (6 styles in a 3x2 grid) */}
+          {onChangeMenuStyle && (
+            <div>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[var(--muted)]">
+                  {lang === 'tr' ? 'Açılır Çark Tasarımı' : 'Opened Wheel Design'}
+                </p>
+                <span className="text-xs font-bold text-[var(--accent-text)]">
+                  {(() => {
+                    const meta =
+                      WHEEL_MENU_STYLES.find((m) => m.id === menuStyle) ?? WHEEL_MENU_STYLES[0];
+                    return lang === 'tr' ? meta.titleTr : meta.titleEn;
+                  })()}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {WHEEL_MENU_STYLES.map((styleItem) => {
+                  const selected = menuStyle === styleItem.id;
+                  const styleTitle = lang === 'tr' ? styleItem.titleTr : styleItem.titleEn;
+                  return (
+                    <button
+                      key={styleItem.id}
+                      type="button"
+                      onClick={() => onChangeMenuStyle(styleItem.id)}
+                      className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-center transition-colors active:scale-[0.97] ${
+                        selected
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <svg viewBox="0 0 28 28" fill="none" className="h-5 w-5 shrink-0">
+                        {renderWheelMenuStylePreviewSvg(styleItem.id)}
+                      </svg>
+                      <span className="break-normal text-[11px] font-semibold leading-tight [hyphens:none]">
+                        {styleTitle}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* 3 Display Modes */}
           <div>
             <p className="mb-2 text-xs font-semibold text-[var(--muted)]">

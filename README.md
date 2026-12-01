@@ -1,6 +1,6 @@
 # Morph
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.2.71--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.2.73--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -32,8 +32,8 @@
   - **Sayfa & 2 Katmanlı `<iframe>` Tarama:** Sayfa HTML kaynağını ve gömülü oynatıcı katmanlarını otomatik takip eder; Android içinde `CapacitorHttp` ile CORS engeli olmadan tarar.
   - **Uygulama İçi Canlı Tarayıcı & JS Casusu (`WebView + JS-Spy`):** Android APK içinde güvenli, reklam/pop-up korumalı tarayıcıyla oynatıcı açılır; `window.fetch` / `XMLHttpRequest` / `<video>` üzerinden uzantısız `#EXTM3U` ve medya akışlarını canlı yakalar.
   - **HLS (`.m3u8`) → Tek MP4 / MP3 Birleştirici:** Şifresiz `.m3u8` segmentlerini uygun `Referer` ve `User-Agent` başlıklarıyla indirip dahili FFmpeg üzerinden tek dosyaya birleştirir.
-  - **Boyut Yoklama, Önizleme & Tam Link:** Tespit edilen akışların boyut (`KB/MB/GB` veya `Boyut tespit edilemedi`), süre ve çözünürlüğünü yoklar; kart içi veya Android native `VideoView` önizleme sunar, uzun basmayla tam URL modalını açar ve **Yakalanan Akışları Koru** (`expSnifferKeepResults`) seçeneğiyle listeyi korur.
-- **Paralel HTTP Range İndirici (2×–8×) & Devam Önbelleği:** Doğrudan indirilebilir büyük dosyaları paralel parçalara bölerek hızlandırır; bağlantı kopsa bile parçaları yerel IndexedDB önbelleğinde saklayarak kaldığı yerden devam eder.
+  - **Boyut Yoklama, Tüm Dosyalar & Tam Link:** Tespit edilen akış ve belgelerin boyut (`KB/MB/GB`), süre ve çözünürlüğünü yoklar; video/ses yanında PDF/ZIP/APK/belge bağlantıları için çoklu seçimle **Seçilenleri Kuyruğa Ekle**, önizleme ve tam URL modalı sunar.
+- **Paralel HTTP Range İndirici (2×–8×), `.morphpart` Devam Yöneticisi & Eşzamanlı Kuyruk (`1×/2×/3×`):** Doğrudan indirilebilir dosya ve bulut paylaşımlarını (**Pixeldrain, Gofile, MediaFire, Yandex Disk, Buzzheavier**) paralel parçalara bölerek hızlandırır; Android üzerinde kesilen indirmeleri **Yarım Kalan İndirmeler** kartından kaldığı bayttan sürdürür, toplu yapıştırılan bağlantıları eşzamanlı (`1×/2×/3×`) kuyrukla indirir ve hatalıları tek dokunuşla yeniden dener.
 - **Otomatik Kategorileme & Çoklu Motor:** İndirilen dosyaları türüne göre Kitaplık klasörlerine ayırır; Dahili Morph motoru, NewPipe Extractor, yt-dlp Yerel Motor ve Cobalt API ile çalışır.
 
 ### Ses Stüdyosu (Cihaz İçi)

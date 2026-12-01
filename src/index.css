@@ -825,6 +825,31 @@ html.reduce-motion *::after {
   transform: translate3d(20px, 0, 0);
 }
 
+/* Unified settings row press & active feedback (Light & Dark modes) */
+.morph-setting-row {
+  transition: background-color 0.16s ease;
+}
+
+.morph-setting-row:hover {
+  background-color: color-mix(in srgb, var(--surface) 46%, transparent);
+}
+
+.morph-setting-row:active {
+  background-color: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+
+.morph-setting-row[data-active='true'] {
+  background-color: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.morph-setting-row[data-active='true']:hover {
+  background-color: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+.morph-setting-row[data-active='true']:active {
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 /* Cinema Radial Wheel mechanical aperture bloom */
 @keyframes morph-wheel-aperture {
   0% {
