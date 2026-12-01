@@ -427,6 +427,8 @@ import android.os.Build;
 import android.os.IBinder;
 
 public class MorphDownloadService extends Service {
+    public static final String ACTION_START = "com.morphstudio.app.START_DOWNLOAD";
+    public static final String ACTION_STOP = "com.morphstudio.app.STOP_DOWNLOAD";
     private static final String CHANNEL_ID = "morph_downloads";
     private static final int NOTIF_ID = 7401;
 
@@ -437,26 +439,56 @@ public class MorphDownloadService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String label = intent != null && intent.getStringExtra("label") != null
-            ? intent.getStringExtra("label")
+        String action = intent != null ? intent.getAction() : ACTION_START;
+        String rawLabel = intent != null ? intent.getStringExtra("label") : null;
+        String label = (rawLabel != null && !rawLabel.trim().isEmpty())
+            ? rawLabel.trim()
             : "Medya indiriliyor…";
-        ensureChannel();
-        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-            ? new Notification.Builder(this, CHANNEL_ID)
-            : new Notification.Builder(this);
-        int iconRes = getApplicationInfo().icon != 0 ? getApplicationInfo().icon : android.R.drawable.stat_sys_download;
-        builder
-            .setContentTitle("Morph")
-            .setContentText(label)
-            .setSmallIcon(iconRes)
-            .setOngoing(true);
-        Notification notif = builder.build();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        } else {
-            startForeground(NOTIF_ID, notif);
+
+        try {
+            ensureChannel();
+            Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this);
+            builder
+                .setContentTitle("Morph")
+                .setContentText(label)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true);
+            Notification notif = builder.build();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(NOTIF_ID, notif);
+            }
+        } catch (Throwable ignored) {
+            try {
+                stopSelf();
+            } catch (Throwable ignored2) {
+            }
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_STOP.equals(action)) {
+            stopForegroundCompat();
+            try {
+                stopSelf();
+            } catch (Throwable ignored) {
+            }
         }
         return START_NOT_STICKY;
+    }
+
+    private void stopForegroundCompat() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void ensureChannel() {
@@ -476,10 +508,7 @@ public class MorphDownloadService extends Service {
 
     @Override
     public void onDestroy() {
-        try {
-            stopForeground(true);
-        } catch (Exception ignored) {
-        }
+        stopForegroundCompat();
         super.onDestroy();
     }
 }

@@ -20,6 +20,8 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.os.PowerManager;
 import android.text.InputType;
@@ -28,12 +30,14 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.Window;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -123,6 +127,7 @@ public class MorphEnginesPlugin extends Plugin {
     private final ConcurrentHashMap<String, AtomicBoolean> diskJobs = new ConcurrentHashMap<>();
     private final List<WeakReference<Dialog>> activeDialogs = Collections.synchronizedList(new ArrayList<>());
     private final List<WeakReference<WebView>> activeWebViews = Collections.synchronizedList(new ArrayList<>());
+    private static final AtomicInteger activeFgDownloads = new AtomicInteger(0);
     private volatile boolean newPipeInitialized = false;
     private volatile boolean ytDlpInitialized = false;
 
@@ -197,7 +202,14 @@ public class MorphEnginesPlugin extends Plugin {
                         ByteArrayOutputStream baos = new ByteArrayOutputStream();
                         byte[] buf = new byte[16 * 1024];
                         int r;
+                        int totalRead = 0;
+                        final int maxTextBytes = 12 * 1024 * 1024;
                         while ((r = stream.read(buf)) != -1) {
+                            totalRead += r;
+                            if (totalRead > maxTextBytes) {
+                                conn.disconnect();
+                                throw new IOException("Yanıt boyutu metin sınırını (12 MB) aştı.");
+                            }
                             baos.write(buf, 0, r);
                         }
                         respBody = baos.toString(StandardCharsets.UTF_8.name());
@@ -238,6 +250,13 @@ public class MorphEnginesPlugin extends Plugin {
     public void getNetworkStatus(PluginCall call) {
         Context ctx = getContext();
         JSObject ret = new JSObject();
+        if (ctx == null) {
+            ret.put("connected", true);
+            ret.put("connectionType", "unknown");
+            ret.put("metered", false);
+            call.resolve(ret);
+            return;
+        }
         try {
             ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) {
@@ -828,46 +847,51 @@ public class MorphEnginesPlugin extends Plugin {
         }
     }
 
+    private static Class<?> resolveDownloadServiceClass(Context appCtx) throws ClassNotFoundException {
+        String pkg = MorphEnginesPlugin.class.getPackage() != null
+            ? MorphEnginesPlugin.class.getPackage().getName()
+            : appCtx.getPackageName();
+        try {
+            return Class.forName(pkg + ".MorphDownloadService");
+        } catch (ClassNotFoundException ignored) {
+            return Class.forName(appCtx.getPackageName() + ".MorphDownloadService");
+        }
+    }
+
     private static void startDownloadServiceSafe(Context appCtx, String label) {
+        activeFgDownloads.incrementAndGet();
         if (appCtx == null) return;
         try {
-            String pkg = MorphEnginesPlugin.class.getPackage() != null
-                ? MorphEnginesPlugin.class.getPackage().getName()
-                : appCtx.getPackageName();
-            Class<?> svcClass;
-            try {
-                svcClass = Class.forName(pkg + ".MorphDownloadService");
-            } catch (ClassNotFoundException ignored) {
-                svcClass = Class.forName(appCtx.getPackageName() + ".MorphDownloadService");
-            }
+            Class<?> svcClass = resolveDownloadServiceClass(appCtx);
             Intent intent = new Intent(appCtx, svcClass);
             intent.setAction("com.morphstudio.app.START_DOWNLOAD");
-            intent.putExtra("label", label != null ? label : "İndirme sürüyor");
+            intent.putExtra("label", (label != null && !label.trim().isEmpty()) ? label.trim() : "İndirme sürüyor");
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 appCtx.startForegroundService(intent);
             } else {
                 appCtx.startService(intent);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
     private static void stopDownloadServiceSafe(Context appCtx) {
-        if (appCtx == null) return;
-        try {
-            String pkg = MorphEnginesPlugin.class.getPackage() != null
-                ? MorphEnginesPlugin.class.getPackage().getName()
-                : appCtx.getPackageName();
-            Class<?> svcClass;
-            try {
-                svcClass = Class.forName(pkg + ".MorphDownloadService");
-            } catch (ClassNotFoundException ignored) {
-                svcClass = Class.forName(appCtx.getPackageName() + ".MorphDownloadService");
-            }
-            Intent intent = new Intent(appCtx, svcClass);
-            appCtx.stopService(intent);
-        } catch (Exception ignored) {
+        int remaining = activeFgDownloads.decrementAndGet();
+        if (remaining < 0) {
+            activeFgDownloads.set(0);
+            remaining = 0;
         }
+        if (appCtx == null || remaining > 0) return;
+        final Context safeCtx = appCtx.getApplicationContext();
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (activeFgDownloads.get() > 0) return;
+            try {
+                Class<?> svcClass = resolveDownloadServiceClass(safeCtx);
+                Intent intent = new Intent(safeCtx, svcClass);
+                safeCtx.stopService(intent);
+            } catch (Throwable ignored) {
+            }
+        }, 450L);
     }
 
     private static PowerManager.WakeLock acquireWakeLockSafe(Context appCtx, String tag) {
@@ -1736,12 +1760,13 @@ public class MorphEnginesPlugin extends Plugin {
                 call.resolve(ret);
             } catch (InterruptedException ie) {
                 call.reject("Cancelled", ie);
-            } catch (Exception e) {
-                Throwable cause = e.getCause() != null ? e.getCause() : e;
+            } catch (Throwable t) {
+                Throwable cause = t.getCause() != null ? t.getCause() : t;
                 if (cancelFlag.get()) {
-                    call.reject("Cancelled", e);
+                    call.reject("Cancelled");
                 } else {
-                    call.reject("Disk indirme hatası: " + cause.getMessage(), e);
+                    String msg = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+                    call.reject("Disk indirme hatası: " + msg);
                 }
             } finally {
                 if (chunkPool != null) chunkPool.shutdownNow();
@@ -2752,13 +2777,17 @@ public class MorphEnginesPlugin extends Plugin {
             webContainer.addView(sheetBackdrop, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             final class FinishHelper {
-                void complete(JSObject autoDownloadObj) {
+                void complete(final JSObject autoDownloadObj) {
+                    if (Looper.myLooper() != Looper.getMainLooper()) {
+                        activity.runOnUiThread(() -> complete(autoDownloadObj));
+                        return;
+                    }
                     if (!resolved.compareAndSet(false, true)) return;
                     try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                             CookieManager.getInstance().flush();
                         }
-                    } catch (Exception ignored) {
+                    } catch (Throwable ignored) {
                     }
                     JSArray arr = new JSArray();
                     synchronized (captured) {
@@ -2766,17 +2795,44 @@ public class MorphEnginesPlugin extends Plugin {
                             arr.put(obj);
                         }
                     }
+                    // 1. Halt active media/renderers BEFORE detaching or destroying WebView
                     try {
                         webView.stopLoading();
-                        webView.destroy();
-                    } catch (Exception ignored) {
+                        webView.onPause();
+                        webView.loadUrl("about:blank");
+                        webView.removeJavascriptInterface("MorphSniffer");
+                        webView.setWebChromeClient(null);
+                        webView.setWebViewClient(new WebViewClient() {
+                            @Override
+                            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                                return true;
+                            }
+                        });
+                    } catch (Throwable ignored) {
                     }
+                    // 2. Dismiss dialog first so Window tears down cleanly before WebView destruction
                     if (dialog.isShowing()) {
                         try {
                             dialog.dismiss();
-                        } catch (Exception ignored) {
+                        } catch (Throwable ignored) {
                         }
                     }
+                    // 3. Detach WebView from its parent container before asynchronous destroy()
+                    try {
+                        ViewParent vp = webView.getParent();
+                        if (vp instanceof ViewGroup) {
+                            ((ViewGroup) vp).removeView(webView);
+                        }
+                        webView.removeAllViews();
+                    } catch (Throwable ignored) {
+                    }
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                        try {
+                            webView.destroy();
+                        } catch (Throwable ignored) {
+                        }
+                    }, 300L);
+
                     JSObject res = new JSObject();
                     res.put("streams", arr);
                     if (autoDownloadObj != null) {
@@ -2789,11 +2845,13 @@ public class MorphEnginesPlugin extends Plugin {
 
             final Runnable[] refreshSheetRef = new Runnable[1];
             final Runnable updateFabUi = () -> {
+                if (resolved.get()) return;
                 final int count;
                 synchronized (captured) {
                     count = captured.size();
                 }
                 activity.runOnUiThread(() -> {
+                    if (resolved.get() || activity.isFinishing() || activity.isDestroyed()) return;
                     if (count > 0) {
                         idmFab.setText("⬇ " + count + " Medya • İndir");
                         GradientDrawable activeFabBg = new GradientDrawable(
@@ -3009,11 +3067,10 @@ public class MorphEnginesPlugin extends Plugin {
                     final String frameUrl,
                     final String sourceFrame
                 ) {
+                    if (resolved.get()) return;
                     if (reqUrl == null || !reqUrl.startsWith("http")) return;
                     if (isLikelyAdOrRedirectUrl(reqUrl)) return;
-                    synchronized (captured) {
-                        if (captured.containsKey(reqUrl)) return;
-                    }
+                    final int countNow;
                     final String effUa = activeUa[0];
                     final String effCookie = getMergedCookieForUrl(reqUrl, referer);
                     final String pathPart = Uri.parse(reqUrl).getLastPathSegment();
@@ -3032,19 +3089,24 @@ public class MorphEnginesPlugin extends Plugin {
                     item.put("userAgent", effUa);
                     item.put("frameUrl", frameUrl);
                     item.put("sourceFrame", sourceFrame);
-                    captured.put(reqUrl, item);
+                    synchronized (captured) {
+                        if (resolved.get() || captured.containsKey(reqUrl)) return;
+                        captured.put(reqUrl, item);
+                        countNow = captured.size();
+                    }
 
-                    final int countNow = captured.size();
                     final String badgeText = (initiallyHls ? "HLS" : ext) + " • " + label;
                     activity.runOnUiThread(() -> {
+                        if (resolved.get()) return;
                         bottomFeed.setText("Yakalandı (" + countNow + "): " + badgeText);
                         bottomFeed.setTextColor(Color.parseColor("#6EE7B7"));
                     });
                     updateFabUi.run();
 
                     // Background lightweight IDM probe (HEAD/Range + HLS master variant parser)
-                    if (!executor.isShutdown()) {
+                    if (!executor.isShutdown() && !resolved.get()) {
                         executor.execute(() -> {
+                            if (resolved.get()) return;
                             HttpURLConnection conn = null;
                             try {
                                 Map<String, String> pHdr = new HashMap<>();
@@ -3055,6 +3117,7 @@ public class MorphEnginesPlugin extends Plugin {
                                 if (!effCookie.isEmpty()) pHdr.put("Cookie", effCookie);
                                 RedirectResult rr = openFollowingRedirectsEx("GET", reqUrl, referer, effUa, pHdr, 10000);
                                 conn = rr.conn;
+                                if (resolved.get()) return;
                                 final String ctRaw = conn.getContentType() != null ? conn.getContentType().toLowerCase(Locale.ROOT) : "";
                                 final int code = conn.getResponseCode();
 
@@ -3066,7 +3129,9 @@ public class MorphEnginesPlugin extends Plugin {
                                     ctRaw.contains("javascript") ||
                                     ctRaw.contains("text/css")
                                 ) {
-                                    captured.remove(reqUrl);
+                                    synchronized (captured) {
+                                        captured.remove(reqUrl);
+                                    }
                                     updateFabUi.run();
                                     return;
                                 }
@@ -3099,7 +3164,9 @@ public class MorphEnginesPlugin extends Plugin {
                                 }
 
                                 if (isHtmlHeadBytes(sniffBuf, readTotal, ctRaw)) {
-                                    captured.remove(reqUrl);
+                                    synchronized (captured) {
+                                        captured.remove(reqUrl);
+                                    }
                                     updateFabUi.run();
                                     return;
                                 }
@@ -3111,10 +3178,13 @@ public class MorphEnginesPlugin extends Plugin {
 
                                 // Discard tiny non-HLS sub-40KB probes (usually tracking pixels or icon blobs)
                                 if (!detectedHls && totalLen > 0 && totalLen < 40_000L && !ctRaw.startsWith("audio/")) {
-                                    captured.remove(reqUrl);
+                                    synchronized (captured) {
+                                        captured.remove(reqUrl);
+                                    }
                                     updateFabUi.run();
                                     return;
                                 }
+                                if (resolved.get()) return;
 
                                 synchronized (captured) {
                                     JSObject existing = captured.get(reqUrl);
@@ -3194,6 +3264,7 @@ public class MorphEnginesPlugin extends Plugin {
             final class SnifferJsBridge {
                 @JavascriptInterface
                 public void reportStream(String rawStreamUrl, String kindHint, String extHint, String pageRef) {
+                    if (resolved.get()) return;
                     if (rawStreamUrl == null || !rawStreamUrl.startsWith("http")) return;
                     String cleanExt = (extHint != null && !extHint.isEmpty()) ? extHint.toUpperCase(Locale.ROOT) : "M3U8";
                     String cleanKind = (kindHint != null && !kindHint.isEmpty()) ? kindHint : "stream";
@@ -3214,6 +3285,7 @@ public class MorphEnginesPlugin extends Plugin {
             webView.setWebChromeClient(new WebChromeClient() {
                 @Override
                 public void onProgressChanged(WebView view, int newProgress) {
+                    if (resolved.get()) return;
                     loadBar.setProgress(newProgress);
                     loadBar.setVisibility(newProgress >= 100 ? View.INVISIBLE : View.VISIBLE);
                 }
@@ -3226,10 +3298,30 @@ public class MorphEnginesPlugin extends Plugin {
 
             webView.setWebViewClient(new WebViewClient() {
                 @Override
+                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    if (resolved.get()) {
+                        return true;
+                    }
+                    activity.runOnUiThread(() -> {
+                        if (resolved.get()) return;
+                        try {
+                            bottomFeed.setText("Tarayıcı işleyici bellek sınırına ulaştı; yeniden denenebilir.");
+                            errorDetail.setText("Tarayıcı işleyici kapandı. Yeniden yükleyin veya yakalanan akışı indirin.");
+                            errorCard.setVisibility(View.VISIBLE);
+                        } catch (Throwable ignored) {
+                        }
+                    });
+                    return true;
+                }
+
+                @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    if (resolved.get()) return true;
                     String reqUrl = request != null && request.getUrl() != null ? request.getUrl().toString() : "";
                     if (isLikelyAdOrRedirectUrl(reqUrl)) {
-                        activity.runOnUiThread(() -> bottomFeed.setText("Reklam/yönlendirme engellendi"));
+                        activity.runOnUiThread(() -> {
+                            if (!resolved.get()) bottomFeed.setText("Reklam/yönlendirme engellendi");
+                        });
                         return true;
                     }
                     return false;
@@ -3237,11 +3329,12 @@ public class MorphEnginesPlugin extends Plugin {
 
                 @Override
                 public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                    if (resolved.get()) return;
                     if (url != null && url.startsWith("http") && !isLikelyAdOrRedirectUrl(url)) {
                         currentPage[0] = url;
                         final String displayUrl = url;
                         activity.runOnUiThread(() -> {
-                            if (!urlInput.hasFocus()) urlInput.setText(displayUrl);
+                            if (!resolved.get() && !urlInput.hasFocus()) urlInput.setText(displayUrl);
                         });
                     }
                     super.onPageStarted(view, url, favicon);
@@ -3308,6 +3401,7 @@ public class MorphEnginesPlugin extends Plugin {
 
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    if (resolved.get()) return null;
                     try {
                         String reqUrl = request.getUrl() != null ? request.getUrl().toString() : "";
                         if (!reqUrl.startsWith("http") || isLikelyAdOrRedirectUrl(reqUrl)) {
@@ -3485,7 +3579,9 @@ public class MorphEnginesPlugin extends Plugin {
                 sheetBackdrop.setVisibility(View.GONE);
             });
             sheetClearBtn.setOnClickListener(v -> {
-                captured.clear();
+                synchronized (captured) {
+                    captured.clear();
+                }
                 updateFabUi.run();
                 bottomFeed.setText("Yakalanan liste temizlendi.");
             });
@@ -3506,6 +3602,7 @@ public class MorphEnginesPlugin extends Plugin {
             });
             closeBtn.setOnClickListener(v -> finishHelper.complete(null));
             dialog.setOnCancelListener(d -> finishHelper.complete(null));
+            dialog.setOnDismissListener(d -> finishHelper.complete(null));
 
             root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             root.addView(loadBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 3)));
@@ -3861,7 +3958,15 @@ public class MorphEnginesPlugin extends Plugin {
         try (InputStream in = rr.conn.getInputStream(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             byte[] buf = new byte[16 * 1024];
             int n;
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            int totalRead = 0;
+            final int maxTextBytes = 12 * 1024 * 1024;
+            while ((n = in.read(buf)) > 0) {
+                totalRead += n;
+                if (totalRead > maxTextBytes) {
+                    throw new IOException("Metin yanıtı 12 MB güvenlik sınırını aştı.");
+                }
+                bos.write(buf, 0, n);
+            }
             rr.conn.disconnect();
             String body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
             return new RedirectResult(null, body + "\u0000__MORPH_FINAL_URL__" + rr.finalUrl);
@@ -4406,8 +4511,14 @@ public class MorphEnginesPlugin extends Plugin {
                 call.resolve(ret);
             } catch (InterruptedException ie) {
                 call.reject("Cancelled", ie);
-            } catch (Exception e) {
-                call.reject("HLS indirme hatası: " + e.getMessage(), e);
+            } catch (Throwable t) {
+                Throwable cause = t.getCause() != null ? t.getCause() : t;
+                if (cancelFlag.get()) {
+                    call.reject("Cancelled");
+                } else {
+                    String msg = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+                    call.reject("HLS indirme hatası: " + msg);
+                }
             } finally {
                 segPool.shutdownNow();
                 newPipeJobs.remove(processId);
@@ -4429,33 +4540,40 @@ public class MorphEnginesPlugin extends Plugin {
                 cancelFlag.set(true);
             }
             diskJobs.clear();
-            synchronized (activeWebViews) {
-                for (WeakReference<WebView> ref : activeWebViews) {
-                    WebView wv = ref.get();
-                    if (wv != null) {
-                        try {
-                            wv.stopLoading();
-                            wv.destroy();
-                        } catch (Exception ignored) {
-                        }
-                    }
-                }
-                activeWebViews.clear();
-            }
             synchronized (activeDialogs) {
                 for (WeakReference<Dialog> ref : activeDialogs) {
                     Dialog d = ref.get();
                     if (d != null && d.isShowing()) {
                         try {
                             d.dismiss();
-                        } catch (Exception ignored) {
+                        } catch (Throwable ignored) {
                         }
                     }
                 }
                 activeDialogs.clear();
             }
+            synchronized (activeWebViews) {
+                for (WeakReference<WebView> ref : activeWebViews) {
+                    WebView wv = ref.get();
+                    if (wv != null) {
+                        try {
+                            wv.stopLoading();
+                            wv.onPause();
+                            wv.loadUrl("about:blank");
+                            ViewParent vp = wv.getParent();
+                            if (vp instanceof ViewGroup) {
+                                ((ViewGroup) vp).removeView(wv);
+                            }
+                            wv.removeAllViews();
+                            wv.destroy();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                activeWebViews.clear();
+            }
             executor.shutdownNow();
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
         super.handleOnDestroy();
     }

@@ -1224,6 +1224,7 @@ export default function App() {
             userAgent: options.userAgent,
             hlsMux: options.hlsMux !== '0',
             forceHls: options.forceHls === '1',
+            skipHtmlSniff: options.skipHtmlSniff === '1',
           }
         );
         await saveExportItems([item]);

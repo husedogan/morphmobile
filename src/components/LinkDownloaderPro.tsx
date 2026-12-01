@@ -785,6 +785,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       userAgent: snifferUserAgent.trim() || s.userAgent || '',
       hlsMux: isHlsStream || (sniffFormat !== 'file' && prefs?.expSnifferHlsMux !== false) ? '1' : '0',
       forceHls: isHlsStream ? '1' : '0',
+      skipHtmlSniff: '1',
     });
   };
 

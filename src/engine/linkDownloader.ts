@@ -211,16 +211,44 @@ function normalizeNativeHeaders(
   return out;
 }
 
+const MAX_NATIVE_TEXT_PROBE_BYTES = 4 * 1024 * 1024;
+const BINARY_MIME_RE = /^(?:video|audio|image)\/|application\/(?:octet-stream|zip|x-rar|x-7z|pdf|vnd\.android\.package-archive|x-tar|gzip)/i;
+
 const nativeHttpFetcher: HttpJsonFetcher = {
   async fetchText(url: string, headers?: Record<string, string>) {
+    const mergedHeaders = {
+      'User-Agent': BROWSER_USER_AGENT,
+      Accept: 'text/html,application/json,*/*;q=0.8',
+      'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+      ...(headers || {}),
+    };
+    try {
+      const headRes = await CapacitorHttp.request({
+        method: 'HEAD',
+        url,
+        headers: mergedHeaders,
+        connectTimeout: 5_000,
+        readTimeout: 5_000,
+      });
+      if (headRes.status >= 200 && headRes.status < 400) {
+        const ct = headerLookup(headRes.headers, 'content-type').toLowerCase();
+        const cl = Number(headerLookup(headRes.headers, 'content-length') || '0');
+        if (BINARY_MIME_RE.test(ct) || (Number.isFinite(cl) && cl > MAX_NATIVE_TEXT_PROBE_BYTES)) {
+          return {
+            status: headRes.status,
+            text: '',
+            finalUrl: headRes.url || url,
+            contentType: ct,
+            headers: normalizeNativeHeaders(headRes.headers),
+          };
+        }
+      }
+    } catch {
+      // Proceed if HEAD is unsupported
+    }
     const res = await CapacitorHttp.get({
       url,
-      headers: {
-        'User-Agent': BROWSER_USER_AGENT,
-        Accept: 'text/html,application/json,*/*;q=0.8',
-        'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
-        ...(headers || {}),
-      },
+      headers: mergedHeaders,
       connectTimeout: 20_000,
       readTimeout: 30_000,
       responseType: 'text',
@@ -556,6 +584,7 @@ export interface LinkDownloadExtraOptions {
   userAgent?: string;
   hlsMux?: boolean;
   forceHls?: boolean;
+  skipHtmlSniff?: boolean;
 }
 
 async function downloadNativeHlsStream(
@@ -1173,10 +1202,12 @@ async function runSingleEngineAttempt(
 
   if (isNativeApp()) {
     if (signal?.aborted) throw new Error('Cancelled');
-    let resolvedPlatform = await resolvePlatformMedia(normalized, mode, nativeHttpFetcher, quality, {
-      enableExtraCloudResolvers,
-      debrid: debridConfig,
-    });
+    let resolvedPlatform: ResolvedMediaTarget | null = extraOptions?.skipHtmlSniff
+      ? null
+      : await resolvePlatformMedia(normalized, mode, nativeHttpFetcher, quality, {
+          enableExtraCloudResolvers,
+          debrid: debridConfig,
+        });
     if (signal?.aborted) throw new Error('Cancelled');
 
     if (resolvedPlatform?.debridError) {
@@ -1198,6 +1229,7 @@ async function runSingleEngineAttempt(
     }
 
     const looksDirectBinary =
+      Boolean(extraOptions?.skipHtmlSniff) ||
       /\.(?:mp4|m4v|webm|mov|mkv|mp3|m4a|aac|ogg|wav|flac|jpg|jpeg|png|webp|gif|pdf|zip|rar|7z|tar|gz|bz2|xz|apk|docx|xlsx|pptx|epub|iso|exe|msi|dmg|csv|txt|json|m3u8)(?:[?#]|$)/i.test(
         normalized
       );
@@ -1244,6 +1276,8 @@ async function runSingleEngineAttempt(
     const extraHeaders: Record<string, string> = {};
     if (extraOptions?.referer?.trim()) extraHeaders['Referer'] = extraOptions.referer.trim();
     if (extraOptions?.userAgent?.trim()) extraHeaders['User-Agent'] = extraOptions.userAgent.trim();
+    if (extraOptions?.origin?.trim()) extraHeaders['Origin'] = extraOptions.origin.trim();
+    if (extraOptions?.cookie?.trim()) extraHeaders['Cookie'] = extraOptions.cookie.trim();
     const mergedTarget: ResolvedMediaTarget | null =
       resolvedPlatform
         ? {

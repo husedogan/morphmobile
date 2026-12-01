@@ -1231,6 +1231,35 @@ async function fetchHtmlForSniffer(
 
   if (isNativeApp() && opts.useNativeFetch !== false) {
     try {
+      try {
+        const headRes = await CapacitorHttp.request({
+          method: 'HEAD',
+          url: targetUrl,
+          headers,
+          connectTimeout: 5_000,
+          readTimeout: 5_000,
+        });
+        if (headRes.status >= 200 && headRes.status < 400) {
+          const ctEntry = Object.entries(headRes.headers || {}).find(
+            ([k]) => k.toLowerCase() === 'content-type'
+          )?.[1];
+          const clEntry = Object.entries(headRes.headers || {}).find(
+            ([k]) => k.toLowerCase() === 'content-length'
+          )?.[1];
+          const ctStr = String(Array.isArray(ctEntry) ? ctEntry[0] : ctEntry || '').toLowerCase();
+          const clNum = Number(Array.isArray(clEntry) ? clEntry[0] : clEntry || '0');
+          if (
+            /^(?:video|audio|image)\/|application\/(?:octet-stream|zip|x-rar|x-7z|pdf|vnd\.android\.package-archive|x-tar|gzip)/i.test(
+              ctStr
+            ) ||
+            (Number.isFinite(clNum) && clNum > 4 * 1024 * 1024)
+          ) {
+            return '';
+          }
+        }
+      } catch {
+        // Proceed if HEAD is blocked
+      }
       const res = await CapacitorHttp.get({
         url: targetUrl,
         headers,

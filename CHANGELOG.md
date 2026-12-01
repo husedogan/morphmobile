@@ -1,5 +1,12 @@
 # Sürüm Geçmişi
 
+## [1.2.75] — Beta
+- **Tarayıcı Akış Avcısı & Hızlı İndir Çökme Düzeltmeleri (`MorphEnginesPlugin.java`, `prepare-android.mjs`, `LinkDownloaderPro.tsx`, `linkDownloader.ts`, `linkMetadata.ts`):**
+  - `MorphDownloadService` bildirim simgesinde `<adaptive-icon>` (`ic_launcher`) kullanımının Android 14/15 ve Xiaomi HyperOS üzerinde `startForeground` sırasında yol açtığı `BadNotificationException` çökmesi giderildi (`android.R.drawable.stat_sys_download` ile düzeltildi).
+  - İndirme başlat/durdur yarışından doğan `ForegroundServiceDidNotStartInTimeException` engellendi (`activeFgDownloads` sayacı, gecikmeli durdurma ve `STOP_DOWNLOAD` öncesi güvenli `startForeground`).
+  - `openMediaSnifferBrowser` kapatılırken (`⬇ Hızlı İndir`) aktif video oynatıcılı `WebView`'ın diyalog kapanmadan ve üst kapsayıcıdan ayrılmadan `destroy()` edilmesi nedeniyle oluşan RenderThread/Chromium çökmesi giderildi; `onRenderProcessGone` kurtarma işleyicisi eklendi ve kapanış sonrası arka plan yoklama thread'leri durduruldu.
+  - Yakalanan medya akışlarında (`skipHtmlSniff`) gereksiz `CapacitorHttp` metin indirmesi atlandı ve `HEAD` içerik-türü/boyut (4 MB) korumasıyla büyük ikili akışların Java RAM'i doldurup `OutOfMemoryError` üretmesi önlendi.
+
 ## [1.2.73] — Beta
 - **Android `.morphpart` Yarım Kalan İndirme Yöneticisi (`MorphEnginesPlugin.java`, `morphEnginesBridge.ts`, `LinkDownloaderPro.tsx`):** Android disk indiricisi artık aktif ve yarım kalan çoklu parça / sıralı indirmelerin tam metadata kaydını (`morphpart-*.json`) tutar; **Yarım Kalan İndirmeler** kartından ilerleme çubuğuyla kaldığı yerden **Devam Et** veya güvenli **Sil** işlemi yapılabilir. Yönlendirmelerde çapraz alan (`cross-host`) `Authorization`/`Cookie` sızıntısı engellendi ve `extraHeaders` güvenli biçimde aktarıldı.
 - **Doğrudan Bulut Dosya Çözücüleri & `Dosya` İndirme Modu (`mediaUrlResolver.ts`, `linkDownloader.ts`, `server.ts`, `linkMetadata.ts`):** Harici sunucu gerekmeden **Pixeldrain**, **Gofile**, **MediaFire**, **Yandex Disk** ve **Buzzheavier** bağlantıları doğrudan çözümlenir. Bağlantı İndirici ve sunucu/yerel doğrulayıcıya sıkı HTML/Cloudflare koruması korunduğu halde `Dosya` (`file`) modu eklendi.
