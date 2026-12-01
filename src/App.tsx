@@ -224,12 +224,15 @@ export default function App() {
   const [isDark, setIsDark] = useState(true);
   const [tab, setTab] = useState<Tab>('studio');
   const [toolMode, setToolMode] = useState<ToolMode>(null);
+  const toolModeRef = useRef<ToolMode>(toolMode);
+  toolModeRef.current = toolMode;
   const [directTool, setDirectTool] = useState<ToolId | null>(null);
   const [directFormat, setDirectFormat] = useState<string | null>(null);
   const [directServerTool, setDirectServerTool] = useState<ServerToolDef | null>(null);
   const [files, setFiles] = useState<PickedFile[]>([]);
   const [library, setLibrary] = useState<ExportItem[]>([]);
   const [job, setJob] = useState<JobState>({status: 'idle'});
+  const [jobOverlayExpanded, setJobOverlayExpanded] = useState(false);
   const [serverStatus, setServerStatus] = useState('');
   const [wheelKind, setWheelKind] = useState<WheelKind>(null);
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('appearance');
@@ -416,6 +419,10 @@ export default function App() {
     setToolMode(null);
   }, []);
 
+  const clearTerminalJobState = useCallback(() => {
+    setJob((cur) => (cur.status === 'running' ? cur : {status: 'idle'}));
+  }, []);
+
   const [showTerminal, setShowTerminal] = useState(false);
   const [audioStudioModal, setAudioStudioModal] = useState<{
     open: boolean;
@@ -589,7 +596,7 @@ export default function App() {
     showMainWheelCustomize ||
     docViewerModal.open ||
     Boolean(previewTarget) ||
-    job.status === 'running';
+    (job.status === 'running' && jobOverlayExpanded);
 
   useLayoutEffect(() => {
     if (typeof document === 'undefined') return;
@@ -1297,7 +1304,12 @@ export default function App() {
           isSocial,
           referer: options.referer,
         });
-        setJob({status: 'idle'});
+        if (toolModeRef.current === 'web') {
+          setJob({status: 'idle'});
+        } else {
+          setJob({status: 'failed', message});
+          showToast(message);
+        }
       } finally {
         if (isQueueItem) {
           queueAbortsRef.current.delete(ctrl);
@@ -1396,12 +1408,12 @@ export default function App() {
   const handleQuickLaunchTool = useCallback(
     (entryId: string) => {
       if (entryId === 'nav:download') {
-        setJob({status: 'idle'});
+        clearTerminalJobState();
         openToolMode('web');
       } else if (entryId === 'server:video_studio') {
         const def = SERVER_TOOLS.find((s) => s.id === 'video_studio');
         if (def) {
-          setJob({status: 'idle'});
+          clearTerminalJobState();
           openToolMode('tools', {serverTool: def});
         }
       } else if (entryId === 'pro:audio_studio') {
@@ -1423,7 +1435,7 @@ export default function App() {
         if (def) openToolMode('tools', {serverTool: def});
       }
     },
-    [handleOpenProSuite, openToolMode]
+    [clearTerminalJobState, handleOpenProSuite, openToolMode]
   );
 
   const handleCancelQueueDownloads = useCallback(() => {
@@ -2449,17 +2461,17 @@ export default function App() {
       return;
     }
     if (id === 'open:audio_studio') {
-      setJob({status: 'idle'});
+      clearTerminalJobState();
       handleOpenProSuite('audio_studio');
       return;
     }
     if (id === 'open:image_pro') {
-      setJob({status: 'idle'});
+      clearTerminalJobState();
       handleOpenProSuite('image_pro');
       return;
     }
     if (id === 'open:pdf_archive') {
-      setJob({status: 'idle'});
+      clearTerminalJobState();
       const hasZip = files.some((f) => f.kind === 'archive' || fileExtLower(f.name) === 'zip');
       handleOpenProSuite(hasZip ? 'archive' : 'pdf_organize');
       return;
@@ -2538,23 +2550,23 @@ export default function App() {
         clearFiles();
         break;
       case 'nav:studio':
-        setJob({status: 'idle'});
+        clearTerminalJobState();
         resetNavigationFlow();
         setTab('studio');
         break;
       case 'nav:library':
-        setJob({status: 'idle'});
+        clearTerminalJobState();
         resetNavigationFlow();
         setTab('library');
         break;
       case 'nav:server':
-        setJob({status: 'idle'});
+        clearTerminalJobState();
         resetNavigationFlow();
         setSettingsCategory('downloads');
         setTab('settings');
         break;
       case 'nav:settings':
-        setJob({status: 'idle'});
+        clearTerminalJobState();
         resetNavigationFlow();
         setSettingsCategory('appearance');
         setTab('settings');
@@ -2637,7 +2649,7 @@ export default function App() {
             type="button"
             aria-label={`Morph — ${t('Studio', lang)}`}
             onClick={() => {
-              setJob({status: 'idle'});
+              clearTerminalJobState();
               resetNavigationFlow();
               setTab('studio');
             }}
@@ -2666,13 +2678,13 @@ export default function App() {
                 ['library', t('Library', lang)],
               ] as const
             ).map(([id, label]) => {
-              const active = tab === id && !toolMode && job.status === 'idle';
+              const active = tab === id && !toolMode && job.status !== 'done' && job.status !== 'failed';
               return (
                 <button
                   key={id}
                   type="button"
                   onClick={() => {
-                    setJob({status: 'idle'});
+                    clearTerminalJobState();
                     resetNavigationFlow();
                     setTab(id);
                   }}
@@ -2714,7 +2726,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setShowGearCloud(false);
-                setJob({status: 'idle'});
+                clearTerminalJobState();
                 resetNavigationFlow();
                 setSettingsCategory('appearance');
                 setTab('settings');
@@ -3031,12 +3043,17 @@ export default function App() {
           showTerminal ||
           Boolean(previewTarget);
 
+        const hideNavForModalJob =
+          job.status === 'done' ||
+          job.status === 'failed' ||
+          (job.status === 'running' && jobOverlayExpanded);
+
         return (
           <>
             {!isSimpleMode &&
               prefs.showQuickWheel !== false &&
               !toolMode &&
-              job.status === 'idle' &&
+              !hideNavForModalJob &&
               tab !== 'settings' &&
               !hasBlockingOverlay && (
                 <WheelFab
@@ -3106,7 +3123,7 @@ export default function App() {
             {(isSimpleMode || prefs.showQuickWheel === false) &&
               !isLandscapeFixedWheel &&
               !toolMode &&
-              job.status === 'idle' &&
+              !hideNavForModalJob &&
               !hasBlockingOverlay && (
                 <nav
                   aria-label={lang === 'tr' ? 'Alt gezinme' : 'Bottom navigation'}
@@ -3280,6 +3297,12 @@ export default function App() {
         lang={lang}
         floatingDefault={prefs.expJobFloatingDefault !== false}
         detailedMetrics={Boolean(prefs.expJobDetailedMetrics)}
+        bottomRaised={
+          !toolMode &&
+          !isLandscapeFixedWheel &&
+          (isSimpleMode || prefs.showQuickWheel === false || tab !== 'settings')
+        }
+        onExpandedChange={setJobOverlayExpanded}
         onCancel={handleCancelJob}
       />
       <OfflineBanner lang={lang} />
@@ -3631,7 +3654,7 @@ export default function App() {
             libraryItems: library,
             onChangePrefs: (updater) => setPrefs(updater),
             onNavigate: (dest) => {
-              setJob({status: 'idle'});
+              clearTerminalJobState();
               if (dest === 'studio') {
                 resetNavigationFlow();
                 setTab('studio');
@@ -3656,13 +3679,13 @@ export default function App() {
               }
             },
             onOpenLocalTool: (toolId) => {
-              setJob({status: 'idle'});
+              clearTerminalJobState();
               openToolMode('tools', {tool: toolId});
             },
             onOpenServerTool: (serverId) => {
               const srv = SERVER_TOOLS.find((s) => s.id === serverId);
               if (srv) {
-                setJob({status: 'idle'});
+                clearTerminalJobState();
                 openToolMode('tools', {serverTool: srv});
               }
             },

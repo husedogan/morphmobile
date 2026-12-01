@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {Clock, Hourglass, Loader2, Maximize2, Minimize2, X} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {JobState} from '../data/models';
@@ -8,6 +8,8 @@ interface JobOverlayProps {
   lang: Lang;
   floatingDefault?: boolean;
   detailedMetrics?: boolean;
+  bottomRaised?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
   onCancel: () => void;
 }
 
@@ -30,25 +32,65 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   lang,
   floatingDefault = true,
   detailedMetrics = false,
+  bottomRaised = false,
+  onExpandedChange,
   onCancel,
 }) => {
   const isRunning = job.status === 'running';
   const [startedAt, setStartedAt] = useState<number>(() => Date.now());
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [expanded, setExpanded] = useState<boolean>(() => !floatingDefault);
+  const wasRunningRef = useRef(false);
+  const spinnerRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     if (!isRunning) {
+      wasRunningRef.current = false;
       setExpanded(!floatingDefault);
       return;
     }
-    setExpanded(!floatingDefault);
-    const start = Date.now();
-    setStartedAt(start);
-    setNowMs(start);
+    if (!wasRunningRef.current) {
+      wasRunningRef.current = true;
+      setExpanded(!floatingDefault);
+      const start = Date.now();
+      setStartedAt(start);
+      setNowMs(start);
+    }
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [isRunning, floatingDefault]);
+
+  useEffect(() => {
+    onExpandedChange?.(isRunning && expanded);
+  }, [isRunning, expanded, onExpandedChange]);
+
+  // JS requestAnimationFrame rotation ensures smooth 60fps spin even when Android/MIUI
+  // battery saver or system ANIMATOR_DURATION_SCALE=0 freezes CSS keyframes.
+  useEffect(() => {
+    if (!isRunning) return;
+    if (
+      typeof document !== 'undefined' &&
+      document.documentElement.classList.contains('reduce-motion')
+    ) {
+      return;
+    }
+    let rafId = 0;
+    let lastTs = performance.now();
+    let angle = 0;
+    const tick = (now: number) => {
+      const dt = Math.min(80, Math.max(0, now - lastTs));
+      lastTs = now;
+      angle = (angle + dt * 0.36) % 360;
+      if (spinnerRef.current) {
+        spinnerRef.current.style.transform = `rotate(${angle.toFixed(1)}deg)`;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isRunning, expanded]);
 
   if (!isRunning) return null;
 
@@ -60,14 +102,17 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       : null;
 
   const ringCircumference = 94.25;
-  const ringOffset = ringCircumference * (1 - Math.max(5, pct) / 100);
+  const ringOffset = ringCircumference * (1 - Math.max(6, pct) / 100);
+  const floatingBottomClass = bottomRaised
+    ? 'bottom-[calc(var(--morph-safe-bottom)+5.15rem)]'
+    : 'bottom-[calc(var(--morph-safe-bottom)+1rem)]';
 
   if (!expanded) {
     return (
       <div
         role="status"
         aria-label={job.title}
-        className="fixed right-3 bottom-[calc(var(--morph-safe-bottom)+1rem)] left-3 z-[98] mx-auto flex max-w-md items-center gap-2.5 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)]/95 px-3 py-2.5 text-[var(--ink)] shadow-2xl backdrop-blur-xl"
+        className={`fixed right-3 ${floatingBottomClass} left-3 z-[72] mx-auto flex max-w-md items-center gap-2.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--surface)]/96 px-3 py-2.5 text-[var(--ink)] shadow-2xl backdrop-blur-xl transition-[bottom] duration-200`}
       >
         <div
           role="button"
@@ -106,7 +151,14 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 className="text-[var(--accent)] transition-[stroke-dashoffset] duration-200"
               />
             </svg>
-            <Loader2 className="morph-live-spin absolute h-4 w-4 text-[var(--accent-text)]" />
+            <span
+              ref={spinnerRef}
+              aria-hidden="true"
+              style={{willChange: 'transform'}}
+              className="absolute flex h-5 w-5 items-center justify-center text-[var(--accent-text)]"
+            >
+              <Loader2 className="h-4 w-4" />
+            </span>
           </div>
 
           <div className="min-w-0 flex-1">
@@ -119,16 +171,20 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               </span>
             </div>
 
-            {detailedMetrics && (job.step || elapsedSec >= 1) && (
+            {(detailedMetrics || Boolean(job.step)) && (
               <div className="mt-0.5 flex items-center gap-2 overflow-hidden whitespace-nowrap text-[10.5px] text-[var(--muted)]">
-                {job.step && <span className="min-w-0 flex-1 truncate">{job.step}</span>}
-                {elapsedSec >= 1 && (
+                {job.step ? (
+                  <span className="min-w-0 flex-1 truncate">{job.step}</span>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate">{t('Working', lang)}</span>
+                )}
+                {detailedMetrics && elapsedSec >= 1 && (
                   <span className="font-mono-num inline-flex shrink-0 items-center gap-1">
                     <Clock className="h-3 w-3 shrink-0" />
                     {formatDurationShort(elapsedSec, lang)}
                   </span>
                 )}
-                {etaSec !== null && (
+                {detailedMetrics && etaSec !== null && (
                   <span className="font-mono-num inline-flex shrink-0 items-center gap-1">
                     <Hourglass className="h-3 w-3 shrink-0" />~{formatDurationShort(etaSec, lang)}
                   </span>
@@ -229,7 +285,14 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 className="text-[var(--accent)] transition-[stroke-dashoffset] duration-200"
               />
             </svg>
-            <Loader2 className="morph-live-spin absolute h-4.5 w-4.5 text-[var(--accent-text)]" />
+            <span
+              ref={spinnerRef}
+              aria-hidden="true"
+              style={{willChange: 'transform'}}
+              className="absolute flex h-5 w-5 items-center justify-center text-[var(--accent-text)]"
+            >
+              <Loader2 className="h-4.5 w-4.5" />
+            </span>
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">

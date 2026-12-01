@@ -38,6 +38,7 @@ import {
   Square,
   Subtitles,
   Trash2,
+  Volume2,
   Wand2,
   X,
   Zap,
@@ -2920,15 +2921,6 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               filteredStreams.length > 0 && filteredStreams.every((item) => selectedSniffUrls.has(item.url));
             const selectedStreams = sniffedItems.filter((item) => selectedSniffUrls.has(item.url));
 
-            const pairedStreamsCount = sniffedItems.filter(
-              (item) =>
-                Boolean(item.audioUrl || item.pairedAudioUrl || item.isMasterHls) ||
-                (!item.isHls &&
-                  item.ext !== 'M3U8' &&
-                  item.kind === 'video' &&
-                  Boolean(resolvePairedAudioForStream(item, sniffedItems)))
-            ).length;
-
             return (
               <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
                 <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -2939,13 +2931,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         : `Captured Items (${filteredStreams.length}/${sniffedItems.length})`}
                     </p>
                     <p className="truncate text-[10px] text-[var(--muted)]">
-                      {pairedStreamsCount > 0
-                        ? isTr
-                          ? `Ses + video birleştirildi · Çoklu Parça (${dlConns}×)`
-                          : `Audio + video paired · Multi-Part (${dlConns}×)`
-                        : isTr
-                          ? `Çoklu Parça (${dlConns}×) + Oturum/Referer korumalı`
-                          : `Multi-Part (${dlConns}×) + Session/Referer preserved`}
+                      {isTr
+                        ? `Akışlar hazır · Çoklu Parça (${dlConns}×) · Oturum korumalı`
+                        : `Streams ready · Multi-Part (${dlConns}×) · Session preserved`}
                     </p>
                   </div>
                   <button
@@ -3091,10 +3079,19 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   {filteredStreams.map((s, idx) => {
                     const isPreviewOpen = previewStreamUrl === s.url;
                     const isHlsStream = Boolean(s.isHls || s.ext === 'M3U8');
+                    const isAudioOnly = s.kind === 'audio';
+                    const isFileOnly = s.kind === 'file';
                     const isSniffSelected = selectedSniffUrls.has(s.url);
                     const pairedAudioUrl = !isHlsStream && s.kind === 'video'
                       ? resolvePairedAudioForStream(s, sniffedItems)
                       : '';
+                    const hasMediaWithAudio =
+                      !isAudioOnly &&
+                      !isFileOnly &&
+                      s.kind !== 'image' &&
+                      (isHlsStream ||
+                        Boolean(pairedAudioUrl || s.audioUrl || s.isMasterHls) ||
+                        !/videoplayback.*mime=video|dash.*video|init-v|videoonly/i.test(s.url));
                     const durLabel =
                       s.durationSec && s.durationSec > 0
                         ? s.durationSec >= 60
@@ -3128,15 +3125,46 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               <Square className="h-4 w-4 text-[var(--muted)]" />
                             )}
                           </button>
-                          <span
-                            className={`mt-2 shrink-0 rounded-lg border px-2 py-1 font-mono text-[10px] font-extrabold ${
+                          <div
+                            title={
+                              isAudioOnly
+                                ? isTr
+                                  ? 'Yalnızca Ses'
+                                  : 'Audio only'
+                                : isFileOnly
+                                  ? isTr
+                                    ? 'Dosya'
+                                    : 'File'
+                                  : hasMediaWithAudio
+                                    ? isTr
+                                      ? 'Medya + Ses'
+                                      : 'Media + Audio'
+                                    : isTr
+                                      ? 'Yalnızca Video'
+                                      : 'Video only'
+                            }
+                            className={`mt-1.5 flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[10px] font-extrabold ${
                               isHlsStream
                                 ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-400'
-                                : 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]'
+                                : isAudioOnly
+                                  ? 'border-sky-500/35 bg-sky-500/12 text-sky-400'
+                                  : 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]'
                             }`}
                           >
-                            {isHlsStream ? 'HLS' : s.ext}
-                          </span>
+                            {isAudioOnly ? (
+                              <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                            ) : isFileOnly ? (
+                              <FileText className="h-3.5 w-3.5 shrink-0" />
+                            ) : hasMediaWithAudio ? (
+                              <>
+                                <Film className="h-3.5 w-3.5 shrink-0" />
+                                <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                              </>
+                            ) : (
+                              <Film className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                            <span>{isHlsStream ? 'HLS' : s.ext}</span>
+                          </div>
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-xs font-bold text-[var(--ink)]">{s.label}</p>
                             <div className="font-mono-num mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-[var(--muted)]">
@@ -3303,17 +3331,21 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           >
                             <Download className="h-3.5 w-3.5 shrink-0" />
                             <span>
-                              {isHlsStream
+                              {isAudioOnly
                                 ? isTr
-                                  ? 'MP4 İndir'
-                                  : 'Get MP4'
-                                : pairedAudioUrl
+                                  ? 'Sesi İndir'
+                                  : 'Download Audio'
+                                : isHlsStream
                                   ? isTr
-                                    ? 'Video + Ses İndir'
-                                    : 'Get Video + Audio'
-                                  : isTr
-                                    ? `İndir (${dlConns}×)`
-                                    : `Download (${dlConns}×)`}
+                                    ? 'Akışı İndir (MP4)'
+                                    : 'Download Stream (MP4)'
+                                  : hasMediaWithAudio
+                                    ? isTr
+                                      ? `Akışı İndir (${dlConns}×)`
+                                      : `Download Stream (${dlConns}×)`
+                                    : isTr
+                                      ? `İndir (${dlConns}×)`
+                                      : `Download (${dlConns}×)`}
                             </span>
                           </button>
                         </div>

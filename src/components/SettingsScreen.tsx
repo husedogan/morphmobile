@@ -4824,7 +4824,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 defaultOn: true,
                 titleTr: 'Yüzen İndirme Çubuğu',
                 titleEn: 'Floating Progress Bar',
-                descTr: 'Altta kompakt ilerleme kartı',
+                descTr: 'Ekran altında kompakt ilerleme',
                 descEn: 'Compact bottom progress card',
               },
               {
@@ -4833,25 +4833,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 defaultOn: false,
                 titleTr: 'Süre & Adım Detayı',
                 titleEn: 'Duration & Step Info',
-                descTr: 'Geçen süre, kalan süre ve adım',
+                descTr: 'Geçen ve kalan süreyi göster',
                 descEn: 'Show elapsed, ETA and step',
               },
               {
                 key: 'expDlSmartDetect' as const,
                 Icon: Sparkles,
                 defaultOn: true,
-                titleTr: 'Akıllı Platform Algılama',
-                titleEn: 'Smart Platform Detect',
-                descTr: 'Platform ve türü simgeyle tanı',
-                descEn: 'Auto-match platform & format',
+                titleTr: 'Platform Tanıma',
+                titleEn: 'Platform Detect',
+                descTr: 'Platform ve türü simgeyle göster',
+                descEn: 'Show platform & format icon',
               },
               {
                 key: 'expDlErrorAdvisor' as const,
                 Icon: ShieldCheck,
                 defaultOn: true,
-                titleTr: 'Hata & Yedek Önerici',
+                titleTr: 'Hata & Yedek Motor',
                 titleEn: 'Engine Error Advisor',
-                descTr: 'Sorunlarda yedek motor öner',
+                descTr: 'Hata durumunda yedek motor öner',
                 descEn: 'Suggest fallback engines on error',
               },
             ] as const;
@@ -5060,8 +5060,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           id: 'lite',
                           active: isLitePreset,
                           Icon: X,
-                          labelTr: 'Sade',
-                          labelEn: 'Minimal',
+                          labelTr: 'Temel',
+                          labelEn: 'Basic',
                           apply: () =>
                             onChangePrefs((p) => ({
                               ...p,
@@ -5100,8 +5100,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           id: 'pro',
                           active: isFullProPreset,
                           Icon: Sparkles,
-                          labelTr: 'Tam Pro',
-                          labelEn: 'Full Pro',
+                          labelTr: 'Tümü',
+                          labelEn: 'All',
                           apply: () =>
                             onChangePrefs((p) => ({
                               ...p,

@@ -1,5 +1,17 @@
 # Sürüm Geçmişi
 
+## [1.2.87] — Beta
+- **Ayarlar → Deneysel → Bağlantı İndirici Etiket Düzenlemesi (`SettingsScreen.tsx`):**
+  - Hızlı profil çubuğundaki `Sade` seçeneği `Temel` (`Basic`) olarak güncellendi.
+
+## [1.2.85] — Beta
+- **Yüzen İndirme Çubuğu 60fps Animasyon & Arka Plan Sürekliliği (`JobOverlay.tsx`, `App.tsx`):**
+  - Android / MIUI WebView üzerinde pil tasarrufu ve sistem animasyon ölçeğinden etkilenen CSS döndürme yerine `requestAnimationFrame` tabanlı döndürme sürücüsüne geçildi.
+  - İndirme ekranından çıkıldığında, sekmeler arasında geçildiğinde veya çark menüsünden ekran değiştirildiğinde etkin indirme durumu korunacak şekilde gezinti sıfırlaması ayrıştırıldı; çöken arka plan indirmeleri sessizce kaybolmak yerine hata durumunu bildirir ve yüzen çubuk küçültülmüşken sayfa kaydırma, hızlı çark ve alt gezinme açık kalır.
+- **Ayarlar & Akış Avcısı Etiket / Simge Düzenlemesi (`SettingsScreen.tsx`, `WebIdmBrowserModal.tsx`, `LinkDownloaderPro.tsx`, `MorphEnginesPlugin.java`):**
+  - Ayarlar’daki görünür `Pro` ifadeleri (`Tam Pro` → `Tümü`) kaldırılarak deneysel indirme metinleri sadeleştirildi.
+  - Canlı yakalama ve Akış Avcısı ekranlarında `Video+Ses` / `Ses + video birleştirildi` metinleri `Akış` olarak güncellendi; her yakalanan medya kartında yan yana medya + ses (`Film` + `Volume2` / `🎬🔊`), video-özel (`Film` / `🎬`) veya yalnızca ses (`Volume2` / `🔊`) simge göstergeleri eklendi.
+
 ## [1.2.83] — Beta
 - **Deneysel → Bağlantı İndirici Tam Okunabilirlik & Başlık Düzenlemesi (`SettingsScreen.tsx`, `LinkDownloaderPro.tsx`):**
   - Mobil ekranlarda üç nokta (`...`) ile kesilen açıklama metinleri, modül kutucukları (`Motor Seç`, `Sponsor Atla`, `Altyazı/Çerez`, `Hız & Klasör` vb.) ve anahtar satırlarındaki tüm `truncate` sınıfları kaldırılarak tam okunabilirliğe geçirildi.

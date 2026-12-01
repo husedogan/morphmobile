@@ -3469,11 +3469,10 @@ public class MorphEnginesPlugin extends Plugin {
                 if (resolved.get()) return;
                 final SniffSnapshot snap = buildSnapshot.get();
                 final int count = snap.visible.size();
-                final boolean merged = snap.mergedSubCount > 0 || snap.pairedCount > 0;
                 activity.runOnUiThread(() -> {
                     if (resolved.get() || activity.isFinishing() || activity.isDestroyed()) return;
                     if (count > 0) {
-                        idmFab.setText(merged ? ("⬇ " + count + " Video+Ses") : ("⬇ " + count + " Medya • İndir"));
+                        idmFab.setText("⬇ " + count + " Akış");
                         GradientDrawable activeFabBg = new GradientDrawable(
                             GradientDrawable.Orientation.LEFT_RIGHT,
                             new int[]{Color.parseColor("#10B981"), Color.parseColor("#059669")}
@@ -3481,11 +3480,7 @@ public class MorphEnginesPlugin extends Plugin {
                         activeFabBg.setCornerRadius(dp(activity, 22));
                         activeFabBg.setStroke(dp(activity, 1), Color.parseColor("#6EE7B7"));
                         idmFab.setBackground(activeFabBg);
-                        bottomFeed.setText(
-                            merged
-                                ? ("Yakalandı (" + count + ") • Ses + video birleştirildi")
-                                : ("Yakalandı (" + count + ") • Hazır")
-                        );
+                        bottomFeed.setText("Yakalandı (" + count + ") • Akışlar hazır");
                         bottomFeed.setTextColor(Color.parseColor("#6EE7B7"));
                     } else {
                         idmFab.setText("⬇ 0 Akış");
@@ -3505,9 +3500,9 @@ public class MorphEnginesPlugin extends Plugin {
                 final List<JSObject> snapshot = snap.visible;
                 final String bestStandaloneAudioUrl = snap.bestStandaloneAudioUrl;
 
-                sheetTitle.setText("Yakalanan Medya (" + snapshot.size() + ")");
-                if (snap.mergedSubCount > 0 || snap.pairedCount > 0) {
-                    sheetSubTitle.setText("Ses + video birleştirildi · " + snapshot.size() + " oynatılabilir akış");
+                sheetTitle.setText("Yakalanan Akışlar (" + snapshot.size() + ")");
+                if (!snapshot.isEmpty()) {
+                    sheetSubTitle.setText(snapshot.size() + " akış hazır · İndirmek için seç");
                     sheetSubTitle.setVisibility(View.VISIBLE);
                 } else {
                     sheetSubTitle.setVisibility(View.GONE);
@@ -3561,6 +3556,29 @@ public class MorphEnginesPlugin extends Plugin {
                     topRow.setOrientation(LinearLayout.HORIZONTAL);
                     topRow.setGravity(Gravity.CENTER_VERTICAL);
 
+                    final boolean isFileOnly = "file".equals(itemKind);
+                    final boolean hasMediaWithAudio = !isAudioOnly && !isFileOnly && (
+                        isHls ||
+                        !autoPairedAudio.isEmpty() ||
+                        item.optBoolean("isMasterHls", false) ||
+                        !itemUrl.toLowerCase(Locale.ROOT).contains("videoonly")
+                    );
+
+                    TextView typeIconsTv = new TextView(activity);
+                    typeIconsTv.setText(isAudioOnly ? "🔊" : isFileOnly ? "📄" : (hasMediaWithAudio ? "🎬🔊" : "🎬"));
+                    typeIconsTv.setTextSize(11f);
+                    typeIconsTv.setTextColor(Color.WHITE);
+                    typeIconsTv.setBackground(makeRoundedBg(
+                        isAudioOnly ? Color.parseColor("#1E3A8A") : isHls ? Color.parseColor("#064E3B") : Color.parseColor("#252538"),
+                        dp(activity, 6),
+                        isAudioOnly ? Color.parseColor("#3B82F6") : isHls ? Color.parseColor("#10B981") : Color.parseColor("#4C4C70"),
+                        dp(activity, 1)
+                    ));
+                    typeIconsTv.setPadding(dp(activity, 5), dp(activity, 1), dp(activity, 5), dp(activity, 1));
+                    LinearLayout.LayoutParams iconsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    iconsLp.setMargins(0, 0, dp(activity, 5), 0);
+                    typeIconsTv.setLayoutParams(iconsLp);
+
                     TextView badgeTv = new TextView(activity);
                     badgeTv.setText(isAudioOnly ? (isHls ? "HLS SES" : "SES") : (isHls ? "HLS" : ext));
                     badgeTv.setTextSize(10f);
@@ -3587,7 +3605,7 @@ public class MorphEnginesPlugin extends Plugin {
                     else if (isHls) metaSb.append(isAudioOnly ? "Ses Akışı" : "HLS→MP4");
                     else metaSb.append(isAudioOnly ? "Ses İzi" : "Boyut ölçülüyor…");
                     if (!autoPairedAudio.isEmpty() && !isHls && !isAudioOnly) {
-                        metaSb.append(" · Ses + Video");
+                        metaSb.append(" · Akış");
                     }
                     if (durSec > 0) {
                         metaSb.append(" · ").append(durSec / 60).append(":").append(String.format(Locale.US, "%02d", durSec % 60));
@@ -3602,6 +3620,7 @@ public class MorphEnginesPlugin extends Plugin {
                     metaTv.setEllipsize(TextUtils.TruncateAt.END);
                     metaTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+                    topRow.addView(typeIconsTv);
                     topRow.addView(badgeTv);
                     topRow.addView(metaTv);
 
@@ -3680,10 +3699,10 @@ public class MorphEnginesPlugin extends Plugin {
 
                     Button dlBtn = new Button(activity);
                     String dlLabel = isAudioOnly
-                        ? "⬇ Ses İndir"
+                        ? "⬇ Sesi İndir"
                         : isHls
-                            ? "⬇ İndir (HLS→MP4)"
-                            : (!autoPairedAudio.isEmpty() ? "⬇ Video + Ses İndir" : "⬇ Hızlı İndir");
+                            ? "⬇ Akışı İndir (MP4)"
+                            : (!autoPairedAudio.isEmpty() ? "⬇ Akışı İndir" : "⬇ Hızlı İndir");
                     dlBtn.setText(dlLabel);
                     dlBtn.setAllCaps(false);
                     dlBtn.setSingleLine(true);
