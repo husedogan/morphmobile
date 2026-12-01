@@ -2457,7 +2457,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             }`}
                           >
                             <Check className={`h-3.5 w-3.5 shrink-0 ${embedChapters ? 'text-[var(--accent)]' : 'opacity-25'}`} />
-                            <span className="truncate">{isTr ? 'Bölümler' : 'Chapters'}</span>
+                            <span className="break-normal leading-tight">{isTr ? 'Bölümler' : 'Chapters'}</span>
                           </button>
                           <button
                             type="button"
@@ -2469,7 +2469,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             }`}
                           >
                             <Check className={`h-3.5 w-3.5 shrink-0 ${embedMetadata ? 'text-[var(--accent)]' : 'opacity-25'}`} />
-                            <span className="truncate">{isTr ? 'Kapak & ID3' : 'Cover & ID3'}</span>
+                            <span className="break-normal leading-tight">{isTr ? 'Kapak & ID3' : 'Cover & ID3'}</span>
                           </button>
                         </div>
 

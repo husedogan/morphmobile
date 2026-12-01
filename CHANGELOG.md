@@ -1,5 +1,10 @@
 # Sürüm Geçmişi
 
+## [1.2.83] — Beta
+- **Deneysel → Bağlantı İndirici Tam Okunabilirlik & Başlık Düzenlemesi (`SettingsScreen.tsx`, `LinkDownloaderPro.tsx`):**
+  - Mobil ekranlarda üç nokta (`...`) ile kesilen açıklama metinleri, modül kutucukları (`Motor Seç`, `Sponsor Atla`, `Altyazı/Çerez`, `Hız & Klasör` vb.) ve anahtar satırlarındaki tüm `truncate` sınıfları kaldırılarak tam okunabilirliğe geçirildi.
+  - `Bağlantı İndirici` kart başlığındaki `0/8` sayaç etiketi alt satırdan sağ üst köşedeki düzenli simgeli göstergeye alındı ve alt başlık tek satırda sadeleştirildi.
+
 ## [1.2.81] — Beta
 - **Yüzen İndirme Çubuğu Animasyon & Buton Onarımı (`JobOverlay.tsx`, `index.css`):**
   - Android / MIUI pil tasarrufu ve sistem `prefers-reduced-motion` kuralının `Loader2` döndürme animasyonunu dondurması (dönen halkanın sabit `C` harfi gibi kalması) giderildi; özel `.morph-live-spin` dairesel ilerleme halkası ve `.morph-progress-sheen` akıcı ilerleme ışığı yalnızca Morph içi "Hareketi Azalt" seçeneği kapalıyken aktif kalacak şekilde ayrıştırıldı.

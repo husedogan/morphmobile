@@ -4824,8 +4824,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 defaultOn: true,
                 titleTr: 'Yüzen İndirme Çubuğu',
                 titleEn: 'Floating Progress Bar',
-                descTr: 'Altta kompakt yüzen kartla başlat',
-                descEn: 'Start in compact bottom card',
+                descTr: 'Altta kompakt ilerleme kartı',
+                descEn: 'Compact bottom progress card',
               },
               {
                 key: 'expJobDetailedMetrics' as const,
@@ -4833,8 +4833,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 defaultOn: false,
                 titleTr: 'Süre & Adım Detayı',
                 titleEn: 'Duration & Step Info',
-                descTr: 'Geçen/kalan süre ve aktif adımı göster',
-                descEn: 'Show elapsed, ETA and step text',
+                descTr: 'Geçen süre, kalan süre ve adım',
+                descEn: 'Show elapsed, ETA and step',
               },
               {
                 key: 'expDlSmartDetect' as const,
@@ -4842,7 +4842,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 defaultOn: true,
                 titleTr: 'Akıllı Platform Algılama',
                 titleEn: 'Smart Platform Detect',
-                descTr: 'Platformu ve türü simgeyle tanı',
+                descTr: 'Platform ve türü simgeyle tanı',
                 descEn: 'Auto-match platform & format',
               },
               {
@@ -4851,7 +4851,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 defaultOn: true,
                 titleTr: 'Hata & Yedek Önerici',
                 titleEn: 'Engine Error Advisor',
-                descTr: 'Sorunlarda tek dokunuşla yedek motor öner',
+                descTr: 'Sorunlarda yedek motor öner',
                 descEn: 'Suggest fallback engines on error',
               },
             ] as const;
@@ -4875,8 +4875,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 key: 'expDlShowEngineBar' as const,
                 Icon: Cpu,
                 checked: modEngineBar,
-                labelTr: 'Motor Çubuğu',
-                labelEn: 'Engine Bar',
+                labelTr: 'Motor Seç',
+                labelEn: 'Engines',
               },
               {
                 key: 'expDlShowSpeedAndFolder' as const,
@@ -4903,8 +4903,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 key: 'expDlShowSponsorBlock' as const,
                 Icon: ShieldCheck,
                 checked: modSponsorBlock,
-                labelTr: 'SponsorBlock',
-                labelEn: 'Sponsor',
+                labelTr: 'Sponsor Atla',
+                labelEn: 'SponsorBlock',
               },
               {
                 key: 'expDlShowSubtitlesAndCookie' as const,
@@ -4938,31 +4938,31 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Icon: Film,
                 titleTr: 'HLS (.m3u8) → Tek MP4',
                 titleEn: 'HLS (.m3u8) → Single MP4',
-                descTr: 'Parçaları indirip tek MP4 birleştir',
-                descEn: 'Mux segments into single MP4',
+                descTr: 'Parçaları tek MP4 yap',
+                descEn: 'Mux segments into MP4',
               },
               {
                 key: 'expSnifferNativeFetch' as const,
                 Icon: Smartphone,
                 titleTr: 'Android Yerel Tarama',
                 titleEn: 'Native Android Fetch',
-                descTr: 'CORS engeli olmadan doğrudan çek',
-                descEn: 'Bypass CORS inside Android APK',
+                descTr: 'CORS olmadan doğrudan çek',
+                descEn: 'Bypass CORS inside APK',
               },
               {
                 key: 'expSnifferIframeFollow' as const,
                 Icon: Layers,
                 titleTr: 'Otomatik <iframe> Takibi',
                 titleEn: 'Auto <iframe> Follow',
-                descTr: 'Gömülü oynatıcı katmanlarını tara',
-                descEn: 'Follow embedded player frames',
+                descTr: 'Gömülü oynatıcıları tara',
+                descEn: 'Scan embedded player frames',
               },
               {
                 key: 'expSnifferCustomHeaders' as const,
                 Icon: SlidersHorizontal,
                 titleTr: 'Özel Referer & UA',
                 titleEn: 'Custom Referer & UA',
-                descTr: '403 engellerine uyumlu başlık ekle',
+                descTr: '403 engeline uyumlu başlık',
                 descEn: 'Send matched request headers',
               },
               {
@@ -4970,8 +4970,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Icon: Activity,
                 titleTr: 'Boyut & Kalite Ölçer',
                 titleEn: 'Size & Quality Probe',
-                descTr: 'Kartta MB, süre ve çözünürlük göster',
-                descEn: 'Inspect size, duration & resolution',
+                descTr: 'Boyut, süre ve çözünürlük',
+                descEn: 'Read size, duration & quality',
               },
             ] as const;
 
@@ -4981,24 +4981,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Icon: MonitorSmartphone,
                 titleTr: 'Canlı Yakalama Tarayıcısı',
                 titleEn: 'In-App Capture Browser',
-                descTr: 'Oynatıcı ağ akışlarını canlı yakala',
-                descEn: 'Capture live player network streams',
+                descTr: 'Oynatıcı akışlarını yakala',
+                descEn: 'Capture live player streams',
               },
               {
                 key: 'expSnifferMiniPreview' as const,
                 Icon: Play,
                 titleTr: 'Mini Önizleme Oynatıcı',
                 titleEn: 'Compact Mini Preview',
-                descTr: 'Akış kartlarında hızlı önizleme aç',
-                descEn: 'Preview captured streams inline',
+                descTr: 'Kart içinde hızlı önizle',
+                descEn: 'Preview streams inline',
               },
               {
                 key: 'expSnifferKeepResults' as const,
                 Icon: Archive,
                 titleTr: 'Yakalanan Akışları Koru',
                 titleEn: 'Keep Captured Streams',
-                descTr: 'Geri dönünce listeyi sıfırlama',
-                descEn: 'Keep stream list across navigation',
+                descTr: 'Geri dönünce listeyi tut',
+                descEn: 'Keep list across screens',
               },
             ] as const;
 
@@ -5040,10 +5040,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 title={lang === 'tr' ? 'Bağlantı İndirici' : 'Link Downloader'}
                 subtitle={
                   lang === 'tr'
-                    ? 'Profil seçin veya görünüm, motor, avcı ve araçları düzenleyin'
-                    : 'Choose a preset or organize layout, engine, sniffer & tools'
+                    ? 'Görünüm, motor, avcı ve araçlar'
+                    : 'Layout, engine, sniffer & tools'
                 }
-                badge={`${totalUiModules}/8`}
+                rightSlot={
+                  <span className="font-mono-num flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--accent-text)]">
+                    <Layers className="h-3 w-3" />
+                    {totalUiModules}/8
+                  </span>
+                }
                 defaultOpen={true}
               >
                 <div className="space-y-3">
@@ -5205,10 +5210,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   <CoreIcon className="h-4 w-4" />
                                 </span>
                                 <div className="min-w-0">
-                                  <p className="truncate text-xs font-bold text-[var(--ink)]">
+                                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
                                     {lang === 'tr' ? item.titleTr : item.titleEn}
                                   </p>
-                                  <p className="truncate text-[10.5px] text-[var(--muted)]">
+                                  <p className="mt-0.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
                                     {lang === 'tr' ? item.descTr : item.descEn}
                                   </p>
                                 </div>
@@ -5280,7 +5285,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     [mod.key]: !mod.checked,
                                   }))
                                 }
-                                className={`flex min-h-[48px] items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.97] ${
+                                className={`flex min-h-[48px] items-center gap-2 rounded-xl border px-2 py-2 text-left transition-all active:scale-[0.97] ${
                                   mod.checked
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
                                     : 'border-[var(--line)]/70 bg-[var(--paper)]/45 text-[var(--muted)] hover:border-[var(--accent)]/35 hover:text-[var(--ink)]'
@@ -5295,7 +5300,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 >
                                   <ModIcon className="h-3.5 w-3.5" />
                                 </span>
-                                <span className="min-w-0 flex-1 truncate text-[11px] font-bold">
+                                <span className="min-w-0 flex-1 break-normal text-[11px] font-bold leading-tight">
                                   {lang === 'tr' ? mod.labelTr : mod.labelEn}
                                 </span>
                               </button>
@@ -5320,19 +5325,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   [cb.key]: !cb.checked,
                                 }))
                               }
-                              className={`flex min-h-[46px] items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-left transition-all active:scale-[0.98] ${
+                              className={`flex min-h-[46px] items-center justify-between gap-1.5 rounded-2xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
                                 cb.checked
                                   ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)]'
                                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
                               }`}
                             >
-                              <div className="flex min-w-0 items-center gap-2">
+                              <div className="flex min-w-0 items-center gap-1.5">
                                 <DisplayIcon
                                   className={`h-4 w-4 shrink-0 ${
                                     cb.checked ? 'text-[var(--accent-text)]' : ''
                                   }`}
                                 />
-                                <span className="truncate text-[11px] font-bold">
+                                <span className="break-normal text-[11px] font-bold leading-tight">
                                   {lang === 'tr' ? cb.labelTr : cb.labelEn}
                                 </span>
                               </div>
@@ -5491,11 +5496,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     <Cloud className="h-4 w-4" />
                                   </span>
                                   <div className="min-w-0">
-                                    <p className="truncate text-xs font-bold text-[var(--ink)]">
+                                    <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
                                       {lang === 'tr' ? 'Ek Bulut Çözücüler' : 'Cloud Resolvers'}
                                     </p>
-                                    <p className="truncate text-[10.5px] text-[var(--muted)]">
-                                      Drive, Dropbox, 1fichier, Qiwi, Workupload
+                                    <p className="mt-0.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
+                                      Drive, Dropbox, 1fichier, Qiwi
                                     </p>
                                   </div>
                                 </div>
@@ -5538,10 +5543,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     <KeyRound className="h-4 w-4" />
                                   </span>
                                   <div className="min-w-0">
-                                    <p className="truncate text-xs font-bold text-[var(--ink)]">
+                                    <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
                                       {lang === 'tr' ? 'Debrid API Köprüsü' : 'Debrid API Bridge'}
                                     </p>
-                                    <p className="truncate text-[10.5px] text-[var(--muted)]">
+                                    <p className="mt-0.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
                                       Real-Debrid / AllDebrid
                                     </p>
                                   </div>
@@ -5729,10 +5734,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   <SniffIcon className="h-4 w-4" />
                                 </span>
                                 <div className="min-w-0">
-                                  <p className="truncate text-xs font-bold text-[var(--ink)]">
+                                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
                                     {lang === 'tr' ? item.titleTr : item.titleEn}
                                   </p>
-                                  <p className="truncate text-[10.5px] text-[var(--muted)]">
+                                  <p className="mt-0.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
                                     {lang === 'tr' ? item.descTr : item.descEn}
                                   </p>
                                 </div>
@@ -5778,10 +5783,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   <UiIcon className="h-4 w-4" />
                                 </span>
                                 <div className="min-w-0">
-                                  <p className="truncate text-xs font-bold text-[var(--ink)]">
+                                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
                                     {lang === 'tr' ? item.titleTr : item.titleEn}
                                   </p>
-                                  <p className="truncate text-[10.5px] text-[var(--muted)]">
+                                  <p className="mt-0.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
                                     {lang === 'tr' ? item.descTr : item.descEn}
                                   </p>
                                 </div>
@@ -5848,14 +5853,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     [btn.key]: !isOn,
                                   }))
                                 }
-                                className={`flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-bold transition-all active:scale-[0.97] ${
+                                className={`flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border px-1.5 text-[11px] font-bold transition-all active:scale-[0.97] ${
                                   isOn
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-[var(--line)]/70 bg-[var(--paper)]/50 text-[var(--muted)]'
                                 }`}
                               >
                                 <BtnIcon className="h-3.5 w-3.5 shrink-0" />
-                                <span className="truncate">
+                                <span className="whitespace-nowrap">
                                   {lang === 'tr' ? btn.labelTr : btn.labelEn}
                                 </span>
                               </button>
@@ -5900,7 +5905,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 }`}
                               >
                                 <ModeIcon className="h-3.5 w-3.5 shrink-0" />
-                                <span className="truncate">
+                                <span className="whitespace-nowrap">
                                   {lang === 'tr' ? modeOpt.labelTr : modeOpt.labelEn}
                                 </span>
                               </button>
@@ -5921,37 +5926,37 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               key: 'expDlQualitySheet' as const,
                               Icon: SlidersHorizontal,
                               defaultOn: true,
-                              titleTr: 'Alt Kutucuk Kalite Seçici',
-                              titleEn: 'Bottom Sheet Quality Picker',
-                              descTr: 'Çözünürlüğü tek satır alt sayfada seç',
-                              descEn: 'Pick resolution in clean bottom sheet',
+                              titleTr: 'Alt Kalite Seçici',
+                              titleEn: 'Bottom Quality Picker',
+                              descTr: 'Çözünürlüğü alt sayfada seç',
+                              descEn: 'Pick resolution in bottom sheet',
                             },
                             {
                               key: 'proDlSponsorBlockDefault' as const,
                               Icon: ShieldCheck,
                               defaultOn: false,
                               titleTr: 'SponsorBlock Varsayılan',
-                              titleEn: 'SponsorBlock Default On',
-                              descTr: 'Sponsor ve giriş bölümlerini otomatik atla',
-                              descEn: 'Auto-skip sponsor/intro segments',
+                              titleEn: 'SponsorBlock Default',
+                              descTr: 'Sponsor ve girişi otomatik atla',
+                              descEn: 'Auto-skip sponsor & intro',
                             },
                             {
                               key: 'proDlEmbedMetadata' as const,
                               Icon: FileText,
                               defaultOn: true,
-                              titleTr: 'Bölüm & ID3 Etiketi Göm',
+                              titleTr: 'Bölüm & ID3 Etiketi',
                               titleEn: 'Embed Chapters & ID3',
-                              descTr: 'Kapak görseli ve bölüm işaretlerini yaz',
+                              descTr: 'Kapak ve bölüm bilgisi yaz',
                               descEn: 'Write cover art, ID3 & chapters',
                             },
                             {
                               key: 'proDlSaveHistory' as const,
                               Icon: Archive,
                               defaultOn: true,
-                              titleTr: 'İndirme Geçmişini Kaydet',
+                              titleTr: 'İndirme Geçmişi',
                               titleEn: 'Save Download History',
-                              descTr: 'Son bağlantıları geçmiş listesinde tut',
-                              descEn: 'Store recent links for quick retry',
+                              descTr: 'Son bağlantıları listede tut',
+                              descEn: 'Store recent links for retry',
                             },
                           ] as const
                         ).map((sw) => {
@@ -5985,10 +5990,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   <SwIcon className="h-4 w-4" />
                                 </span>
                                 <div className="min-w-0">
-                                  <p className="truncate text-xs font-bold text-[var(--ink)]">
+                                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
                                     {lang === 'tr' ? sw.titleTr : sw.titleEn}
                                   </p>
-                                  <p className="truncate text-[10.5px] text-[var(--muted)]">
+                                  <p className="mt-0.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
                                     {lang === 'tr' ? sw.descTr : sw.descEn}
                                   </p>
                                 </div>
