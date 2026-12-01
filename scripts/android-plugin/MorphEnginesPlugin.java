@@ -986,7 +986,8 @@ public class MorphEnginesPlugin extends Plugin {
                         float scanFrac = durationUs > 0L
                             ? Math.min(0.95f, Math.max(0.05f, (float) t / (float) durationUs))
                             : Math.min(0.9f, 0.1f + (count / 25000f) * 0.8f);
-                        progressCb.onProgress(scanFrac, "Zaman damgaları analiz ediliyor…");
+                        int scanPct = Math.min(99, Math.max(1, Math.round(scanFrac * 100f)));
+                        progressCb.onProgress(scanFrac, "Zaman damgaları analiz ediliyor (%" + scanPct + ")…");
                     }
                 }
                 if (!ex.advance()) break;
@@ -1342,7 +1343,7 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             } catch (Exception ignored) {}
 
-            if (progressCb != null) progressCb.onProgress(0.02f, "MP4 izleri analiz ediliyor…");
+            if (progressCb != null) progressCb.onProgress(0.02f, "MP4 izleri analiz ediliyor (%2)…");
             long[] rawVideoTimes = scanTrackSampleTimes(
                 videoFile,
                 srcVideoTrack,
@@ -1453,7 +1454,7 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             }
 
-            if (progressCb != null) progressCb.onProgress(0.95f, "MP4 sonlandırılıyor…");
+            if (progressCb != null) progressCb.onProgress(0.95f, "MP4 sonlandırılıyor (%95)…");
             muxer.stop();
         } finally {
             if (muxer != null) {
@@ -1470,10 +1471,10 @@ public class MorphEnginesPlugin extends Plugin {
         }
 
         if (vSchedule != null && vSchedule.hasBFrames && vSchedule.ctsOffsetUs != null) {
-            if (progressCb != null) progressCb.onProgress(0.98f, "MP4 kare zamanlaması kaydediliyor…");
+            if (progressCb != null) progressCb.onProgress(0.98f, "MP4 kare zamanlaması kaydediliyor (%98)…");
             injectVideoCttsBox(outputFile, vSchedule.ctsOffsetUs);
         }
-        if (progressCb != null) progressCb.onProgress(1.0f, "MP4 hazır");
+        if (progressCb != null) progressCb.onProgress(1.0f, "MP4 hazır (%100)");
     }
 
     private static boolean mediaHasAudioTrack(File file) {
@@ -4979,7 +4980,7 @@ public class MorphEnginesPlugin extends Plugin {
             long firstRawPts = extractor.getSampleTime();
             long basePtsUs = firstRawPts > 1_000_000L ? Math.max(0L, firstRawPts - 150_000L) : 0L;
             if (vIdx >= 0) {
-                if (progressCb != null) progressCb.onProgress(0.02f, "MP4 izleri analiz ediliyor…");
+                if (progressCb != null) progressCb.onProgress(0.02f, "MP4 izleri analiz ediliyor (%2)…");
                 long[] rawVideoTimes = scanTrackSampleTimes(
                     tsFile,
                     vIdx,
@@ -5059,7 +5060,7 @@ public class MorphEnginesPlugin extends Plugin {
                 muxer.writeSampleData(dstTrack, buffer, info);
                 extractor.advance();
             }
-            if (progressCb != null) progressCb.onProgress(0.95f, "MP4 sonlandırılıyor…");
+            if (progressCb != null) progressCb.onProgress(0.95f, "MP4 sonlandırılıyor (%95)…");
             muxer.stop();
         } finally {
             if (muxer != null) {
@@ -5069,10 +5070,10 @@ public class MorphEnginesPlugin extends Plugin {
         }
 
         if (vSchedule != null && vSchedule.hasBFrames && vSchedule.ctsOffsetUs != null) {
-            if (progressCb != null) progressCb.onProgress(0.98f, "MP4 kare zamanlaması kaydediliyor…");
+            if (progressCb != null) progressCb.onProgress(0.98f, "MP4 kare zamanlaması kaydediliyor (%98)…");
             injectVideoCttsBox(mp4File, vSchedule.ctsOffsetUs);
         }
-        if (progressCb != null) progressCb.onProgress(1.0f, "MP4 hazır");
+        if (progressCb != null) progressCb.onProgress(1.0f, "MP4 hazır (%100)");
     }
 
     private static final class HlsParsedPlaylist {

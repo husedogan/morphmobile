@@ -1,5 +1,21 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Check, Clock, Hourglass, Layers, Loader2, Minimize2, X} from 'lucide-react';
+import {
+  Activity,
+  ArrowDownToLine,
+  Check,
+  Clock,
+  Combine,
+  Cpu,
+  FileCheck2,
+  Gauge,
+  Hourglass,
+  Layers,
+  Minimize2,
+  RefreshCw,
+  ScanSearch,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {ExpJobDetailLevel, JobState} from '../data/models';
 
@@ -15,8 +31,8 @@ interface JobOverlayProps {
   onCancel: () => void;
 }
 
-const CAPSULE_FALLBACK_W = 148;
-const CAPSULE_FALLBACK_H = 54;
+const CAPSULE_FALLBACK_W = 160;
+const CAPSULE_FALLBACK_H = 56;
 const MODAL_RING_RADIUS = 17;
 const MODAL_RING_CIRCUMFERENCE = 2 * Math.PI * MODAL_RING_RADIUS;
 const CAPSULE_RING_RADIUS = 8.5;
@@ -24,36 +40,229 @@ const CAPSULE_RING_CIRCUMFERENCE = 2 * Math.PI * CAPSULE_RING_RADIUS;
 const CAPSULE_POS_STORAGE_KEY = 'morph_job_capsule_pos_v2';
 const DRAG_THRESHOLD_PX = 6;
 
-type JobPhaseKind = 'prep' | 'transfer' | 'merge';
+type JobStageKind = 'prepare' | 'download' | 'process' | 'analyze' | 'merge' | 'finalize';
+type PipelineStepKey = 'prep' | 'transfer' | 'analyze' | 'merge';
 
-function detectJobPhase(step: string | undefined, progress: number): JobPhaseKind {
-  const s = (step || '').toLowerCase();
-  if (/birleştir|sonlandır|paket|hazır|zamanlama|analiz|mux|remux|merge|finaliz|ctts/.test(s)) {
-    return 'merge';
-  }
-  if (/hazırlan|yüklen|bağlan|doğrula|taran|kuyruk|prepar|upload|connect/.test(s) && progress < 0.2) {
-    return 'prep';
-  }
-  return progress < 0.08 ? 'prep' : 'transfer';
+interface ParsedStepTelemetry {
+  subPct: number | null;
+  segDone: number | null;
+  segTotal: number | null;
+  bytesSummary: string | null;
+  bytesRatioPct: number | null;
+  speedText: string | null;
 }
 
-function getCapsuleActionLabel(step: string | undefined, title: string, lang: Lang): string {
+function parseReadableSizeToBytes(valStr: string, unit: string): number {
+  const num = parseFloat(valStr.replace(',', '.'));
+  if (!Number.isFinite(num) || num < 0) return 0;
+  const u = unit.toUpperCase();
+  if (u === 'GB') return num * 1024 * 1024 * 1024;
+  if (u === 'MB') return num * 1024 * 1024;
+  if (u === 'KB') return num * 1024;
+  return num;
+}
+
+function parseStepTelemetry(step: string | undefined): ParsedStepTelemetry {
   const s = (step || '').trim();
-  const low = s.toLowerCase();
-  if (/zaman damga|analiz/.test(low)) return lang === 'tr' ? 'Analiz ediliyor' : 'Analyzing';
-  if (/sonlandır|zamanlama/.test(low)) return lang === 'tr' ? 'Sonlandırılıyor' : 'Finalizing';
-  if (/birleştir|mux|remux|merge/.test(low)) return lang === 'tr' ? 'Birleştiriliyor' : 'Merging';
-  if (/dönüştür|convert|kodlan|encode/.test(low)) return lang === 'tr' ? 'Dönüştürülüyor' : 'Converting';
-  if (/sıkıştır|compress/.test(low)) return lang === 'tr' ? 'Sıkıştırılıyor' : 'Compressing';
-  if (/yüklen|upload/.test(low)) return lang === 'tr' ? 'Hazırlanıyor' : 'Preparing';
-  if (/hls\s+\d+\/\d+/i.test(s)) {
-    const m = s.match(/HLS\s+\d+\/\d+/i);
-    return m ? m[0] : s;
+  if (!s) {
+    return {
+      subPct: null,
+      segDone: null,
+      segTotal: null,
+      bytesSummary: null,
+      bytesRatioPct: null,
+      speedText: null,
+    };
   }
-  if (/^(?:video|ses|audio)\s*:/i.test(s)) return s;
-  if (/indiriliyor|downloading/i.test(low)) return lang === 'tr' ? 'İndiriliyor' : 'Downloading';
-  if (s.length > 0 && s.length <= 22) return s.replace(/[….]+$/, '');
-  if (s.length > 22) return s.slice(0, 22).trim();
+
+  let subPct: number | null = null;
+  const pctMatch = s.match(/\(%\s*(\d{1,3})\)|%\s*(\d{1,3})\b/);
+  if (pctMatch) {
+    const raw = parseInt(pctMatch[1] ?? pctMatch[2], 10);
+    if (Number.isFinite(raw) && raw >= 0 && raw <= 100) {
+      subPct = raw;
+    }
+  }
+
+  let segDone: number | null = null;
+  let segTotal: number | null = null;
+  const segMatch = s.match(/\bHLS\s+(\d+)\s*\/\s*(\d+)\b/i);
+  if (segMatch) {
+    segDone = parseInt(segMatch[1], 10);
+    segTotal = parseInt(segMatch[2], 10);
+  }
+
+  let speedText: string | null = null;
+  const speedMatch = s.match(/(\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB)\/(?:sn|s))\b/i);
+  if (speedMatch) {
+    speedText = speedMatch[1].replace(/\s+/g, ' ');
+  }
+
+  let bytesSummary: string | null = null;
+  let bytesRatioPct: number | null = null;
+  const pairMatch = s.match(
+    /(\d+(?:[.,]\d+)?)\s*(B|KB|MB|GB)\s*\/\s*(\d+(?:[.,]\d+)?)\s*(B|KB|MB|GB)/i
+  );
+  if (pairMatch) {
+    bytesSummary = `${pairMatch[1]} ${pairMatch[2].toUpperCase()} / ${pairMatch[3]} ${pairMatch[4].toUpperCase()}`;
+    const loaded = parseReadableSizeToBytes(pairMatch[1], pairMatch[2]);
+    const total = parseReadableSizeToBytes(pairMatch[3], pairMatch[4]);
+    if (total > 0) {
+      bytesRatioPct = Math.min(100, Math.max(0, Math.round((loaded / total) * 100)));
+    }
+  } else {
+    const singleMatch = s.match(/(?:^|\(|·|\s)(\d+(?:[.,]\d+)?\s*(?:KB|MB|GB))(?:\)|·|\s|$)/i);
+    if (singleMatch) {
+      bytesSummary = singleMatch[1].replace(/\s+/g, ' ');
+    }
+  }
+
+  return {
+    subPct,
+    segDone,
+    segTotal,
+    bytesSummary,
+    bytesRatioPct,
+    speedText,
+  };
+}
+
+function detectIsDownloadJob(title: string, step: string | undefined): boolean {
+  const combined = `${title} ${step || ''}`.toLowerCase();
+  return /indir|download|hls|akış|stream|bağlantı|link|m3u8|newpipe|yt-dlp|cobalt/.test(combined);
+}
+
+function detectStageKind(step: string | undefined, title: string, progress: number): JobStageKind {
+  const s = (step || '').toLowerCase();
+  const isDl = detectIsDownloadJob(title, step);
+
+  if (/sonlandır|kare zamanlama|mp4 hazır|kaydediliyor|saving|finaliz|ctts/.test(s)) {
+    return 'finalize';
+  }
+  if (/zaman damga|izleri analiz|analiz|çözümlen|taran|yoklan|analyz|inspect|probe|scan/.test(s)) {
+    return 'analyze';
+  }
+  if (/birleştir|mux|remux|merge/.test(s)) {
+    return 'merge';
+  }
+  if (/dönüştür|convert|sıkıştır|compress|kodlan|encode|filtre|filter|işlen|karıştır/.test(s)) {
+    return 'process';
+  }
+  if (/hazırlan|yüklen|bağlan|kuyruk|okunuyor|prepar|upload|connect|reading/.test(s) && progress < 0.22) {
+    return 'prepare';
+  }
+  if (progress < 0.08) return 'prepare';
+  return isDl ? 'download' : 'process';
+}
+
+function stageKindToPipelineKey(kind: JobStageKind): PipelineStepKey {
+  if (kind === 'prepare') return 'prep';
+  if (kind === 'download' || kind === 'process') return 'transfer';
+  if (kind === 'analyze') return 'analyze';
+  return 'merge';
+}
+
+function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
+  switch (kind) {
+    case 'analyze':
+      return {
+        label: lang === 'tr' ? 'Analiz' : 'Analyzing',
+        capsuleLabel: lang === 'tr' ? 'Analiz ediliyor' : 'Analyzing',
+        textClass: 'text-amber-400',
+        borderClass: 'border-amber-400/55',
+        softClass: 'border-amber-400/35 bg-amber-500/12 text-amber-300',
+        barClass: 'bg-amber-400',
+        Icon: ScanSearch,
+        pulseIcon: true,
+        spinIcon: false,
+      };
+    case 'merge':
+      return {
+        label: lang === 'tr' ? 'Birleştirme' : 'Merging',
+        capsuleLabel: lang === 'tr' ? 'Birleştiriliyor' : 'Merging',
+        textClass: 'text-cyan-400',
+        borderClass: 'border-cyan-400/55',
+        softClass: 'border-cyan-400/35 bg-cyan-500/12 text-cyan-300',
+        barClass: 'bg-cyan-400',
+        Icon: Combine,
+        pulseIcon: true,
+        spinIcon: false,
+      };
+    case 'finalize':
+      return {
+        label: lang === 'tr' ? 'Sonlandırma' : 'Finalizing',
+        capsuleLabel: lang === 'tr' ? 'Sonlandırılıyor' : 'Finalizing',
+        textClass: 'text-emerald-400',
+        borderClass: 'border-emerald-400/55',
+        softClass: 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300',
+        barClass: 'bg-emerald-400',
+        Icon: FileCheck2,
+        pulseIcon: true,
+        spinIcon: false,
+      };
+    case 'process':
+      return {
+        label: lang === 'tr' ? 'İşleme' : 'Processing',
+        capsuleLabel: lang === 'tr' ? 'İşleniyor' : 'Processing',
+        textClass: 'text-[var(--accent-text)]',
+        borderClass: 'border-[var(--accent)]/60',
+        softClass: 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]',
+        barClass: 'bg-[var(--accent)]',
+        Icon: RefreshCw,
+        pulseIcon: false,
+        spinIcon: true,
+      };
+    case 'download':
+      return {
+        label: lang === 'tr' ? 'Aktarım' : 'Downloading',
+        capsuleLabel: lang === 'tr' ? 'İndiriliyor' : 'Downloading',
+        textClass: 'text-[var(--accent-text)]',
+        borderClass: 'border-[var(--accent)]/60',
+        softClass: 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]',
+        barClass: 'bg-[var(--accent)]',
+        Icon: ArrowDownToLine,
+        pulseIcon: false,
+        spinIcon: false,
+      };
+    case 'prepare':
+    default:
+      return {
+        label: lang === 'tr' ? 'Hazırlık' : 'Preparing',
+        capsuleLabel: lang === 'tr' ? 'Hazırlanıyor' : 'Preparing',
+        textClass: 'text-[var(--accent-text)]',
+        borderClass: 'border-[var(--accent)]/55',
+        softClass: 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]',
+        barClass: 'bg-[var(--accent)]',
+        Icon: SlidersHorizontal,
+        pulseIcon: true,
+        spinIcon: false,
+      };
+  }
+}
+
+function getCapsuleActionLabel(
+  step: string | undefined,
+  title: string,
+  kind: JobStageKind,
+  lang: Lang
+): string {
+  const s = (step || '').trim();
+  const hlsMatch = s.match(/HLS\s+\d+\/\d+/i);
+  if (hlsMatch && kind === 'download') {
+    return hlsMatch[0];
+  }
+  if (/^(?:video|ses|audio)\s*:/i.test(s) && s.length <= 22) {
+    return s;
+  }
+  const meta = getStageVisualMeta(kind, lang);
+  if (kind !== 'process' && kind !== 'download') {
+    return meta.capsuleLabel;
+  }
+  const low = s.toLowerCase();
+  if (/dönüştür|convert/.test(low)) return lang === 'tr' ? 'Dönüştürülüyor' : 'Converting';
+  if (/sıkıştır|compress/.test(low)) return lang === 'tr' ? 'Sıkıştırılıyor' : 'Compressing';
+  if (kind === 'download') return lang === 'tr' ? 'İndiriliyor' : 'Downloading';
+  if (s.length > 0 && s.length <= 20) return s.replace(/[….]+$/, '');
   return /indir|download/i.test(title)
     ? lang === 'tr'
       ? 'İndiriliyor'
@@ -63,9 +272,53 @@ function getCapsuleActionLabel(step: string | undefined, title: string, lang: La
       : 'Processing';
 }
 
+function computeActiveStagePct(
+  kind: JobStageKind,
+  progress: number,
+  telemetry: ParsedStepTelemetry
+): number {
+  if (telemetry.subPct !== null) {
+    return Math.min(100, Math.max(2, telemetry.subPct));
+  }
+  if (telemetry.segDone !== null && telemetry.segTotal !== null && telemetry.segTotal > 0) {
+    return Math.min(100, Math.max(2, Math.round((telemetry.segDone / telemetry.segTotal) * 100)));
+  }
+  if (telemetry.bytesRatioPct !== null) {
+    return Math.min(100, Math.max(2, telemetry.bytesRatioPct));
+  }
+  if (kind === 'prepare') {
+    return Math.min(100, Math.max(8, Math.round((progress / 0.14) * 100)));
+  }
+  if (kind === 'analyze') {
+    // Timestamp scanning happens inside 80%..84% of native HLS/mux pipelines
+    const norm = Math.max(0.05, Math.min(1, (progress - 0.8) / 0.04));
+    return Math.min(99, Math.max(5, Math.round(norm * 100)));
+  }
+  if (kind === 'merge') {
+    // Muxing typically spans 83%..96%
+    const norm = Math.max(0.04, Math.min(1, (progress - 0.83) / 0.13));
+    return Math.min(99, Math.max(4, Math.round(norm * 100)));
+  }
+  if (kind === 'finalize') {
+    const norm = Math.max(0.2, Math.min(1, (progress - 0.95) / 0.05));
+    return Math.min(100, Math.max(20, Math.round(norm * 100)));
+  }
+  return Math.min(100, Math.max(2, Math.round(progress * 100)));
+}
+
 function readViewportSafeBounds(el?: HTMLElement | null) {
   if (typeof window === 'undefined') {
-    return {minX: 10, maxX: 230, minY: 16, maxY: 750, w: 390, h: 844, safeBottom: 0, cw: CAPSULE_FALLBACK_W, ch: CAPSULE_FALLBACK_H};
+    return {
+      minX: 10,
+      maxX: 220,
+      minY: 16,
+      maxY: 750,
+      w: 390,
+      h: 844,
+      safeBottom: 0,
+      cw: CAPSULE_FALLBACK_W,
+      ch: CAPSULE_FALLBACK_H,
+    };
   }
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -143,6 +396,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 }) => {
   const isRunning = job.status === 'running';
   const jobStep = job.status === 'running' ? job.step : undefined;
+  const jobTitle = job.status === 'running' ? job.title : '';
   const jobProgress = job.status === 'running' ? job.progress : 0;
   const effectiveDetailLevel: ExpJobDetailLevel =
     detailLevel ?? (detailedMetrics ? 'detailed' : 'standard');
@@ -163,17 +417,21 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const suppressClickRef = useRef(false);
   const cleanupDragRef = useRef<(() => void) | null>(null);
   const stageTrackerRef = useRef<{
-    phase: JobPhaseKind;
+    kind: JobStageKind;
+    pipelineKey: PipelineStepKey;
     stageStartAt: number;
     stageStartPct: number;
     lastMovedPct: number;
     lastMovedAt: number;
+    completedDurations: Partial<Record<PipelineStepKey, number>>;
   }>({
-    phase: 'prep',
+    kind: 'prepare',
+    pipelineKey: 'prep',
     stageStartAt: Date.now(),
     stageStartPct: 0,
     lastMovedPct: 0,
     lastMovedAt: Date.now(),
+    completedDurations: {},
   });
 
   useEffect(() => {
@@ -189,28 +447,38 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       setExpanded(!floatingDefault);
       setCapsulePos(getInitialCapsulePos(bottomRaised));
       const start = Date.now();
+      const initKind = detectStageKind(jobStep, jobTitle, jobProgress);
       setStartedAt(start);
       setNowMs(start);
       stageTrackerRef.current = {
-        phase: detectJobPhase(jobStep, jobProgress),
+        kind: initKind,
+        pipelineKey: stageKindToPipelineKey(initKind),
         stageStartAt: start,
         stageStartPct: jobProgress,
         lastMovedPct: jobProgress,
         lastMovedAt: start,
+        completedDurations: {},
       };
     }
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [isRunning, floatingDefault, bottomRaised]);
 
-  // Track active stage & real progress movement so ETA stays accurate during merging
+  // Track stage transitions, per-stage elapsed times & progress velocity
   useEffect(() => {
     if (!isRunning) return;
     const now = Date.now();
-    const nextPhase = detectJobPhase(jobStep, jobProgress);
+    const nextKind = detectStageKind(jobStep, jobTitle, jobProgress);
+    const nextPipeKey = stageKindToPipelineKey(nextKind);
     const tr = stageTrackerRef.current;
-    if (nextPhase !== tr.phase) {
-      tr.phase = nextPhase;
+
+    if (nextKind !== tr.kind) {
+      if (nextPipeKey !== tr.pipelineKey) {
+        const spentSec = Math.max(0.5, (now - tr.stageStartAt) / 1000);
+        tr.completedDurations[tr.pipelineKey] = spentSec;
+      }
+      tr.kind = nextKind;
+      tr.pipelineKey = nextPipeKey;
       tr.stageStartAt = now;
       tr.stageStartPct = jobProgress;
       tr.lastMovedPct = jobProgress;
@@ -219,7 +487,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       tr.lastMovedPct = jobProgress;
       tr.lastMovedAt = now;
     }
-  }, [isRunning, jobStep, jobProgress]);
+  }, [isRunning, jobStep, jobTitle, jobProgress]);
 
   useEffect(() => {
     onExpandedChange?.(isRunning && expanded);
@@ -248,6 +516,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     });
   }, [isRunning, expanded, isDragging, jobStep]);
 
+  const activeStageKind: JobStageKind = isRunning
+    ? detectStageKind(jobStep, jobTitle, jobProgress)
+    : 'prepare';
+  const activeStageVisual = getStageVisualMeta(activeStageKind, lang);
+
   // JS requestAnimationFrame rotation ensures smooth 60fps spin even when Android/MIUI
   // battery saver or system ANIMATOR_DURATION_SCALE=0 freezes CSS keyframes.
   useEffect(() => {
@@ -261,6 +534,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     let rafId = 0;
     let lastTs = performance.now();
     let angle = 0;
+    const shouldSpinModalIcon = activeStageVisual.spinIcon;
     const tick = (now: number) => {
       const dt = Math.min(80, Math.max(0, now - lastTs));
       lastTs = now;
@@ -272,7 +546,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         modalSpinnerRef.current.setAttribute('transform', `rotate(${angle.toFixed(1)} 22 22)`);
       }
       if (modalIconRef.current) {
-        modalIconRef.current.style.transform = `rotate(${angle.toFixed(1)}deg)`;
+        modalIconRef.current.style.transform = shouldSpinModalIcon
+          ? `rotate(${angle.toFixed(1)}deg)`
+          : 'none';
       }
       rafId = window.requestAnimationFrame(tick);
     };
@@ -280,7 +556,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [isRunning, expanded]);
+  }, [isRunning, expanded, activeStageVisual.spinIcon]);
 
   const handleCapsulePointerDown = useCallback(
     (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -375,32 +651,37 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
   if (!isRunning) return null;
 
-  const pct = Math.min(100, Math.max(0, Math.round(job.progress * 100)));
+  const pct = Math.min(100, Math.max(0, Math.round(jobProgress * 100)));
   const elapsedSec = Math.max(0, (nowMs - startedAt) / 1000);
   const trState = stageTrackerRef.current;
-  const activePhase = detectJobPhase(job.step, job.progress);
+  const stageElapsedSec = Math.max(0, (nowMs - trState.stageStartAt) / 1000);
   const stalledSec = Math.max(0, (nowMs - trState.lastMovedAt) / 1000);
+  const isPostTransferStage =
+    activeStageKind === 'analyze' || activeStageKind === 'merge' || activeStageKind === 'finalize';
 
   let etaSec: number | null = null;
-  if (stalledSec <= 3.5 && job.progress >= 0.08 && job.progress < 0.99 && elapsedSec >= 1.5) {
-    if (activePhase === 'merge' && job.progress > trState.stageStartPct + 0.015) {
-      const stageElapsed = Math.max(0.5, (nowMs - trState.stageStartAt) / 1000);
-      const stageDelta = job.progress - trState.stageStartPct;
+  if (stalledSec <= 3.5 && jobProgress >= 0.08 && jobProgress < 0.99 && elapsedSec >= 1.5) {
+    if (isPostTransferStage && jobProgress > trState.stageStartPct + 0.015) {
+      const stageElapsed = Math.max(0.5, stageElapsedSec);
+      const stageDelta = jobProgress - trState.stageStartPct;
       const rate = stageDelta / stageElapsed;
       if (rate > 0.0005) {
-        etaSec = (1 - job.progress) / rate;
+        etaSec = (1 - jobProgress) / rate;
       }
-    } else if (activePhase !== 'merge') {
-      etaSec = (elapsedSec * (1 - job.progress)) / job.progress;
+    } else if (!isPostTransferStage) {
+      etaSec = (elapsedSec * (1 - jobProgress)) / jobProgress;
     }
   }
   if (etaSec !== null && (etaSec < 1 || etaSec > 36000 || !Number.isFinite(etaSec))) {
     etaSec = null;
   }
 
-  const capsuleAction = getCapsuleActionLabel(job.step, job.title, lang);
+  const telemetry = parseStepTelemetry(jobStep);
+  const activeStagePct = computeActiveStagePct(activeStageKind, jobProgress, telemetry);
+  const capsuleAction = getCapsuleActionLabel(jobStep, jobTitle, activeStageKind, lang);
   const capsuleRingOffset = CAPSULE_RING_CIRCUMFERENCE * (1 - Math.max(6, pct) / 100);
   const modalRingOffset = MODAL_RING_CIRCUMFERENCE * (1 - Math.max(6, pct) / 100);
+  const ActiveStageIcon = activeStageVisual.Icon;
 
   if (!expanded) {
     return (
@@ -413,18 +694,18 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           setExpanded(true);
         }}
         onContextMenu={(e) => e.preventDefault()}
-        aria-label={`${job.title} (%${pct}) · ${capsuleAction} — ${
+        aria-label={`${jobTitle} (%${pct}) · ${capsuleAction} — ${
           lang === 'tr' ? 'Detayları açmak için dokun, taşımak için sürükle' : 'Tap to expand, drag to move'
         }`}
-        title={`${job.title} (%${pct}) · ${capsuleAction}`}
+        title={`${jobTitle} (%${pct}) · ${capsuleAction}`}
         style={{
           left: `${capsulePos.x}px`,
           top: `${capsulePos.y}px`,
         }}
-        className={`fixed z-[75] flex min-h-[50px] min-w-[108px] max-w-[168px] touch-none select-none flex-col items-center justify-center rounded-full border bg-[var(--surface)]/95 px-3.5 py-1.5 backdrop-blur-xl ${
+        className={`fixed z-[75] flex min-h-[52px] min-w-[118px] max-w-[178px] touch-none select-none flex-col items-center justify-center rounded-full border bg-[var(--surface)]/95 px-3.5 py-1.5 backdrop-blur-xl ${
           isDragging
-            ? 'scale-[1.03] border-[var(--accent)] shadow-[0_12px_30px_rgba(0,0,0,0.48)]'
-            : 'border-[var(--accent)]/65 shadow-[0_8px_22px_rgba(0,0,0,0.36)] active:scale-95'
+            ? `scale-[1.03] ${activeStageVisual.borderClass} shadow-[0_12px_30px_rgba(0,0,0,0.48)]`
+            : `${activeStageVisual.borderClass} shadow-[0_8px_22px_rgba(0,0,0,0.36)] active:scale-95`
         }`}
       >
         <div className="flex items-center justify-center gap-1.5">
@@ -449,7 +730,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               strokeDasharray={CAPSULE_RING_CIRCUMFERENCE}
               strokeDashoffset={capsuleRingOffset}
               transform="rotate(-90 12 12)"
-              className="text-[var(--accent)] transition-[stroke-dashoffset] duration-200"
+              className={`${activeStageVisual.textClass} transition-[stroke-dashoffset] duration-200`}
             />
             <g ref={capsuleSpinnerRef} transform="rotate(0 12 12)">
               <circle
@@ -461,15 +742,22 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 strokeWidth="2.5"
                 strokeLinecap="round"
                 strokeDasharray={`10 ${(CAPSULE_RING_CIRCUMFERENCE - 10).toFixed(2)}`}
-                className="text-[var(--accent-text)] opacity-95"
+                className="text-[var(--ink)] opacity-85"
               />
             </g>
           </svg>
+          <ActiveStageIcon
+            className={`h-3.5 w-3.5 shrink-0 ${activeStageVisual.textClass} ${
+              activeStageVisual.pulseIcon ? 'animate-pulse' : ''
+            }`}
+          />
           <span className="font-mono-num text-[13px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
             %{pct}
           </span>
         </div>
-        <span className="mt-0.5 max-w-[140px] truncate text-[10px] font-semibold leading-tight text-[var(--accent-text)]">
+        <span
+          className={`mt-0.5 max-w-[152px] truncate text-[10px] font-bold leading-tight ${activeStageVisual.textClass}`}
+        >
           {capsuleAction}
         </span>
       </button>
@@ -495,32 +783,86 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           ? 'Standart'
           : 'Standard';
 
-  const phaseIndex = activePhase === 'prep' ? 0 : activePhase === 'transfer' ? 1 : 2;
-  const stageSteps = [
-    {id: 'prep', label: lang === 'tr' ? 'Hazırlık' : 'Prepare'},
-    {id: 'transfer', label: lang === 'tr' ? 'Aktarım' : 'Transfer'},
-    {id: 'merge', label: lang === 'tr' ? 'Birleştirme' : 'Finalize'},
+  const isDlJob = detectIsDownloadJob(jobTitle, jobStep);
+  const activePipeKey = stageKindToPipelineKey(activeStageKind);
+  const pipeOrder: PipelineStepKey[] = ['prep', 'transfer', 'analyze', 'merge'];
+  const activePipeIdx = pipeOrder.indexOf(activePipeKey);
+
+  const stageSteps: Array<{
+    id: PipelineStepKey;
+    label: string;
+    Icon: React.ComponentType<{className?: string}>;
+  }> = [
+    {
+      id: 'prep',
+      label: lang === 'tr' ? 'Hazırlık' : 'Prep',
+      Icon: SlidersHorizontal,
+    },
+    {
+      id: 'transfer',
+      label: isDlJob ? (lang === 'tr' ? 'Aktarım' : 'Transfer') : lang === 'tr' ? 'İşleme' : 'Process',
+      Icon: isDlJob ? ArrowDownToLine : Cpu,
+    },
+    {
+      id: 'analyze',
+      label: lang === 'tr' ? 'Analiz' : 'Analyze',
+      Icon: ScanSearch,
+    },
+    {
+      id: 'merge',
+      label:
+        activeStageKind === 'finalize'
+          ? lang === 'tr'
+            ? 'Sonlandır'
+            : 'Finalize'
+          : lang === 'tr'
+            ? 'Birleştir'
+            : 'Merge',
+      Icon: activeStageKind === 'finalize' ? FileCheck2 : Combine,
+    },
   ];
 
   const pacePctPerSec =
-    elapsedSec >= 2 && job.progress > 0.02
-      ? ((job.progress * 100) / elapsedSec).toFixed(1)
+    elapsedSec >= 2 && jobProgress > 0.02
+      ? ((jobProgress * 100) / elapsedSec).toFixed(1)
       : null;
+
+  const speedDisplay =
+    telemetry.speedText ||
+    (pacePctPerSec ? `%${pacePctPerSec}/${lang === 'tr' ? 'sn' : 's'}` : lang === 'tr' ? 'Ölçülüyor' : 'Measuring');
+
+  const dataOrSegmentDisplay =
+    telemetry.segDone !== null && telemetry.segTotal !== null
+      ? `${telemetry.segDone}/${telemetry.segTotal}${telemetry.bytesSummary ? ` · ${telemetry.bytesSummary}` : ''}`
+      : telemetry.bytesSummary
+        ? telemetry.bytesSummary
+        : `${formatDurationShort(stageElapsedSec, lang)} (${lang === 'tr' ? 'adım' : 'step'})`;
+
+  const completedEntries = pipeOrder
+    .slice(0, activePipeIdx)
+    .map((k) => {
+      const def = stageSteps.find((st) => st.id === k);
+      const dur = trState.completedDurations[k];
+      return def ? {key: k, label: def.label, dur} : null;
+    })
+    .filter((x): x is {key: PipelineStepKey; label: string; dur: number | undefined} => Boolean(x));
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={job.title}
+      aria-label={jobTitle}
       onClick={() => setExpanded(false)}
       className="fixed inset-0 z-[98] flex items-start justify-center bg-black/68 px-3 pt-[calc(var(--morph-safe-top)+0.75rem)] backdrop-blur-sm sm:pt-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[82dvh] w-full max-w-sm overflow-y-auto rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-2xl"
+        className="max-h-[84dvh] w-full max-w-sm overflow-y-auto rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-2xl"
       >
         <div className="flex items-start gap-3">
-          <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[var(--accent)]/35 bg-[var(--accent)]/12">
+          <div
+            className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border ${activeStageVisual.softClass}`}
+          >
             <svg className="h-11 w-11" viewBox="0 0 44 44" aria-hidden="true">
               <circle
                 cx="22"
@@ -542,7 +884,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 strokeDasharray={MODAL_RING_CIRCUMFERENCE}
                 strokeDashoffset={modalRingOffset}
                 transform="rotate(-90 22 22)"
-                className="text-[var(--accent)] transition-[stroke-dashoffset] duration-200"
+                className={`${activeStageVisual.textClass} transition-[stroke-dashoffset] duration-200`}
               />
               <g ref={modalSpinnerRef} transform="rotate(0 22 22)">
                 <circle
@@ -554,7 +896,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   strokeWidth="2.75"
                   strokeLinecap="round"
                   strokeDasharray={`16 ${(MODAL_RING_CIRCUMFERENCE - 16).toFixed(2)}`}
-                  className="text-[var(--accent-text)] opacity-90"
+                  className="text-[var(--ink)] opacity-85"
                 />
               </g>
             </svg>
@@ -562,17 +904,22 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               ref={modalIconRef}
               aria-hidden="true"
               style={{willChange: 'transform'}}
-              className="pointer-events-none absolute inset-0 flex items-center justify-center text-[var(--accent-text)]"
+              className={`pointer-events-none absolute inset-0 flex items-center justify-center ${activeStageVisual.textClass} ${
+                activeStageVisual.pulseIcon ? 'animate-pulse' : ''
+              }`}
             >
-              <Loader2 className="h-4 w-4" />
+              <ActiveStageIcon className="h-4.5 w-4.5" />
             </span>
           </div>
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                {t('Working', lang)}
-              </p>
+              <div className="inline-flex min-w-0 items-center gap-1.5">
+                <ActiveStageIcon className={`h-3.5 w-3.5 shrink-0 ${activeStageVisual.textClass}`} />
+                <p className={`truncate text-[11px] font-extrabold uppercase tracking-wider ${activeStageVisual.textClass}`}>
+                  {activeStageVisual.label}
+                </p>
+              </div>
               {onChangeDetailLevel && (
                 <button
                   type="button"
@@ -583,17 +930,19 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                       : `Detail level: ${detailLevelLabel}`
                   }
                   title={lang === 'tr' ? 'Detay kademesini değiştir' : 'Switch detail level'}
-                  className="flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[10.5px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                  className="flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[10.5px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
                 >
                   <Layers className="h-3 w-3 text-[var(--accent-text)]" />
                   <span>{detailLevelLabel}</span>
                 </button>
               )}
             </div>
-            <h3 className="mt-0.5 truncate text-base font-extrabold leading-tight">{job.title}</h3>
-            <p className="mt-1 truncate text-xs leading-snug text-[var(--muted)]">
-              {job.step || t('PrivacyFootnote', lang)}
-            </p>
+            <h3 className="mt-0.5 truncate text-base font-extrabold leading-tight">{jobTitle}</h3>
+            {effectiveDetailLevel !== 'basic' && (
+              <p className="mt-1 truncate text-xs leading-snug text-[var(--muted)]">
+                {jobStep || t('PrivacyFootnote', lang)}
+              </p>
+            )}
           </div>
         </div>
 
@@ -660,38 +1009,184 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
         {effectiveDetailLevel === 'detailed' && (
           <div className="mt-3.5 space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
-            <div className="grid grid-cols-3 gap-1.5">
+            {/* 4-Stage Pipeline with Icons & Per-Stage Progress Bars */}
+            <div className="grid grid-cols-4 gap-1.5">
               {stageSteps.map((st, idx) => {
-                const done = idx < phaseIndex;
-                const active = idx === phaseIndex;
+                const done = idx < activePipeIdx;
+                const active = idx === activePipeIdx;
+                const stagePct = done ? 100 : active ? activeStagePct : 0;
+                const doneDur = trState.completedDurations[st.id];
+                const StepIcon = st.Icon;
                 return (
                   <div
                     key={st.id}
-                    className={`flex items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-center text-[10.5px] font-bold leading-tight break-normal ${
+                    className={`flex flex-col justify-between rounded-xl border px-1.5 py-2 text-center ${
                       active
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                        ? `${activeStageVisual.softClass}`
                         : done
                           ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
-                          : 'border-[var(--line)] bg-[var(--surface)]/60 text-[var(--muted)]'
+                          : 'border-[var(--line)] bg-[var(--surface)]/65 text-[var(--muted)]'
                     }`}
                   >
-                    {done && <Check className="h-3 w-3 shrink-0" />}
-                    <span>{st.label}</span>
+                    <div className="flex flex-col items-center gap-1">
+                      <span className="flex h-5 w-5 items-center justify-center rounded-lg bg-black/15">
+                        {done ? (
+                          <Check className="h-3 w-3 shrink-0" />
+                        ) : (
+                          <StepIcon
+                            className={`h-3 w-3 shrink-0 ${
+                              active && activeStageVisual.pulseIcon ? 'animate-pulse' : ''
+                            }`}
+                          />
+                        )}
+                      </span>
+                      <span className="break-normal text-[10px] font-bold leading-tight">
+                        {st.label}
+                      </span>
+                    </div>
+
+                    <div className="mt-1.5 space-y-1">
+                      <span className="font-mono-num block text-[9.5px] font-bold leading-none opacity-90">
+                        {done
+                          ? doneDur !== undefined
+                            ? formatDurationShort(doneDur, lang)
+                            : '%100'
+                          : active
+                            ? `%${stagePct}`
+                            : '—'}
+                      </span>
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-black/25">
+                        <div
+                          className={`h-full rounded-full transition-[width] duration-200 ${
+                            done
+                              ? 'bg-emerald-400'
+                              : active
+                                ? activeStageVisual.barClass
+                                : 'bg-transparent'
+                          }`}
+                          style={{width: `${done ? 100 : active ? Math.max(8, stagePct) : 0}%`}}
+                        />
+                      </div>
+                    </div>
                   </div>
                 );
               })}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
-              <span className="min-w-0 flex-1 break-normal leading-snug text-[var(--ink)]">
-                {job.step || capsuleAction}
-              </span>
-              {pacePctPerSec && (
-                <span className="font-mono-num shrink-0 font-bold text-[var(--accent-text)]">
-                  %{pacePctPerSec}/{lang === 'tr' ? 'sn' : 's'}
+            {/* Active Sub-Stage Independent Progress Bar */}
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/80 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <ActiveStageIcon
+                    className={`h-3.5 w-3.5 shrink-0 ${activeStageVisual.textClass} ${
+                      activeStageVisual.pulseIcon ? 'animate-pulse' : ''
+                    }`}
+                  />
+                  <span className="truncate text-[11px] font-bold text-[var(--ink)]">
+                    {lang === 'tr' ? `${activeStageVisual.label} İlerlemesi` : `${activeStageVisual.label} Progress`}
+                  </span>
+                </div>
+                <span className={`font-mono-num shrink-0 text-[11.5px] font-extrabold ${activeStageVisual.textClass}`}>
+                  %{activeStagePct}
                 </span>
-              )}
+              </div>
+              <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[var(--inset)]">
+                <div
+                  className={`h-full rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
+                  style={{width: `${Math.max(4, activeStagePct)}%`}}
+                />
+              </div>
+              <p className="mt-1.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
+                {jobStep || capsuleAction}
+              </p>
             </div>
+
+            {/* 2x2 Real Telemetry Readout */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
+                <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
+                  <Gauge className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                  <span>{lang === 'tr' ? 'Hız / Tempo' : 'Speed / Pace'}</span>
+                </div>
+                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
+                  {speedDisplay}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
+                <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
+                  <Activity className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                  <span>
+                    {telemetry.segTotal !== null
+                      ? lang === 'tr'
+                        ? 'Parça / Veri'
+                        : 'Segments'
+                      : telemetry.bytesSummary
+                        ? lang === 'tr'
+                          ? 'Aktarılan'
+                          : 'Transferred'
+                        : lang === 'tr'
+                          ? 'Adım Süresi'
+                          : 'Stage Time'}
+                  </span>
+                </div>
+                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
+                  {dataOrSegmentDisplay}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
+                <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
+                  <Clock className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                  <span>{lang === 'tr' ? 'Geçen Süre' : 'Elapsed'}</span>
+                </div>
+                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
+                  {formatDurationShort(elapsedSec, lang)}
+                  {stageElapsedSec >= 1 && completedEntries.length > 0
+                    ? ` (${formatDurationShort(stageElapsedSec, lang)})`
+                    : ''}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
+                <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
+                  <Hourglass className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                  <span>{lang === 'tr' ? 'Kalan Süre' : 'Remaining'}</span>
+                </div>
+                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
+                  {etaSec !== null
+                    ? formatDurationShort(etaSec, lang)
+                    : isPostTransferStage
+                      ? lang === 'tr'
+                        ? 'Hesaplanıyor…'
+                        : 'Calculating…'
+                      : lang === 'tr'
+                        ? 'Ölçülüyor…'
+                        : 'Measuring…'}
+                </p>
+              </div>
+            </div>
+
+            {/* Stage Checkpoint Trail */}
+            {completedEntries.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--line)]/70 pt-2 text-[10px] text-[var(--muted)]">
+                {completedEntries.map((entry) => (
+                  <span key={entry.key} className="inline-flex items-center gap-1 text-emerald-400">
+                    <Check className="h-2.5 w-2.5 shrink-0" />
+                    <span className="font-semibold">{entry.label}</span>
+                    {entry.dur !== undefined && (
+                      <span className="font-mono-num opacity-80">
+                        ({formatDurationShort(entry.dur, lang)})
+                      </span>
+                    )}
+                  </span>
+                ))}
+                <span className={`inline-flex items-center gap-1 font-bold ${activeStageVisual.textClass}`}>
+                  <span>●</span>
+                  <span>{activeStageVisual.label}</span>
+                </span>
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -3,11 +3,13 @@ import {
   Activity,
   Archive,
   ArrowUp,
+  BarChart3,
   Bell,
   Check,
   ChevronDown,
   ClipboardCopy,
   ClipboardPaste,
+  Clock,
   Cloud,
   Cpu,
   Download,
@@ -19,6 +21,7 @@ import {
   FlaskConical,
   FolderCheck,
   FolderOpen,
+  Gauge,
   GitBranch,
   HardDrive,
   Heart,
@@ -5248,24 +5251,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 labelEn: 'Basic',
                                 descTr: 'Sade yüzde',
                                 descEn: 'Clean %',
+                                Icon: Gauge,
                               },
                               {
                                 id: 'standard' as const,
                                 labelTr: 'Standart',
                                 labelEn: 'Standard',
-                                descTr: 'Süre & ETA',
-                                descEn: 'Time & ETA',
+                                descTr: 'Adım & Süre',
+                                descEn: 'Step & ETA',
+                                Icon: Clock,
                               },
                               {
                                 id: 'detailed' as const,
                                 labelTr: 'Ayrıntılı',
                                 labelEn: 'Detailed',
-                                descTr: 'Aşamalar + Hız',
-                                descEn: 'Stages + Pace',
+                                descTr: 'Alt Aşama & Hız',
+                                descEn: 'Stages & Pace',
+                                Icon: BarChart3,
                               },
                             ] as const
                           ).map((lvl) => {
                             const active = activeJobDetailLevel === lvl.id;
+                            const LevelIcon = lvl.Icon;
                             return (
                               <button
                                 key={lvl.id}
@@ -5278,16 +5285,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     expJobDetailedMetrics: lvl.id === 'detailed',
                                   }))
                                 }
-                                className={`flex min-h-[48px] flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition-all active:scale-[0.98] ${
+                                className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-1.5 text-center transition-all active:scale-[0.98] ${
                                   active
                                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-[var(--line)] bg-[var(--surface)]/70 text-[var(--ink)] hover:border-[var(--accent)]/40'
                                 }`}
                               >
+                                <LevelIcon className="h-3.5 w-3.5 shrink-0" />
                                 <span className="break-normal text-[11px] font-bold leading-tight">
                                   {lang === 'tr' ? lvl.labelTr : lvl.labelEn}
                                 </span>
-                                <span className="mt-0.5 text-[9.5px] leading-tight text-[var(--muted)]">
+                                <span className="text-[9.5px] leading-tight text-[var(--muted)]">
                                   {lang === 'tr' ? lvl.descTr : lvl.descEn}
                                 </span>
                               </button>

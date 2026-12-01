@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   ArrowUpDown,
+  ArrowUpRight,
   CheckCircle2,
   Cloud,
   Contact,
@@ -89,6 +90,7 @@ import {
   DEFAULT_MAIN_WHEEL_ITEMS,
   DEFAULT_WHEEL_CONFIG,
   ExportItem,
+  ExportResult,
   JobState,
   MAX_WHEEL_SLICES,
   PickedFile,
@@ -98,6 +100,7 @@ import {
   ToolId,
   buildPickedFile,
   convertTargetsForSelection,
+  formatBytes,
   serverToolsForSelection,
   shortWheelToolLabel,
   smartConvertTargetsForSelection,
@@ -249,6 +252,12 @@ export default function App() {
   const [sourcePreviewUrl, setSourcePreviewUrl] = useState<string | null>(null);
   const [sourcePreviewText, setSourcePreviewText] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [downloadReadyNotice, setDownloadReadyNotice] = useState<{
+    id: string;
+    result: ExportResult;
+    folderName?: string | null;
+    subtitle?: string;
+  } | null>(null);
   const [showWheelCloud, setShowWheelCloud] = useState<boolean>(false);
   const [showGearCloud, setShowGearCloud] = useState<boolean>(false);
   const [isLandscapeFixedWheel, setIsLandscapeFixedWheel] = useState<boolean>(() =>
@@ -778,6 +787,46 @@ export default function App() {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
   }, []);
 
+  useEffect(() => {
+    if (!downloadReadyNotice) return;
+    const noticeId = downloadReadyNotice.id;
+    const timer = window.setTimeout(() => {
+      setDownloadReadyNotice((cur) => (cur?.id === noticeId ? null : cur));
+    }, 8500);
+    return () => window.clearTimeout(timer);
+  }, [downloadReadyNotice]);
+
+  const notifyLinkDownloadComplete = useCallback(
+    (
+      result: ExportResult,
+      opts?: {folderName?: string | null; subtitle?: string}
+    ) => {
+      setJob((cur) => (cur.status === 'running' ? {status: 'idle'} : cur));
+      setDownloadReadyNotice({
+        id: `dl-ready-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        result,
+        folderName: opts?.folderName ?? null,
+        subtitle: opts?.subtitle,
+      });
+    },
+    []
+  );
+
+  const openDownloadNoticeResult = useCallback(() => {
+    setDownloadReadyNotice((cur) => {
+      if (!cur) return null;
+      setShowTerminal(false);
+      setAudioStudioModal((p) => ({...p, open: false}));
+      setImageProModal((p) => ({...p, open: false}));
+      setPdfArchiveModal((p) => ({...p, open: false}));
+      setShowManageTools(false);
+      setShowFileActions(false);
+      setWheelKind(null);
+      setJob({status: 'done', result: cur.result});
+      return null;
+    });
+  }, []);
+
   const triggerUpdateDownload = useCallback(
     async (info: GithubUpdateInfo | null) => {
       if (updateDownloadBusyRef.current || updateDownload?.active) return;
@@ -1033,7 +1082,8 @@ export default function App() {
       title: string,
       sourceBytes: number,
       ctrl: AbortController,
-      autoCategorize = false
+      autoCategorize = false,
+      stayOnScreen = false
     ) => {
       activeServerJobIdRef.current = jobId;
       while (!ctrl.signal.aborted) {
@@ -1070,11 +1120,16 @@ export default function App() {
           if (items.length === 0) throw new Error('No output produced.');
           await saveExportItems(items);
           prependLibraryItems(items);
-          if (autoCategorize) {
-            applyAutoCategorization(items, true);
-          }
+          const autoCat = autoCategorize
+            ? applyAutoCategorization(items, true)
+            : {folderName: undefined};
           activeServerJobIdRef.current = null;
-          setJob({status: 'done', result: {items, tool: title, sourceBytes}});
+          const completedResult: ExportResult = {items, tool: title, sourceBytes};
+          if (stayOnScreen) {
+            notifyLinkDownloadComplete(completedResult, {folderName: autoCat.folderName});
+          } else {
+            setJob({status: 'done', result: completedResult});
+          }
           return;
         }
         if (st.state === 'error' || st.state === 'cancelled') {
@@ -1083,7 +1138,7 @@ export default function App() {
         await new Promise((r) => setTimeout(r, 1200));
       }
     },
-    [lang]
+    [lang, notifyLinkDownloadComplete]
   );
 
   const handleRunServer = useCallback(
@@ -1172,6 +1227,7 @@ export default function App() {
         abortRef.current?.abort();
         abortRef.current = ctrl;
         setLinkDownloadError(null);
+        setDownloadReadyNotice(null);
         setJob({status: 'running', title, progress: 0.08, step: t('Uploading', lang), canCancel: true});
       }
 
@@ -1185,7 +1241,8 @@ export default function App() {
             title,
             0,
             ctrl,
-            prefs.proDlAutoCategorize !== false
+            prefs.proDlAutoCategorize !== false,
+            true
           );
           return;
         }
@@ -1264,16 +1321,13 @@ export default function App() {
           return;
         }
 
-        if (fallbackNotice) {
-          showToast(fallbackNotice);
-        } else if (autoCat.folderName) {
-          showToast(
-            lang === 'tr'
-              ? `Kütüphane klasörüne eklendi: ${autoCat.folderName}`
-              : `Auto-categorized into: ${autoCat.folderName}`
-          );
-        }
-        setJob({status: 'done', result: {items: [item], tool: title, sourceBytes: item.size}});
+        notifyLinkDownloadComplete(
+          {items: [item], tool: title, sourceBytes: item.size},
+          {
+            folderName: autoCat.folderName,
+            subtitle: fallbackNotice || undefined,
+          }
+        );
       } catch (err) {
         if (isQueueItem) {
           if (ctrl.signal.aborted) {
@@ -1316,7 +1370,7 @@ export default function App() {
         }
       }
     },
-    [addFiles, clearFiles, lang, openToolMode, prefs, pollAndFinishServerJob, serverReady, showToast]
+    [addFiles, clearFiles, lang, notifyLinkDownloadComplete, openToolMode, prefs, pollAndFinishServerJob, serverReady, showToast]
   );
 
   // Unified export saver for Audio Pro Studio, Image Pro Studio, PDF/Archive Pro, Pipelines & CLI
@@ -3500,6 +3554,68 @@ export default function App() {
         </div>
       )}
 
+      {/* Interactive Download Complete Notification (keeps user on current screen, tap to open ResultView) */}
+      {downloadReadyNotice && (() => {
+        const firstItem = downloadReadyNotice.result.items[0];
+        const fileName = firstItem?.name || (lang === 'tr' ? 'İndirilen dosya' : 'Downloaded file');
+        const sizeLabel = firstItem && firstItem.size > 0 ? formatBytes(firstItem.size) : '';
+        const isOnLibrary = tab === 'library' && !toolMode;
+        const detailText = downloadReadyNotice.subtitle
+          ? `${fileName} · ${downloadReadyNotice.subtitle}`
+          : downloadReadyNotice.folderName
+            ? `${fileName} → ${downloadReadyNotice.folderName}`
+            : isOnLibrary
+              ? lang === 'tr'
+                ? `${fileName} · Kitaplığa eklendi`
+                : `${fileName} · Added to Library`
+              : fileName;
+        return (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed top-[calc(var(--morph-safe-top)+0.75rem)] left-1/2 z-[94] flex w-[min(94vw,26rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border border-emerald-500/45 bg-[var(--surface)]/95 p-2 text-[var(--ink)] shadow-2xl backdrop-blur-xl"
+          >
+            <button
+              type="button"
+              onClick={openDownloadNoticeResult}
+              className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-[var(--inset)]/80 active:scale-[0.99]"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-400">
+                <CheckCircle2 className="h-4.5 w-4.5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-extrabold text-[var(--ink)]">
+                    {lang === 'tr' ? 'İndirme bitti' : 'Download complete'}
+                  </span>
+                  {sizeLabel && (
+                    <span className="font-mono-num text-[10.5px] font-bold text-emerald-400">
+                      · {sizeLabel}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 truncate text-[11px] font-medium text-[var(--muted)]">
+                  {detailText}
+                </p>
+              </div>
+              <span className="flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold text-emerald-400">
+                <span>{lang === 'tr' ? 'Sonuç' : 'View'}</span>
+                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDownloadReadyNotice(null)}
+              aria-label={t('Close', lang)}
+              title={t('Close', lang)}
+              className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-95"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Top-Center Semantic Toast (never collides with Quick Wheel, Bottom Nav, or Video Editor) */}
       {toast && (() => {
         const lower = toast.toLowerCase();
@@ -3534,7 +3650,11 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className={`pointer-events-none fixed top-[calc(var(--morph-safe-top)+3.75rem)] left-1/2 z-[90] flex w-max max-w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold leading-snug shadow-2xl backdrop-blur-md ${
+            className={`pointer-events-none fixed ${
+              downloadReadyNotice
+                ? 'top-[calc(var(--morph-safe-top)+5.25rem)]'
+                : 'top-[calc(var(--morph-safe-top)+3.75rem)]'
+            } left-1/2 z-[90] flex w-max max-w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold leading-snug shadow-2xl backdrop-blur-md ${
               isError
                 ? 'border-[var(--danger)]/50 bg-[var(--surface)]/95 text-[var(--ink)]'
                 : isSuccess

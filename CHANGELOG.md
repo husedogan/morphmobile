@@ -1,5 +1,13 @@
 # Sürüm Geçmişi
 
+## [1.2.93] — Beta
+- **Aşama Odaklı Geri Bildirim Simgeleri & Zengin Ayrıntılı İlerleme (`JobOverlay.tsx`, `MorphEnginesPlugin.java`, `SettingsScreen.tsx`):**
+  - Analiz ediliyor (`ScanSearch`), birleştiriliyor (`Combine`), sonlandırılıyor (`FileCheck2`), indiriliyor (`ArrowDownToLine`), işleniyor (`RefreshCw`) ve hazırlanıyor (`SlidersHorizontal`) aşamaları için hem yüzen kapsül üzerinde hem de genişletilmiş pencere rozetinde ayrık simgeli ve renk vurgulu görsel geri bildirim eklendi.
+  - Android yerel `scanTrackSampleTimes`, `muxMp4VideoAndAudio` ve `remuxTsToMp4` adımları analiz ve sonlandırma yüzdelerini (`%`) canlı yayınlayacak şekilde güncellendi.
+  - **Ayrıntılı** işlem penceresi; her aşama için mini ilerleme çubuğu içeren 4 aşamalı süreç ızgarası (`Hazırlık`, `Aktarım/İşleme`, `Analiz`, `Birleştirme/Sonlandır`), bağımsız **Aktif Aşama İlerlemesi** çubuğu, gerçek hız/parça/veri/süre telemetri kartları ve tamamlanan adım iziyle güçlendirildi.
+- **Bağlantı İndirmelerinde Mevcut Ekranı Koruyan Tıklanabilir Tamamlandı Bildirimi (`App.tsx`):**
+  - Bağlantı indirmesi bittiğinde kullanıcı bulunduğu ekrandan (Stüdyo, Kitaplık, Akış Avcısı veya düzenleyici) koparılmadan işlem kapsülü kapanır; üstte dosya adı ve boyutunu gösteren tıklanabilir **"İndirme bitti · Sonuç →"** bildirimi çıkar ve yalnızca bildirime dokunulduğunda Sonuç ekranına geçilir.
+
 ## [1.2.91] — Beta
 - **Hızlı Sayfa & iframe Tarama Tek Dokunuşla İptal & Zaman Aşımı Koruması (`LinkDownloaderPro.tsx`, `linkMetadata.ts`, `server.ts`):**
   - `static.cloudflareinsights.com` gibi izleyici/analitik komut dosyaları ve medya dışı kaynaklar iframe tarama filtresinden dışlandı; tüm tarama isteklerine sıkı zaman aşımı ve `AbortSignal` yarış koruması eklendi.
