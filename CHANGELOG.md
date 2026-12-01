@@ -1,5 +1,12 @@
 # Sürüm Geçmişi
 
+## [1.2.89] — Beta
+- **Serbest Sürüklenebilir Mini İndirme Küresi (`JobOverlay.tsx`):**
+  - Küçültülmüş yüzen indirme çubuğu, Hızlı Çark boyutunda (`58×58px`) dairesel mini yüzen küreye dönüştürüldü; ekranın güvenli alan sınırları içinde istenen her yere sürüklenip bırakılabiliyor ve dokunulduğunda tam detay penceresine genişliyor.
+  - Dairesel ilerleme halkası ve `requestAnimationFrame` tabanlı dönen parıltı katmanı ortadaki düz ve yatay `%` değeriyle ayrıştırılarak yüzde okumasının eğik veya taşmış görünmesi giderildi.
+- **Sonuç & Kitaplık Kartlarında Klasörde Aç Simgesi (`ResultView.tsx`, `LibraryScreen.tsx`):**
+  - İndirilen/çıktı kartlarındaki dışa aç simgesi (`ExternalLink`), kullanıcının belirttiği biçimde `FolderOpen` (klasörde aç) simgesiyle değiştirildi.
+
 ## [1.2.87] — Beta
 - **Ayarlar → Deneysel → Bağlantı İndirici Etiket Düzenlemesi (`SettingsScreen.tsx`):**
   - Hızlı profil çubuğundaki `Sade` seçeneği `Temel` (`Basic`) olarak güncellendi.

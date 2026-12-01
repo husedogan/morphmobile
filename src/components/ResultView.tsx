@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Capacitor} from '@capacitor/core';
-import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, ExternalLink, Eye, FolderOpen, Grid, Music, Share2, Sparkles, X} from 'lucide-react';
+import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, Eye, FolderOpen, Grid, Music, Share2, Sparkles, X} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {ExportItem, ExportResult, detectFileKind, formatBytes} from '../data/models';
 import {MorphEnginesNative} from '../engine/morphEnginesBridge';
@@ -263,7 +263,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
                     title={lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
                     className="flex h-[42px] min-w-[42px] flex-1 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] sm:flex-none"
                   >
-                    <ExternalLink className="h-4 w-4" />
+                    <FolderOpen className="h-4 w-4" />
                   </button>
                 )}
                 <button
