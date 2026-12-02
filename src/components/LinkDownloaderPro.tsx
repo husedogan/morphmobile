@@ -16,6 +16,7 @@ import {
   Eye,
   FileText,
   Film,
+  FolderDown,
   FolderOpen,
   Globe,
   History,
@@ -56,6 +57,7 @@ import {
   analyzeSmartLink,
   clearDownloadHistory,
   detectPlatformFromUrl,
+  DL_HISTORY_UPDATED_EVENT,
   estimateSizeByQuality,
   extractAllUrlsFromPastedText,
   fetchLinkMediaMeta,
@@ -95,6 +97,7 @@ export interface LinkDownloaderProProps {
   onClearLinkError?: () => void;
   onChangePrefs?: (updater: (prev: Prefs) => Prefs) => void;
   onOpenSettings?: () => void;
+  onOpenDownloads?: () => void;
   onBack: () => void;
   onRun: (url: string, options: Record<string, string>) => void | Promise<void>;
   onCancelQueue?: () => void;
@@ -332,6 +335,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   onClearLinkError,
   onChangePrefs,
   onOpenSettings,
+  onOpenDownloads,
   onBack,
   onRun,
   onCancelQueue,
@@ -450,6 +454,38 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   // History
   const [history, setHistory] = useState<DownloadHistoryEntry[]>(() => loadDownloadHistory());
   const [showHistory, setShowHistory] = useState(false);
+
+  useEffect(() => {
+    const syncHistory = () => setHistory(loadDownloadHistory());
+    syncHistory();
+    window.addEventListener(DL_HISTORY_UPDATED_EVENT, syncHistory);
+    return () => window.removeEventListener(DL_HISTORY_UPDATED_EVENT, syncHistory);
+  }, []);
+
+  const recordHistoryEntry = (entry: {
+    url: string;
+    title?: string;
+    platform?: string;
+    format: 'video' | 'audio' | 'thumbnail' | 'file';
+    quality: string;
+    thumbnailUrl?: string;
+  }) => {
+    if (prefs?.proDlSaveHistory === false) return;
+    const clean = entry.url.trim();
+    if (!clean) return;
+    const platformInfo = detectPlatformFromUrl(clean);
+    const updated = saveDownloadHistoryEntry({
+      url: clean,
+      title:
+        entry.title?.trim() ||
+        clean.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
+      platform: entry.platform || platformInfo.platform,
+      format: entry.format,
+      quality: entry.quality,
+      thumbnailUrl: entry.thumbnailUrl,
+    });
+    setHistory(updated);
+  };
 
   // Queue State
   const [queue, setQueue] = useState<DownloadQueueItem[]>(() => loadDownloadQueue());
@@ -672,18 +708,14 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     onClearLinkError?.();
     const fmt = overrideFormat ?? format;
     const q = overrideQuality ?? quality;
-    if (prefs?.proDlSaveHistory !== false) {
-      const platformInfo = detectPlatformFromUrl(clean);
-      const updatedHistory = saveDownloadHistoryEntry({
-        url: clean,
-        title: meta?.title || smartAnalysis?.platformName || clean.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
-        platform: smartAnalysis?.platformName || meta?.platform || platformInfo.platform,
-        format: fmt,
-        quality: q,
-        thumbnailUrl: meta?.thumbnailUrl,
-      });
-      setHistory(updatedHistory);
-    }
+    recordHistoryEntry({
+      url: clean,
+      title: meta?.title || smartAnalysis?.platformName || clean.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
+      platform: smartAnalysis?.platformName || meta?.platform,
+      format: fmt,
+      quality: q,
+      thumbnailUrl: meta?.thumbnailUrl,
+    });
     if (cookieText.trim()) saveCookieProfile(cookieText);
     const opts = buildDownloadOptions(fmt, q, overrideEngine);
     if (overridePostAction && overridePostAction !== 'none') {
@@ -758,6 +790,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         updateQueueState((prev) =>
           prev.map((q) => (q.id === item.id ? {...q, status: 'downloading' as const, error: undefined} : q))
         );
+        recordHistoryEntry({
+          url: item.url,
+          title: item.title,
+          platform: detectPlatformFromUrl(item.referer || item.url).platform,
+          format: item.format,
+          quality: item.quality,
+        });
         try {
           await Promise.resolve(
             onRun(item.url, {
@@ -834,6 +873,18 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       sniffFormat === 'video' && !explicitAudioUrl && !isHlsStream
         ? resolvePairedAudioForStream(s, sniffedItems)
         : '';
+    const refOriginUrl = snifferReferer.trim() || s.referer || s.frameUrl || snifferInput.trim();
+    recordHistoryEntry({
+      url: targetUrl,
+      title:
+        s.label ||
+        (refOriginUrl
+          ? `${detectPlatformFromUrl(refOriginUrl).platform} · ${s.ext || (isHlsStream ? 'HLS' : sniffFormat.toUpperCase())}`
+          : targetUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64)),
+      platform: refOriginUrl ? detectPlatformFromUrl(refOriginUrl).platform : detectPlatformFromUrl(targetUrl).platform,
+      format: sniffFormat,
+      quality: s.resolution || (isHlsStream ? 'HLS' : s.ext || ''),
+    });
     onRun(targetUrl, {
       format: sniffFormat,
       // Always route captured direct/HLS streams through builtin IDM disk/HLS engine first
@@ -1287,7 +1338,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           {!simpleMode && showHistoryBtn && (
             <button
               type="button"
-              onClick={() => setShowHistory((v) => !v)}
+              onClick={() => {
+                setHistory(loadDownloadHistory());
+                setShowHistory((v) => !v);
+              }}
               className={`flex h-[42px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
                 showHistory
                   ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
@@ -1300,6 +1354,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               {history.length > 0 && (
                 <span className="font-mono-num text-[11px] opacity-80">{history.length}</span>
               )}
+            </button>
+          )}
+          {onOpenDownloads && (
+            <button
+              type="button"
+              onClick={onOpenDownloads}
+              aria-label={isTr ? 'İndirilenler' : 'Downloads'}
+              title={isTr ? 'İndirilenler' : 'Downloads'}
+              className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+            >
+              <FolderDown className="h-4 w-4 text-[var(--accent-text)]" />
             </button>
           )}
           {onOpenSettings && (
@@ -1813,6 +1878,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           onClick={() => {
                             setUrl(p.url);
                             setFormat(resumeFmt);
+                            recordHistoryEntry({
+                              url: p.url,
+                              title: p.fileName || p.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
+                              platform: detectPlatformFromUrl(p.referer || p.url).platform,
+                              format: resumeFmt,
+                              quality: '',
+                            });
                             void Promise.resolve(
                               onRun(p.url, {
                                 format: resumeFmt,

@@ -61,7 +61,12 @@ import {ErrorView, ResultView} from './components/ResultView';
 import {SettingsCategory, SettingsScreen} from './components/SettingsScreen';
 import {StudioScreen} from './components/StudioScreen';
 import {ToolFlow} from './components/ToolFlow';
-import {isSupportedMediaUrl} from './engine/linkMetadata';
+import {
+  detectPlatformFromUrl,
+  isSupportedMediaUrl,
+  loadDownloadHistory,
+  saveDownloadHistoryEntry,
+} from './engine/linkMetadata';
 import {fileExtLower, isRichDocumentExt} from './engine/previewParsers';
 import {importMorphPackage} from './engine/projectStorage';
 import {NleProjectState} from './engine/videoTimelineEngine';
@@ -1219,6 +1224,23 @@ export default function App() {
     async (url: string, options: Record<string, string>) => {
       const title = t('DownloadLink', lang);
       const isQueueItem = options.queueMode === '1';
+      const cleanUrl = url.trim();
+      if (cleanUrl && prefs.proDlSaveHistory !== false) {
+        const recentExists = loadDownloadHistory().some(
+          (entry) => entry.url.trim() === cleanUrl && Date.now() - entry.createdAt < 5000
+        );
+        if (!recentExists) {
+          const fmt = (options.format as 'video' | 'audio' | 'thumbnail' | 'file') || 'video';
+          const platformInfo = detectPlatformFromUrl(options.referer || cleanUrl);
+          saveDownloadHistoryEntry({
+            url: cleanUrl,
+            title: cleanUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
+            platform: platformInfo.platform,
+            format: fmt,
+            quality: options.quality || '',
+          });
+        }
+      }
       const ctrl = new AbortController();
 
       if (isQueueItem) {
@@ -2919,6 +2941,16 @@ export default function App() {
               setToolMode(null);
               setSettingsCategory('downloads');
               setTab('settings');
+            }}
+            onOpenDownloads={() => {
+              setDirectTool(null);
+              setDirectFormat(null);
+              setDirectServerTool(null);
+              setImportedMorphProject(null);
+              setInitialLinkUrl('');
+              setLinkDownloadError(null);
+              setToolMode(null);
+              setTab('library');
             }}
           />
         ) : tab === 'library' ? (

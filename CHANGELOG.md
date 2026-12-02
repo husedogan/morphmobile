@@ -1,5 +1,13 @@
 # Sürüm Geçmişi
 
+## [1.2.97] — Beta
+- **Yüzen İşlem Kapsülü Korunarak İyileştirme & Sıfırdan Özel Aşama Simgeleri (`JobOverlay.tsx`):**
+  - İki satırlı kompakt ortalı yüzen kapsül biçimi korunup üst/alt boşluk dengesi, iç derinlik vurgusu ve dönen halka merkezindeki canlı çekirdek noktası ile görünümü iyileştirildi.
+  - Hazırlık, İndirme/Aktarım, İşleme, Analiz (köşe tarama çerçeveli zaman/sinyal çubukları), Birleştirme (çift akıştan tek çıktıya birleşme) ve Sonlandırma aşamaları için `14px–20px` boyutlarda keskin okunurluk sunan özgün özel SVG simgeler sıfırdan tasarlandı.
+- **Bağlantı İndirici Üst İndirilenler Kısayolu & Son Bağlantılar Kayıt Düzeltmesi (`LinkDownloaderPro.tsx`, `linkMetadata.ts`, `ToolFlow.tsx`, `App.tsx`):**
+  - Bağlantı İndirici üst başlık çubuğuna doğrudan Kitaplık / İndirilenler ekranına geçiş sağlayan **İndirilenler** (`FolderDown`) simge düğmesi eklendi.
+  - Yalnızca tekli indirmede değil; **Akış Avcısı**, **Canlı Tarayıcı**, **Kuyruk**, **Yarım Kalan İndirmeler** ve genel indirme çağrılarında da bağlantılar artık anlık olarak **Son İndirilen Bağlantılar** listesine kaydedilip canlı senkronize ediliyor.
+
 ## [1.2.95] — Beta
 - **Yüzen İşlem Kapsülü Yeniden Tasarımı (`JobOverlay.tsx`):**
   - Küçültülmüş yüzen kapsül; sol tarafta dairesel `rAF` ilerleme halkasının merkezine oturtulmuş aktif aşama simgeli gömülü rozet, sağ tarafta net `%` ilerleme + canlı durum noktası ve altında aktif işlem etiketiyle (`Birleştiriliyor`, `Analiz ediliyor`, `İndiriliyor` vb.) alt çizgi ilerleme şeridine sahip daha dengeli bir kapsül tasarımına geçirildi.

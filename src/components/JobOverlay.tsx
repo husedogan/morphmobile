@@ -1,19 +1,12 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   Activity,
-  ArrowDownToLine,
   Check,
   Clock,
-  Combine,
-  Cpu,
-  FileCheck2,
   Gauge,
   Hourglass,
   Layers,
   Minimize2,
-  RefreshCw,
-  ScanSearch,
-  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import {Lang, t} from '../data/i18n';
@@ -31,14 +24,130 @@ interface JobOverlayProps {
   onCancel: () => void;
 }
 
-const CAPSULE_FALLBACK_W = 168;
+const CAPSULE_FALLBACK_W = 160;
 const CAPSULE_FALLBACK_H = 56;
 const MODAL_RING_RADIUS = 17;
 const MODAL_RING_CIRCUMFERENCE = 2 * Math.PI * MODAL_RING_RADIUS;
-const CAPSULE_RING_RADIUS = 13;
+const CAPSULE_RING_RADIUS = 8.5;
 const CAPSULE_RING_CIRCUMFERENCE = 2 * Math.PI * CAPSULE_RING_RADIUS;
 const CAPSULE_POS_STORAGE_KEY = 'morph_job_capsule_pos_v2';
 const DRAG_THRESHOLD_PX = 6;
+
+interface StageIconProps {
+  className?: string;
+}
+
+const StageIconPrepare: React.FC<StageIconProps> = ({className}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M4 7.5h3.2" />
+    <path d="M13.2 7.5H20" />
+    <circle cx="10.2" cy="7.5" r="2.4" />
+    <path d="M4 16.5h7.2" />
+    <path d="M17.2 16.5H20" />
+    <circle cx="14.2" cy="16.5" r="2.4" />
+  </svg>
+);
+
+const StageIconDownload: React.FC<StageIconProps> = ({className}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.1"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M12 4v10.2" />
+    <path d="M7.5 10 12 14.6 16.5 10" />
+    <path d="M4.5 15.8v1.4A2.3 2.3 0 0 0 6.8 19.5h10.4a2.3 2.3 0 0 0 2.3-2.3v-1.4" />
+  </svg>
+);
+
+const StageIconProcess: React.FC<StageIconProps> = ({className}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M19.5 11.5a7.5 7.5 0 0 0-13.2-4.8" />
+    <path d="M5.5 4.2v3.3h3.3" />
+    <path d="M4.5 12.5a7.5 7.5 0 0 0 13.2 4.8" />
+    <path d="M18.5 19.8v-3.3h-3.3" />
+    <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+const StageIconAnalyze: React.FC<StageIconProps> = ({className}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M4.5 8.5V6A1.5 1.5 0 0 1 6 4.5h2.5" />
+    <path d="M15.5 4.5H18A1.5 1.5 0 0 1 19.5 6v2.5" />
+    <path d="M4.5 15.5V18A1.5 1.5 0 0 0 6 19.5h2.5" />
+    <path d="M15.5 19.5H18a1.5 1.5 0 0 0 1.5-1.5v-2.5" />
+    <path d="M8.5 14v-3.5" />
+    <path d="M12 15.5v-7" />
+    <path d="M15.5 13.5V10" />
+  </svg>
+);
+
+const StageIconMerge: React.FC<StageIconProps> = ({className}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.1"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <circle cx="5.5" cy="7" r="2" fill="currentColor" stroke="none" />
+    <circle cx="5.5" cy="17" r="2" fill="currentColor" stroke="none" />
+    <path d="M7.2 7c2.8 0 3.3 5 6.3 5h5.5" />
+    <path d="M7.2 17c2.8 0 3.3-5 6.3-5" />
+    <path d="M16 9l3.2 3-3.2 3" />
+  </svg>
+);
+
+const StageIconFinalize: React.FC<StageIconProps> = ({className}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.1"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <rect x="4" y="4" width="16" height="16" rx="4.5" />
+    <path d="M8.5 12.3l2.4 2.4 4.8-5" />
+  </svg>
+);
 
 type JobStageKind = 'prepare' | 'download' | 'process' | 'analyze' | 'merge' | 'finalize';
 type PipelineStepKey = 'prep' | 'transfer' | 'analyze' | 'merge';
@@ -172,7 +281,7 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         borderClass: 'border-amber-400/55',
         softClass: 'border-amber-400/35 bg-amber-500/12 text-amber-300',
         barClass: 'bg-amber-400',
-        Icon: ScanSearch,
+        Icon: StageIconAnalyze,
         pulseIcon: true,
         spinIcon: false,
       };
@@ -184,7 +293,7 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         borderClass: 'border-cyan-400/55',
         softClass: 'border-cyan-400/35 bg-cyan-500/12 text-cyan-300',
         barClass: 'bg-cyan-400',
-        Icon: Combine,
+        Icon: StageIconMerge,
         pulseIcon: true,
         spinIcon: false,
       };
@@ -196,7 +305,7 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         borderClass: 'border-emerald-400/55',
         softClass: 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300',
         barClass: 'bg-emerald-400',
-        Icon: FileCheck2,
+        Icon: StageIconFinalize,
         pulseIcon: true,
         spinIcon: false,
       };
@@ -208,7 +317,7 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         borderClass: 'border-[var(--accent)]/60',
         softClass: 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]',
         barClass: 'bg-[var(--accent)]',
-        Icon: RefreshCw,
+        Icon: StageIconProcess,
         pulseIcon: false,
         spinIcon: true,
       };
@@ -220,7 +329,7 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         borderClass: 'border-[var(--accent)]/60',
         softClass: 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]',
         barClass: 'bg-[var(--accent)]',
-        Icon: ArrowDownToLine,
+        Icon: StageIconDownload,
         pulseIcon: false,
         spinIcon: false,
       };
@@ -233,7 +342,7 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         borderClass: 'border-[var(--accent)]/55',
         softClass: 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]',
         barClass: 'bg-[var(--accent)]',
-        Icon: SlidersHorizontal,
+        Icon: StageIconPrepare,
         pulseIcon: true,
         spinIcon: false,
       };
@@ -540,7 +649,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       lastTs = now;
       angle = (angle + dt * 0.34) % 360;
       if (capsuleSpinnerRef.current) {
-        capsuleSpinnerRef.current.setAttribute('transform', `rotate(${angle.toFixed(1)} 16 16)`);
+        capsuleSpinnerRef.current.setAttribute('transform', `rotate(${angle.toFixed(1)} 12 12)`);
       }
       if (modalSpinnerRef.current) {
         modalSpinnerRef.current.setAttribute('transform', `rotate(${angle.toFixed(1)} 22 22)`);
@@ -702,18 +811,17 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           left: `${capsulePos.x}px`,
           top: `${capsulePos.y}px`,
         }}
-        className={`fixed z-[75] flex min-h-[54px] min-w-[144px] max-w-[196px] touch-none select-none items-center gap-2.5 overflow-hidden rounded-full border bg-[var(--surface)]/95 px-2.5 py-2 pr-3.5 backdrop-blur-xl transition-transform duration-150 ${
+        className={`fixed z-[75] flex min-h-[54px] min-w-[126px] max-w-[184px] touch-none select-none flex-col items-center justify-center gap-[4px] rounded-full border bg-[var(--surface)]/95 px-4 py-2 backdrop-blur-xl transition-transform duration-150 ${
           isDragging
-            ? `scale-[1.04] ${activeStageVisual.borderClass} shadow-[0_14px_34px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.1)]`
+            ? `scale-[1.03] ${activeStageVisual.borderClass} shadow-[0_14px_32px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.12)]`
             : `${activeStageVisual.borderClass} shadow-[0_10px_26px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.08)] active:scale-95`
         }`}
       >
-        {/* Left recessed ring-wrapped stage icon emblem */}
-        <span className="relative flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-white/10 bg-[var(--inset)]/90">
-          <svg className="h-[32px] w-[32px]" viewBox="0 0 32 32" aria-hidden="true">
+        <div className="flex items-center justify-center gap-1.5">
+          <svg className="h-[20px] w-[20px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
             <circle
-              cx="16"
-              cy="16"
+              cx="12"
+              cy="12"
               r={CAPSULE_RING_RADIUS}
               fill="none"
               stroke="currentColor"
@@ -721,8 +829,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               className="text-[var(--line)] opacity-45"
             />
             <circle
-              cx="16"
-              cy="16"
+              cx="12"
+              cy="12"
               r={CAPSULE_RING_RADIUS}
               fill="none"
               stroke="currentColor"
@@ -730,60 +838,43 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               strokeLinecap="round"
               strokeDasharray={CAPSULE_RING_CIRCUMFERENCE}
               strokeDashoffset={capsuleRingOffset}
-              transform="rotate(-90 16 16)"
+              transform="rotate(-90 12 12)"
               className={`${activeStageVisual.textClass} transition-[stroke-dashoffset] duration-200`}
             />
-            <g ref={capsuleSpinnerRef} transform="rotate(0 16 16)">
+            <g ref={capsuleSpinnerRef} transform="rotate(0 12 12)">
               <circle
-                cx="16"
-                cy="16"
+                cx="12"
+                cy="12"
                 r={CAPSULE_RING_RADIUS}
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2.5"
                 strokeLinecap="round"
-                strokeDasharray={`14 ${(CAPSULE_RING_CIRCUMFERENCE - 14).toFixed(2)}`}
+                strokeDasharray={`10 ${(CAPSULE_RING_CIRCUMFERENCE - 10).toFixed(2)}`}
                 className="text-[var(--ink)] opacity-85"
               />
             </g>
+            <circle
+              cx="12"
+              cy="12"
+              r="2.1"
+              fill="currentColor"
+              className={`${activeStageVisual.textClass} animate-pulse opacity-85`}
+            />
           </svg>
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 flex items-center justify-center ${activeStageVisual.textClass} ${
+          <ActiveStageIcon
+            className={`h-[15px] w-[15px] shrink-0 ${activeStageVisual.textClass} ${
               activeStageVisual.pulseIcon ? 'animate-pulse' : ''
             }`}
-          >
-            <ActiveStageIcon className="h-3.5 w-3.5" />
-          </span>
-        </span>
-
-        {/* Right percentage & live stage action */}
-        <div className="flex min-w-0 flex-1 flex-col items-start justify-center">
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono-num text-[14px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
-              %{pct}
-            </span>
-            <span
-              aria-hidden="true"
-              className={`h-1.5 w-1.5 shrink-0 rounded-full animate-pulse ${activeStageVisual.barClass}`}
-            />
-          </div>
-          <span
-            className={`mt-1 max-w-[128px] truncate text-[10.5px] font-bold leading-none ${activeStageVisual.textClass}`}
-          >
-            {capsuleAction}
+          />
+          <span className="font-mono-num text-[13.5px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
+            %{pct}
           </span>
         </div>
-
-        {/* Subtle recessed bottom progress hairline */}
         <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-4 bottom-[3px] h-[2px] overflow-hidden rounded-full bg-white/10"
+          className={`max-w-[152px] truncate text-[10.5px] font-bold leading-none tracking-[0.01em] ${activeStageVisual.textClass}`}
         >
-          <span
-            className={`block h-full rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
-            style={{width: `${Math.max(6, pct)}%`}}
-          />
+          {capsuleAction}
         </span>
       </button>
     );
@@ -821,17 +912,17 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     {
       id: 'prep',
       label: lang === 'tr' ? 'Hazırlık' : 'Prep',
-      Icon: SlidersHorizontal,
+      Icon: StageIconPrepare,
     },
     {
       id: 'transfer',
       label: isDlJob ? (lang === 'tr' ? 'Aktarım' : 'Transfer') : lang === 'tr' ? 'İşleme' : 'Process',
-      Icon: isDlJob ? ArrowDownToLine : Cpu,
+      Icon: isDlJob ? StageIconDownload : StageIconProcess,
     },
     {
       id: 'analyze',
       label: lang === 'tr' ? 'Analiz' : 'Analyze',
-      Icon: ScanSearch,
+      Icon: StageIconAnalyze,
     },
     {
       id: 'merge',
@@ -843,7 +934,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           : lang === 'tr'
             ? 'Birleştir'
             : 'Merge',
-      Icon: activeStageKind === 'finalize' ? FileCheck2 : Combine,
+      Icon: activeStageKind === 'finalize' ? StageIconFinalize : StageIconMerge,
     },
   ];
 

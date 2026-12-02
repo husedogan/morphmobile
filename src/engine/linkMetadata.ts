@@ -1826,6 +1826,8 @@ export async function probeSniffedStreamInfo(
   }
 }
 
+export const DL_HISTORY_UPDATED_EVENT = 'morph:dl-history-updated';
+
 export function loadDownloadHistory(): DownloadHistoryEntry[] {
   try {
     const raw = localStorage.getItem(DL_HISTORY_KEY);
@@ -1838,10 +1840,18 @@ export function loadDownloadHistory(): DownloadHistoryEntry[] {
 }
 
 export function saveDownloadHistoryEntry(entry: Omit<DownloadHistoryEntry, 'id' | 'createdAt'>): DownloadHistoryEntry[] {
-  const current = loadDownloadHistory().filter((e) => e.url !== entry.url);
+  const cleanUrl = (entry.url || '').trim();
+  if (!cleanUrl) return loadDownloadHistory();
+  const safeThumb =
+    entry.thumbnailUrl && (!entry.thumbnailUrl.startsWith('data:') || entry.thumbnailUrl.length <= 2048)
+      ? entry.thumbnailUrl
+      : undefined;
+  const current = loadDownloadHistory().filter((e) => e.url.trim() !== cleanUrl);
   const next: DownloadHistoryEntry[] = [
     {
       ...entry,
+      url: cleanUrl,
+      thumbnailUrl: safeThumb,
       id: `dlh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       createdAt: Date.now(),
     },
@@ -1852,6 +1862,9 @@ export function saveDownloadHistoryEntry(entry: Omit<DownloadHistoryEntry, 'id' 
   } catch {
     // ignore quota error
   }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(DL_HISTORY_UPDATED_EVENT));
+  }
   return next;
 }
 
@@ -1860,6 +1873,9 @@ export function clearDownloadHistory(): void {
     localStorage.removeItem(DL_HISTORY_KEY);
   } catch {
     // ignore
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(DL_HISTORY_UPDATED_EVENT));
   }
 }
 
