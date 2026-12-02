@@ -156,56 +156,24 @@ html[data-corners="soft"] .rounded-xl {
     hyphens: none;
   }
 
-  /* Mobile-first app feel: hide bulky OS scrollbars on mobile/tablet viewports */
-  @media (max-width: 1023px) {
-    html,
-    body,
-    * {
-      scrollbar-width: none;
-      -ms-overflow-style: none;
-    }
-
-    html::-webkit-scrollbar,
-    body::-webkit-scrollbar,
-    *::-webkit-scrollbar {
-      display: none;
-      width: 0;
-      height: 0;
-    }
+  /* Native app feel: hide scrollbars globally across ALL viewports while preserving scroll */
+  html,
+  body,
+  * {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
   }
 
-  /* Desktop: sleek minimal theme-aware scrollbar with zero classic OS up/down arrows */
-  @media (min-width: 1024px) {
-    * {
-      scrollbar-width: thin;
-      scrollbar-color: color-mix(in srgb, var(--muted) 28%, transparent) transparent;
-    }
-
-    *::-webkit-scrollbar {
-      width: 5px;
-      height: 5px;
-    }
-
-    *::-webkit-scrollbar-track {
-      background: transparent;
-    }
-
-    *::-webkit-scrollbar-thumb {
-      background: color-mix(in srgb, var(--muted) 28%, transparent);
-      border-radius: 9999px;
-    }
-
-    *::-webkit-scrollbar-thumb:hover {
-      background: color-mix(in srgb, var(--accent) 55%, var(--muted));
-    }
-
-    *::-webkit-scrollbar-button,
-    *::-webkit-scrollbar-button:start:decrement,
-    *::-webkit-scrollbar-button:end:increment {
-      display: none !important;
-      width: 0 !important;
-      height: 0 !important;
-    }
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  *::-webkit-scrollbar,
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-thumb,
+  *::-webkit-scrollbar-button {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    background: transparent !important;
   }
 
   button,
@@ -550,38 +518,20 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-thumb
   display: none;
 }
 
-/* Sleek thin theme-aware scrollbar (zero native OS arrows in Chrome/Edge/WebView) */
-@supports not selector(::-webkit-scrollbar) {
-  .morph-nle-scroll {
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--accent) 40%, var(--line)) transparent;
-  }
+/* Keep NLE scroll containers completely scrollbar-free */
+.morph-nle-scroll {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
 }
 
-.morph-nle-scroll::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
-}
-
-.morph-nle-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.morph-nle-scroll::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--accent) 42%, var(--line));
-  border-radius: 9999px;
-}
-
-.morph-nle-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--accent);
-}
-
-.morph-nle-scroll::-webkit-scrollbar-button,
-.morph-nle-scroll::-webkit-scrollbar-button:start:decrement,
-.morph-nle-scroll::-webkit-scrollbar-button:end:increment {
+.morph-nle-scroll::-webkit-scrollbar,
+.morph-nle-scroll::-webkit-scrollbar-track,
+.morph-nle-scroll::-webkit-scrollbar-thumb,
+.morph-nle-scroll::-webkit-scrollbar-button {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
+  background: transparent !important;
 }
 
 /* Suppress Android WebView default gray play overlay ONLY on custom VideoEditor NLE video elements */

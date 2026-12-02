@@ -1,5 +1,10 @@
 # Sürüm Geçmişi
 
+## [1.3.17] — Beta
+- **Tüm Kaydırma Çubuklarının Kesin Olarak Kaldırılması (`index.css`, `scripts/prepare-android.mjs`):**
+  - Masaüstü (`min-width: 1024px`) ve `.morph-nle-scroll` sınıflarında kalan tüm görünür CSS kaydırma çubuğu kuralları kaldırılarak her ekranda (Ana Ekran, Ayarlar, Kitaplık, Modallar, Video Editör) kaydırma çizgisi tamamen gizlendi.
+  - Android APK'da CSS'ten bağımsız olarak görünen yerel WebView kaydırma çizgisi için `MainActivity.java` içine `setVerticalScrollBarEnabled(false)`, `setHorizontalScrollBarEnabled(false)` ve `OVER_SCROLL_NEVER` eklendi.
+
 ## [1.3.15] — Beta
 - **Arayüz Düzeltmeleri & Yerel Uygulama Hissi (`index.css`, `App.tsx`, `StudioScreen.tsx`, `LibraryScreen.tsx`):**
   - Ana ekran, ayarlar ve tüm listelerde kenarda çıkan tarayıcı kaydırma çubukları küresel olarak gizlendi; uygulama arayüzündeki başlık/buton metinlerinin yanlışlıkla seçilip kopyalanması engellendi (giriş kutuları ve kod blokları seçilebilir kaldı).

@@ -530,11 +530,16 @@ public class MorphDownloadService extends Service {
 `;
   fs.writeFileSync(proguardRulesPath, proguardContent, 'utf8');
 
-  // Patch MainActivity.java to register MorphEnginesPlugin before super.onCreate(savedInstanceState)
-  if (!mainActivityContent.includes('MorphEnginesPlugin')) {
+  // Patch MainActivity.java to register MorphEnginesPlugin and disable native Android WebView scrollbars
+  if (
+    !mainActivityContent.includes('MorphEnginesPlugin') ||
+    !mainActivityContent.includes('setVerticalScrollBarEnabled')
+  ) {
     const updatedMain = `package ${appPkg};
 
 import android.os.Bundle;
+import android.view.View;
+import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -542,6 +547,12 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(MorphEnginesPlugin.class);
         super.onCreate(savedInstanceState);
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            WebView wv = this.bridge.getWebView();
+            wv.setVerticalScrollBarEnabled(false);
+            wv.setHorizontalScrollBarEnabled(false);
+            wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        }
     }
 }
 `;
