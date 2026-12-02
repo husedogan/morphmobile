@@ -1,5 +1,13 @@
 # Sürüm Geçmişi
 
+## [1.3.5] — Beta
+- **Açık "İndirmeyi İptal Et / Durdur" Çubuğu & Anında Yerel Soket İptali (`JobOverlay.tsx`, `MorphEnginesPlugin.java`):**
+  - İşlem penceresinde yalnızca kapatma simgesi gibi duran üstteki `[X]` düğmesi kaldırılarak her detay seviyesinin (Standart / Ayrıntılı / Teknik) en altına belirgin **"Kapsüle Küçült"** ve **"İndirmeyi İptal Et"** / **"İşlemi Durdur"** düğme çubuğu eklendi.
+  - Yerel Android HLS indirmelerinde iptal komutu geldiğinde açık `HttpURLConnection` bağlantılarının ve segment havuzunun (`ExecutorService`) anında kesilmesi sağlanarak iptal sonrası arka planda süren istekler tamamen durduruldu.
+- **`HTTP 429` Çift Bekleme Hatasının Giderilmesi & Uyarlamalı Hız Dengeleme (`MorphEnginesPlugin.java`, `JobOverlay.tsx`):**
+  - Segment yeniden denemelerinde `sequentialGate` kilidi tutulurken bekleme uyutması yapılması nedeniyle `429` gecikmelerinin üst üste binip akışı dakikalarca kilitlemesi düzeltildi; `HlsRateLimiter` uyarlamalı aralık (AIMD), uzun filmler (`120+` parça) için baştan dengeli `2×` eşzamanlılık ve kesintisiz yüzde ilerleme raporlamasıyla yenilendi.
+  - Hız dengeleme duraklamalarında Kalan Süre alanında `"Ölçülüyor…"` yanıp sönmesi yerine tutarlı tahmin / `"Hız dengeleniyor…"` bilgisi gösterildi.
+
 ## [1.3.3] — Beta
 - **HLS & `yt-dlp` HTTP 429 Hız Sınırı Koruması, WebView Liste Önbelleği & Netscape Çerez Aktarımı (`MorphEnginesPlugin.java`, `morphEnginesBridge.ts`, `linkDownloader.ts`):**
   - Canlı tarayıcıdaki `JS-Spy` (`fetch`/`XHR`) ve HTTP yoklamalarıyla alınan `#EXTM3U` oynatma listeleri sınırlı bellek önbelleğine alındı ve yoklama istekleri `2` iş parçacığı + `220 ms` aralıkla sınırlandırıldı; böylece indirme başlatıldığında aynı şifreli/süreli URL sunucudan tekrar istenip `HTTP 429` tetiklemesi engellendi.

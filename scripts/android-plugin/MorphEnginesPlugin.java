@@ -131,6 +131,8 @@ public class MorphEnginesPlugin extends Plugin {
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final ExecutorService snifferProbeExecutor = Executors.newFixedThreadPool(2);
     private final ConcurrentHashMap<String, AtomicBoolean> newPipeJobs = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, ExecutorService> newPipePools = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Set<HttpURLConnection>> activeProcessConns = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AtomicBoolean> diskJobs = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CachedHlsManifest> cachedHlsManifests = new ConcurrentHashMap<>();
     private final List<WeakReference<Dialog>> activeDialogs = Collections.synchronizedList(new ArrayList<>());
@@ -195,15 +197,56 @@ public class MorphEnginesPlugin extends Plugin {
         }
     }
 
+    private void registerProcessConn(String processId, HttpURLConnection conn) {
+        if (processId == null || processId.isEmpty() || conn == null) return;
+        activeProcessConns
+            .computeIfAbsent(processId, k -> Collections.synchronizedSet(new HashSet<>()))
+            .add(conn);
+    }
+
+    private void unregisterProcessConn(String processId, HttpURLConnection conn) {
+        if (processId == null || processId.isEmpty() || conn == null) return;
+        Set<HttpURLConnection> set = activeProcessConns.get(processId);
+        if (set != null) set.remove(conn);
+    }
+
+    private void abortProcessResources(String processId) {
+        if (processId == null || processId.isEmpty()) return;
+        ExecutorService pool = newPipePools.remove(processId);
+        if (pool != null) {
+            try { pool.shutdownNow(); } catch (Exception ignored) {}
+        }
+        Set<HttpURLConnection> set = activeProcessConns.remove(processId);
+        if (set != null) {
+            List<HttpURLConnection> snapshot;
+            synchronized (set) {
+                snapshot = new ArrayList<>(set);
+                set.clear();
+            }
+            for (HttpURLConnection c : snapshot) {
+                if (c != null) {
+                    executor.execute(() -> {
+                        try { c.disconnect(); } catch (Exception ignored) {}
+                    });
+                }
+            }
+        }
+    }
+
     private static final class HlsRateLimiter {
+        final String processId;
         private final Semaphore sequentialGate = new Semaphore(1);
         private final Object paceLock = new Object();
         private final AtomicBoolean throttled;
         private final AtomicLong cooldownUntilMs = new AtomicLong(0L);
+        private final AtomicLong adaptiveGapMs = new AtomicLong(240L);
+        private final AtomicInteger consecutiveSuccess = new AtomicInteger(0);
+        private final AtomicLong lastNoticeMs = new AtomicLong(0L);
         private final RateLimitStatusListener statusListener;
         private long nextPaceSlotMs = 0L;
 
-        HlsRateLimiter(boolean startThrottled, RateLimitStatusListener statusListener) {
+        HlsRateLimiter(String processId, boolean startThrottled, RateLimitStatusListener statusListener) {
+            this.processId = processId;
             this.throttled = new AtomicBoolean(startThrottled);
             this.statusListener = statusListener;
         }
@@ -213,13 +256,12 @@ public class MorphEnginesPlugin extends Plugin {
         }
 
         boolean enterSequentialIfThrottled(AtomicBoolean cancelFlag) throws InterruptedException {
-            long waitDeadline = cooldownUntilMs.get();
             while (true) {
                 if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
                 long now = System.currentTimeMillis();
-                waitDeadline = cooldownUntilMs.get();
+                long waitDeadline = cooldownUntilMs.get();
                 if (now >= waitDeadline) break;
-                Thread.sleep(Math.min(500L, waitDeadline - now));
+                Thread.sleep(Math.min(350L, waitDeadline - now));
             }
             if (!throttled.get()) return false;
             sequentialGate.acquire();
@@ -228,7 +270,7 @@ public class MorphEnginesPlugin extends Plugin {
                 long waitUntil;
                 synchronized (paceLock) {
                     long base = Math.max(now, Math.max(cooldownUntilMs.get(), nextPaceSlotMs));
-                    long gap = 220L + ThreadLocalRandom.current().nextLong(140L);
+                    long gap = adaptiveGapMs.get() + ThreadLocalRandom.current().nextLong(90L);
                     nextPaceSlotMs = base + gap;
                     waitUntil = base;
                 }
@@ -239,7 +281,7 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                     long cur = System.currentTimeMillis();
                     if (cur >= waitUntil) break;
-                    Thread.sleep(Math.min(400L, waitUntil - cur));
+                    Thread.sleep(Math.min(300L, waitUntil - cur));
                 }
                 return true;
             } catch (InterruptedException ie) {
@@ -256,18 +298,36 @@ public class MorphEnginesPlugin extends Plugin {
             }
         }
 
+        void onSuccess() {
+            if (!throttled.get()) return;
+            if (consecutiveSuccess.incrementAndGet() >= 10) {
+                consecutiveSuccess.set(0);
+                long cur = adaptiveGapMs.get();
+                if (cur > 140L) {
+                    adaptiveGapMs.compareAndSet(cur, Math.max(140L, cur - 45L));
+                }
+            }
+        }
+
         void onRateLimited(long retryAfterMs, int attempt) {
             throttled.set(true);
-            long baseBackoff = Math.min(12000L, 1800L * (1L << Math.min(attempt, 3)));
-            long jitter = ThreadLocalRandom.current().nextLong(350L);
-            long waitMs = Math.max(retryAfterMs, baseBackoff) + jitter;
+            consecutiveSuccess.set(0);
+            long curGap = adaptiveGapMs.get();
+            long bumpedGap = Math.min(950L, Math.max(curGap + 120L, 340L));
+            adaptiveGapMs.compareAndSet(curGap, bumpedGap);
+            long baseBackoff = Math.min(8000L, 1200L * (1L << Math.min(attempt, 3)));
+            long jitter = ThreadLocalRandom.current().nextLong(250L);
+            long effectiveRetry = retryAfterMs > 0L ? Math.min(20_000L, retryAfterMs) : 0L;
+            long waitMs = Math.max(effectiveRetry, baseBackoff) + jitter;
             long targetUntil = System.currentTimeMillis() + waitMs;
             while (true) {
                 long prev = cooldownUntilMs.get();
                 if (targetUntil <= prev) break;
                 if (cooldownUntilMs.compareAndSet(prev, targetUntil)) break;
             }
-            if (statusListener != null) {
+            long nowMs = System.currentTimeMillis();
+            long prevNotice = lastNoticeMs.get();
+            if (statusListener != null && nowMs - prevNotice >= 3000L && lastNoticeMs.compareAndSet(prevNotice, nowMs)) {
                 statusListener.onNotice("Sunucu hız sınırı (HTTP 429) — hız dengeleniyor…");
             }
         }
@@ -889,6 +949,10 @@ public class MorphEnginesPlugin extends Plugin {
                 flag.set(true);
                 cancelled = true;
             }
+            if (newPipePools.containsKey(processId) || activeProcessConns.containsKey(processId)) {
+                cancelled = true;
+            }
+            abortProcessResources(processId);
         }
         JSObject ret = new JSObject();
         ret.put("cancelled", cancelled);
@@ -5158,16 +5222,21 @@ public class MorphEnginesPlugin extends Plugin {
         HlsRateLimiter rateLimiter
     ) throws IOException, InterruptedException {
         IOException lastErr = null;
+        final String pid = rateLimiter != null ? rateLimiter.processId : null;
         for (int attempt = 0; attempt < 5; attempt++) {
             if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
             boolean acquired = false;
             HttpURLConnection conn = null;
+            boolean shouldSleepRetry = false;
+            boolean is429 = false;
+            long retryAfterMs = 0L;
             try {
                 if (rateLimiter != null) {
                     acquired = rateLimiter.enterSequentialIfThrottled(cancelFlag);
                 }
                 RedirectResult rr = openFollowingRedirectsEx("GET", urlStr, referer, ua, extraHdr, 30000);
                 conn = rr.conn;
+                registerProcessConn(pid, conn);
                 try (InputStream in = conn.getInputStream(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
                     byte[] buf = new byte[16 * 1024];
                     int n;
@@ -5182,33 +5251,39 @@ public class MorphEnginesPlugin extends Plugin {
                         bos.write(buf, 0, n);
                     }
                     String body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                    if (rateLimiter != null) rateLimiter.onSuccess();
                     return new RedirectResult(null, body + "\u0000__MORPH_FINAL_URL__" + rr.finalUrl);
                 }
             } catch (IOException e) {
+                if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
                 lastErr = e;
-                boolean is429 = (e instanceof HttpStatusException && ((HttpStatusException) e).statusCode == 429)
+                is429 = (e instanceof HttpStatusException && ((HttpStatusException) e).statusCode == 429)
                     || (e.getMessage() != null && e.getMessage().contains("HTTP 429"));
-                long retryAfterMs = (e instanceof HttpStatusException) ? ((HttpStatusException) e).retryAfterMs : 0L;
+                retryAfterMs = (e instanceof HttpStatusException) ? ((HttpStatusException) e).retryAfterMs : 0L;
                 if (is429 && rateLimiter != null) {
                     rateLimiter.onRateLimited(retryAfterMs, attempt);
                 }
                 if (attempt < 4 && isRetryableHttpFailure(e)) {
-                    long backoff = is429
-                        ? Math.min(14000L, Math.max(retryAfterMs, 1500L * (1L << attempt)))
-                        : 700L * (attempt + 1);
-                    long jitter = ThreadLocalRandom.current().nextLong(400L);
-                    long sleepTotal = backoff + jitter;
-                    long endWait = System.currentTimeMillis() + sleepTotal;
-                    while (System.currentTimeMillis() < endWait) {
-                        if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
-                        Thread.sleep(Math.min(350L, endWait - System.currentTimeMillis()));
-                    }
-                    continue;
+                    shouldSleepRetry = true;
+                } else {
+                    throw e;
                 }
-                throw e;
             } finally {
+                unregisterProcessConn(pid, conn);
                 if (conn != null) conn.disconnect();
                 if (rateLimiter != null) rateLimiter.releaseSequential(acquired);
+            }
+            if (shouldSleepRetry) {
+                long backoff = (is429 && rateLimiter != null)
+                    ? 150L
+                    : (is429
+                        ? Math.min(9000L, Math.max(retryAfterMs, 1200L * (1L << attempt)))
+                        : 600L * (attempt + 1));
+                long endWait = System.currentTimeMillis() + backoff + ThreadLocalRandom.current().nextLong(220L);
+                while (System.currentTimeMillis() < endWait) {
+                    if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
+                    Thread.sleep(Math.min(300L, endWait - System.currentTimeMillis()));
+                }
             }
         }
         throw lastErr != null ? lastErr : new IOException("HLS manifest fetch failed");
@@ -5240,15 +5315,20 @@ public class MorphEnginesPlugin extends Plugin {
         HlsRateLimiter rateLimiter
     ) throws IOException, InterruptedException {
         IOException lastErr = null;
+        final String pid = rateLimiter != null ? rateLimiter.processId : null;
         for (int attempt = 0; attempt < 5; attempt++) {
             if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
             boolean acquired = false;
             HttpURLConnection conn = null;
+            boolean shouldSleepRetry = false;
+            boolean is429 = false;
+            long retryAfterMs = 0L;
             try {
                 if (rateLimiter != null) {
                     acquired = rateLimiter.enterSequentialIfThrottled(cancelFlag);
                 }
                 conn = openFollowingRedirectsEx("GET", urlStr, referer, ua, extraHdr, 30000).conn;
+                registerProcessConn(pid, conn);
                 try (InputStream in = conn.getInputStream(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
                     byte[] buf = new byte[16 * 1024];
                     int n;
@@ -5256,28 +5336,39 @@ public class MorphEnginesPlugin extends Plugin {
                         if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
                         bos.write(buf, 0, n);
                     }
+                    if (rateLimiter != null) rateLimiter.onSuccess();
                     return bos.toByteArray();
                 }
             } catch (IOException e) {
+                if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
                 lastErr = e;
-                boolean is429 = (e instanceof HttpStatusException && ((HttpStatusException) e).statusCode == 429)
+                is429 = (e instanceof HttpStatusException && ((HttpStatusException) e).statusCode == 429)
                     || (e.getMessage() != null && e.getMessage().contains("HTTP 429"));
-                long retryAfterMs = (e instanceof HttpStatusException) ? ((HttpStatusException) e).retryAfterMs : 0L;
+                retryAfterMs = (e instanceof HttpStatusException) ? ((HttpStatusException) e).retryAfterMs : 0L;
                 if (is429 && rateLimiter != null) {
                     rateLimiter.onRateLimited(retryAfterMs, attempt);
                 }
                 if (attempt < 4 && isRetryableHttpFailure(e)) {
-                    long backoff = is429
-                        ? Math.min(14000L, Math.max(retryAfterMs, 1500L * (1L << attempt)))
-                        : 700L * (attempt + 1);
-                    long jitter = ThreadLocalRandom.current().nextLong(400L);
-                    Thread.sleep(backoff + jitter);
-                    continue;
+                    shouldSleepRetry = true;
+                } else {
+                    throw e;
                 }
-                throw e;
             } finally {
+                unregisterProcessConn(pid, conn);
                 if (conn != null) conn.disconnect();
                 if (rateLimiter != null) rateLimiter.releaseSequential(acquired);
+            }
+            if (shouldSleepRetry) {
+                long backoff = (is429 && rateLimiter != null)
+                    ? 150L
+                    : (is429
+                        ? Math.min(9000L, Math.max(retryAfterMs, 1200L * (1L << attempt)))
+                        : 600L * (attempt + 1));
+                long endWait = System.currentTimeMillis() + backoff + ThreadLocalRandom.current().nextLong(220L);
+                while (System.currentTimeMillis() < endWait) {
+                    if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
+                    Thread.sleep(Math.min(300L, endWait - System.currentTimeMillis()));
+                }
             }
         }
         throw lastErr != null ? lastErr : new IOException("Key fetch failed");
@@ -5338,10 +5429,14 @@ public class MorphEnginesPlugin extends Plugin {
     ) throws IOException, InterruptedException {
         IOException lastErr = null;
         final int maxAttempts = 7;
+        final String pid = rateLimiter != null ? rateLimiter.processId : null;
         for (int attempt = 0; attempt < maxAttempts; attempt++) {
             if (cancelFlag.get()) throw new InterruptedException("Cancelled");
             boolean acquiredSeq = false;
             HttpURLConnection conn = null;
+            boolean shouldSleepRetry = false;
+            boolean is429 = false;
+            long retryAfterMs = 0L;
             try {
                 if (rateLimiter != null) {
                     acquiredSeq = rateLimiter.enterSequentialIfThrottled(cancelFlag);
@@ -5355,6 +5450,7 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 }
                 conn = openFollowingRedirectsEx("GET", urlStr, referer, ua, extraHdr, 45000).conn;
+                registerProcessConn(pid, conn);
                 long expectedLen = conn.getContentLengthLong();
                 if (aesKey != null && aesKey.length == 16) {
                     ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -5377,6 +5473,7 @@ public class MorphEnginesPlugin extends Plugin {
                         try (FileOutputStream fos = new FileOutputStream(outFile)) {
                             fos.write(dec);
                         }
+                        if (rateLimiter != null) rateLimiter.onSuccess();
                         return dec.length;
                     } catch (Exception ce) {
                         throw new IOException("AES-128 decrypt failed: " + ce.getMessage(), ce);
@@ -5395,30 +5492,37 @@ public class MorphEnginesPlugin extends Plugin {
                     if (written <= 0 || (expectedLen > 0 && written < expectedLen)) {
                         throw new IOException("Eksik segment verisi (" + written + "/" + expectedLen + " B)");
                     }
+                    if (rateLimiter != null) rateLimiter.onSuccess();
                     return written;
                 }
             } catch (IOException e) {
+                if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                 lastErr = e;
-                boolean is429 = (e instanceof HttpStatusException && ((HttpStatusException) e).statusCode == 429)
+                is429 = (e instanceof HttpStatusException && ((HttpStatusException) e).statusCode == 429)
                     || (e.getMessage() != null && e.getMessage().contains("HTTP 429"));
-                long retryAfterMs = (e instanceof HttpStatusException) ? ((HttpStatusException) e).retryAfterMs : 0L;
+                retryAfterMs = (e instanceof HttpStatusException) ? ((HttpStatusException) e).retryAfterMs : 0L;
                 if (is429 && rateLimiter != null) {
                     rateLimiter.onRateLimited(retryAfterMs, attempt);
                 }
                 if (attempt < maxAttempts - 1) {
-                    long backoff = is429
-                        ? Math.min(14000L, Math.max(retryAfterMs, 1500L * (1L << Math.min(attempt, 3))))
-                        : 600L * (attempt + 1);
-                    long jitter = ThreadLocalRandom.current().nextLong(350L);
-                    long endWait = System.currentTimeMillis() + backoff + jitter;
-                    while (System.currentTimeMillis() < endWait) {
-                        if (cancelFlag.get()) throw new InterruptedException("Cancelled");
-                        Thread.sleep(Math.min(350L, endWait - System.currentTimeMillis()));
-                    }
+                    shouldSleepRetry = true;
                 }
             } finally {
+                unregisterProcessConn(pid, conn);
                 if (conn != null) conn.disconnect();
                 if (rateLimiter != null) rateLimiter.releaseSequential(acquiredSeq);
+            }
+            if (shouldSleepRetry) {
+                long backoff = (is429 && rateLimiter != null)
+                    ? 160L
+                    : (is429
+                        ? Math.min(9000L, Math.max(retryAfterMs, 1200L * (1L << Math.min(attempt, 3))))
+                        : 500L * (attempt + 1));
+                long endWait = System.currentTimeMillis() + backoff + ThreadLocalRandom.current().nextLong(220L);
+                while (System.currentTimeMillis() < endWait) {
+                    if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                    Thread.sleep(Math.min(300L, endWait - System.currentTimeMillis()));
+                }
             }
         }
         throw lastErr != null ? lastErr : new IOException("Segment download failed");
@@ -5700,7 +5804,7 @@ public class MorphEnginesPlugin extends Plugin {
         ExecutorService segPool,
         AtomicBoolean cancelFlag,
         HlsRateLimiter rateLimiter,
-        AtomicInteger latestPct,
+        AtomicInteger latestPctHundredths,
         String processId,
         float pctOffset,
         float pctSpan,
@@ -5725,12 +5829,13 @@ public class MorphEnginesPlugin extends Plugin {
             final File segFile = new File(stageDir, String.format(Locale.ROOT, "%s_%05d.seg", prefix, i));
             segFiles.add(segFile);
             futures.add(segPool.submit(() -> {
+                if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                 long b = downloadBinaryToFileWithRetry(segUrl, segFile, ref, ua, extraHdr, sKey, sIv, sRange, cancelFlag, rateLimiter);
                 long curBytes = totalBytes.addAndGet(b);
                 int done = doneSegs.incrementAndGet();
                 float pct = pctOffset + (done * pctSpan) / Math.max(1, totalSegs);
-                if (latestPct != null) {
-                    latestPct.set(Math.max(1, Math.round(pct)));
+                if (latestPctHundredths != null) {
+                    latestPctHundredths.set(Math.max(100, Math.round(pct * 100f)));
                 }
                 JSObject ev = new JSObject();
                 ev.put("processId", processId);
@@ -5742,6 +5847,7 @@ public class MorphEnginesPlugin extends Plugin {
         }
 
         for (Future<?> f : futures) {
+            if (cancelFlag.get()) throw new InterruptedException("Cancelled");
             f.get();
         }
 
@@ -5794,11 +5900,12 @@ public class MorphEnginesPlugin extends Plugin {
             startDownloadServiceSafe(appCtx, titleHint != null ? titleHint : "HLS Video");
             File stageDir = new File(appCtx.getCacheDir(), "hls-" + processId.replaceAll("[^a-zA-Z0-9_-]", ""));
             if (!stageDir.exists()) stageDir.mkdirs();
-            ExecutorService segPool = Executors.newFixedThreadPool(threads);
-            final AtomicInteger latestPct = new AtomicInteger(6);
+            ExecutorService segPool = null;
+            final AtomicInteger latestPctHundredths = new AtomicInteger(600);
             final HlsRateLimiter rateLimiter = new HlsRateLimiter(
+                processId,
                 rateLimited || threads <= 1,
-                notice -> emitNewPipeProgress(processId, latestPct.get(), notice)
+                notice -> emitNewPipeProgress(processId, latestPctHundredths.get() / 100f, notice)
             );
             try {
                 String activeUrl = url.trim();
@@ -5933,19 +6040,25 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 }
 
+                int effectiveThreads = rateLimited
+                    ? 1
+                    : (videoPl.segUrls.size() >= 120 ? Math.min(threads, 2) : threads);
+                segPool = Executors.newFixedThreadPool(effectiveThreads);
+                newPipePools.put(processId, segPool);
+
                 final AtomicLong totalBytes = new AtomicLong(0);
                 String firstVidSeg = videoPl.segUrls.get(0).split("\\?")[0].toLowerCase(Locale.ROOT);
                 String vidExt = videoPl.hasFmp4 ? ".mp4" : (firstVidSeg.endsWith(".aac") ? ".aac" : ".ts");
                 File combinedVideo = new File(stageDir, "combined_v" + vidExt);
                 float vSpan = audioPl != null ? 58f : 80f;
-                downloadHlsTrackFile(videoPl, stageDir, "vseg", combinedVideo, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPct, processId, 0f, vSpan, totalBytes);
+                downloadHlsTrackFile(videoPl, stageDir, "vseg", combinedVideo, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 0f, vSpan, totalBytes);
 
                 File combinedAudio = null;
                 if (audioPl != null) {
                     String firstAudSeg = audioPl.segUrls.get(0).split("\\?")[0].toLowerCase(Locale.ROOT);
                     String audExt = audioPl.hasFmp4 ? ".mp4" : (firstAudSeg.endsWith(".aac") ? ".aac" : (firstAudSeg.endsWith(".mp3") ? ".mp3" : ".ts"));
                     combinedAudio = new File(stageDir, "combined_a" + audExt);
-                    downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPct, processId, 58f, 22f, totalBytes);
+                    downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 58f, 22f, totalBytes);
                 }
 
                 emitNewPipeProgress(processId, 80f, "MP4 birleştiriliyor…");
@@ -6004,7 +6117,8 @@ public class MorphEnginesPlugin extends Plugin {
                     call.reject("HLS indirme hatası: " + msg);
                 }
             } finally {
-                segPool.shutdownNow();
+                if (segPool != null) segPool.shutdownNow();
+                abortProcessResources(processId);
                 newPipeJobs.remove(processId);
                 deleteDirRecursive(stageDir);
                 releaseWakeLockSafe(wakeLock);

@@ -8,10 +8,10 @@ import {
   Hourglass,
   Layers,
   Minimize2,
+  Square,
   Terminal,
-  X,
 } from 'lucide-react';
-import {Lang, t} from '../data/i18n';
+import {Lang} from '../data/i18n';
 import {ExpJobDetailLevel, JobState} from '../data/models';
 import {isNativeApp} from '../engine/nativeBridge';
 
@@ -895,8 +895,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const isPostTransferStage =
     activeStageKind === 'analyze' || activeStageKind === 'merge' || activeStageKind === 'finalize';
 
+  const isRateLimitedStep = /429|hız sınırı|dengelen|rate[- ]?limit/i.test(jobStep || '');
+  const maxEtaStallSec = isRateLimitedStep ? 24 : 10;
+
   let etaSec: number | null = null;
-  if (stalledSec <= 3.5 && jobProgress >= 0.08 && jobProgress < 0.99 && elapsedSec >= 1.5) {
+  if (stalledSec <= maxEtaStallSec && jobProgress >= 0.06 && jobProgress < 0.99 && elapsedSec >= 2) {
     if (isPostTransferStage && jobProgress > trState.stageStartPct + 0.015) {
       const stageElapsed = Math.max(0.5, stageElapsedSec);
       const stageDelta = jobProgress - trState.stageStartPct;
@@ -1248,34 +1251,19 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               </span>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setExpanded(false);
-              }}
-              aria-label={lang === 'tr' ? 'Yüzen kapsüle küçült' : 'Collapse to floating capsule'}
-              title={lang === 'tr' ? 'Yüzen kapsüle küçült' : 'Collapse to floating capsule'}
-              className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] active:scale-95"
-            >
-              <Minimize2 className="h-4 w-4" />
-            </button>
-            {job.canCancel && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCancel();
-                }}
-                aria-label={t('Cancel', lang)}
-                title={t('Cancel', lang)}
-                className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-400 transition-colors hover:border-rose-400/70 hover:bg-rose-500/20 active:scale-95"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded(false);
+            }}
+            aria-label={lang === 'tr' ? 'Yüzen kapsüle küçült' : 'Collapse to floating capsule'}
+            title={lang === 'tr' ? 'Yüzen kapsüle küçült' : 'Collapse to floating capsule'}
+            className="flex h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] active:scale-95"
+          >
+            <Minimize2 className="h-3.5 w-3.5" />
+            <span>{lang === 'tr' ? 'Küçült' : 'Minimize'}</span>
+          </button>
         </div>
 
         {(effectiveDetailLevel === 'detailed' || effectiveDetailLevel === 'technical') && (
@@ -1434,13 +1422,17 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
                   {etaSec !== null
                     ? formatDurationShort(etaSec, lang)
-                    : isPostTransferStage
+                    : isRateLimitedStep
                       ? lang === 'tr'
-                        ? 'Hesaplanıyor…'
-                        : 'Calculating…'
-                      : lang === 'tr'
-                        ? 'Ölçülüyor…'
-                        : 'Measuring…'}
+                        ? 'Hız dengeleniyor…'
+                        : 'Balancing rate…'
+                      : isPostTransferStage
+                        ? lang === 'tr'
+                          ? 'Hesaplanıyor…'
+                          : 'Calculating…'
+                        : lang === 'tr'
+                          ? 'Ölçülüyor…'
+                          : 'Measuring…'}
                 </p>
               </div>
             </div>
@@ -1547,6 +1539,42 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             })()}
           </div>
         )}
+
+        {/* Unmistakable bottom action bar: Minimize to capsule + Stop / Cancel */}
+        <div className="mt-3 flex items-center gap-2 border-t border-[var(--line)]/65 pt-3">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded(false);
+            }}
+            className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+          >
+            <Minimize2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+            <span>{lang === 'tr' ? 'Kapsüle Küçült' : 'Minimize'}</span>
+          </button>
+          {job.canCancel !== false && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCancel();
+              }}
+              className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-rose-500/45 bg-rose-500/14 px-3 text-xs font-extrabold text-rose-300 transition-colors hover:border-rose-400 hover:bg-rose-500/24 active:scale-95"
+            >
+              <Square className="h-3 w-3 shrink-0 fill-current" />
+              <span>
+                {isDlJob
+                  ? lang === 'tr'
+                    ? 'İndirmeyi İptal Et'
+                    : 'Stop Download'
+                  : lang === 'tr'
+                    ? 'İşlemi Durdur'
+                    : 'Cancel Process'}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
