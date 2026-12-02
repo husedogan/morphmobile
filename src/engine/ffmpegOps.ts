@@ -306,7 +306,7 @@ function buildAudioEncodeArgs(inName: string, targetFmt: string, outName: string
 
 export async function transcodeAudioBlob(
   wavBlob: Blob,
-  targetFmt: 'mp3' | 'm4a' | 'ogg',
+  targetFmt: 'mp3' | 'm4a' | 'ogg' | 'flac',
   onStatus?: (msg: string) => void,
   signal?: AbortSignal
 ): Promise<Blob> {

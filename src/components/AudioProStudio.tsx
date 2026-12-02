@@ -31,6 +31,7 @@ import {
   createAudioEffectQueueItem,
   decodeAudioBlob,
   detectSilenceSegments,
+  estimateIntegratedLufs,
   extractWaveformPeaks,
   getAudioEffectModel,
   processAudioStudio,
@@ -78,7 +79,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
 
   // Waveform trim, zoom & fade
   const [waveZoom, setWaveZoom] = useState<1 | 2 | 4 | 8>(1);
-  const [exportFormat, setExportFormat] = useState<'wav' | 'mp3' | 'm4a' | 'ogg'>('wav');
+  const [exportFormat, setExportFormat] = useState<'wav' | 'mp3' | 'm4a' | 'ogg' | 'flac'>('wav');
   const [exportStep, setExportStep] = useState('');
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
@@ -107,7 +108,9 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
   const [denoiseStrength, setDenoiseStrength] = useState(0);
   const [compressorEnabled, setCompressorEnabled] = useState(false);
   const [normalizeEnabled, setNormalizeEnabled] = useState(true);
+  const [targetLufs, setTargetLufs] = useState<number | null>(null);
   const [gain, setGain] = useState(1);
+  const measuredLufs = useMemo(() => (buffer ? estimateIntegratedLufs(buffer) : null), [buffer]);
 
   // Silence Remover
   const [removeSilence, setRemoveSilence] = useState(false);
@@ -674,6 +677,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         denoiseStrength,
         compressorEnabled,
         normalizeEnabled,
+        targetLufs,
         removeSilenceEnabled: removeSilence,
         silenceThresholdDb: silenceDb,
         silenceMinDurationSec: silenceMinSec,
@@ -1294,11 +1298,43 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                             : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
                         }`}
                       >
-                        <span>{isTr ? 'Ses Yüksekliğini Dengele (-1 dB)' : 'Peak Normalize (-1 dB)'}</span>
+                        <span className="flex items-center gap-2">
+                          <span>{isTr ? 'Ses Yüksekliğini Dengele' : 'Loudness Normalize'}</span>
+                          {measuredLufs !== null && (
+                            <span className="font-mono-num rounded-md bg-[var(--inset)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
+                              {measuredLufs.toFixed(1)} LUFS
+                            </span>
+                          )}
+                        </span>
                         <span className="morph-switch" data-checked={normalizeEnabled ? 'true' : 'false'}>
                           <span className="morph-switch-thumb" />
                         </span>
                       </button>
+                      {normalizeEnabled && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {(
+                            [
+                              {val: null, label: isTr ? 'Tepe -1 dB' : 'Peak -1 dB'},
+                              {val: -14, label: 'YouTube -14 LUFS'},
+                              {val: -16, label: 'Podcast -16 LUFS'},
+                              {val: -12, label: isTr ? 'Yayın -12 LUFS' : 'Broadcast -12 LUFS'},
+                            ] as const
+                          ).map((preset) => (
+                            <button
+                              key={String(preset.val)}
+                              type="button"
+                              onClick={() => setTargetLufs(preset.val)}
+                              className={`font-mono-num min-h-[34px] rounded-lg border px-2.5 text-[10.5px] font-bold transition-colors ${
+                                targetLufs === preset.val
+                                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                                  : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1460,7 +1496,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                 aria-label={isTr ? 'Çıktı formatı' : 'Output format'}
                 className="flex items-center gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-0.5"
               >
-                {(['wav', 'mp3', 'm4a', 'ogg'] as const).map((fmt) => (
+                {(['wav', 'mp3', 'm4a', 'ogg', 'flac'] as const).map((fmt) => (
                   <button
                     key={fmt}
                     type="button"

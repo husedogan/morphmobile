@@ -2522,6 +2522,101 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 );
               })}
             </div>
+
+            {/* Compact Single-Row Engine & Module Status List */}
+            <div className="mt-4 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+              <div className="flex items-center justify-between border-b border-[var(--line)]/70 px-3.5 py-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                  {lang === 'tr' ? 'Motor & Modül Durumu' : 'Engine & Module Status'}
+                </span>
+                <span className="font-mono-num text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                  {isNativeApp() ? 'APK' : 'WEB'}
+                </span>
+              </div>
+              <div className="divide-y divide-[var(--line)]/50">
+                {[
+                  {
+                    name: 'Morph Core',
+                    role: lang === 'tr' ? 'Dahili medya & dönüştürme' : 'Built-in media & conversion',
+                    ready: true,
+                    status: lang === 'tr' ? 'Hazır' : 'Ready',
+                    tag: 'v1.3.11',
+                  },
+                  {
+                    name: 'HLS Native',
+                    role: lang === 'tr' ? 'M3U8 akış & paralel indirme' : 'M3U8 stream & parallel download',
+                    ready: isNativeApp(),
+                    status: isNativeApp() ? (lang === 'tr' ? 'Hazır' : 'Ready') : 'APK',
+                    tag: isNativeApp() ? 'Android' : 'Web',
+                  },
+                  {
+                    name: 'yt-dlp',
+                    role: lang === 'tr' ? 'Çoklu platform video çözücü' : 'Multi-platform video extractor',
+                    ready: Boolean(engineCards?.ytdlp_native?.installed),
+                    status: engineCards?.ytdlp_native?.installed
+                      ? lang === 'tr'
+                        ? 'Hazır'
+                        : 'Ready'
+                      : isNativeApp()
+                        ? lang === 'tr'
+                          ? 'Kurulum'
+                          : 'Install'
+                        : 'APK',
+                    tag: engineCards?.ytdlp_native?.version || 'Native',
+                  },
+                  {
+                    name: 'NewPipe',
+                    role: lang === 'tr' ? 'Hafif yayın & ses çıkarıcı' : 'Lightweight stream extractor',
+                    ready: Boolean(engineCards?.newpipe?.installed),
+                    status: engineCards?.newpipe?.installed
+                      ? lang === 'tr'
+                        ? 'Hazır'
+                        : 'Ready'
+                      : isNativeApp()
+                        ? lang === 'tr'
+                          ? 'Pasif'
+                          : 'Off'
+                        : 'APK',
+                    tag: engineCards?.newpipe?.version || 'Native',
+                  },
+                  {
+                    name: 'FFmpeg WASM',
+                    role: lang === 'tr' ? 'Tarayıcı içi video & ses motoru' : 'In-browser video & audio engine',
+                    ready: true,
+                    status: lang === 'tr' ? 'Hazır' : 'Ready',
+                    tag: 'WASM',
+                  },
+                  {
+                    name: lang === 'tr' ? 'PDF Motoru' : 'PDF Engine',
+                    role: lang === 'tr' ? 'İmza, redaksiyon & düzenleme' : 'Sign, redact & organize',
+                    ready: true,
+                    status: lang === 'tr' ? 'Hazır' : 'Ready',
+                    tag: 'Offline',
+                  },
+                ].map((mod) => (
+                  <div key={mod.name} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[var(--ink)]">{mod.name}</p>
+                      <p className="text-[11px] leading-snug text-[var(--muted)]">{mod.role}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="font-mono-num text-[10px] font-medium text-[var(--muted)]">
+                        {mod.tag}
+                      </span>
+                      <span
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                          mod.ready
+                            ? 'border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent-text)]'
+                            : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
+                        {mod.status}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </section>
 
           {/* 2. Smart Download Preferences (Quality, Speed & Data Controls) */}

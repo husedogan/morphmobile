@@ -52,7 +52,7 @@ interface StoredMediaBlobRecord {
 
 interface MorphPackageManifest {
   format: 'morph-nle-package';
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   appVersion: string;
   exportedAt: number;
   projectName: string;
@@ -516,7 +516,7 @@ export async function exportMorphPackage(
 
   const manifest: MorphPackageManifest = {
     format: 'morph-nle-package',
-    schemaVersion: 1,
+    schemaVersion: 2,
     appVersion: APP_VERSION,
     exportedAt: Date.now(),
     projectName: cleanState.projectName,

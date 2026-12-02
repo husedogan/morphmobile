@@ -111,7 +111,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
 
   return (
     <header
-      className={`pt-safe relative flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] bg-[#0B0B0E] ${
+      className={`pt-safe relative flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.09] bg-[#09090B] ${
         moreOpen ? 'z-[60]' : 'z-40'
       } ${
         isCompactLandscape

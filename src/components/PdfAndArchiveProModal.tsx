@@ -171,6 +171,44 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   >(null);
   const sigDrawingRef = useRef(false);
   const [hasSigStroke, setHasSigStroke] = useState(false);
+  const [savedSignatures, setSavedSignatures] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('morph_saved_signatures_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string').slice(0, 4) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const persistSavedSignatures = (next: string[]) => {
+    setSavedSignatures(next);
+    try {
+      localStorage.setItem('morph_saved_signatures_v1', JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const applySavedSignature = (dataUrl: string) => {
+    setSigDataUrl(dataUrl);
+    setHasSigStroke(true);
+    setSigPageNum(signPageNum);
+    setSignToolMode('signature');
+    const c = sigCanvasRef.current;
+    if (c) {
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        const img = new Image();
+        img.onload = () => {
+          ctx.clearRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+        };
+        img.src = dataUrl;
+      }
+    }
+  };
 
   // ---- Archive Explorer State ----
   const [zipFile, setZipFile] = useState<File | null>(null);
@@ -427,10 +465,13 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     setBusy(true);
     try {
       const doc = await PDFDocument.load(await pdfFile.arrayBuffer(), {ignoreEncryption: true});
-      const sigImg =
-        hasSigStroke && sigCanvasRef.current
-          ? await doc.embedPng(sigCanvasRef.current.toDataURL('image/png'))
-          : null;
+      const sigSourceUrl =
+        hasSigStroke && sigDataUrl
+          ? sigDataUrl
+          : hasSigStroke && sigCanvasRef.current
+            ? sigCanvasRef.current.toDataURL('image/png')
+            : null;
+      const sigImg = sigSourceUrl ? await doc.embedPng(sigSourceUrl) : null;
       const wmFont =
         wmEnabled && wmText.trim() ? await doc.embedFont(StandardFonts.HelveticaBold) : null;
       const pageCount = doc.getPageCount();
@@ -1502,6 +1543,20 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={!hasSigStroke}
+                      onClick={() => {
+                        const url = sigDataUrl || sigCanvasRef.current?.toDataURL('image/png') || null;
+                        if (!url) return;
+                        const next = [url, ...savedSignatures.filter((s) => s !== url)].slice(0, 4);
+                        persistSavedSignatures(next);
+                        onShowToast?.(isTr ? 'İmza kaydedildi' : 'Signature saved');
+                      }}
+                      className="min-h-[36px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--accent-text)] hover:border-[var(--accent)] disabled:opacity-40"
+                    >
+                      {isTr ? 'Kaydet' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         const c = sigCanvasRef.current;
                         if (c) c.getContext('2d')?.clearRect(0, 0, c.width, c.height);
@@ -1550,6 +1605,45 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                   }}
                   className="h-28 w-full cursor-crosshair touch-none rounded-xl border border-[var(--line)] bg-white"
                 />
+                {savedSignatures.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-3)]">
+                      {isTr ? 'Kayıtlı İmzalar (Tek dokunuşla uygula)' : 'Saved Signatures (Tap to apply)'}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {savedSignatures.map((sigUrl, idx) => (
+                        <div
+                          key={`${idx}-${sigUrl.slice(-16)}`}
+                          className={`group relative flex items-center rounded-xl border p-1 transition ${
+                            sigDataUrl === sigUrl
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                              : 'border-[var(--line)] bg-white/95 hover:border-[var(--accent)]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => applySavedSignature(sigUrl)}
+                            className="h-9 w-24 overflow-hidden rounded-lg bg-white"
+                            title={isTr ? `Kayıtlı imza #${idx + 1}` : `Saved signature #${idx + 1}`}
+                          >
+                            <img src={sigUrl} alt="" className="h-full w-full object-contain" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = savedSignatures.filter((_, i) => i !== idx);
+                              persistSavedSignatures(next);
+                            }}
+                            aria-label={isTr ? 'İmzayı sil' : 'Delete signature'}
+                            className="ml-1 flex h-6 w-6 items-center justify-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--danger)]/10 hover:text-[var(--danger)]"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Optional Text Watermark Controls */}

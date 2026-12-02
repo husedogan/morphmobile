@@ -109,8 +109,10 @@ export interface AudioStudioOptions {
   denoiseStrength: number;
   /** Enable studio dynamics compressor */
   compressorEnabled: boolean;
-  /** Normalize peak output to -1 dBFS */
+  /** Normalize peak output to -1 dBFS or target integrated LUFS */
   normalizeEnabled: boolean;
+  /** Optional platform loudness target in LUFS (e.g. -14 YouTube, -16 Podcast, -12 Broadcast) */
+  targetLufs?: number | null;
   /** Strip detected silent intervals */
   removeSilenceEnabled: boolean;
   silenceThresholdDb: number;
@@ -139,6 +141,27 @@ export interface Id3Tags {
   coverDataUrl?: string;
   coverBytes?: Uint8Array;
   coverMime?: string;
+}
+
+export function estimateIntegratedLufs(buffer: AudioBuffer): number {
+  const chCount = buffer.numberOfChannels;
+  if (chCount === 0 || buffer.length === 0) return -60;
+  let sumSq = 0;
+  let count = 0;
+  const step = Math.max(1, Math.floor(buffer.length / 240_000));
+  for (let c = 0; c < chCount; c++) {
+    const data = buffer.getChannelData(c);
+    for (let i = 0; i < data.length; i += step) {
+      const v = data[i];
+      sumSq += v * v;
+      count += 1;
+    }
+  }
+  const meanSq = count > 0 ? sumSq / count : 0;
+  if (meanSq <= 1e-10) return -60;
+  // ITU-R BS.1770 approximate offset (-0.691 dB)
+  const lufs = -0.691 + 10 * Math.log10(meanSq);
+  return Math.max(-60, Math.min(0, Math.round(lufs * 10) / 10));
 }
 
 export async function decodeAudioBlob(blob: Blob): Promise<AudioBuffer> {
@@ -716,7 +739,7 @@ export async function processAudioStudio(
     }
   }
 
-  // Peak normalize to -1 dBFS (~0.891)
+  // Loudness (LUFS) or Peak normalize to -1 dBFS (~0.891)
   if (opts.normalizeEnabled) {
     let peak = 0;
     for (let c = 0; c < rendered.numberOfChannels; c++) {
@@ -727,7 +750,16 @@ export async function processAudioStudio(
       }
     }
     if (peak > 0.001) {
-      const scale = 0.891 / peak;
+      let scale = 0.891 / peak;
+      if (typeof opts.targetLufs === 'number' && Number.isFinite(opts.targetLufs)) {
+        const curLufs = estimateIntegratedLufs(rendered);
+        if (curLufs > -55) {
+          const deltaDb = Math.max(-18, Math.min(18, opts.targetLufs - curLufs));
+          const lufsGain = Math.pow(10, deltaDb / 20);
+          // Prevent hard clipping above -1 dBFS
+          scale = Math.min(lufsGain, 0.891 / peak);
+        }
+      }
       for (let c = 0; c < rendered.numberOfChannels; c++) {
         const ch = rendered.getChannelData(c);
         for (let i = 0; i < ch.length; i++) ch[i] = Math.max(-1, Math.min(1, ch[i] * scale));

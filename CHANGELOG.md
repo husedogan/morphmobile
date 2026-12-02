@@ -1,5 +1,18 @@
 # Sürüm Geçmişi
 
+## [1.3.11] — Beta
+- **Ses Pro Stüdyosu — Gerçek LUFS Ölçer, Platform Ses Seviyesi Ön Ayarları & Kayıpsız FLAC Dışa Aktarım (`AudioProStudio.tsx`, `audioProOps.ts`, `ffmpegOps.ts`):**
+  - Ses parçalarının tahmini entegre ses yüksekliğini (`LUFS`) anlık hesaplayan `estimateIntegratedLufs` ölçeri ve tek dokunuşla hedef ses seviyesi ön ayarları (`Tepe -1 dB`, `YouTube -14 LUFS`, `Podcast -16 LUFS`, `Yayın -12 LUFS`) eklendi.
+  - Dışa aktarım seçeneklerine kayıpsız **`FLAC`** biçimi eklendi.
+- **PDF Stüdyosu — Kayıtlı İmza Ön Ayarları (`PdfAndArchiveProModal.tsx`):**
+  - Çizilen el yazısı imzalar artık cihaza kaydedilebiliyor (en fazla 4 imza) ve sonraki PDF belgelerine tek dokunuşla uygulanıp gerektiğinde silinebiliyor.
+- **Video Editör & Proje Şeması İyileştirmeleri (`StudioHeader.tsx`, `projectStorage.ts`):**
+  - Video Editör üst çubuğu mat `#09090B` zemin ve ince kenar çizgisiyle daha keskin ve sade bir stüdyo görünümüne kavuşturuldu.
+  - `.morph` proje paketi manifesti geriye dönük uyumlu `schemaVersion: 2` sürümüne yükseltildi.
+- **Motor & Modül Durum Listesi ve Otomatik Çeviri Denetimi (`SettingsScreen.tsx`, `scripts/check-i18n.mjs`, `package.json`):**
+  - Ayarlar → İndirme Motorları bölümüne `Morph Core`, `HLS Native`, `yt-dlp`, `NewPipe`, `FFmpeg WASM` ve `PDF Motoru` için tek satırlı canlı durum tablosu eklendi.
+  - TR ↔ EN çeviri anahtar eşitliğini doğrulayan `npm run check:i18n` (`scripts/check-i18n.mjs`) aracı eklendi.
+
 ## [1.3.9] — Beta
 - **İndirme Klasörü `Download/Morph` & `yt-dlp` Arka Plan Koruması (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `nativeBridge.ts`):**
   - Android'de tüm indirilen videolar, HLS birleştirmeleri ve dışa aktarılan dosyalar artık `Documents/Morph` yerine doğrudan **`Download/Morph`** (İndirilenler → Morph) klasörüne kaydediliyor; `openDownloadsFolder` ("Klasörü Aç") düğmesi de doğrudan `Download/Morph` klasörünü açıyor.
