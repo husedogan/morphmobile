@@ -3384,17 +3384,22 @@ export default function App() {
         floatingDefault={prefs.expJobFloatingDefault !== false}
         detailedMetrics={Boolean(prefs.expJobDetailedMetrics)}
         detailLevel={prefs.expJobDetailLevel}
+        technicalUnlocked={Boolean(prefs.devJobTechnicalMode)}
         bottomRaised={
           !toolMode &&
           !isLandscapeFixedWheel &&
           (isSimpleMode || prefs.showQuickWheel === false || tab !== 'settings')
         }
         onChangeDetailLevel={(lvl) =>
-          setPrefs((p) => ({
-            ...p,
-            expJobDetailLevel: lvl,
-            expJobDetailedMetrics: lvl !== 'standard',
-          }))
+          setPrefs((p) => {
+            const safeLvl =
+              lvl === 'technical' && !p.devJobTechnicalMode ? 'detailed' : lvl;
+            return {
+              ...p,
+              expJobDetailLevel: safeLvl,
+              expJobDetailedMetrics: safeLvl !== 'standard',
+            };
+          })
         }
         onExpandedChange={setJobOverlayExpanded}
         onCancel={handleCancelJob}

@@ -4853,11 +4853,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
             ] as const;
 
+            const technicalUnlocked = Boolean(prefs.devJobTechnicalMode);
             const rawJobDetailLevel = prefs.expJobDetailLevel as string | undefined;
             const activeJobDetailLevel: ExpJobDetailLevel =
-              rawJobDetailLevel === 'technical'
+              technicalUnlocked && rawJobDetailLevel === 'technical'
                 ? 'technical'
-                : rawJobDetailLevel === 'detailed' || (!rawJobDetailLevel && prefs.expJobDetailedMetrics)
+                : rawJobDetailLevel === 'detailed' ||
+                    rawJobDetailLevel === 'technical' ||
+                    (!rawJobDetailLevel && prefs.expJobDetailedMetrics)
                   ? 'detailed'
                   : 'standard';
 
@@ -5234,7 +5237,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         })}
                       </div>
 
-                      {/* Stepped Expanded Job Detail Selector (Standart / Ayrıntılı / Teknik) */}
+                      {/* Stepped Expanded Job Detail Selector (Standart / Ayrıntılı; Teknik unlocked via 070420 Admin Panel) */}
                       <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
                         <div className="mb-2 flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">
@@ -5247,7 +5250,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             {lang === 'tr' ? 'Kademeli görünüm' : 'Stepped display'}
                           </span>
                         </div>
-                        <div className="grid grid-cols-3 gap-1.5">
+                        <div
+                          className={`grid gap-1.5 ${
+                            technicalUnlocked ? 'grid-cols-3' : 'grid-cols-2'
+                          }`}
+                        >
                           {(
                             [
                               {
@@ -5266,14 +5273,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 descEn: 'Stages & ETA',
                                 Icon: BarChart3,
                               },
-                              {
-                                id: 'technical' as const,
-                                labelTr: 'Teknik',
-                                labelEn: 'Technical',
-                                descTr: 'Kod & Motor',
-                                descEn: 'Code & Trace',
-                                Icon: Terminal,
-                              },
+                              ...(technicalUnlocked
+                                ? [
+                                    {
+                                      id: 'technical' as const,
+                                      labelTr: 'Teknik',
+                                      labelEn: 'Technical',
+                                      descTr: 'Kod & Motor',
+                                      descEn: 'Code & Trace',
+                                      Icon: Terminal,
+                                    },
+                                  ]
+                                : []),
                             ] as const
                           ).map((lvl) => {
                             const active = activeJobDetailLevel === lvl.id;

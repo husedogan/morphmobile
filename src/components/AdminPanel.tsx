@@ -289,6 +289,7 @@ function validateImportedPrefsPatch(raw: unknown): Partial<Prefs> | null {
     'expTerminal',
     'expWheelBurnEffect',
     'expWheelSpinEnabled',
+    'devJobTechnicalMode',
     'simpleMode',
   ];
   for (const k of boolKeys) {
@@ -2742,6 +2743,54 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 {tr('Sıfırla', 'Reset')}
               </span>
             </button>
+
+            {/* Admin-Only Technical Job Telemetry Unlock (matching H♥S bar alignment) */}
+            {(() => {
+              const active = Boolean(prefs.devJobTechnicalMode);
+              return (
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    onChangePrefs((p) => {
+                      const next = !Boolean(p.devJobTechnicalMode);
+                      return {
+                        ...p,
+                        devJobTechnicalMode: next,
+                        expJobDetailLevel: next
+                          ? 'technical'
+                          : p.expJobDetailLevel === 'technical'
+                            ? 'detailed'
+                            : p.expJobDetailLevel,
+                        expJobDetailedMetrics: next ? true : p.expJobDetailedMetrics,
+                      };
+                    })
+                  }
+                  className="mt-2.5 flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                  style={{
+                    backgroundColor: active ? activeTheme.accentSoft : activeTheme.inset,
+                    border: `1px solid ${active ? activeTheme.accent : activeTheme.border}`,
+                    color: active ? activeTheme.accentText : activeTheme.muted,
+                  }}
+                >
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <Terminal className="h-3.5 w-3.5 shrink-0" />
+                    <span>{tr('Teknik Telemetri', 'Technical Trace')}</span>
+                    <span className="truncate text-[10px] font-normal opacity-75">
+                      {tr('İşlem kod görünümü', 'Job code view')}
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full transition-colors"
+                    style={{
+                      backgroundColor: active ? activeTheme.accent : activeTheme.border,
+                      boxShadow: active ? `0 0 8px ${activeTheme.accent}` : 'none',
+                    }}
+                  />
+                </button>
+              );
+            })()}
 
             {/* Single Easter-Egg Toggle (HUD lives exclusively in Overview > Visual Tests) */}
             {(() => {

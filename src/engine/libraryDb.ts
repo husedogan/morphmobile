@@ -61,6 +61,7 @@ export const DEFAULT_PREFS: Prefs = {
   devRtlMirror: false,
   devColorVisionMode: 'none',
   devCustomCss: '',
+  devJobTechnicalMode: false,
   showIntegratedEngines: false,
   lastEngineAction: 'update',
   lastEngineSegment: null,

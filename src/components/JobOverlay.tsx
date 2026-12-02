@@ -21,13 +21,14 @@ interface JobOverlayProps {
   floatingDefault?: boolean;
   detailedMetrics?: boolean;
   detailLevel?: ExpJobDetailLevel;
+  technicalUnlocked?: boolean;
   bottomRaised?: boolean;
   onChangeDetailLevel?: (level: ExpJobDetailLevel) => void;
   onExpandedChange?: (expanded: boolean) => void;
   onCancel: () => void;
 }
 
-const CAPSULE_FALLBACK_W = 198;
+const CAPSULE_FALLBACK_W = 204;
 const CAPSULE_FALLBACK_H = 54;
 const MODAL_RING_RADIUS = 17;
 const MODAL_RING_CIRCUMFERENCE = 2 * Math.PI * MODAL_RING_RADIUS;
@@ -300,6 +301,28 @@ function getStageCodeTag(kind: JobStageKind, step: string | undefined): string {
   }
 }
 
+function normalizeTracePhaseKey(kind: JobStageKind, step: string): string {
+  const stripped = step
+    .replace(/\(\s*%?\s*\d{1,3}\s*%?\s*\)/g, '')
+    .replace(/%\s*\d{1,3}\b|\b\d{1,3}\s*%/g, '')
+    .replace(/\bHLS\s+\d+\s*\/\s*\d+\b/gi, 'HLS')
+    .replace(/\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB)(?:\s*\/\s*\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB))?/gi, '#')
+    .replace(/\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB)\/(?:sn|s)\b/gi, '#')
+    .replace(/[….]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${kind}|${stripped || kind}`;
+}
+
+function cleanTraceMessage(step: string): string {
+  const cleaned = step
+    .replace(/\(\s*%?\s*\d{1,3}\s*%?\s*\)\s*[….·]*$/g, '')
+    .replace(/\s*[….]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || step.trim();
+}
+
 function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
   switch (kind) {
     case 'analyze':
@@ -307,10 +330,13 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         label: lang === 'tr' ? 'Analiz' : 'Analyzing',
         capsuleLabel: lang === 'tr' ? 'Analiz ediliyor' : 'Analyzing',
         shortCode: 'SCAN',
+        accentHex: '#FBBF24',
         textClass: 'text-amber-400',
-        borderClass: 'border-amber-400/55',
-        softClass: 'border-amber-400/35 bg-amber-500/12 text-amber-300',
-        barClass: 'bg-amber-400',
+        borderClass: 'border-amber-400/60',
+        softClass: 'border-amber-400/45 bg-amber-500/15 text-amber-300',
+        tintOverlayClass: 'from-amber-400/14 via-transparent to-transparent',
+        barClass: 'bg-gradient-to-r from-amber-400 via-amber-300 to-orange-400',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(251,191,36,0.22),0_0_14px_rgba(251,191,36,0.32)]',
         Icon: StageIconAnalyze,
         pulseIcon: true,
         spinIcon: false,
@@ -320,10 +346,13 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         label: lang === 'tr' ? 'Birleştirme' : 'Merging',
         capsuleLabel: lang === 'tr' ? 'Birleştiriliyor' : 'Merging',
         shortCode: 'MUX',
+        accentHex: '#22D3EE',
         textClass: 'text-cyan-400',
-        borderClass: 'border-cyan-400/55',
-        softClass: 'border-cyan-400/35 bg-cyan-500/12 text-cyan-300',
-        barClass: 'bg-cyan-400',
+        borderClass: 'border-cyan-400/60',
+        softClass: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-300',
+        tintOverlayClass: 'from-cyan-400/14 via-transparent to-transparent',
+        barClass: 'bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-400',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(34,211,238,0.22),0_0_14px_rgba(34,211,238,0.32)]',
         Icon: StageIconMerge,
         pulseIcon: true,
         spinIcon: false,
@@ -333,10 +362,13 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         label: lang === 'tr' ? 'Sonlandırma' : 'Finalizing',
         capsuleLabel: lang === 'tr' ? 'Tamamlanıyor' : 'Finalizing',
         shortCode: 'DONE',
+        accentHex: '#34D399',
         textClass: 'text-emerald-400',
-        borderClass: 'border-emerald-400/55',
-        softClass: 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300',
-        barClass: 'bg-emerald-400',
+        borderClass: 'border-emerald-400/60',
+        softClass: 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300',
+        tintOverlayClass: 'from-emerald-400/14 via-transparent to-transparent',
+        barClass: 'bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(52,211,153,0.24),0_0_14px_rgba(52,211,153,0.34)]',
         Icon: StageIconFinalize,
         pulseIcon: true,
         spinIcon: false,
@@ -346,10 +378,13 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         label: lang === 'tr' ? 'İşleme' : 'Processing',
         capsuleLabel: lang === 'tr' ? 'İşleniyor' : 'Processing',
         shortCode: 'DSP',
+        accentHex: '#A78BFA',
         textClass: 'text-[var(--accent-text)]',
         borderClass: 'border-[var(--accent)]/60',
-        softClass: 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]',
-        barClass: 'bg-[var(--accent)]',
+        softClass: 'border-[var(--accent)]/45 bg-[var(--accent)]/15 text-[var(--accent-text)]',
+        tintOverlayClass: 'from-[var(--accent)]/15 via-transparent to-transparent',
+        barClass: 'bg-gradient-to-r from-[var(--accent)] via-fuchsia-400 to-cyan-400',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(139,92,246,0.24),0_0_14px_rgba(139,92,246,0.32)]',
         Icon: StageIconProcess,
         pulseIcon: false,
         spinIcon: true,
@@ -359,10 +394,13 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         label: lang === 'tr' ? 'Aktarım' : 'Downloading',
         capsuleLabel: lang === 'tr' ? 'İndiriliyor' : 'Downloading',
         shortCode: 'XFER',
+        accentHex: '#22D3EE',
         textClass: 'text-cyan-400',
-        borderClass: 'border-cyan-400/55',
-        softClass: 'border-cyan-400/35 bg-cyan-500/12 text-cyan-300',
-        barClass: 'bg-cyan-400',
+        borderClass: 'border-cyan-400/60',
+        softClass: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-300',
+        tintOverlayClass: 'from-cyan-400/14 via-transparent to-transparent',
+        barClass: 'bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(34,211,238,0.22),0_0_14px_rgba(34,211,238,0.32)]',
         Icon: StageIconDownload,
         pulseIcon: false,
         spinIcon: false,
@@ -373,10 +411,13 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         label: lang === 'tr' ? 'Hazırlık' : 'Preparing',
         capsuleLabel: lang === 'tr' ? 'Hazırlanıyor' : 'Preparing',
         shortCode: 'PREP',
+        accentHex: '#A78BFA',
         textClass: 'text-[var(--accent-text)]',
-        borderClass: 'border-[var(--accent)]/55',
-        softClass: 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]',
-        barClass: 'bg-[var(--accent)]',
+        borderClass: 'border-[var(--accent)]/60',
+        softClass: 'border-[var(--accent)]/45 bg-[var(--accent)]/15 text-[var(--accent-text)]',
+        tintOverlayClass: 'from-[var(--accent)]/15 via-transparent to-transparent',
+        barClass: 'bg-gradient-to-r from-[var(--accent)] to-cyan-400',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(139,92,246,0.22),0_0_14px_rgba(139,92,246,0.3)]',
         Icon: StageIconPrepare,
         pulseIcon: true,
         spinIcon: false,
@@ -533,6 +574,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   floatingDefault = true,
   detailedMetrics = false,
   detailLevel,
+  technicalUnlocked = false,
   bottomRaised = false,
   onChangeDetailLevel,
   onExpandedChange,
@@ -544,9 +586,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const jobProgress = job.status === 'running' ? job.progress : 0;
   const rawLevelStr = detailLevel as string | undefined;
   const effectiveDetailLevel: ExpJobDetailLevel =
-    rawLevelStr === 'technical'
+    technicalUnlocked && rawLevelStr === 'technical'
       ? 'technical'
-      : rawLevelStr === 'detailed' || (!rawLevelStr && detailedMetrics)
+      : rawLevelStr === 'detailed' ||
+          rawLevelStr === 'technical' ||
+          (!rawLevelStr && detailedMetrics)
         ? 'detailed'
         : 'standard';
 
@@ -583,7 +627,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     completedDurations: {},
   });
   const traceLogsRef = useRef<
-    Array<{tsSec: number; tag: string; code: string; pct: number; msg: string}>
+    Array<{phaseKey: string; tsSec: number; tag: string; code: string; pct: number; msg: string}>
   >([]);
   const lastLoggedSignatureRef = useRef('');
 
@@ -615,9 +659,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         lastMovedAt: start,
         completedDurations: {},
       };
-      const initMsg = (jobStep || jobTitle || 'JOB_START').trim();
+      const initMsg = cleanTraceMessage(jobStep || jobTitle || 'JOB_START');
+      const initPhaseKey = normalizeTracePhaseKey(initKind, jobStep || jobTitle || 'JOB_START');
       traceLogsRef.current = [
         {
+          phaseKey: initPhaseKey,
           tsSec: 0,
           tag: initMeta.shortCode,
           code: getStageCodeTag(initKind, jobStep),
@@ -625,13 +671,13 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           msg: initMsg,
         },
       ];
-      lastLoggedSignatureRef.current = `${initKind}|${initMsg}`;
+      lastLoggedSignatureRef.current = `${initKind}|${(jobStep || initMsg).trim()}`;
     }
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [isRunning, floatingDefault, bottomRaised]);
 
-  // Track stage transitions, per-stage elapsed times, progress velocity & live trace log
+  // Track stage transitions, per-stage elapsed times, progress velocity & phase-deduplicated trace log
   useEffect(() => {
     if (!isRunning) return;
     const now = Date.now();
@@ -656,18 +702,26 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     }
 
     const cleanStep = (jobStep || '').trim();
-    const sig = `${nextKind}|${cleanStep}`;
+    const sig = `${nextKind}|${cleanStep}|${Math.round(jobProgress * 100)}`;
     if (sig !== lastLoggedSignatureRef.current && cleanStep.length > 0) {
       lastLoggedSignatureRef.current = sig;
       const meta = getStageVisualMeta(nextKind, lang);
+      const phaseKey = normalizeTracePhaseKey(nextKind, cleanStep);
       const nextEntry = {
+        phaseKey,
         tsSec: Math.max(0, (now - startedAt) / 1000),
         tag: meta.shortCode,
         code: getStageCodeTag(nextKind, cleanStep),
         pct: Math.min(100, Math.max(0, Math.round(jobProgress * 100))),
-        msg: cleanStep,
+        msg: cleanTraceMessage(cleanStep),
       };
-      traceLogsRef.current = [...traceLogsRef.current.slice(-5), nextEntry];
+      const logs = traceLogsRef.current;
+      const lastIdx = logs.length - 1;
+      if (lastIdx >= 0 && logs[lastIdx].phaseKey === phaseKey) {
+        traceLogsRef.current = [...logs.slice(0, lastIdx), nextEntry];
+      } else {
+        traceLogsRef.current = [...logs.slice(-3), nextEntry];
+      }
     }
   }, [isRunning, jobStep, jobTitle, jobProgress, lang, startedAt]);
 
@@ -891,17 +945,21 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           left: `${capsulePos.x}px`,
           top: `${capsulePos.y}px`,
         }}
-        className={`fixed z-[75] flex min-h-[54px] w-[198px] max-w-[calc(100vw-20px)] touch-none select-none items-center gap-2 rounded-full border bg-[var(--surface)]/95 px-2 py-1.5 pr-3 backdrop-blur-xl transition-transform duration-150 ${
+        className={`fixed z-[75] flex min-h-[54px] w-[204px] max-w-[calc(100vw-20px)] touch-none select-none items-center gap-2 overflow-hidden rounded-full border bg-[var(--surface)]/95 px-2 py-1.5 pr-2.5 backdrop-blur-2xl transition-transform duration-150 ${
           isDragging
-            ? `scale-[1.03] ${activeStageVisual.borderClass} shadow-[0_14px_32px_rgba(0,0,0,0.56),inset_0_1px_0_rgba(255,255,255,0.12)]`
-            : `${activeStageVisual.borderClass} shadow-[0_10px_26px_rgba(0,0,0,0.44),inset_0_1px_0_rgba(255,255,255,0.08)] active:scale-95`
+            ? `scale-[1.03] ${activeStageVisual.borderClass} shadow-[0_16px_34px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.16)]`
+            : `${activeStageVisual.borderClass} shadow-[0_12px_28px_rgba(0,0,0,0.46),inset_0_1px_0_rgba(255,255,255,0.1)] active:scale-95`
         }`}
       >
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 bg-gradient-to-r ${activeStageVisual.tintOverlayClass}`}
+        />
         {/* Left glowing circular ring + centered custom stage icon */}
         <span
-          className={`relative flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border ${activeStageVisual.softClass}`}
+          className={`relative z-10 flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full border bg-[var(--inset)] ${activeStageVisual.borderClass} ${activeStageVisual.nodeHalo}`}
         >
-          <svg className="h-[30px] w-[30px]" viewBox="0 0 32 32" aria-hidden="true">
+          <svg className="h-[32px] w-[32px]" viewBox="0 0 32 32" aria-hidden="true">
             <circle
               cx="16"
               cy="16"
@@ -909,7 +967,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               fill="none"
               stroke="currentColor"
               strokeWidth="2.3"
-              className="text-[var(--line)] opacity-40"
+              className="text-[var(--line)] opacity-35"
             />
             <circle
               cx="16"
@@ -917,7 +975,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               r={CAPSULE_RING_RADIUS}
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.3"
+              strokeWidth="2.4"
               strokeLinecap="round"
               strokeDasharray={CAPSULE_RING_CIRCUMFERENCE}
               strokeDashoffset={capsuleRingOffset}
@@ -933,7 +991,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 stroke="currentColor"
                 strokeWidth="2.3"
                 strokeLinecap="round"
-                strokeDasharray={`13 ${(CAPSULE_RING_CIRCUMFERENCE - 13).toFixed(2)}`}
+                strokeDasharray={`12 ${(CAPSULE_RING_CIRCUMFERENCE - 12).toFixed(2)}`}
                 className="text-[var(--ink)] opacity-85"
               />
             </g>
@@ -944,43 +1002,50 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               activeStageVisual.pulseIcon ? 'animate-pulse' : ''
             }`}
           >
-            <ActiveStageIcon className="h-[14px] w-[14px]" />
+            <ActiveStageIcon className="h-[15px] w-[15px]" />
           </span>
         </span>
 
-        {/* Center live action, concise metric & glowing linear progress bar */}
-        <div className="flex min-w-0 flex-1 flex-col justify-center text-left">
-          <span className="truncate text-[11px] font-extrabold leading-tight text-[var(--ink)]">
-            {capsuleAction}…
+        {/* Center live action, concise metric & glowing gradient linear progress bar */}
+        <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-center text-left">
+          <span className="truncate text-[11px] font-extrabold leading-tight tracking-tight text-[var(--ink)]">
+            {capsuleAction}
           </span>
           <span className="font-mono-num mt-[1px] truncate text-[9.5px] font-semibold leading-tight text-[var(--muted)]">
             {capsuleSubtitle}
           </span>
-          <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-[var(--line)]/55">
+          <div className="mt-1 h-[3.5px] w-full overflow-hidden rounded-full bg-[var(--line)]/55">
             <div
-              className={`h-full rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
-              style={{width: `${Math.max(6, pct)}%`}}
-            />
+              className={`relative h-full overflow-hidden rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
+              style={{width: `${Math.max(8, pct)}%`}}
+            >
+              <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
+            </div>
           </div>
         </div>
 
-        {/* Right percentage & expand chevron */}
-        <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
+        {/* Right percentage & circular expand affordance */}
+        <div className="relative z-10 flex shrink-0 items-center gap-1 pl-0.5">
           <span className="font-mono-num text-[13.5px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
             %{pct}
           </span>
-          <ChevronDown className="h-3.5 w-3.5 text-[var(--muted)]" aria-hidden="true" />
+          <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full border border-[var(--line)]/80 bg-[var(--inset)]/90 text-[var(--muted)]">
+            <ChevronDown className="h-3 w-3" aria-hidden="true" />
+          </span>
         </div>
       </button>
     );
   }
 
-  const nextDetailLevel: ExpJobDetailLevel =
-    effectiveDetailLevel === 'standard'
+  const nextDetailLevel: ExpJobDetailLevel = technicalUnlocked
+    ? effectiveDetailLevel === 'standard'
       ? 'detailed'
       : effectiveDetailLevel === 'detailed'
         ? 'technical'
-        : 'standard';
+        : 'standard'
+    : effectiveDetailLevel === 'standard'
+      ? 'detailed'
+      : 'standard';
   const detailLevelLabel =
     effectiveDetailLevel === 'standard'
       ? lang === 'tr'
@@ -1059,7 +1124,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[84dvh] w-full max-w-sm overflow-y-auto rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-2xl"
+        className="max-h-[86dvh] w-full max-w-sm overflow-y-auto rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 text-[var(--ink)] shadow-2xl"
       >
         <div className="flex items-start gap-3">
           <div
@@ -1214,17 +1279,19 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         </div>
 
         {(effectiveDetailLevel === 'detailed' || effectiveDetailLevel === 'technical') && (
-          <div className="mt-3.5 space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
-            {/* Connected 4-Node Horizontal Stepper (Mockup 2 inspired) */}
+          <div className="mt-3 space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+            {/* Connected 4-Node Horizontal Stepper (opaque node masks + multi-stop gradient rail) */}
             <div className="relative px-1 pt-0.5">
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute left-[12.5%] right-[12.5%] top-[15px] h-[2px] rounded-full bg-[var(--line)]/70"
+                className="pointer-events-none absolute left-[12.5%] right-[12.5%] top-[16px] h-[2.5px] overflow-hidden rounded-full bg-[var(--line)]/65"
               >
                 <div
-                  className={`h-full rounded-full transition-[width] duration-300 ${activeStageVisual.barClass}`}
+                  className="h-full rounded-full transition-[width] duration-300"
                   style={{
                     width: `${Math.min(100, Math.max(0, (activePipeIdx / Math.max(1, stageSteps.length - 1)) * 100))}%`,
+                    background: `linear-gradient(90deg, #10b981 0%, #22d3ee 55%, ${activeStageVisual.accentHex} 100%)`,
+                    boxShadow: `0 0 8px ${activeStageVisual.accentHex}66`,
                   }}
                 />
               </div>
@@ -1237,24 +1304,27 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   const StepIcon = st.Icon;
                   return (
                     <div key={st.id} className="flex flex-col items-center text-center">
-                      <span
-                        className={`flex h-[30px] w-[30px] items-center justify-center rounded-full border-2 transition-all ${
-                          active
-                            ? `${activeStageVisual.softClass} scale-105 shadow-[0_0_12px_rgba(34,211,238,0.28)]`
-                            : done
-                              ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-300'
-                              : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
-                        }`}
-                      >
-                        {done ? (
-                          <Check className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <StepIcon
-                            className={`h-3.5 w-3.5 shrink-0 ${
-                              active && activeStageVisual.pulseIcon ? 'animate-pulse' : ''
-                            }`}
-                          />
-                        )}
+                      {/* Solid surface mask prevents connector rail from bleeding through icons */}
+                      <span className="relative flex h-[32px] w-[32px] items-center justify-center rounded-full bg-[var(--surface)] ring-[3px] ring-[var(--inset)]">
+                        <span
+                          className={`flex h-full w-full items-center justify-center rounded-full border-2 transition-all ${
+                            active
+                              ? `${activeStageVisual.softClass} ${activeStageVisual.nodeHalo} scale-105`
+                              : done
+                                ? 'border-emerald-400/80 bg-emerald-500/20 text-emerald-400'
+                                : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                          }`}
+                        >
+                          {done ? (
+                            <Check className="h-3.5 w-3.5 shrink-0" />
+                          ) : (
+                            <StepIcon
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                active && activeStageVisual.pulseIcon ? 'animate-pulse' : ''
+                              }`}
+                            />
+                          )}
+                        </span>
                       </span>
                       <span
                         className={`mt-1.5 break-normal text-[10px] font-bold leading-tight ${
@@ -1283,7 +1353,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             </div>
 
             {/* Active Sub-Stage Independent Progress Bar */}
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/80 p-2.5">
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/85 p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <ActiveStageIcon
@@ -1301,11 +1371,13 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               </div>
               <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[var(--inset)]">
                 <div
-                  className={`h-full rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
+                  className={`relative h-full overflow-hidden rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
                   style={{width: `${Math.max(4, activeStagePct)}%`}}
-                />
+                >
+                  <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
+                </div>
               </div>
-              <p className="mt-1.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
+              <p className="mt-1.5 truncate text-[10.5px] leading-snug text-[var(--muted)]">
                 {jobStep || capsuleAction}
               </p>
             </div>
@@ -1317,7 +1389,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   <Gauge className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
                   <span>{lang === 'tr' ? 'Hız / Tempo' : 'Speed / Pace'}</span>
                 </div>
-                <p className="font-mono-num mt-0.5 break-normal text-[11px] font-bold text-[var(--ink)]">
+                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
                   {speedDisplay}
                 </p>
               </div>
@@ -1339,7 +1411,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                           : 'Active Stage'}
                   </span>
                 </div>
-                <p className="font-mono-num mt-0.5 break-normal text-[11px] font-bold text-[var(--ink)]">
+                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
                   {dataOrSegmentDisplay}
                 </p>
               </div>
@@ -1349,7 +1421,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   <Clock className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
                   <span>{lang === 'tr' ? 'Toplam Geçen' : 'Total Elapsed'}</span>
                 </div>
-                <p className="font-mono-num mt-0.5 break-normal text-[11px] font-bold text-[var(--ink)]">
+                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
                   {formatDurationShort(elapsedSec, lang)}
                 </p>
               </div>
@@ -1359,7 +1431,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   <Hourglass className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
                   <span>{lang === 'tr' ? 'Kalan Süre' : 'Remaining'}</span>
                 </div>
-                <p className="font-mono-num mt-0.5 break-normal text-[11px] font-bold text-[var(--ink)]">
+                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
                   {etaSec !== null
                     ? formatDurationShort(etaSec, lang)
                     : isPostTransferStage
@@ -1373,7 +1445,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               </div>
             </div>
 
-            {/* Technical / Code-Level Inspector (Tier 3: Teknik) */}
+            {/* Technical / Code-Level Inspector (Tier 3: Teknik — 070420 Admin-only unlock) */}
             {effectiveDetailLevel === 'technical' && (() => {
               const stageCode = getStageCodeTag(activeStageKind, jobStep);
               const stageDeltaPct = Math.max(0, (jobProgress - trState.stageStartPct) * 100);
@@ -1383,40 +1455,52 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   ? navigator.hardwareConcurrency
                   : 0;
               const runtimeLabel = isNativeApp()
-                ? `Android/Cap${cpuCores > 0 ? ` · ${cpuCores}C` : ''}`
+                ? `Android${cpuCores > 0 ? ` · ${cpuCores}C` : ''}`
                 : `Web/PWA${cpuCores > 0 ? ` · ${cpuCores}C` : ''}`;
               return (
-                <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--surface)]/90 p-2.5 font-mono text-[10px]">
+                <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--surface)]/95 p-2.5 font-mono text-[10px]">
                   <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/75 pb-1.5">
-                    <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                      <Terminal className="h-3 w-3 shrink-0" />
-                      {lang === 'tr' ? 'KOD & MOTOR TELEMETRİSİ' : 'CODE & ENGINE TRACE'}
+                    <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
+                      <Terminal className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {lang === 'tr' ? 'TEKNİK TELEMETRİ' : 'ENGINE TRACE'}
+                      </span>
                     </span>
-                    <span className="rounded border border-[var(--line)] bg-[var(--inset)] px-1.5 py-0.5 text-[9px] text-[var(--muted)]">
+                    <span className="font-mono-num shrink-0 whitespace-nowrap rounded-md border border-[var(--line)] bg-[var(--inset)] px-2 py-0.5 text-[9.5px] font-bold text-[var(--muted)]">
                       {runtimeLabel}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5 text-[9.5px]">
-                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/75 px-2 py-1">
-                      <span className="block text-[8.5px] text-[var(--muted)]">STAGE_CODE</span>
-                      <span className={`font-bold ${activeStageVisual.textClass}`}>{stageCode}</span>
-                    </div>
-                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/75 px-2 py-1">
-                      <span className="block text-[8.5px] text-[var(--muted)]">RAW_RATIO</span>
-                      <span className="font-mono-num font-bold text-[var(--ink)]">
-                        {jobProgress.toFixed(4)} ({pct}%)
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
+                      <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                        STAGE_CODE
+                      </span>
+                      <span className={`font-mono-num mt-0.5 block truncate text-[10.5px] font-bold ${activeStageVisual.textClass}`}>
+                        {stageCode}
                       </span>
                     </div>
-                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/75 px-2 py-1">
-                      <span className="block text-[8.5px] text-[var(--muted)]">STAGE_DELTA</span>
-                      <span className="font-mono-num font-bold text-[var(--ink)]">
+                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
+                      <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                        RAW_RATIO
+                      </span>
+                      <span className="font-mono-num mt-0.5 block truncate text-[10.5px] font-bold text-[var(--ink)]">
+                        {jobProgress.toFixed(4)} · %{pct}
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
+                      <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                        STAGE_DELTA
+                      </span>
+                      <span className="font-mono-num mt-0.5 block truncate text-[10.5px] font-bold text-[var(--ink)]">
                         +{stageDeltaPct.toFixed(1)}% / {stageElapsedSec.toFixed(1)}s
                       </span>
                     </div>
-                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/75 px-2 py-1">
-                      <span className="block text-[8.5px] text-[var(--muted)]">VELOCITY_VEC</span>
-                      <span className="font-mono-num font-bold text-[var(--ink)]">
+                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
+                      <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                        VELOCITY
+                      </span>
+                      <span className="font-mono-num mt-0.5 block truncate text-[10.5px] font-bold text-[var(--ink)]">
                         {stageRate.toFixed(2)}%/s
                       </span>
                     </div>
@@ -1424,29 +1508,32 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
                   {traceLogsRef.current.length > 0 && (
                     <div className="space-y-1 border-t border-[var(--line)]/75 pt-1.5">
-                      <span className="block text-[8.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
-                        {lang === 'tr' ? 'ADIM İZİ (CANLI AKIŞ)' : 'STEP TRACE LOG'}
-                      </span>
-                      <div className="max-h-24 space-y-0.5 overflow-y-auto pr-0.5">
+                      <div className="flex items-center justify-between text-[8.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                        <span>{lang === 'tr' ? 'ADIM İZİ' : 'STEP TRACE'}</span>
+                        <span className="font-mono-num opacity-75">
+                          {traceLogsRef.current.length} {lang === 'tr' ? 'AŞAMA' : 'STEPS'}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-[var(--line)]/45 rounded-lg border border-[var(--line)]/65 bg-[var(--inset)]/65">
                         {traceLogsRef.current.map((entry, idx) => {
                           const isLatest = idx === traceLogsRef.current.length - 1;
                           return (
                             <div
-                              key={`${entry.tsSec}-${idx}`}
-                              className={`flex items-baseline gap-1.5 leading-snug ${
+                              key={`${entry.phaseKey}-${idx}`}
+                              className={`grid grid-cols-[40px_44px_minmax(0,1fr)_32px] items-center gap-1.5 px-2 py-1 ${
                                 isLatest ? 'text-[var(--ink)]' : 'text-[var(--muted)]'
                               }`}
                             >
-                              <span className="font-mono-num shrink-0 text-[9px] text-[var(--accent-text)]">
+                              <span className="font-mono-num whitespace-nowrap text-[9px] text-[var(--accent-text)]">
                                 +{entry.tsSec.toFixed(1)}s
                               </span>
-                              <span className="shrink-0 text-[9px] font-bold text-amber-500">
+                              <span className="whitespace-nowrap text-[9px] font-bold text-amber-500">
                                 [{entry.tag}]
                               </span>
-                              <span className="min-w-0 flex-1 break-normal text-[9.5px]">
+                              <span className="truncate text-[9.5px]">
                                 {entry.msg}
                               </span>
-                              <span className="font-mono-num shrink-0 text-[9px] opacity-80">
+                              <span className="font-mono-num text-right text-[9px] font-bold opacity-85">
                                 %{entry.pct}
                               </span>
                             </div>

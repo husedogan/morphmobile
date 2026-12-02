@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.3.1] — Beta
+- **Yüzen İşlem Kapsülü, Modern Aşama Çizgisi & Yönetici Panelinden Kontrollü Teknik Telemetri (`JobOverlay.tsx`, `AdminPanel.tsx`, `SettingsScreen.tsx`, `models.ts`, `libraryDb.ts`, `App.tsx`):**
+  - Kenardaki yüzen kapsül mevcut kompakt boyutunu koruyarak derinlikli buzlu cam gövdesi, çift halkalı aşama simgesi, ışıltılı gradyan ilerleme çubuğu ve yuvarlatılmış genişletme düğmesiyle iyileştirildi.
+  - Genişletilmiş penceredeki 4 düğümlü yatay aşama çizgisi saydam ikon arkalarından geçen düz sarı çizgi yerine opak düğüm maskeleri ve çok duraklı gradyan bağlantı hattıyla yenilendi; aktif aşama ilerleme çubuğuna akıcı gradyan dolgu ve parıltı eklendi.
+  - **Teknik Telemetri** görünümü yalnızca **Yönetici Paneli → Sistem** altındaki **Teknik Telemetri** düğmesinden açılıp kapatılacak şekilde gizlendi (normal kullanıcı Ayarları yalnızca **Standart** ve **Ayrıntılı** kademelerini görür); kod ve adım izi görünümü tek satır başlık, hizalı 2×2 metrik kartları ve tekrarlayan yüzde satırlarını tek satırda güncelleyen sütunlu adım iziyle yeniden düzenlendi.
+
 ## [1.2.99] — Beta
 - **Mockup Odaklı Yüzen Kapsül, Bağlı 4 Aşamalı İzleyici & Kaydırılmış 3 Detay Kademesi (`JobOverlay.tsx`, `SettingsScreen.tsx`, `models.ts`, `App.tsx`):**
   - Kenardaki yüzen kapsül mevcut kompakt boyutunu koruyarak sol tarafta parlak halkalı aşama simgesi, ortada işlem adı + kısa veri/hız alt satırı + parlak ilerleme çubuğu, sağda ise yüzde (`%`) ve genişletme okunu barındıran yapıya yükseltildi.

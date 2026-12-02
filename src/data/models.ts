@@ -672,6 +672,8 @@ export interface Prefs {
   devRtlMirror?: boolean;
   devColorVisionMode?: DevColorVisionMode;
   devCustomCss?: string;
+  /** Admin-Panel (070420) only: unlocks Tier 3 Technical job telemetry (hidden from normal user Settings) */
+  devJobTechnicalMode?: boolean;
   // Experimental / reversible UI flags
   expSpinningGear?: boolean;
   expWheelBurnEffect?: boolean;
@@ -735,7 +737,7 @@ export interface Prefs {
   expJobFloatingDefault?: boolean;
   /** Experimental (default false): Legacy boolean alias for detailed job metrics */
   expJobDetailedMetrics?: boolean;
-  /** Experimental (default 'standard'): Stepped detail level in expanded job panel ('basic' | 'standard' | 'detailed') */
+  /** Experimental (default 'standard'): Stepped detail level in expanded job panel ('standard' | 'detailed' | 'technical') */
   expJobDetailLevel?: ExpJobDetailLevel;
   /** Experimental (default false): Master preset toggle for Pro Link Downloader modules (individual modules below can override independently) */
   expProDownloader?: boolean;
