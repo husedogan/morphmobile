@@ -98,6 +98,7 @@ import {
   ExportItem,
   ExportResult,
   JobState,
+  JobTelemetryMeta,
   MAX_WHEEL_SLICES,
   PickedFile,
   Prefs,
@@ -137,8 +138,10 @@ import {
 import {
   LinkDownloadError,
   downloadBuiltInLink,
+  formatSafeHostLabel,
   getDownloadEngineLabel,
   sanitizeEngineErrorMessage,
+  sanitizeTelemetryStep,
 } from './engine/linkDownloader';
 import type {LinkDownloadFailureState} from './components/LinkDownloaderPro';
 import {applyScreenOrientationPref} from './engine/morphEnginesBridge';
@@ -247,6 +250,9 @@ export default function App() {
   const [library, setLibrary] = useState<ExportItem[]>([]);
   const [job, setJob] = useState<JobState>({status: 'idle'});
   const [jobOverlayExpanded, setJobOverlayExpanded] = useState(false);
+  const [collapseJobSignal, setCollapseJobSignal] = useState(0);
+  const lastLinkMetaRef = useRef<JobTelemetryMeta | undefined>(undefined);
+  const jobIdCounterRef = useRef(0);
   const [serverStatus, setServerStatus] = useState('');
   const [wheelKind, setWheelKind] = useState<WheelKind>(null);
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('appearance');
@@ -268,6 +274,15 @@ export default function App() {
     result: ExportResult;
     folderName?: string | null;
     subtitle?: string;
+    wasExpanded?: boolean;
+  } | null>(null);
+  const [webLinkFailedNotice, setWebLinkFailedNotice] = useState<{
+    id: string;
+    title: string;
+    message: string;
+    reportCode?: string;
+    nextStep?: string;
+    meta?: JobTelemetryMeta;
   } | null>(null);
   const [showWheelCloud, setShowWheelCloud] = useState<boolean>(false);
   const [showGearCloud, setShowGearCloud] = useState<boolean>(false);
@@ -440,6 +455,7 @@ export default function App() {
   }, []);
 
   const clearTerminalJobState = useCallback(() => {
+    setWebLinkFailedNotice(null);
     setJob((cur) => (cur.status === 'running' ? cur : {status: 'idle'}));
   }, []);
 
@@ -631,6 +647,7 @@ export default function App() {
   const overlayDepth =
     (tab !== 'studio' ? 1 : 0) +
     (toolMode ? 1 : 0) +
+    (job.status === 'running' && jobOverlayExpanded ? 1 : 0) +
     (job.status === 'done' || job.status === 'failed' ? 1 : 0) +
     (wheelKind ? 1 : 0) +
     (showTerminal ? 1 : 0) +
@@ -717,6 +734,10 @@ export default function App() {
         setShowFileActions(false);
         return;
       }
+      if (job.status === 'running' && jobOverlayExpanded) {
+        setCollapseJobSignal((n) => n + 1);
+        return;
+      }
       if (wheelKind) {
         setWheelKind(null);
         return;
@@ -750,6 +771,7 @@ export default function App() {
     customizeModal.open,
     showManageTools,
     showFileActions,
+    jobOverlayExpanded,
     wheelKind,
     job.status,
     toolMode,
@@ -799,6 +821,23 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (job.status !== 'cancelled') return;
+    const timer = window.setTimeout(() => {
+      setJob((cur) => (cur.status === 'cancelled' ? {status: 'idle'} : cur));
+    }, 3600);
+    return () => window.clearTimeout(timer);
+  }, [job.status]);
+
+  useEffect(() => {
+    if (!webLinkFailedNotice) return;
+    const noticeId = webLinkFailedNotice.id;
+    const timer = window.setTimeout(() => {
+      setWebLinkFailedNotice((cur) => (cur?.id === noticeId ? null : cur));
+    }, 8500);
+    return () => window.clearTimeout(timer);
+  }, [webLinkFailedNotice]);
+
+  useEffect(() => {
     if (!downloadReadyNotice) return;
     const noticeId = downloadReadyNotice.id;
     const timer = window.setTimeout(() => {
@@ -812,15 +851,18 @@ export default function App() {
       result: ExportResult,
       opts?: {folderName?: string | null; subtitle?: string}
     ) => {
+      const wasExpanded = jobOverlayExpanded;
+      setWebLinkFailedNotice(null);
       setJob((cur) => (cur.status === 'running' ? {status: 'idle'} : cur));
       setDownloadReadyNotice({
         id: `dl-ready-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         result,
         folderName: opts?.folderName ?? null,
         subtitle: opts?.subtitle,
+        wasExpanded,
       });
     },
-    []
+    [jobOverlayExpanded]
   );
 
   const openDownloadNoticeResult = useCallback(() => {
@@ -1228,9 +1270,13 @@ export default function App() {
 
   const handleRunLink = useCallback(
     async (url: string, options: Record<string, string>) => {
-      const title = t('DownloadLink', lang);
-      const isQueueItem = options.queueMode === '1';
       const cleanUrl = url.trim();
+      const safeHost = formatSafeHostLabel(cleanUrl);
+      const customTitle = options.title ? sanitizeTelemetryStep(options.title).trim().slice(0, 64) : '';
+      const title =
+        customTitle ||
+        (safeHost ? `${t('DownloadLink', lang)} (${safeHost})` : t('DownloadLink', lang));
+      const isQueueItem = options.queueMode === '1';
       if (cleanUrl && prefs.proDlSaveHistory !== false) {
         const recentExists = loadDownloadHistory().some(
           (entry) => entry.url.trim() === cleanUrl && Date.now() - entry.createdAt < 5000
@@ -1248,15 +1294,36 @@ export default function App() {
         }
       }
       const ctrl = new AbortController();
+      const runId = isQueueItem ? 0 : ++jobIdCounterRef.current;
+      const selectedEngineId = (options.engine as Prefs['downloadEngine']) || prefs.downloadEngine || 'builtin';
+      const initMeta: JobTelemetryMeta = {
+        isDownload: true,
+        phase: 'resolving',
+        indeterminate: true,
+        platform: isNativeApp() ? 'android' : 'pwa',
+        selectedEngine: selectedEngineId,
+        activeEngine: selectedEngineId,
+        sourceDomain: safeHost || undefined,
+        filename: options.filename?.trim() || undefined,
+      };
 
       if (isQueueItem) {
         queueAbortsRef.current.add(ctrl);
       } else {
         abortRef.current?.abort();
         abortRef.current = ctrl;
+        lastLinkMetaRef.current = initMeta;
         setLinkDownloadError(null);
+        setWebLinkFailedNotice(null);
         setDownloadReadyNotice(null);
-        setJob({status: 'running', title, progress: 0.08, step: t('Uploading', lang), canCancel: true});
+        setJob({
+          status: 'running',
+          title,
+          progress: 0.05,
+          step: t('ResolvingLink', lang),
+          canCancel: true,
+          meta: initMeta,
+        });
       }
 
       try {
@@ -1317,12 +1384,40 @@ export default function App() {
           url,
           options.format || 'video',
           title,
-          (progress, step) => {
-            if (!ctrl.signal.aborted && !isQueueItem) {
-              if (step.includes('yedek') || step.toLowerCase().includes('backup engine')) {
-                fallbackNotice = step;
+          (progress, step, meta) => {
+            if (!ctrl.signal.aborted && !isQueueItem && jobIdCounterRef.current === runId) {
+              const cleanStep = sanitizeTelemetryStep(step);
+              if (cleanStep.includes('yedek') || cleanStep.toLowerCase().includes('backup engine')) {
+                fallbackNotice = cleanStep;
               }
-              setJob({status: 'running', title, progress, step, canCancel: true});
+              setJob((cur) => {
+                const prevMeta = cur.status === 'running' ? (cur.meta ?? initMeta) : initMeta;
+                const nextMeta: JobTelemetryMeta = {
+                  ...prevMeta,
+                  ...(lastLinkMetaRef.current ?? {}),
+                  ...(meta ?? {}),
+                  indeterminate:
+                    meta?.indeterminate !== undefined
+                      ? meta.indeterminate
+                      : progress >= 0
+                        ? false
+                        : prevMeta.indeterminate,
+                };
+                lastLinkMetaRef.current = nextMeta;
+                const prevProgress = cur.status === 'running' ? cur.progress : 0.05;
+                const nextProgress =
+                  progress >= 0 && Number.isFinite(progress)
+                    ? Math.max(prevProgress, Math.min(0.99, progress))
+                    : prevProgress;
+                return {
+                  status: 'running',
+                  title: cur.status === 'running' ? cur.title : title,
+                  progress: nextProgress,
+                  step: cleanStep || (cur.status === 'running' ? cur.step : t('ResolvingLink', lang)),
+                  canCancel: true,
+                  meta: nextMeta,
+                };
+              });
             }
           },
           ctrl.signal,
@@ -1403,7 +1498,7 @@ export default function App() {
           if (cleanUrl && prefs.proDlSaveHistory !== false) {
             updateDownloadHistoryStatus(cleanUrl, 'cancelled');
           }
-          setJob({status: 'idle'});
+          setJob({status: 'cancelled', title, isDownload: true});
           return;
         }
         const rawMessage = err instanceof Error ? err.message : t('ProcessFailed', lang);
@@ -1415,6 +1510,7 @@ export default function App() {
           err instanceof LinkDownloadError
             ? err.meta.triedEngines
             : [((options.engine as Prefs['downloadEngine']) || prefs.downloadEngine || 'builtin')];
+        const reportCode = err instanceof LinkDownloadError ? err.meta.reportId : undefined;
         const isInstagram = err instanceof LinkDownloadError ? err.meta.isInstagram : /instagram\.com|instagr\.am/i.test(url);
         const isSocial = err instanceof LinkDownloadError ? err.meta.isSocial : true;
         setLinkDownloadError({
@@ -1436,6 +1532,17 @@ export default function App() {
           fromSniffer: options.skipHtmlSniff === '1',
         });
         const isRateLimitMsg = /429|Too Many Requests|hız sınırı/i.test(message);
+        const nextStep = isRateLimitMsg
+          ? lang === 'tr'
+            ? 'Bir süre bekleyip 1× Yavaş Modda tekrar dene.'
+            : 'Wait briefly and retry in 1× Slow Mode.'
+          : options.skipHtmlSniff === '1'
+            ? lang === 'tr'
+              ? 'Akış bağlantısının süresi dolmuş olabilir; Akış Avcısı ile yeniden yakala.'
+              : 'Stream link may have expired; re-capture via Stream Sniffer.'
+            : lang === 'tr'
+              ? 'Alternatif motor seç veya Tarayıcıda Yakala adımını dene.'
+              : 'Try another engine or use Open in Browser & Capture.';
         const failToastMsg = isRateLimitMsg
           ? lang === 'tr'
             ? 'Sunucu hız sınırı (HTTP 429) — ayrıntılar ekranda'
@@ -1445,9 +1552,31 @@ export default function App() {
             : message;
         if (toolModeRef.current === 'web') {
           setJob({status: 'idle'});
+          setWebLinkFailedNotice({
+            id: `wl-fail-${Date.now().toString(36)}`,
+            title,
+            message,
+            reportCode,
+            nextStep,
+            meta: {
+              ...(lastLinkMetaRef.current ?? initMeta),
+              reportCode,
+            },
+          });
           showToast(failToastMsg);
         } else {
-          setJob({status: 'failed', message});
+          setJob({
+            status: 'failed',
+            title,
+            message,
+            isLinkFailure: true,
+            reportCode,
+            nextStep,
+            meta: {
+              ...(lastLinkMetaRef.current ?? initMeta),
+              reportCode,
+            },
+          });
           showToast(failToastMsg);
         }
       } finally {
@@ -1591,7 +1720,11 @@ export default function App() {
       cancelServerJob(prefs.serverUrl, prefs.serverToken, serverJobId);
       activeServerJobIdRef.current = null;
     }
-    setJob({status: 'idle'});
+    setJob((cur) =>
+      cur.status === 'running'
+        ? {status: 'cancelled', title: cur.title, isDownload: Boolean(cur.meta?.isDownload)}
+        : {status: 'idle'}
+    );
   }, [handleCancelQueueDownloads, prefs.serverToken, prefs.serverUrl]);
 
   const handleSaveOrDownload = useCallback(
@@ -2945,6 +3078,9 @@ export default function App() {
         ) : job.status === 'failed' ? (
           <ErrorView
             message={job.message}
+            title={job.title}
+            reportCode={job.reportCode}
+            nextStep={job.nextStep}
             lang={lang}
             onDismiss={() => setJob({status: 'idle'})}
             onShowToast={showToast}
@@ -3449,6 +3585,9 @@ export default function App() {
         detailedMetrics={Boolean(prefs.expJobDetailedMetrics)}
         detailLevel={prefs.expJobDetailLevel}
         technicalUnlocked={Boolean(prefs.devJobTechnicalMode)}
+        collapseSignal={collapseJobSignal}
+        downloadReadyNotice={downloadReadyNotice}
+        linkFailedNotice={webLinkFailedNotice}
         bottomRaised={
           !toolMode &&
           !isLandscapeFixedWheel &&
@@ -3467,6 +3606,24 @@ export default function App() {
         }
         onExpandedChange={setJobOverlayExpanded}
         onCancel={handleCancelJob}
+        onOpenDownloadResult={openDownloadNoticeResult}
+        onNavigateToErrorDetails={() => {
+          setWebLinkFailedNotice(null);
+          if (toolModeRef.current !== 'web') {
+            openToolMode('web');
+          }
+          window.setTimeout(() => {
+            const el = document.getElementById('morph-link-error-card');
+            if (el) {
+              el.scrollIntoView({behavior: 'smooth', block: 'center'});
+            }
+          }, 80);
+        }}
+        onDismissTerminal={() => {
+          setDownloadReadyNotice(null);
+          setWebLinkFailedNotice(null);
+          setJob((cur) => (cur.status === 'cancelled' ? {status: 'idle'} : cur));
+        }}
       />
       <OfflineBanner lang={lang} />
 
@@ -3656,7 +3813,7 @@ export default function App() {
       )}
 
       {/* Interactive Download Complete Notification (keeps user on current screen, tap to open ResultView) */}
-      {downloadReadyNotice && (() => {
+      {downloadReadyNotice && !downloadReadyNotice.wasExpanded && (() => {
         const firstItem = downloadReadyNotice.result.items[0];
         const fileName = firstItem?.name || (lang === 'tr' ? 'İndirilen dosya' : 'Downloaded file');
         const sizeLabel = firstItem && firstItem.size > 0 ? formatBytes(firstItem.size) : '';
@@ -3681,7 +3838,7 @@ export default function App() {
               onClick={openDownloadNoticeResult}
               className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-[var(--inset)]/80 active:scale-[0.99]"
             >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-400">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="h-4.5 w-4.5" />
               </span>
               <div className="min-w-0 flex-1">
@@ -3690,7 +3847,7 @@ export default function App() {
                     {lang === 'tr' ? 'İndirme bitti' : 'Download complete'}
                   </span>
                   {sizeLabel && (
-                    <span className="font-mono-num text-[10.5px] font-bold text-emerald-400">
+                    <span className="font-mono-num text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
                       · {sizeLabel}
                     </span>
                   )}
@@ -3699,7 +3856,7 @@ export default function App() {
                   {detailText}
                 </p>
               </div>
-              <span className="flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold text-emerald-400">
+              <span className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                 <span>{lang === 'tr' ? 'Sonuç' : 'View'}</span>
                 <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
               </span>

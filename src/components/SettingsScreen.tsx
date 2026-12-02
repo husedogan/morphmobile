@@ -5269,8 +5269,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 id: 'detailed' as const,
                                 labelTr: 'Ayrıntılı',
                                 labelEn: 'Detailed',
-                                descTr: 'Aşama & Süre',
-                                descEn: 'Stages & ETA',
+                                descTr: 'Aşama, hız & süre',
+                                descEn: 'Stages, speed & ETA',
                                 Icon: BarChart3,
                               },
                               ...(technicalUnlocked

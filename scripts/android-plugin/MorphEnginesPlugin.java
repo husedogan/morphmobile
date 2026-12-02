@@ -261,7 +261,13 @@ public class MorphEnginesPlugin extends Plugin {
                 long now = System.currentTimeMillis();
                 long waitDeadline = cooldownUntilMs.get();
                 if (now >= waitDeadline) break;
-                Thread.sleep(Math.min(350L, waitDeadline - now));
+                long remMs = waitDeadline - now;
+                long prevNotice = lastNoticeMs.get();
+                if (statusListener != null && remMs >= 1200L && now - prevNotice >= 1000L && lastNoticeMs.compareAndSet(prevNotice, now)) {
+                    int secLeft = Math.max(1, (int) Math.ceil(remMs / 1000.0));
+                    statusListener.onNotice("HTTP 429 hız sınırı — " + secLeft + " sn bekleniyor");
+                }
+                Thread.sleep(Math.min(350L, remMs));
             }
             if (!throttled.get()) return false;
             sequentialGate.acquire();
@@ -281,7 +287,13 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                     long cur = System.currentTimeMillis();
                     if (cur >= waitUntil) break;
-                    Thread.sleep(Math.min(300L, waitUntil - cur));
+                    long remMs = waitUntil - cur;
+                    long prevNotice = lastNoticeMs.get();
+                    if (statusListener != null && remMs >= 1500L && cur - prevNotice >= 1000L && lastNoticeMs.compareAndSet(prevNotice, cur)) {
+                        int secLeft = Math.max(1, (int) Math.ceil(remMs / 1000.0));
+                        statusListener.onNotice("HTTP 429 hız sınırı — " + secLeft + " sn bekleniyor");
+                    }
+                    Thread.sleep(Math.min(300L, remMs));
                 }
                 return true;
             } catch (InterruptedException ie) {
@@ -327,8 +339,9 @@ public class MorphEnginesPlugin extends Plugin {
             }
             long nowMs = System.currentTimeMillis();
             long prevNotice = lastNoticeMs.get();
-            if (statusListener != null && nowMs - prevNotice >= 3000L && lastNoticeMs.compareAndSet(prevNotice, nowMs)) {
-                statusListener.onNotice("Sunucu hız sınırı (HTTP 429) — hız dengeleniyor…");
+            if (statusListener != null && nowMs - prevNotice >= 1000L && lastNoticeMs.compareAndSet(prevNotice, nowMs)) {
+                int waitSec = Math.max(1, (int) Math.ceil(waitMs / 1000.0));
+                statusListener.onNotice("HTTP 429 hız sınırı — " + waitSec + " sn bekleniyor (deneme " + (attempt + 1) + "/4)");
             }
         }
     }
@@ -1954,6 +1967,20 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private void emitDiskProgress(String processId, long bytes, long total, long speedBps, int etaSec, String state) {
+        emitDiskProgressEx(processId, bytes, total, speedBps, etaSec, state, 0, 0, 0);
+    }
+
+    private void emitDiskProgressEx(
+        String processId,
+        long bytes,
+        long total,
+        long speedBps,
+        int etaSec,
+        String state,
+        int httpStatus,
+        int retryAfterSec,
+        int attempt
+    ) {
         JSObject ev = new JSObject();
         ev.put("processId", processId);
         ev.put("bytes", bytes);
@@ -1961,6 +1988,9 @@ public class MorphEnginesPlugin extends Plugin {
         ev.put("speedBps", speedBps);
         ev.put("etaSec", etaSec);
         ev.put("state", state != null ? state : "downloading");
+        if (httpStatus > 0) ev.put("httpStatus", httpStatus);
+        if (retryAfterSec > 0) ev.put("retryAfterSec", retryAfterSec);
+        if (attempt > 0) ev.put("attempt", attempt);
         notifyListeners("diskProgress", ev);
     }
 
@@ -2382,10 +2412,24 @@ public class MorphEnginesPlugin extends Plugin {
                                         }
                                     }
                                     if (attempt < 3) {
-                                        long retryWait = (ioe instanceof HttpStatusException && ((HttpStatusException) ioe).statusCode == 429)
+                                        boolean is429Retry = ioe instanceof HttpStatusException && ((HttpStatusException) ioe).statusCode == 429;
+                                        long retryWait = is429Retry
                                             ? Math.max(((HttpStatusException) ioe).retryAfterMs, 1500L * (attempt + 1))
                                             : 500L * (attempt + 1);
-                                        Thread.sleep(Math.min(20_000L, retryWait));
+                                        long cappedWait = Math.min(20_000L, retryWait);
+                                        if (is429Retry) {
+                                            long waitEnd = System.currentTimeMillis() + cappedWait;
+                                            while (true) {
+                                                if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                                                long rem = waitEnd - System.currentTimeMillis();
+                                                if (rem <= 0) break;
+                                                int remSec = Math.max(1, (int) Math.ceil(rem / 1000.0));
+                                                emitDiskProgressEx(processId, downloadedAtomic.get(), effTotalBytes, 0L, remSec, "rate_limited", 429, remSec, attempt + 1);
+                                                Thread.sleep(Math.min(1000L, rem));
+                                            }
+                                        } else {
+                                            Thread.sleep(cappedWait);
+                                        }
                                     }
                                 } finally {
                                     if (cConn != null) cConn.disconnect();

@@ -267,6 +267,9 @@ export interface MorphEnginesPlugin {
       speedBps: number;
       etaSec: number;
       state: string;
+      httpStatus?: number;
+      retryAfterSec?: number;
+      attempt?: number;
     }) => void
   ): Promise<PluginListenerHandle>;
   addListener(

@@ -1,8 +1,11 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   Activity,
+  AlertTriangle,
+  ArrowUpRight,
   Check,
-  ChevronDown,
+  CheckCircle2,
+  ChevronUp,
   Clock,
   Gauge,
   Hourglass,
@@ -10,10 +13,30 @@ import {
   Minimize2,
   Square,
   Terminal,
+  WifiOff,
+  X,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
-import {ExpJobDetailLevel, JobState} from '../data/models';
+import {ExpJobDetailLevel, ExportResult, JobState, JobTelemetryMeta, formatBytes} from '../data/models';
+import {sanitizeTelemetryStep} from '../engine/linkDownloader';
 import {isNativeApp} from '../engine/nativeBridge';
+
+export interface JobDownloadReadyNotice {
+  id: string;
+  result: ExportResult;
+  folderName?: string | null;
+  subtitle?: string;
+  wasExpanded?: boolean;
+}
+
+export interface JobLinkFailedNotice {
+  id: string;
+  title: string;
+  message: string;
+  reportCode?: string;
+  nextStep?: string;
+  meta?: JobTelemetryMeta;
+}
 
 interface JobOverlayProps {
   job: JobState;
@@ -22,14 +45,20 @@ interface JobOverlayProps {
   detailedMetrics?: boolean;
   detailLevel?: ExpJobDetailLevel;
   technicalUnlocked?: boolean;
+  collapseSignal?: number;
   bottomRaised?: boolean;
+  downloadReadyNotice?: JobDownloadReadyNotice | null;
+  linkFailedNotice?: JobLinkFailedNotice | null;
   onChangeDetailLevel?: (level: ExpJobDetailLevel) => void;
   onExpandedChange?: (expanded: boolean) => void;
   onCancel: () => void;
+  onOpenDownloadResult?: () => void;
+  onNavigateToErrorDetails?: () => void;
+  onDismissTerminal?: () => void;
 }
 
-const CAPSULE_FALLBACK_W = 204;
-const CAPSULE_FALLBACK_H = 54;
+const CAPSULE_FALLBACK_W = 212;
+const CAPSULE_FALLBACK_H = 56;
 const MODAL_RING_RADIUS = 17;
 const MODAL_RING_CIRCUMFERENCE = 2 * Math.PI * MODAL_RING_RADIUS;
 const CAPSULE_RING_RADIUS = 12.5;
@@ -165,6 +194,16 @@ interface ParsedStepTelemetry {
   speedText: string | null;
 }
 
+function prefersReducedMotion(): boolean {
+  if (typeof document !== 'undefined' && document.documentElement.classList.contains('reduce-motion')) {
+    return true;
+  }
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    return true;
+  }
+  return false;
+}
+
 function parseReadableSizeToBytes(valStr: string, unit: string): number {
   const num = parseFloat(valStr.replace(',', '.'));
   if (!Number.isFinite(num) || num < 0) return 0;
@@ -173,6 +212,14 @@ function parseReadableSizeToBytes(valStr: string, unit: string): number {
   if (u === 'MB') return num * 1024 * 1024;
   if (u === 'KB') return num * 1024;
   return num;
+}
+
+function formatSpeedBps(bps: number, lang: Lang): string {
+  if (!Number.isFinite(bps) || bps <= 0) return '';
+  const suffix = lang === 'tr' ? '/sn' : '/s';
+  if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB${suffix}`;
+  if (bps >= 1024) return `${Math.round(bps / 1024)} KB${suffix}`;
+  return `${Math.round(bps)} B${suffix}`;
 }
 
 function parseStepTelemetry(step: string | undefined): ParsedStepTelemetry {
@@ -240,14 +287,39 @@ function parseStepTelemetry(step: string | undefined): ParsedStepTelemetry {
   };
 }
 
-function detectIsDownloadJob(title: string, step: string | undefined): boolean {
+function detectIsDownloadJob(title: string, step: string | undefined, meta?: JobTelemetryMeta): boolean {
+  if (meta?.isDownload !== undefined) return meta.isDownload;
   const combined = `${title} ${step || ''}`.toLowerCase();
   return /indir|download|hls|akış|stream|bağlantı|link|m3u8|newpipe|yt-dlp|cobalt/.test(combined);
 }
 
-function detectStageKind(step: string | undefined, title: string, progress: number): JobStageKind {
+function detectStageKind(
+  step: string | undefined,
+  title: string,
+  progress: number,
+  meta?: JobTelemetryMeta
+): JobStageKind {
+  if (meta?.phase) {
+    switch (meta.phase) {
+      case 'resolving':
+        return 'prepare';
+      case 'analyzing':
+        return 'analyze';
+      case 'merging':
+        return 'merge';
+      case 'finalizing':
+        return 'finalize';
+      case 'downloading':
+      case 'rate_limited':
+      case 'offline_wait':
+        return 'download';
+      case 'processing':
+        return 'process';
+    }
+  }
+
   const s = (step || '').toLowerCase();
-  const isDl = detectIsDownloadJob(title, step);
+  const isDl = detectIsDownloadJob(title, step, meta);
 
   if (/sonlandır|kare zamanlama|mp4 hazır|kaydediliyor|saving|finaliz|ctts/.test(s)) {
     return 'finalize';
@@ -261,7 +333,7 @@ function detectStageKind(step: string | undefined, title: string, progress: numb
   if (/dönüştür|convert|sıkıştır|compress|kodlan|encode|filtre|filter|işlen|karıştır/.test(s)) {
     return 'process';
   }
-  if (/hazırlan|yüklen|bağlan|kuyruk|okunuyor|prepar|upload|connect|reading/.test(s) && progress < 0.22) {
+  if (/hazırlan|yüklen|bağlan|kuyruk|okunuyor|prepar|upload|connect|reading|çözülüyor|resolving/.test(s) && progress < 0.22) {
     return 'prepare';
   }
   if (progress < 0.08) return 'prepare';
@@ -275,7 +347,9 @@ function stageKindToPipelineKey(kind: JobStageKind): PipelineStepKey {
   return 'merge';
 }
 
-function getStageCodeTag(kind: JobStageKind, step: string | undefined): string {
+function getStageCodeTag(kind: JobStageKind, step: string | undefined, meta?: JobTelemetryMeta): string {
+  if (meta?.phase === 'rate_limited' || meta?.httpStatus === 429) return 'HTTP_429_WAIT';
+  if (meta?.phase === 'offline_wait') return 'NET_OFFLINE_WAIT';
   const s = (step || '').toLowerCase();
   switch (kind) {
     case 'analyze':
@@ -292,8 +366,9 @@ function getStageCodeTag(kind: JobStageKind, step: string | undefined): string {
       return 'CODEC_DSP';
     case 'download':
       if (/hls|m3u8/.test(s)) return 'HLS_SEG_DL';
-      if (/yt-dlp/.test(s)) return 'YTDLP_EXEC';
-      if (/newpipe/.test(s)) return 'NEWPIPE_IO';
+      if (meta?.activeEngine === 'ytdlp_native' || /yt-dlp/.test(s)) return 'YTDLP_EXEC';
+      if (meta?.activeEngine === 'newpipe' || /newpipe/.test(s)) return 'NEWPIPE_IO';
+      if (meta?.activeEngine === 'cobalt' || /cobalt/.test(s)) return 'COBALT_PROXY';
       return 'HTTP_RANGE_IO';
     case 'prepare':
     default:
@@ -302,12 +377,13 @@ function getStageCodeTag(kind: JobStageKind, step: string | undefined): string {
 }
 
 function normalizeTracePhaseKey(kind: JobStageKind, step: string): string {
-  const stripped = step
+  const stripped = sanitizeTelemetryStep(step)
     .replace(/\(\s*%?\s*\d{1,3}\s*%?\s*\)/g, '')
     .replace(/%\s*\d{1,3}\b|\b\d{1,3}\s*%/g, '')
     .replace(/\bHLS\s+\d+\s*\/\s*\d+\b/gi, 'HLS')
     .replace(/\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB)(?:\s*\/\s*\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB))?/gi, '#')
     .replace(/\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB)\/(?:sn|s)\b/gi, '#')
+    .replace(/\b\d+\s*(?:sn|s)\s*(?:bekleniyor|kaldı|waiting)/gi, '#s')
     .replace(/[….]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -315,28 +391,46 @@ function normalizeTracePhaseKey(kind: JobStageKind, step: string): string {
 }
 
 function cleanTraceMessage(step: string): string {
-  const cleaned = step
+  const sanitized = sanitizeTelemetryStep(step);
+  const cleaned = sanitized
     .replace(/\(\s*%?\s*\d{1,3}\s*%?\s*\)\s*[….·]*$/g, '')
     .replace(/\s*[….]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return cleaned || step.trim();
+  return cleaned || sanitized.trim();
 }
 
-function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
+function getStageVisualMeta(kind: JobStageKind, lang: Lang, isRateLimited = false) {
+  if (isRateLimited) {
+    return {
+      label: lang === 'tr' ? 'Hız Sınırı Beklemesi' : 'Rate-Limit Wait',
+      capsuleLabel: lang === 'tr' ? 'Bekleniyor (429)' : 'Waiting (429)',
+      shortCode: '429',
+      accentHex: '#F59E0B',
+      textClass: 'text-amber-700 dark:text-amber-300',
+      borderClass: 'border-amber-500/65',
+      softClass: 'border-amber-500/45 bg-amber-500/14 text-amber-700 dark:text-amber-300',
+      tintOverlayClass: 'from-amber-400/14 via-transparent to-transparent',
+      barClass: 'bg-gradient-to-r from-amber-500 via-amber-400 to-orange-400',
+      nodeHalo: 'shadow-[0_0_0_2px_rgba(245,158,11,0.22),0_0_12px_rgba(245,158,11,0.26)]',
+      Icon: StageIconDownload,
+      pulseIcon: true,
+      spinIcon: false,
+    };
+  }
   switch (kind) {
     case 'analyze':
       return {
         label: lang === 'tr' ? 'Analiz' : 'Analyzing',
         capsuleLabel: lang === 'tr' ? 'Analiz ediliyor' : 'Analyzing',
         shortCode: 'SCAN',
-        accentHex: '#FBBF24',
-        textClass: 'text-amber-400',
-        borderClass: 'border-amber-400/60',
-        softClass: 'border-amber-400/45 bg-amber-500/15 text-amber-300',
-        tintOverlayClass: 'from-amber-400/14 via-transparent to-transparent',
-        barClass: 'bg-gradient-to-r from-amber-400 via-amber-300 to-orange-400',
-        nodeHalo: 'shadow-[0_0_0_2px_rgba(251,191,36,0.22),0_0_14px_rgba(251,191,36,0.32)]',
+        accentHex: '#F59E0B',
+        textClass: 'text-amber-700 dark:text-amber-300',
+        borderClass: 'border-amber-500/60',
+        softClass: 'border-amber-500/45 bg-amber-500/14 text-amber-700 dark:text-amber-300',
+        tintOverlayClass: 'from-amber-400/12 via-transparent to-transparent',
+        barClass: 'bg-gradient-to-r from-amber-500 via-amber-400 to-orange-400',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(245,158,11,0.2),0_0_12px_rgba(245,158,11,0.25)]',
         Icon: StageIconAnalyze,
         pulseIcon: true,
         spinIcon: false,
@@ -346,13 +440,13 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         label: lang === 'tr' ? 'Birleştirme' : 'Merging',
         capsuleLabel: lang === 'tr' ? 'Birleştiriliyor' : 'Merging',
         shortCode: 'MUX',
-        accentHex: '#22D3EE',
-        textClass: 'text-cyan-400',
-        borderClass: 'border-cyan-400/60',
-        softClass: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-300',
-        tintOverlayClass: 'from-cyan-400/14 via-transparent to-transparent',
-        barClass: 'bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-400',
-        nodeHalo: 'shadow-[0_0_0_2px_rgba(34,211,238,0.22),0_0_14px_rgba(34,211,238,0.32)]',
+        accentHex: '#06B6D4',
+        textClass: 'text-cyan-700 dark:text-cyan-300',
+        borderClass: 'border-cyan-500/60',
+        softClass: 'border-cyan-500/45 bg-cyan-500/14 text-cyan-700 dark:text-cyan-300',
+        tintOverlayClass: 'from-cyan-400/12 via-transparent to-transparent',
+        barClass: 'bg-gradient-to-r from-cyan-500 via-sky-400 to-indigo-400',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(6,182,212,0.2),0_0_12px_rgba(6,182,212,0.25)]',
         Icon: StageIconMerge,
         pulseIcon: true,
         spinIcon: false,
@@ -362,13 +456,13 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         label: lang === 'tr' ? 'Sonlandırma' : 'Finalizing',
         capsuleLabel: lang === 'tr' ? 'Tamamlanıyor' : 'Finalizing',
         shortCode: 'DONE',
-        accentHex: '#34D399',
-        textClass: 'text-emerald-400',
-        borderClass: 'border-emerald-400/60',
-        softClass: 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300',
-        tintOverlayClass: 'from-emerald-400/14 via-transparent to-transparent',
-        barClass: 'bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400',
-        nodeHalo: 'shadow-[0_0_0_2px_rgba(52,211,153,0.24),0_0_14px_rgba(52,211,153,0.34)]',
+        accentHex: '#10B981',
+        textClass: 'text-emerald-700 dark:text-emerald-300',
+        borderClass: 'border-emerald-500/60',
+        softClass: 'border-emerald-500/45 bg-emerald-500/14 text-emerald-700 dark:text-emerald-300',
+        tintOverlayClass: 'from-emerald-400/12 via-transparent to-transparent',
+        barClass: 'bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-400',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(16,185,129,0.22),0_0_12px_rgba(16,185,129,0.26)]',
         Icon: StageIconFinalize,
         pulseIcon: true,
         spinIcon: false,
@@ -378,13 +472,13 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         label: lang === 'tr' ? 'İşleme' : 'Processing',
         capsuleLabel: lang === 'tr' ? 'İşleniyor' : 'Processing',
         shortCode: 'DSP',
-        accentHex: '#A78BFA',
+        accentHex: '#8B5CF6',
         textClass: 'text-[var(--accent-text)]',
         borderClass: 'border-[var(--accent)]/60',
-        softClass: 'border-[var(--accent)]/45 bg-[var(--accent)]/15 text-[var(--accent-text)]',
-        tintOverlayClass: 'from-[var(--accent)]/15 via-transparent to-transparent',
+        softClass: 'border-[var(--accent)]/45 bg-[var(--accent)]/14 text-[var(--accent-text)]',
+        tintOverlayClass: 'from-[var(--accent)]/14 via-transparent to-transparent',
         barClass: 'bg-gradient-to-r from-[var(--accent)] via-fuchsia-400 to-cyan-400',
-        nodeHalo: 'shadow-[0_0_0_2px_rgba(139,92,246,0.24),0_0_14px_rgba(139,92,246,0.32)]',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(139,92,246,0.22),0_0_12px_rgba(139,92,246,0.28)]',
         Icon: StageIconProcess,
         pulseIcon: false,
         spinIcon: true,
@@ -394,13 +488,13 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         label: lang === 'tr' ? 'Aktarım' : 'Downloading',
         capsuleLabel: lang === 'tr' ? 'İndiriliyor' : 'Downloading',
         shortCode: 'XFER',
-        accentHex: '#22D3EE',
-        textClass: 'text-cyan-400',
-        borderClass: 'border-cyan-400/60',
-        softClass: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-300',
-        tintOverlayClass: 'from-cyan-400/14 via-transparent to-transparent',
-        barClass: 'bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500',
-        nodeHalo: 'shadow-[0_0_0_2px_rgba(34,211,238,0.22),0_0_14px_rgba(34,211,238,0.32)]',
+        accentHex: '#06B6D4',
+        textClass: 'text-cyan-700 dark:text-cyan-300',
+        borderClass: 'border-cyan-500/60',
+        softClass: 'border-cyan-500/45 bg-cyan-500/14 text-cyan-700 dark:text-cyan-300',
+        tintOverlayClass: 'from-cyan-400/12 via-transparent to-transparent',
+        barClass: 'bg-gradient-to-r from-cyan-500 via-sky-400 to-blue-500',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(6,182,212,0.2),0_0_12px_rgba(6,182,212,0.25)]',
         Icon: StageIconDownload,
         pulseIcon: false,
         spinIcon: false,
@@ -411,13 +505,13 @@ function getStageVisualMeta(kind: JobStageKind, lang: Lang) {
         label: lang === 'tr' ? 'Hazırlık' : 'Preparing',
         capsuleLabel: lang === 'tr' ? 'Hazırlanıyor' : 'Preparing',
         shortCode: 'PREP',
-        accentHex: '#A78BFA',
+        accentHex: '#8B5CF6',
         textClass: 'text-[var(--accent-text)]',
         borderClass: 'border-[var(--accent)]/60',
-        softClass: 'border-[var(--accent)]/45 bg-[var(--accent)]/15 text-[var(--accent-text)]',
-        tintOverlayClass: 'from-[var(--accent)]/15 via-transparent to-transparent',
+        softClass: 'border-[var(--accent)]/45 bg-[var(--accent)]/14 text-[var(--accent-text)]',
+        tintOverlayClass: 'from-[var(--accent)]/14 via-transparent to-transparent',
         barClass: 'bg-gradient-to-r from-[var(--accent)] to-cyan-400',
-        nodeHalo: 'shadow-[0_0_0_2px_rgba(139,92,246,0.22),0_0_14px_rgba(139,92,246,0.3)]',
+        nodeHalo: 'shadow-[0_0_0_2px_rgba(139,92,246,0.2),0_0_12px_rgba(139,92,246,0.25)]',
         Icon: StageIconPrepare,
         pulseIcon: true,
         spinIcon: false,
@@ -429,9 +523,26 @@ function getCapsuleActionLabel(
   step: string | undefined,
   title: string,
   kind: JobStageKind,
-  lang: Lang
+  lang: Lang,
+  meta?: JobTelemetryMeta,
+  rateLimitSecLeft?: number | null
 ): string {
-  const s = (step || '').trim();
+  if (meta?.phase === 'rate_limited' || (rateLimitSecLeft && rateLimitSecLeft > 0)) {
+    return rateLimitSecLeft && rateLimitSecLeft > 0
+      ? lang === 'tr'
+        ? `Bekleniyor · ${rateLimitSecLeft} sn`
+        : `Waiting · ${rateLimitSecLeft}s`
+      : lang === 'tr'
+        ? 'Hız sınırı (429)'
+        : 'Rate limit (429)';
+  }
+  if (meta?.phase === 'offline_wait') {
+    return lang === 'tr' ? 'Ağ bekleniyor' : 'Waiting network';
+  }
+  if (meta?.segmentsDone !== undefined && meta?.segmentsTotal && kind === 'download') {
+    return `HLS ${meta.segmentsDone}/${meta.segmentsTotal}`;
+  }
+  const s = sanitizeTelemetryStep(step).trim();
   const hlsMatch = s.match(/HLS\s+\d+\/\d+/i);
   if (hlsMatch && kind === 'download') {
     return hlsMatch[0];
@@ -439,9 +550,9 @@ function getCapsuleActionLabel(
   if (/^(?:video|ses|audio)\s*:/i.test(s) && s.length <= 22) {
     return s;
   }
-  const meta = getStageVisualMeta(kind, lang);
+  const visual = getStageVisualMeta(kind, lang, false);
   if (kind !== 'process' && kind !== 'download') {
-    return meta.capsuleLabel;
+    return visual.capsuleLabel;
   }
   const low = s.toLowerCase();
   if (/dönüştür|convert/.test(low)) return lang === 'tr' ? 'Dönüştürülüyor' : 'Converting';
@@ -460,35 +571,42 @@ function getCapsuleActionLabel(
 function computeActiveStagePct(
   kind: JobStageKind,
   progress: number,
-  telemetry: ParsedStepTelemetry
-): number {
-  if (telemetry.subPct !== null) {
-    return Math.min(100, Math.max(2, telemetry.subPct));
+  telemetry: ParsedStepTelemetry,
+  meta?: JobTelemetryMeta
+): number | null {
+  if (meta?.indeterminate && progress <= 0.16 && telemetry.bytesRatioPct === null && !meta?.segmentsTotal) {
+    return null;
   }
-  if (telemetry.segDone !== null && telemetry.segTotal !== null && telemetry.segTotal > 0) {
-    return Math.min(100, Math.max(2, Math.round((telemetry.segDone / telemetry.segTotal) * 100)));
+  if (telemetry.subPct !== null) {
+    return Math.min(100, Math.max(0, telemetry.subPct));
+  }
+  const segDone = meta?.segmentsDone ?? telemetry.segDone;
+  const segTotal = meta?.segmentsTotal ?? telemetry.segTotal;
+  if (segDone !== null && segDone !== undefined && segTotal && segTotal > 0) {
+    return Math.min(100, Math.max(0, Math.round((segDone / segTotal) * 100)));
+  }
+  if (meta?.bytesLoaded !== undefined && meta?.bytesTotal && meta.bytesTotal > 0) {
+    return Math.min(100, Math.max(0, Math.round((meta.bytesLoaded / meta.bytesTotal) * 100)));
   }
   if (telemetry.bytesRatioPct !== null) {
-    return Math.min(100, Math.max(2, telemetry.bytesRatioPct));
+    return Math.min(100, Math.max(0, telemetry.bytesRatioPct));
   }
   if (kind === 'prepare') {
-    return Math.min(100, Math.max(8, Math.round((progress / 0.14) * 100)));
+    return Math.min(100, Math.max(0, Math.round((progress / 0.14) * 100)));
   }
   if (kind === 'analyze') {
-    // Timestamp scanning happens inside 80%..84% of native HLS/mux pipelines
-    const norm = Math.max(0.05, Math.min(1, (progress - 0.8) / 0.04));
-    return Math.min(99, Math.max(5, Math.round(norm * 100)));
+    const norm = Math.max(0, Math.min(1, (progress - 0.8) / 0.04));
+    return Math.min(99, Math.max(0, Math.round(norm * 100)));
   }
   if (kind === 'merge') {
-    // Muxing typically spans 83%..96%
-    const norm = Math.max(0.04, Math.min(1, (progress - 0.83) / 0.13));
-    return Math.min(99, Math.max(4, Math.round(norm * 100)));
+    const norm = Math.max(0, Math.min(1, (progress - 0.83) / 0.13));
+    return Math.min(99, Math.max(0, Math.round(norm * 100)));
   }
   if (kind === 'finalize') {
-    const norm = Math.max(0.2, Math.min(1, (progress - 0.95) / 0.05));
-    return Math.min(100, Math.max(20, Math.round(norm * 100)));
+    const norm = Math.max(0, Math.min(1, (progress - 0.95) / 0.05));
+    return Math.min(100, Math.max(0, Math.round(norm * 100)));
   }
-  return Math.min(100, Math.max(2, Math.round(progress * 100)));
+  return Math.min(100, Math.max(0, Math.round(progress * 100)));
 }
 
 function readViewportSafeBounds(el?: HTMLElement | null) {
@@ -505,19 +623,26 @@ function readViewportSafeBounds(el?: HTMLElement | null) {
       ch: CAPSULE_FALLBACK_H,
     };
   }
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  const vv = window.visualViewport;
+  const w = vv ? vv.width : window.innerWidth;
+  const h = vv ? vv.height : window.innerHeight;
   const rect = el?.getBoundingClientRect();
   const cw = rect && rect.width > 40 ? rect.width : CAPSULE_FALLBACK_W;
   const ch = rect && rect.height > 28 ? rect.height : CAPSULE_FALLBACK_H;
   const cs = typeof document !== 'undefined' ? getComputedStyle(document.documentElement) : null;
   const safeTop = cs ? parseFloat(cs.getPropertyValue('--morph-safe-top')) || 0 : 0;
   const safeBottom = cs ? parseFloat(cs.getPropertyValue('--morph-safe-bottom')) || 0 : 0;
+  const safeLeft = cs ? parseFloat(cs.getPropertyValue('--morph-safe-left')) || 0 : 0;
+  const safeRight = cs ? parseFloat(cs.getPropertyValue('--morph-safe-right')) || 0 : 0;
+  const minX = Math.max(10, safeLeft + 8);
+  const maxX = Math.max(minX, w - cw - Math.max(10, safeRight + 8));
+  const minY = Math.max(10, safeTop + 8);
+  const maxY = Math.max(minY, h - ch - Math.max(12, safeBottom + 8));
   return {
-    minX: 10,
-    maxX: Math.max(10, w - cw - 10),
-    minY: Math.max(10, safeTop + 8),
-    maxY: Math.max(10, h - ch - Math.max(12, safeBottom + 8)),
+    minX,
+    maxX,
+    minY,
+    maxY,
     w,
     h,
     safeBottom,
@@ -532,6 +657,15 @@ function clampCapsulePos(x: number, y: number, el?: HTMLElement | null): {x: num
     x: Math.round(Math.max(b.minX, Math.min(b.maxX, x))),
     y: Math.round(Math.max(b.minY, Math.min(b.maxY, y))),
   };
+}
+
+function hasStoredCapsulePos(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(window.sessionStorage.getItem(CAPSULE_POS_STORAGE_KEY));
+  } catch {
+    return false;
+  }
 }
 
 function getInitialCapsulePos(bottomRaised: boolean): {x: number; y: number} {
@@ -575,15 +709,28 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   detailedMetrics = false,
   detailLevel,
   technicalUnlocked = false,
+  collapseSignal = 0,
   bottomRaised = false,
+  downloadReadyNotice = null,
+  linkFailedNotice = null,
   onChangeDetailLevel,
   onExpandedChange,
   onCancel,
+  onOpenDownloadResult,
+  onNavigateToErrorDetails,
+  onDismissTerminal,
 }) => {
   const isRunning = job.status === 'running';
+  const isCancelled = job.status === 'cancelled';
+  const hasTerminalDone = !isRunning && Boolean(downloadReadyNotice?.wasExpanded);
+  const hasTerminalFail = !isRunning && Boolean(linkFailedNotice);
+  const hasVisibleTerminal = isCancelled || hasTerminalDone || hasTerminalFail;
+
   const jobStep = job.status === 'running' ? job.step : undefined;
   const jobTitle = job.status === 'running' ? job.title : '';
   const jobProgress = job.status === 'running' ? job.progress : 0;
+  const jobMeta = job.status === 'running' ? job.meta : undefined;
+
   const rawLevelStr = detailLevel as string | undefined;
   const effectiveDetailLevel: ExpJobDetailLevel =
     technicalUnlocked && rawLevelStr === 'technical'
@@ -609,6 +756,10 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const modalIconRef = useRef<HTMLSpanElement | null>(null);
   const suppressClickRef = useRef(false);
   const cleanupDragRef = useRef<(() => void) | null>(null);
+  const smoothedEtaRef = useRef<{stageKey: string; val: number | null}>({
+    stageKey: '',
+    val: null,
+  });
   const stageTrackerRef = useRef<{
     kind: JobStageKind;
     pipelineKey: PipelineStepKey;
@@ -631,25 +782,53 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   >([]);
   const lastLoggedSignatureRef = useRef('');
 
+  // Respond to external collapse signals (e.g., Android Back / popstate)
+  useEffect(() => {
+    if (collapseSignal > 0 && isRunning && expanded) {
+      setExpanded(false);
+    }
+  }, [collapseSignal, isRunning, expanded]);
+
+  // Escape collapses expanded modal
+  useEffect(() => {
+    if (!expanded || (!isRunning && !hasVisibleTerminal)) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setExpanded(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [expanded, isRunning, hasVisibleTerminal]);
+
   useEffect(() => {
     if (!isRunning) {
       wasRunningRef.current = false;
-      setExpanded(!floatingDefault);
+      if (!hasVisibleTerminal) {
+        setExpanded(!floatingDefault);
+      }
       setIsDragging(false);
       cleanupDragRef.current?.();
       traceLogsRef.current = [];
       lastLoggedSignatureRef.current = '';
+      smoothedEtaRef.current = {stageKey: '', val: null};
       return;
     }
     if (!wasRunningRef.current) {
       wasRunningRef.current = true;
       setExpanded(!floatingDefault);
-      setCapsulePos(getInitialCapsulePos(bottomRaised));
+      if (!hasStoredCapsulePos()) {
+        setCapsulePos(getInitialCapsulePos(bottomRaised));
+      } else {
+        setCapsulePos((prev) => clampCapsulePos(prev.x, prev.y, capsuleRef.current));
+      }
       const start = Date.now();
-      const initKind = detectStageKind(jobStep, jobTitle, jobProgress);
-      const initMeta = getStageVisualMeta(initKind, lang);
+      const initKind = detectStageKind(jobStep, jobTitle, jobProgress, jobMeta);
+      const initVisual = getStageVisualMeta(initKind, lang, false);
       setStartedAt(start);
       setNowMs(start);
+      smoothedEtaRef.current = {stageKey: initKind, val: null};
       stageTrackerRef.current = {
         kind: initKind,
         pipelineKey: stageKindToPipelineKey(initKind),
@@ -665,8 +844,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         {
           phaseKey: initPhaseKey,
           tsSec: 0,
-          tag: initMeta.shortCode,
-          code: getStageCodeTag(initKind, jobStep),
+          tag: initVisual.shortCode,
+          code: getStageCodeTag(initKind, jobStep, jobMeta),
           pct: Math.round(jobProgress * 100),
           msg: initMsg,
         },
@@ -675,13 +854,13 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     }
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
-  }, [isRunning, floatingDefault, bottomRaised]);
+  }, [isRunning, hasVisibleTerminal, floatingDefault, bottomRaised]);
 
-  // Track stage transitions, per-stage elapsed times, progress velocity & phase-deduplicated trace log
+  // Track stage transitions, per-stage elapsed times, progress velocity & sanitized trace log
   useEffect(() => {
     if (!isRunning) return;
     const now = Date.now();
-    const nextKind = detectStageKind(jobStep, jobTitle, jobProgress);
+    const nextKind = detectStageKind(jobStep, jobTitle, jobProgress, jobMeta);
     const nextPipeKey = stageKindToPipelineKey(nextKind);
     const tr = stageTrackerRef.current;
 
@@ -696,22 +875,26 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       tr.stageStartPct = jobProgress;
       tr.lastMovedPct = jobProgress;
       tr.lastMovedAt = now;
-    } else if (Math.abs(jobProgress - tr.lastMovedPct) >= 0.004) {
-      tr.lastMovedPct = jobProgress;
-      tr.lastMovedAt = now;
+      smoothedEtaRef.current = {stageKey: nextKind, val: null};
+    } else if (Math.abs(jobProgress - tr.lastMovedPct) >= 0.004 || (jobMeta?.bytesLoaded ?? 0) > 0) {
+      if (Math.abs(jobProgress - tr.lastMovedPct) >= 0.004) {
+        tr.lastMovedPct = jobProgress;
+        tr.lastMovedAt = now;
+      }
     }
 
-    const cleanStep = (jobStep || '').trim();
-    const sig = `${nextKind}|${cleanStep}|${Math.round(jobProgress * 100)}`;
+    const cleanStep = sanitizeTelemetryStep(jobStep).trim();
+    const sig = `${nextKind}|${cleanStep}|${Math.round(jobProgress * 100)}|${jobMeta?.httpStatus ?? ''}`;
     if (sig !== lastLoggedSignatureRef.current && cleanStep.length > 0) {
       lastLoggedSignatureRef.current = sig;
-      const meta = getStageVisualMeta(nextKind, lang);
+      const isRl = jobMeta?.phase === 'rate_limited' || jobMeta?.httpStatus === 429;
+      const visual = getStageVisualMeta(nextKind, lang, isRl);
       const phaseKey = normalizeTracePhaseKey(nextKind, cleanStep);
       const nextEntry = {
         phaseKey,
         tsSec: Math.max(0, (now - startedAt) / 1000),
-        tag: meta.shortCode,
-        code: getStageCodeTag(nextKind, cleanStep),
+        tag: visual.shortCode,
+        code: getStageCodeTag(nextKind, cleanStep, jobMeta),
         pct: Math.min(100, Math.max(0, Math.round(jobProgress * 100))),
         msg: cleanTraceMessage(cleanStep),
       };
@@ -720,14 +903,14 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       if (lastIdx >= 0 && logs[lastIdx].phaseKey === phaseKey) {
         traceLogsRef.current = [...logs.slice(0, lastIdx), nextEntry];
       } else {
-        traceLogsRef.current = [...logs.slice(-3), nextEntry];
+        traceLogsRef.current = [...logs.slice(-4), nextEntry];
       }
     }
-  }, [isRunning, jobStep, jobTitle, jobProgress, lang, startedAt]);
+  }, [isRunning, jobStep, jobTitle, jobProgress, jobMeta, lang, startedAt]);
 
   useEffect(() => {
-    onExpandedChange?.(isRunning && expanded);
-  }, [isRunning, expanded, onExpandedChange]);
+    onExpandedChange?.((isRunning || hasVisibleTerminal) && expanded);
+  }, [isRunning, hasVisibleTerminal, expanded, onExpandedChange]);
 
   useEffect(() => {
     const syncBounds = () => {
@@ -735,38 +918,40 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     };
     window.addEventListener('resize', syncBounds);
     window.addEventListener('orientationchange', syncBounds);
+    window.visualViewport?.addEventListener('resize', syncBounds);
     return () => {
       window.removeEventListener('resize', syncBounds);
       window.removeEventListener('orientationchange', syncBounds);
+      window.visualViewport?.removeEventListener('resize', syncBounds);
       cleanupDragRef.current?.();
     };
   }, []);
 
-  // Re-clamp if capsule text width changes while collapsed
+  // Re-clamp when capsule width or bottom offset changes while collapsed
   useEffect(() => {
-    if (!isRunning || expanded || isDragging) return;
+    if ((!isRunning && !hasVisibleTerminal) || expanded || isDragging) return;
     setCapsulePos((prev) => {
       const clamped = clampCapsulePos(prev.x, prev.y, capsuleRef.current);
       if (clamped.x === prev.x && clamped.y === prev.y) return prev;
       return clamped;
     });
-  }, [isRunning, expanded, isDragging, jobStep]);
+  }, [isRunning, hasVisibleTerminal, expanded, isDragging, jobStep, bottomRaised]);
 
   const activeStageKind: JobStageKind = isRunning
-    ? detectStageKind(jobStep, jobTitle, jobProgress)
+    ? detectStageKind(jobStep, jobTitle, jobProgress, jobMeta)
     : 'prepare';
-  const activeStageVisual = getStageVisualMeta(activeStageKind, lang);
+  const isRateLimitedState =
+    isRunning &&
+    (jobMeta?.phase === 'rate_limited' ||
+      jobMeta?.httpStatus === 429 ||
+      /429|Too Many Requests|hız sınırı/i.test(jobStep || ''));
+  const isOfflineWaitState = isRunning && jobMeta?.phase === 'offline_wait';
+  const activeStageVisual = getStageVisualMeta(activeStageKind, lang, isRateLimitedState);
+  const reducedMotion = prefersReducedMotion();
 
-  // JS requestAnimationFrame rotation ensures smooth 60fps spin even when Android/MIUI
-  // battery saver or system ANIMATOR_DURATION_SCALE=0 freezes CSS keyframes.
+  // Smooth rAF ring spin (disabled if user prefers reduced motion)
   useEffect(() => {
-    if (!isRunning) return;
-    if (
-      typeof document !== 'undefined' &&
-      document.documentElement.classList.contains('reduce-motion')
-    ) {
-      return;
-    }
+    if (!isRunning || reducedMotion) return;
     let rafId = 0;
     let lastTs = performance.now();
     let angle = 0;
@@ -792,7 +977,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [isRunning, expanded, activeStageVisual.spinIcon]);
+  }, [isRunning, expanded, activeStageVisual.spinIcon, reducedMotion]);
 
   const handleCapsulePointerDown = useCallback(
     (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -885,49 +1070,320 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     [capsulePos.x, capsulePos.y]
   );
 
-  if (!isRunning) return null;
+  // Terminal views (Done while expanded / Failed / Cancelled)
+  if (!isRunning) {
+    if (!hasVisibleTerminal) return null;
+
+    if (hasTerminalDone && downloadReadyNotice) {
+      const firstItem = downloadReadyNotice.result.items[0];
+      const fileName = firstItem?.name || (lang === 'tr' ? 'İndirilen dosya' : 'Downloaded file');
+      const sizeLabel = firstItem && firstItem.size > 0 ? formatBytes(firstItem.size) : '';
+      const subText = downloadReadyNotice.subtitle
+        ? downloadReadyNotice.subtitle
+        : downloadReadyNotice.folderName
+          ? `${lang === 'tr' ? 'Klasör:' : 'Folder:'} ${downloadReadyNotice.folderName}`
+          : lang === 'tr'
+            ? 'Dosya kitaplığa eklendi.'
+            : 'Saved to library.';
+
+      return (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'tr' ? 'İndirme Tamamlandı' : 'Download Complete'}
+          onClick={() => onDismissTerminal?.()}
+          className="fixed inset-0 z-[98] flex items-start justify-center bg-black/60 px-3 pt-[calc(var(--morph-safe-top)+0.75rem)] backdrop-blur-sm sm:pt-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl border border-emerald-500/45 bg-[var(--surface)] p-4 text-[var(--ink)] shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-emerald-500/45 bg-emerald-500/14 text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  {lang === 'tr' ? 'TAMAMLANDI' : 'COMPLETE'}
+                </p>
+                <h3 className="mt-0.5 truncate text-base font-extrabold leading-tight">{fileName}</h3>
+                <p className="mt-1 truncate text-xs text-[var(--muted)]">
+                  {sizeLabel ? `${sizeLabel} · ${subText}` : subText}
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 flex items-center gap-2 border-t border-[var(--line)]/65 pt-3">
+              <button
+                type="button"
+                onClick={() => onDismissTerminal?.()}
+                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              >
+                <X className="h-3.5 w-3.5 shrink-0" />
+                <span>{lang === 'tr' ? 'Kapat' : 'Close'}</span>
+              </button>
+              {onOpenDownloadResult && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDownloadResult()}
+                  className="morph-accent-btn flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 text-xs font-extrabold shadow-md"
+                >
+                  <span>{lang === 'tr' ? 'Sonucu Aç' : 'Open Result'}</span>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (hasTerminalFail && linkFailedNotice) {
+      if (!expanded) {
+        return (
+          <button
+            ref={capsuleRef}
+            type="button"
+            onPointerDown={handleCapsulePointerDown}
+            onClick={() => {
+              if (suppressClickRef.current) return;
+              setExpanded(true);
+            }}
+            onContextMenu={(e) => e.preventDefault()}
+            aria-label={lang === 'tr' ? 'İndirme başarısız — ayrıntıları aç' : 'Download failed — open details'}
+            style={{
+              left: `${capsulePos.x}px`,
+              top: `${capsulePos.y}px`,
+            }}
+            className="fixed z-[75] flex min-h-[54px] w-[212px] max-w-[calc(100vw-20px)] touch-none select-none items-center gap-2 overflow-hidden rounded-full border border-amber-500/60 bg-[var(--surface)]/95 px-2.5 py-1.5 backdrop-blur-2xl shadow-[0_12px_28px_rgba(0,0,0,0.42)] active:scale-95"
+          >
+            <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300">
+              <AlertTriangle className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1 text-left">
+              <span className="block truncate text-[11px] font-extrabold leading-tight text-[var(--ink)]">
+                {lang === 'tr' ? 'İndirme Başarısız' : 'Download Failed'}
+              </span>
+              <span className="mt-0.5 block truncate text-[9.5px] font-semibold text-amber-700 dark:text-amber-300">
+                {linkFailedNotice.reportCode || (lang === 'tr' ? 'Ayrıntıya dokun' : 'Tap for details')}
+              </span>
+            </div>
+            <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]">
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </button>
+        );
+      }
+
+      return (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={linkFailedNotice.title}
+          onClick={() => onDismissTerminal?.()}
+          className="fixed inset-0 z-[98] flex items-start justify-center bg-black/60 px-3 pt-[calc(var(--morph-safe-top)+0.75rem)] backdrop-blur-sm sm:pt-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl border border-amber-500/45 bg-[var(--surface)] p-4 text-[var(--ink)] shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-500/45 bg-amber-500/14 text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="h-6 w-6" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                    {lang === 'tr' ? 'İNDİRME BAŞARISIZ' : 'DOWNLOAD FAILED'}
+                  </p>
+                  {linkFailedNotice.reportCode && (
+                    <span className="font-mono-num rounded-md border border-[var(--line)] bg-[var(--inset)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
+                      {linkFailedNotice.reportCode}
+                    </span>
+                  )}
+                </div>
+                <h3 className="mt-0.5 truncate text-base font-extrabold leading-tight">
+                  {linkFailedNotice.title}
+                </h3>
+                <p className="mt-1.5 line-clamp-3 break-words text-xs leading-relaxed text-[var(--muted)]">
+                  {linkFailedNotice.message}
+                </p>
+                {linkFailedNotice.nextStep && (
+                  <p className="mt-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink)]">
+                    {linkFailedNotice.nextStep}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="mt-4 flex items-center gap-2 border-t border-[var(--line)]/65 pt-3">
+              <button
+                type="button"
+                onClick={() => onDismissTerminal?.()}
+                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              >
+                <X className="h-3.5 w-3.5 shrink-0" />
+                <span>{lang === 'tr' ? 'Kapat' : 'Close'}</span>
+              </button>
+              {onNavigateToErrorDetails && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateToErrorDetails()}
+                  className="morph-accent-btn flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 text-xs font-extrabold shadow-md"
+                >
+                  <span>{lang === 'tr' ? 'Hata Ayrıntılarına Geç' : 'Go to Error Details'}</span>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (isCancelled) {
+      return (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            left: `${capsulePos.x}px`,
+            top: `${capsulePos.y}px`,
+          }}
+          className="fixed z-[75] flex min-h-[52px] w-[210px] max-w-[calc(100vw-20px)] items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)]/95 px-2.5 py-1.5 text-[var(--ink)] shadow-xl backdrop-blur-2xl"
+        >
+          <span className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]">
+            <Square className="h-3.5 w-3.5" />
+          </span>
+          <div className="min-w-0 flex-1 text-left">
+            <span className="block truncate text-[11px] font-extrabold leading-tight text-[var(--ink)]">
+              {lang === 'tr' ? 'İptal Edildi' : 'Cancelled'}
+            </span>
+            <span className="block truncate text-[9.5px] font-medium text-[var(--muted)]">
+              {job.title || (job.isDownload ? (lang === 'tr' ? 'İndirme durduruldu' : 'Download stopped') : (lang === 'tr' ? 'İşlem durduruldu' : 'Stopped'))}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onDismissTerminal?.()}
+            aria-label={lang === 'tr' ? 'Kapat' : 'Close'}
+            className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      );
+    }
+
+    return null;
+  }
+
+  // Live 429 countdown against nowMs
+  const rateLimitSecLeft =
+    jobMeta?.rateLimitUntilMs && jobMeta.rateLimitUntilMs > nowMs
+      ? Math.max(1, Math.ceil((jobMeta.rateLimitUntilMs - nowMs) / 1000))
+      : jobMeta?.retryAfterSec && isRateLimitedState
+        ? jobMeta.retryAfterSec
+        : null;
 
   const pct = Math.min(100, Math.max(0, Math.round(jobProgress * 100)));
   const elapsedSec = Math.max(0, (nowMs - startedAt) / 1000);
   const trState = stageTrackerRef.current;
   const stageElapsedSec = Math.max(0, (nowMs - trState.stageStartAt) / 1000);
   const stalledSec = Math.max(0, (nowMs - trState.lastMovedAt) / 1000);
+  const telemetry = parseStepTelemetry(jobStep);
+
+  const isIndeterminate =
+    Boolean(jobMeta?.indeterminate) &&
+    jobProgress <= 0.16 &&
+    telemetry.bytesRatioPct === null &&
+    !(jobMeta?.bytesTotal && jobMeta.bytesTotal > 0) &&
+    !(jobMeta?.segmentsTotal && jobMeta.segmentsTotal > 0) &&
+    telemetry.segTotal === null;
+
   const isPostTransferStage =
     activeStageKind === 'analyze' || activeStageKind === 'merge' || activeStageKind === 'finalize';
+  const isWaitingPaused = isRateLimitedState || isOfflineWaitState;
 
-  const isRateLimitedStep = /429|hız sınırı|dengelen|rate[- ]?limit/i.test(jobStep || '');
-  const maxEtaStallSec = isRateLimitedStep ? 24 : 10;
-
-  let etaSec: number | null = null;
-  if (stalledSec <= maxEtaStallSec && jobProgress >= 0.06 && jobProgress < 0.99 && elapsedSec >= 2) {
-    if (isPostTransferStage && jobProgress > trState.stageStartPct + 0.015) {
-      const stageElapsed = Math.max(0.5, stageElapsedSec);
-      const stageDelta = jobProgress - trState.stageStartPct;
-      const rate = stageDelta / stageElapsed;
-      if (rate > 0.0005) {
-        etaSec = (1 - jobProgress) / rate;
+  // Honest smoothed ETA computation (never guesses during waits or indeterminate probes)
+  let rawEtaSec: number | null = null;
+  if (!isWaitingPaused && !isIndeterminate && stalledSec <= 12 && elapsedSec >= 3 && jobProgress < 0.99) {
+    if (
+      jobMeta?.speedBps &&
+      jobMeta.speedBps > 0 &&
+      jobMeta.bytesTotal &&
+      jobMeta.bytesLoaded !== undefined &&
+      jobMeta.bytesTotal > jobMeta.bytesLoaded
+    ) {
+      rawEtaSec = (jobMeta.bytesTotal - jobMeta.bytesLoaded) / jobMeta.speedBps;
+    } else if (isPostTransferStage && jobProgress > trState.stageStartPct + 0.015) {
+      const stageRate = (jobProgress - trState.stageStartPct) / Math.max(1, stageElapsedSec);
+      if (stageRate > 0.0005) {
+        rawEtaSec = (1 - jobProgress) / stageRate;
       }
-    } else if (!isPostTransferStage) {
-      etaSec = (elapsedSec * (1 - jobProgress)) / jobProgress;
+    } else if (!isPostTransferStage && jobProgress >= 0.08) {
+      rawEtaSec = (elapsedSec * (1 - jobProgress)) / jobProgress;
     }
   }
-  if (etaSec !== null && (etaSec < 1 || etaSec > 36000 || !Number.isFinite(etaSec))) {
-    etaSec = null;
+  if (rawEtaSec !== null && (rawEtaSec < 1 || rawEtaSec > 36000 || !Number.isFinite(rawEtaSec))) {
+    rawEtaSec = null;
+  }
+  let etaSec: number | null = null;
+  if (rawEtaSec !== null) {
+    if (smoothedEtaRef.current.stageKey === activeStageKind && smoothedEtaRef.current.val !== null) {
+      const damped = smoothedEtaRef.current.val * 0.65 + rawEtaSec * 0.35;
+      smoothedEtaRef.current.val = damped;
+      etaSec = damped;
+    } else {
+      smoothedEtaRef.current = {stageKey: activeStageKind, val: rawEtaSec};
+      etaSec = rawEtaSec;
+    }
+  } else {
+    smoothedEtaRef.current = {stageKey: activeStageKind, val: null};
   }
 
-  const telemetry = parseStepTelemetry(jobStep);
-  const activeStagePct = computeActiveStagePct(activeStageKind, jobProgress, telemetry);
-  const capsuleAction = getCapsuleActionLabel(jobStep, jobTitle, activeStageKind, lang);
-  const capsuleRingOffset = CAPSULE_RING_CIRCUMFERENCE * (1 - Math.max(6, pct) / 100);
-  const modalRingOffset = MODAL_RING_CIRCUMFERENCE * (1 - Math.max(6, pct) / 100);
-  const ActiveStageIcon = activeStageVisual.Icon;
+  const activeStagePct = computeActiveStagePct(activeStageKind, jobProgress, telemetry, jobMeta);
+  const capsuleAction = getCapsuleActionLabel(
+    jobStep,
+    jobTitle,
+    activeStageKind,
+    lang,
+    jobMeta,
+    rateLimitSecLeft
+  );
 
-  const capsuleSubtitle =
-    telemetry.bytesSummary ||
-    (telemetry.segDone !== null && telemetry.segTotal !== null
-      ? `HLS ${telemetry.segDone}/${telemetry.segTotal}`
-      : telemetry.speedText ||
-        (elapsedSec >= 1 ? formatDurationShort(elapsedSec, lang) : activeStageVisual.label));
+  // Truthful ring offset (no fake 6% boost when 0%)
+  const visualPctForRing = isIndeterminate ? 26 : pct;
+  const capsuleRingOffset = CAPSULE_RING_CIRCUMFERENCE * (1 - visualPctForRing / 100);
+  const modalRingOffset = MODAL_RING_CIRCUMFERENCE * (1 - visualPctForRing / 100);
+  const ActiveStageIcon = activeStageVisual.Icon;
+  const safeDisplayStep = sanitizeTelemetryStep(jobStep).trim() || capsuleAction;
+  const primaryTitle = (jobMeta?.filename || '').trim() || jobTitle;
+
+  const segDoneReal = jobMeta?.segmentsDone ?? telemetry.segDone;
+  const segTotalReal = jobMeta?.segmentsTotal ?? telemetry.segTotal;
+  const bytesSummaryReal =
+    jobMeta?.bytesLoaded !== undefined && jobMeta?.bytesTotal && jobMeta.bytesTotal > 0
+      ? `${formatBytes(jobMeta.bytesLoaded)} / ${formatBytes(jobMeta.bytesTotal)}`
+      : jobMeta?.bytesLoaded && jobMeta.bytesLoaded > 0
+        ? formatBytes(jobMeta.bytesLoaded)
+        : telemetry.bytesSummary;
+  const speedReal =
+    jobMeta?.speedBps && jobMeta.speedBps > 0
+      ? formatSpeedBps(jobMeta.speedBps, lang)
+      : telemetry.speedText;
+
+  const capsuleSubtitle = isRateLimitedState
+    ? jobMeta?.attempt && jobMeta?.maxAttempts
+      ? lang === 'tr'
+        ? `Deneme ${jobMeta.attempt}/${jobMeta.maxAttempts}`
+        : `Attempt ${jobMeta.attempt}/${jobMeta.maxAttempts}`
+      : lang === 'tr'
+        ? 'HTTP 429 Beklemesi'
+        : 'HTTP 429 Wait'
+    : bytesSummaryReal ||
+      (segDoneReal !== null && segDoneReal !== undefined && segTotalReal
+        ? `HLS ${segDoneReal}/${segTotalReal}`
+        : speedReal ||
+          (elapsedSec >= 1 ? formatDurationShort(elapsedSec, lang) : activeStageVisual.label));
 
   if (!expanded) {
     return (
@@ -940,25 +1396,25 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           setExpanded(true);
         }}
         onContextMenu={(e) => e.preventDefault()}
-        aria-label={`${jobTitle} (%${pct}) · ${capsuleAction} — ${
-          lang === 'tr' ? 'Detayları açmak için dokun, taşımak için sürükle' : 'Tap to expand, drag to move'
+        aria-label={`${primaryTitle} ${isIndeterminate ? '' : `(%${pct}) `}· ${capsuleAction} — ${
+          lang === 'tr' ? 'Ayrıntıları açmak için dokun, taşımak için sürükle' : 'Tap to expand, drag to move'
         }`}
-        title={`${jobTitle} (%${pct}) · ${capsuleAction}`}
+        title={`${primaryTitle} · ${capsuleAction}`}
         style={{
           left: `${capsulePos.x}px`,
           top: `${capsulePos.y}px`,
         }}
-        className={`fixed z-[75] flex min-h-[54px] w-[204px] max-w-[calc(100vw-20px)] touch-none select-none items-center gap-2 overflow-hidden rounded-full border bg-[var(--surface)]/95 px-2 py-1.5 pr-2.5 backdrop-blur-2xl transition-transform duration-150 ${
+        className={`fixed z-[75] flex min-h-[56px] w-[212px] max-w-[calc(100vw-20px)] touch-none select-none items-center gap-2 overflow-hidden rounded-full border bg-[var(--surface)]/95 px-2.5 py-1.5 backdrop-blur-2xl transition-transform duration-150 ${
           isDragging
-            ? `scale-[1.03] ${activeStageVisual.borderClass} shadow-[0_16px_34px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.16)]`
-            : `${activeStageVisual.borderClass} shadow-[0_12px_28px_rgba(0,0,0,0.46),inset_0_1px_0_rgba(255,255,255,0.1)] active:scale-95`
+            ? `scale-[1.03] ${activeStageVisual.borderClass} shadow-[0_16px_34px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.14)]`
+            : `${activeStageVisual.borderClass} shadow-[0_12px_28px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.08)] active:scale-95`
         }`}
       >
         <span
           aria-hidden="true"
           className={`pointer-events-none absolute inset-0 bg-gradient-to-r ${activeStageVisual.tintOverlayClass}`}
         />
-        {/* Left glowing circular ring + centered custom stage icon */}
+        {/* Left ring + stage icon */}
         <span
           className={`relative z-10 flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full border bg-[var(--inset)] ${activeStageVisual.borderClass} ${activeStageVisual.nodeHalo}`}
         >
@@ -970,7 +1426,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               fill="none"
               stroke="currentColor"
               strokeWidth="2.3"
-              className="text-[var(--line)] opacity-35"
+              className="text-[var(--line)] opacity-45"
             />
             <circle
               cx="16"
@@ -985,31 +1441,33 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               transform="rotate(-90 16 16)"
               className={`${activeStageVisual.textClass} transition-[stroke-dashoffset] duration-200`}
             />
-            <g ref={capsuleSpinnerRef} transform="rotate(0 16 16)">
-              <circle
-                cx="16"
-                cy="16"
-                r={CAPSULE_RING_RADIUS}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.3"
-                strokeLinecap="round"
-                strokeDasharray={`12 ${(CAPSULE_RING_CIRCUMFERENCE - 12).toFixed(2)}`}
-                className="text-[var(--ink)] opacity-85"
-              />
-            </g>
+            {!reducedMotion && (
+              <g ref={capsuleSpinnerRef} transform="rotate(0 16 16)">
+                <circle
+                  cx="16"
+                  cy="16"
+                  r={CAPSULE_RING_RADIUS}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.3"
+                  strokeLinecap="round"
+                  strokeDasharray={`12 ${(CAPSULE_RING_CIRCUMFERENCE - 12).toFixed(2)}`}
+                  className="text-[var(--ink)] opacity-80"
+                />
+              </g>
+            )}
           </svg>
           <span
             aria-hidden="true"
             className={`pointer-events-none absolute inset-0 flex items-center justify-center ${activeStageVisual.textClass} ${
-              activeStageVisual.pulseIcon ? 'animate-pulse' : ''
+              activeStageVisual.pulseIcon && !reducedMotion ? 'animate-pulse' : ''
             }`}
           >
             <ActiveStageIcon className="h-[15px] w-[15px]" />
           </span>
         </span>
 
-        {/* Center live action, concise metric & glowing gradient linear progress bar */}
+        {/* Center action, subtitle & honest bar */}
         <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-center text-left">
           <span className="truncate text-[11px] font-extrabold leading-tight tracking-tight text-[var(--ink)]">
             {capsuleAction}
@@ -1018,22 +1476,26 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             {capsuleSubtitle}
           </span>
           <div className="mt-1 h-[3.5px] w-full overflow-hidden rounded-full bg-[var(--line)]/55">
-            <div
-              className={`relative h-full overflow-hidden rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
-              style={{width: `${Math.max(8, pct)}%`}}
-            >
-              <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
-            </div>
+            {isIndeterminate ? (
+              <div className={`morph-indeterminate-bar h-full rounded-full ${activeStageVisual.barClass}`} />
+            ) : (
+              <div
+                className={`relative h-full overflow-hidden rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
+                style={{width: `${pct}%`}}
+              >
+                <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Right percentage & circular expand affordance */}
+        {/* Right percentage / probe mark & expand cue */}
         <div className="relative z-10 flex shrink-0 items-center gap-1 pl-0.5">
-          <span className="font-mono-num text-[13.5px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
-            %{pct}
+          <span className="font-mono-num text-[12.5px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
+            {isIndeterminate ? '—' : `%${pct}`}
           </span>
-          <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full border border-[var(--line)]/80 bg-[var(--inset)]/90 text-[var(--muted)]">
-            <ChevronDown className="h-3 w-3" aria-hidden="true" />
+          <span className="flex h-[20px] w-[20px] items-center justify-center rounded-full border border-[var(--line)]/85 bg-[var(--inset)]/90 text-[var(--muted)]">
+            <ChevronUp className="h-3 w-3" aria-hidden="true" />
           </span>
         </div>
       </button>
@@ -1062,7 +1524,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           ? 'Teknik'
           : 'Technical';
 
-  const isDlJob = detectIsDownloadJob(jobTitle, jobStep);
+  const isDlJob = detectIsDownloadJob(jobTitle, jobStep, jobMeta);
   const activePipeKey = stageKindToPipelineKey(activeStageKind);
   const pipeOrder: PipelineStepKey[] = ['prep', 'transfer', 'analyze', 'merge'];
   const activePipeIdx = pipeOrder.indexOf(activePipeKey);
@@ -1101,34 +1563,50 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     },
   ];
 
-  const pacePctPerSec =
-    elapsedSec >= 2 && jobProgress > 0.02
-      ? ((jobProgress * 100) / elapsedSec).toFixed(1)
-      : null;
-
-  const speedDisplay =
-    telemetry.speedText ||
-    (pacePctPerSec ? `%${pacePctPerSec}/${lang === 'tr' ? 'sn' : 's'}` : lang === 'tr' ? 'Ölçülüyor' : 'Measuring');
-
+  // Real metrics (never invent %/sec speed!)
+  const speedDisplay = speedReal || (isWaitingPaused ? (lang === 'tr' ? 'Bekleniyor' : 'Paused') : '—');
   const dataOrSegmentDisplay =
-    telemetry.segDone !== null && telemetry.segTotal !== null
-      ? `${telemetry.segDone}/${telemetry.segTotal}${telemetry.bytesSummary ? ` · ${telemetry.bytesSummary}` : ''}`
-      : telemetry.bytesSummary
-        ? telemetry.bytesSummary
-        : formatDurationShort(stageElapsedSec, lang);
+    segDoneReal !== null && segDoneReal !== undefined && segTotalReal
+      ? `${segDoneReal}/${segTotalReal}${bytesSummaryReal ? ` · ${bytesSummaryReal}` : ''}`
+      : bytesSummaryReal || activeStageVisual.label;
+
+  const remainingDisplay = isRateLimitedState
+    ? rateLimitSecLeft
+      ? lang === 'tr'
+        ? `Bekleme · ${rateLimitSecLeft}sn`
+        : `Wait · ${rateLimitSecLeft}s`
+      : lang === 'tr'
+        ? 'Hız sınırı'
+        : 'Rate limit'
+    : isOfflineWaitState
+      ? lang === 'tr'
+        ? 'Ağ bekleniyor'
+        : 'Offline wait'
+      : etaSec !== null
+        ? formatDurationShort(etaSec, lang)
+        : isIndeterminate || elapsedSec < 3
+          ? lang === 'tr'
+            ? 'Ölçülüyor…'
+            : 'Measuring…'
+          : isPostTransferStage
+            ? lang === 'tr'
+              ? 'Hesaplanıyor…'
+              : 'Calculating…'
+            : '—';
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={jobTitle}
+      aria-label={primaryTitle}
       onClick={() => setExpanded(false)}
-      className="fixed inset-0 z-[98] flex items-start justify-center bg-black/68 px-3 pt-[calc(var(--morph-safe-top)+0.75rem)] backdrop-blur-sm sm:pt-6"
+      className="fixed inset-0 z-[98] flex items-start justify-center bg-black/62 px-3 pt-[calc(var(--morph-safe-top)+0.75rem)] backdrop-blur-sm sm:pt-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         className="max-h-[86dvh] w-full max-w-sm overflow-y-auto rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 text-[var(--ink)] shadow-2xl"
       >
+        {/* Header: stage icon + task/file title + >=42px Tier switcher */}
         <div className="flex items-start gap-3">
           <div
             className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border ${activeStageVisual.softClass}`}
@@ -1156,26 +1634,28 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 transform="rotate(-90 22 22)"
                 className={`${activeStageVisual.textClass} transition-[stroke-dashoffset] duration-200`}
               />
-              <g ref={modalSpinnerRef} transform="rotate(0 22 22)">
-                <circle
-                  cx="22"
-                  cy="22"
-                  r={MODAL_RING_RADIUS}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.75"
-                  strokeLinecap="round"
-                  strokeDasharray={`16 ${(MODAL_RING_CIRCUMFERENCE - 16).toFixed(2)}`}
-                  className="text-[var(--ink)] opacity-85"
-                />
-              </g>
+              {!reducedMotion && (
+                <g ref={modalSpinnerRef} transform="rotate(0 22 22)">
+                  <circle
+                    cx="22"
+                    cy="22"
+                    r={MODAL_RING_RADIUS}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.75"
+                    strokeLinecap="round"
+                    strokeDasharray={`16 ${(MODAL_RING_CIRCUMFERENCE - 16).toFixed(2)}`}
+                    className="text-[var(--ink)] opacity-80"
+                  />
+                </g>
+              )}
             </svg>
             <span
               ref={modalIconRef}
               aria-hidden="true"
               style={{willChange: 'transform'}}
               className={`pointer-events-none absolute inset-0 flex items-center justify-center ${activeStageVisual.textClass} ${
-                activeStageVisual.pulseIcon ? 'animate-pulse' : ''
+                activeStageVisual.pulseIcon && !reducedMotion ? 'animate-pulse' : ''
               }`}
             >
               <ActiveStageIcon className="h-4.5 w-4.5" />
@@ -1196,22 +1676,26 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   onClick={() => onChangeDetailLevel(nextDetailLevel)}
                   aria-label={
                     lang === 'tr'
-                      ? `Detay seviyesi: ${detailLevelLabel}`
-                      : `Detail level: ${detailLevelLabel}`
+                      ? `Görünüm düzeyi: ${detailLevelLabel}`
+                      : `View level: ${detailLevelLabel}`
                   }
-                  title={lang === 'tr' ? 'Detay kademesini değiştir' : 'Switch detail level'}
-                  className="flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[10.5px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                  title={lang === 'tr' ? 'Görünüm düzeyini değiştir' : 'Switch view level'}
+                  className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
                 >
-                  <Layers className="h-3 w-3 text-[var(--accent-text)]" />
+                  <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                   <span>{detailLevelLabel}</span>
                 </button>
               )}
             </div>
-            <h3 className="mt-0.5 truncate text-base font-extrabold leading-tight">{jobTitle}</h3>
-            {effectiveDetailLevel !== 'standard' && (
+            <h3 className="mt-0.5 truncate text-base font-extrabold leading-tight">{primaryTitle}</h3>
+            {effectiveDetailLevel === 'standard' ? (
+              <p className="mt-1 truncate text-xs leading-snug text-[var(--muted)]">
+                {safeDisplayStep}
+              </p>
+            ) : (
               <p className="mt-1 truncate text-xs leading-snug text-[var(--muted)]">
                 {effectiveDetailLevel === 'technical'
-                  ? `[${getStageCodeTag(activeStageKind, jobStep)}] · ${activeStageVisual.label} (${activePipeIdx + 1}/${stageSteps.length})`
+                  ? `[${getStageCodeTag(activeStageKind, jobStep, jobMeta)}] · ${activeStageVisual.label} (${activePipeIdx + 1}/${stageSteps.length})`
                   : lang === 'tr'
                     ? `Aşama ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`
                     : `Stage ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`}
@@ -1220,24 +1704,59 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           </div>
         </div>
 
+        {/* Single crisp live 429 or Offline banner */}
+        {(isRateLimitedState || isOfflineWaitState) && (
+          <div className="mt-3 flex items-center gap-2 rounded-2xl border border-amber-500/45 bg-amber-500/12 px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200">
+            {isOfflineWaitState ? (
+              <WifiOff className="h-4 w-4 shrink-0" />
+            ) : (
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+            )}
+            <span className="min-w-0 flex-1 break-normal leading-snug">
+              {isOfflineWaitState
+                ? lang === 'tr'
+                  ? 'İnternet bağlantısı bekleniyor…'
+                  : 'Waiting for internet connection…'
+                : lang === 'tr'
+                  ? `HTTP 429 hız sınırı${jobMeta?.attempt && jobMeta?.maxAttempts ? ` · Deneme ${jobMeta.attempt}/${jobMeta.maxAttempts}` : ''}${rateLimitSecLeft ? ` · ${rateLimitSecLeft} sn bekleniyor` : ' · bekleniyor'}`
+                  : `HTTP 429 rate limit${jobMeta?.attempt && jobMeta?.maxAttempts ? ` · Attempt ${jobMeta.attempt}/${jobMeta.maxAttempts}` : ''}${rateLimitSecLeft ? ` · waiting ${rateLimitSecLeft}s` : ' · waiting'}`}
+            </span>
+          </div>
+        )}
+
+        {/* Primary Progress Bar */}
         <div
           role="progressbar"
-          aria-valuenow={pct}
+          aria-valuenow={isIndeterminate ? undefined : pct}
           aria-valuemin={0}
           aria-valuemax={100}
           className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-[var(--inset)]"
         >
-          <div
-            className="morph-progress-fill relative h-full overflow-hidden rounded-full transition-[width] duration-150"
-            style={{width: `${Math.max(4, pct)}%`}}
-          >
-            <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
-          </div>
+          {isIndeterminate ? (
+            <div className={`morph-indeterminate-bar h-full rounded-full ${activeStageVisual.barClass}`} />
+          ) : (
+            <div
+              className="morph-progress-fill relative h-full overflow-hidden rounded-full transition-[width] duration-150"
+              style={{width: `${pct}%`}}
+            >
+              <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
+            </div>
+          )}
         </div>
 
-        <div className="mt-3.5 flex items-center justify-between gap-2">
+        {/* Summary Metric Line */}
+        <div className="mt-2.5 flex items-center justify-between gap-2">
           <div className="font-mono-num flex min-w-0 items-center gap-2.5 overflow-hidden whitespace-nowrap">
-            <span className="shrink-0 text-sm font-extrabold text-[var(--accent-text)]">%{pct}</span>
+            <span className="shrink-0 text-sm font-extrabold text-[var(--accent-text)]">
+              {isIndeterminate
+                ? bytesSummaryReal || (lang === 'tr' ? 'Ölçülüyor…' : 'Probing…')
+                : `%${pct}`}
+            </span>
+            {effectiveDetailLevel === 'standard' && bytesSummaryReal && !isIndeterminate && (
+              <span className="truncate text-[11px] font-medium text-[var(--muted)]">
+                {bytesSummaryReal}
+              </span>
+            )}
             {effectiveDetailLevel !== 'standard' && elapsedSec >= 1 && (
               <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--muted)]">
                 <Clock className="h-3.5 w-3.5 shrink-0" />
@@ -1251,24 +1770,17 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setExpanded(false);
-            }}
-            aria-label={lang === 'tr' ? 'Yüzen kapsüle küçült' : 'Collapse to floating capsule'}
-            title={lang === 'tr' ? 'Yüzen kapsüle küçült' : 'Collapse to floating capsule'}
-            className="flex h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] active:scale-95"
-          >
-            <Minimize2 className="h-3.5 w-3.5" />
-            <span>{lang === 'tr' ? 'Küçült' : 'Minimize'}</span>
-          </button>
+          {jobMeta?.sourceDomain && effectiveDetailLevel === 'standard' && (
+            <span className="truncate text-[10.5px] font-medium text-[var(--muted)]">
+              {jobMeta.sourceDomain}
+            </span>
+          )}
         </div>
 
+        {/* Tier 2 & Tier 3: Ayrıntılı (+ Teknik if unlocked) */}
         {(effectiveDetailLevel === 'detailed' || effectiveDetailLevel === 'technical') && (
           <div className="mt-3 space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
-            {/* Connected 4-Node Horizontal Stepper (opaque node masks + multi-stop gradient rail) */}
+            {/* 4-Stage Pipeline Stepper */}
             <div className="relative px-1 pt-0.5">
               <div
                 aria-hidden="true"
@@ -1278,8 +1790,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   className="h-full rounded-full transition-[width] duration-300"
                   style={{
                     width: `${Math.min(100, Math.max(0, (activePipeIdx / Math.max(1, stageSteps.length - 1)) * 100))}%`,
-                    background: `linear-gradient(90deg, #10b981 0%, #22d3ee 55%, ${activeStageVisual.accentHex} 100%)`,
-                    boxShadow: `0 0 8px ${activeStageVisual.accentHex}66`,
+                    background: `linear-gradient(90deg, #10b981 0%, #06b6d4 55%, ${activeStageVisual.accentHex} 100%)`,
                   }}
                 />
               </div>
@@ -1292,14 +1803,13 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   const StepIcon = st.Icon;
                   return (
                     <div key={st.id} className="flex flex-col items-center text-center">
-                      {/* Solid surface mask prevents connector rail from bleeding through icons */}
                       <span className="relative flex h-[32px] w-[32px] items-center justify-center rounded-full bg-[var(--surface)] ring-[3px] ring-[var(--inset)]">
                         <span
                           className={`flex h-full w-full items-center justify-center rounded-full border-2 transition-all ${
                             active
                               ? `${activeStageVisual.softClass} ${activeStageVisual.nodeHalo} scale-105`
                               : done
-                                ? 'border-emerald-400/80 bg-emerald-500/20 text-emerald-400'
+                                ? 'border-emerald-500/75 bg-emerald-500/18 text-emerald-700 dark:text-emerald-300'
                                 : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
                           }`}
                         >
@@ -1308,7 +1818,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                           ) : (
                             <StepIcon
                               className={`h-3.5 w-3.5 shrink-0 ${
-                                active && activeStageVisual.pulseIcon ? 'animate-pulse' : ''
+                                active && activeStageVisual.pulseIcon && !reducedMotion ? 'animate-pulse' : ''
                               }`}
                             />
                           )}
@@ -1319,7 +1829,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                           active
                             ? activeStageVisual.textClass
                             : done
-                              ? 'text-emerald-400'
+                              ? 'text-emerald-700 dark:text-emerald-300'
                               : 'text-[var(--muted)]'
                         }`}
                       >
@@ -1331,7 +1841,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                             ? formatDurationShort(doneDur, lang)
                             : '%100'
                           : active
-                            ? `%${stagePct}`
+                            ? stagePct === null
+                              ? '—'
+                              : `%${stagePct}`
                             : '—'}
                       </span>
                     </div>
@@ -1340,13 +1852,13 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               </div>
             </div>
 
-            {/* Active Sub-Stage Independent Progress Bar */}
+            {/* Active Sub-Stage Progress Card */}
             <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/85 p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <ActiveStageIcon
                     className={`h-3.5 w-3.5 shrink-0 ${activeStageVisual.textClass} ${
-                      activeStageVisual.pulseIcon ? 'animate-pulse' : ''
+                      activeStageVisual.pulseIcon && !reducedMotion ? 'animate-pulse' : ''
                     }`}
                   />
                   <span className="truncate text-[11px] font-bold text-[var(--ink)]">
@@ -1354,19 +1866,23 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   </span>
                 </div>
                 <span className={`font-mono-num shrink-0 text-[11.5px] font-extrabold ${activeStageVisual.textClass}`}>
-                  %{activeStagePct}
+                  {activeStagePct === null ? '—' : `%${activeStagePct}`}
                 </span>
               </div>
               <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[var(--inset)]">
-                <div
-                  className={`relative h-full overflow-hidden rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
-                  style={{width: `${Math.max(4, activeStagePct)}%`}}
-                >
-                  <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
-                </div>
+                {activeStagePct === null ? (
+                  <div className={`morph-indeterminate-bar h-full rounded-full ${activeStageVisual.barClass}`} />
+                ) : (
+                  <div
+                    className={`relative h-full overflow-hidden rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
+                    style={{width: `${activeStagePct}%`}}
+                  >
+                    <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
+                  </div>
+                )}
               </div>
               <p className="mt-1.5 truncate text-[10.5px] leading-snug text-[var(--muted)]">
-                {jobStep || capsuleAction}
+                {safeDisplayStep}
               </p>
             </div>
 
@@ -1375,7 +1891,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
                 <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
                   <Gauge className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                  <span>{lang === 'tr' ? 'Hız / Tempo' : 'Speed / Pace'}</span>
+                  <span>{lang === 'tr' ? 'Hız' : 'Speed'}</span>
                 </div>
                 <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
                   {speedDisplay}
@@ -1386,17 +1902,17 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
                   <Activity className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
                   <span>
-                    {telemetry.segTotal !== null
+                    {segTotalReal
                       ? lang === 'tr'
                         ? 'Parça / Veri'
                         : 'Segments'
-                      : telemetry.bytesSummary
+                      : bytesSummaryReal
                         ? lang === 'tr'
                           ? 'Aktarılan'
                           : 'Transferred'
                         : lang === 'tr'
-                          ? 'Aktif Aşama'
-                          : 'Active Stage'}
+                          ? 'Aşama'
+                          : 'Stage'}
                   </span>
                 </div>
                 <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
@@ -1407,7 +1923,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
                 <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
                   <Clock className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                  <span>{lang === 'tr' ? 'Toplam Geçen' : 'Total Elapsed'}</span>
+                  <span>{lang === 'tr' ? 'Geçen Süre' : 'Elapsed'}</span>
                 </div>
                 <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
                   {formatDurationShort(elapsedSec, lang)}
@@ -1420,35 +1936,37 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   <span>{lang === 'tr' ? 'Kalan Süre' : 'Remaining'}</span>
                 </div>
                 <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
-                  {etaSec !== null
-                    ? formatDurationShort(etaSec, lang)
-                    : isRateLimitedStep
-                      ? lang === 'tr'
-                        ? 'Hız dengeleniyor…'
-                        : 'Balancing rate…'
-                      : isPostTransferStage
-                        ? lang === 'tr'
-                          ? 'Hesaplanıyor…'
-                          : 'Calculating…'
-                        : lang === 'tr'
-                          ? 'Ölçülüyor…'
-                          : 'Measuring…'}
+                  {remainingDisplay}
                 </p>
               </div>
             </div>
 
-            {/* Technical / Code-Level Inspector (Tier 3: Teknik — 070420 Admin-only unlock) */}
+            {/* Tier 3: Teknik Inspector (strictly gated behind Admin 070420 unlock) */}
             {effectiveDetailLevel === 'technical' && (() => {
-              const stageCode = getStageCodeTag(activeStageKind, jobStep);
-              const stageDeltaPct = Math.max(0, (jobProgress - trState.stageStartPct) * 100);
-              const stageRate = stageDeltaPct / Math.max(0.5, stageElapsedSec);
+              const stageCode = getStageCodeTag(activeStageKind, jobStep, jobMeta);
               const cpuCores =
                 typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
                   ? navigator.hardwareConcurrency
                   : 0;
-              const runtimeLabel = isNativeApp()
-                ? `Android${cpuCores > 0 ? ` · ${cpuCores}C` : ''}`
-                : `Web/PWA${cpuCores > 0 ? ` · ${cpuCores}C` : ''}`;
+              const platformStr =
+                jobMeta?.platform === 'android' || isNativeApp() ? 'Android APK' : 'Web / PWA';
+              const runtimeLabel = `${platformStr}${cpuCores > 0 ? ` · ${cpuCores}C` : ''}`;
+              const selectedEng = jobMeta?.selectedEngine || (isDlJob ? 'builtin' : 'local');
+              const activeEng = jobMeta?.activeEngine || selectedEng;
+              const httpAttemptLabel =
+                jobMeta?.httpStatus || jobMeta?.attempt
+                  ? `${jobMeta?.httpStatus ? `HTTP ${jobMeta.httpStatus}` : 'OK'} · ${jobMeta?.attempt ?? 1}/${jobMeta?.maxAttempts ?? 1}${rateLimitSecLeft ? ` (${rateLimitSecLeft}s)` : ''}`
+                  : isDlJob
+                    ? 'HTTP 200 · 1/1'
+                    : 'LOCAL';
+              const workerSlotLabel = jobMeta?.concurrency
+                ? `${jobMeta.concurrency}×${segTotalReal ? ` · ${segDoneReal ?? 0}/${segTotalReal}` : ''}`
+                : segTotalReal
+                  ? `${segDoneReal ?? 0}/${segTotalReal}`
+                  : isIndeterminate
+                    ? 'STREAM'
+                    : `${pct}%`;
+
               return (
                 <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--surface)]/95 p-2.5 font-mono text-[10px]">
                   <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/75 pb-1.5">
@@ -1466,6 +1984,14 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   <div className="grid grid-cols-2 gap-1.5">
                     <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
                       <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                        {lang === 'tr' ? 'SEÇİLEN / ETKİN MOTOR' : 'SELECTED / ACTIVE ENGINE'}
+                      </span>
+                      <span className="font-mono-num mt-0.5 block truncate text-[10.5px] font-bold text-[var(--ink)]">
+                        {selectedEng === activeEng ? activeEng : `${selectedEng} → ${activeEng}`}
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
+                      <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
                         STAGE_CODE
                       </span>
                       <span className={`font-mono-num mt-0.5 block truncate text-[10.5px] font-bold ${activeStageVisual.textClass}`}>
@@ -1474,26 +2000,18 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                     </div>
                     <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
                       <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                        RAW_RATIO
+                        {lang === 'tr' ? 'HTTP / DENEME' : 'HTTP / ATTEMPT'}
                       </span>
                       <span className="font-mono-num mt-0.5 block truncate text-[10.5px] font-bold text-[var(--ink)]">
-                        {jobProgress.toFixed(4)} · %{pct}
+                        {httpAttemptLabel}
                       </span>
                     </div>
                     <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
                       <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                        STAGE_DELTA
+                        {lang === 'tr' ? 'EŞZAMANLILIK / PARÇA' : 'CONCURRENCY / PARTS'}
                       </span>
                       <span className="font-mono-num mt-0.5 block truncate text-[10.5px] font-bold text-[var(--ink)]">
-                        +{stageDeltaPct.toFixed(1)}% / {stageElapsedSec.toFixed(1)}s
-                      </span>
-                    </div>
-                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
-                      <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                        VELOCITY
-                      </span>
-                      <span className="font-mono-num mt-0.5 block truncate text-[10.5px] font-bold text-[var(--ink)]">
-                        {stageRate.toFixed(2)}%/s
+                        {workerSlotLabel}
                       </span>
                     </div>
                   </div>
@@ -1503,7 +2021,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                       <div className="flex items-center justify-between text-[8.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
                         <span>{lang === 'tr' ? 'ADIM İZİ' : 'STEP TRACE'}</span>
                         <span className="font-mono-num opacity-75">
-                          {traceLogsRef.current.length} {lang === 'tr' ? 'AŞAMA' : 'STEPS'}
+                          {traceLogsRef.current.length} {lang === 'tr' ? 'KAYIT' : 'LOGS'}
                         </span>
                       </div>
                       <div className="divide-y divide-[var(--line)]/45 rounded-lg border border-[var(--line)]/65 bg-[var(--inset)]/65">
@@ -1512,19 +2030,17 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                           return (
                             <div
                               key={`${entry.phaseKey}-${idx}`}
-                              className={`grid grid-cols-[40px_44px_minmax(0,1fr)_32px] items-center gap-1.5 px-2 py-1 ${
+                              className={`grid grid-cols-[40px_42px_minmax(0,1fr)_32px] items-center gap-1.5 px-2 py-1 ${
                                 isLatest ? 'text-[var(--ink)]' : 'text-[var(--muted)]'
                               }`}
                             >
                               <span className="font-mono-num whitespace-nowrap text-[9px] text-[var(--accent-text)]">
                                 +{entry.tsSec.toFixed(1)}s
                               </span>
-                              <span className="whitespace-nowrap text-[9px] font-bold text-amber-500">
+                              <span className="whitespace-nowrap text-[9px] font-bold text-amber-700 dark:text-amber-300">
                                 [{entry.tag}]
                               </span>
-                              <span className="truncate text-[9.5px]">
-                                {entry.msg}
-                              </span>
+                              <span className="truncate text-[9.5px]">{entry.msg}</span>
                               <span className="font-mono-num text-right text-[9px] font-bold opacity-85">
                                 %{entry.pct}
                               </span>
@@ -1540,7 +2056,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           </div>
         )}
 
-        {/* Unmistakable bottom action bar: Minimize to capsule + Stop / Cancel */}
+        {/* Bottom CTA Bar (>=44px touch targets, unmistakable Minimize vs Stop/Cancel) */}
         <div className="mt-3 flex items-center gap-2 border-t border-[var(--line)]/65 pt-3">
           <button
             type="button"
@@ -1548,10 +2064,10 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               e.stopPropagation();
               setExpanded(false);
             }}
-            className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+            className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
           >
             <Minimize2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-            <span>{lang === 'tr' ? 'Kapsüle Küçült' : 'Minimize'}</span>
+            <span className="break-normal">{lang === 'tr' ? 'Kapsüle Küçült' : 'Minimize'}</span>
           </button>
           {job.canCancel !== false && (
             <button
@@ -1560,10 +2076,10 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 e.stopPropagation();
                 onCancel();
               }}
-              className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-rose-500/45 bg-rose-500/14 px-3 text-xs font-extrabold text-rose-300 transition-colors hover:border-rose-400 hover:bg-rose-500/24 active:scale-95"
+              className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-rose-500/50 bg-rose-500/12 px-3 text-xs font-extrabold text-rose-700 dark:text-rose-300 transition-colors hover:border-rose-500 hover:bg-rose-500/20 active:scale-95"
             >
               <Square className="h-3 w-3 shrink-0 fill-current" />
-              <span>
+              <span className="break-normal">
                 {isDlJob
                   ? lang === 'tr'
                     ? 'İndirmeyi İptal Et'

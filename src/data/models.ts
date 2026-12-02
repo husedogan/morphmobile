@@ -99,11 +99,61 @@ export interface ExportResult {
   note?: string;
 }
 
+export type JobPhase =
+  | 'resolving'
+  | 'downloading'
+  | 'analyzing'
+  | 'merging'
+  | 'finalizing'
+  | 'rate_limited'
+  | 'offline_wait'
+  | 'processing';
+
+export interface JobTelemetryMeta {
+  isDownload?: boolean;
+  filename?: string;
+  phase?: JobPhase;
+  stageLabel?: string;
+  bytesLoaded?: number;
+  bytesTotal?: number;
+  speedBps?: number;
+  segmentsDone?: number;
+  segmentsTotal?: number;
+  concurrency?: number;
+  selectedEngine?: string;
+  activeEngine?: string;
+  platform?: 'android' | 'pwa';
+  attempt?: number;
+  maxAttempts?: number;
+  httpStatus?: number;
+  retryAfterSec?: number;
+  rateLimitUntilMs?: number;
+  indeterminate?: boolean;
+  reportCode?: string;
+  sourceDomain?: string;
+}
+
 export type JobState =
   | {status: 'idle'}
-  | {status: 'running'; title: string; progress: number; step: string; canCancel: boolean}
-  | {status: 'done'; result: ExportResult}
-  | {status: 'failed'; message: string};
+  | {
+      status: 'running';
+      title: string;
+      progress: number;
+      step: string;
+      canCancel: boolean;
+      meta?: JobTelemetryMeta;
+    }
+  | {status: 'done'; result: ExportResult; fromLinkDownload?: boolean}
+  | {
+      status: 'failed';
+      message: string;
+      title?: string;
+      isLinkFailure?: boolean;
+      reportCode?: string;
+      nextStep?: string;
+      meta?: JobTelemetryMeta;
+    }
+  | {status: 'cancelled'; title?: string; isDownload?: boolean};
 
 export type DownloadEngineId = 'builtin' | 'newpipe' | 'ytdlp_native' | 'cobalt';
 export type VideoQualityPref = 'best' | '1080p' | '720p' | '480p' | '360p';

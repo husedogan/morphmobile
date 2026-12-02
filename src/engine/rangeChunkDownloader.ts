@@ -1,4 +1,4 @@
-import {formatBytes} from '../data/models';
+import {JobTelemetryMeta, formatBytes} from '../data/models';
 import {isNativeApp} from './nativeBridge';
 
 /**
@@ -35,7 +35,7 @@ export interface RangeDownloadOptions {
   signal?: AbortSignal;
   /** Called right after probe succeeds so caller can enforce Wi-Fi / cellular byte limits */
   onProbeReady?: (probe: RangeProbeResult) => void;
-  onProgress?: (ratio: number, stepLabel: string) => void;
+  onProgress?: (ratio: number, stepLabel: string, meta?: JobTelemetryMeta) => void;
 }
 
 export interface RangeDownloadResult {
@@ -202,10 +202,17 @@ function chooseChunkSize(totalBytes: number, connections: number): number {
   return 4 * 1024 * 1024; // 4 MB chunks for large files
 }
 
-async function waitForOnlineOrDelay(ms: number, signal?: AbortSignal): Promise<void> {
+async function waitForOnlineOrDelay(
+  ms: number,
+  signal?: AbortSignal,
+  onTick?: (remainingMs: number, offline: boolean) => void
+): Promise<void> {
   if (signal?.aborted) throw new Error('Cancelled');
-  if (typeof navigator !== 'undefined' && navigator.onLine === false && typeof window !== 'undefined') {
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (isOffline && typeof window !== 'undefined') {
+    onTick?.(Math.max(ms, 8000), true);
     await new Promise<void>((resolve, reject) => {
+      const targetEnd = Date.now() + Math.max(ms, 8000);
       const onOnline = () => {
         cleanup();
         resolve();
@@ -214,6 +221,15 @@ async function waitForOnlineOrDelay(ms: number, signal?: AbortSignal): Promise<v
         cleanup();
         reject(new Error('Cancelled'));
       };
+      const tickTimer = globalThis.setInterval(() => {
+        const rem = Math.max(0, targetEnd - Date.now());
+        if (rem <= 0) {
+          cleanup();
+          resolve();
+          return;
+        }
+        onTick?.(rem, true);
+      }, 1000);
       const timer = globalThis.setTimeout(() => {
         cleanup();
         resolve();
@@ -222,12 +238,40 @@ async function waitForOnlineOrDelay(ms: number, signal?: AbortSignal): Promise<v
         window.removeEventListener('online', onOnline);
         signal?.removeEventListener('abort', onAbort);
         globalThis.clearTimeout(timer);
+        globalThis.clearInterval(tickTimer);
       };
       window.addEventListener('online', onOnline, {once: true});
       signal?.addEventListener('abort', onAbort, {once: true});
     });
     return;
   }
+
+  if (onTick && ms >= 900) {
+    const targetEnd = Date.now() + ms;
+    onTick(ms, false);
+    await new Promise<void>((resolve, reject) => {
+      const tickTimer = globalThis.setInterval(() => {
+        const rem = Math.max(0, targetEnd - Date.now());
+        if (rem > 0) onTick(rem, false);
+      }, 1000);
+      const timer = globalThis.setTimeout(() => {
+        cleanup();
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        cleanup();
+        reject(new Error('Cancelled'));
+      };
+      const cleanup = () => {
+        globalThis.clearTimeout(timer);
+        globalThis.clearInterval(tickTimer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      signal?.addEventListener('abort', onAbort, {once: true});
+    });
+    return;
+  }
+
   await new Promise<void>((resolve, reject) => {
     const timer = globalThis.setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
@@ -568,32 +612,59 @@ export async function downloadWithParallelRange(
     updatedAt: Date.now(),
   };
 
-  // Rolling speed tracker
+  // Rolling sliding-window speed tracker (smooth ~2.5s window instead of noisy whole-run jumps)
   const startTime = performance.now();
   let newlyDownloadedBytes = 0;
   const inFlightBytes = new Map<number, number>();
+  const speedWindow: Array<{ts: number; bytes: number}> = [];
   let lastReportTs = 0;
+  let lastReportedRatio = 0.22;
+  let activeRateLimitUntilMs = 0;
 
-  const reportProgress = (force = false) => {
-    const now = performance.now();
-    if (!force && now - lastReportTs < 140) return;
-    lastReportTs = now;
-
+  const computeCurrentProgress = (now: number) => {
     let activeInFlight = 0;
     inFlightBytes.forEach((v) => {
       activeInFlight += v;
     });
     const totalDone = Math.min(totalBytes, completedBytes + activeInFlight);
-    const elapsedSec = Math.max(0.15, (now - startTime) / 1000);
-    const speedBps = (newlyDownloadedBytes + activeInFlight) / elapsedSec;
+    const currentNewBytes = newlyDownloadedBytes + activeInFlight;
+    speedWindow.push({ts: now, bytes: currentNewBytes});
+    while (speedWindow.length > 2 && now - speedWindow[0].ts > 2600) {
+      speedWindow.shift();
+    }
+    let speedBps = 0;
+    if (speedWindow.length >= 2) {
+      const oldest = speedWindow[0];
+      const dtSec = (now - oldest.ts) / 1000;
+      const dBytes = Math.max(0, currentNewBytes - oldest.bytes);
+      if (dtSec >= 0.25) {
+        speedBps = dBytes / dtSec;
+      }
+    }
+    if (speedBps <= 0) {
+      const elapsedSec = Math.max(0.25, (now - startTime) / 1000);
+      speedBps = currentNewBytes / elapsedSec;
+    }
+    const ratio = Math.max(lastReportedRatio, Math.min(0.95, 0.22 + (totalDone / totalBytes) * 0.73));
+    lastReportedRatio = ratio;
+    return {totalDone, speedBps, ratio};
+  };
+
+  const reportProgress = (force = false) => {
+    const now = performance.now();
+    if (!force && now - lastReportTs < 160) return;
+    if (!force && Date.now() < activeRateLimitUntilMs) return;
+    lastReportTs = now;
+
+    const {totalDone, speedBps, ratio} = computeCurrentProgress(now);
     const remainBytes = Math.max(0, totalBytes - totalDone);
     const etaSec = speedBps > 1024 ? Math.ceil(remainBytes / speedBps) : 0;
 
     const speedLabel =
       speedBps >= 1024 * 1024
-        ? `${(speedBps / (1024 * 1024)).toFixed(1)} MB/s`
+        ? `${(speedBps / (1024 * 1024)).toFixed(1)} MB/${lang === 'tr' ? 'sn' : 's'}`
         : speedBps >= 1024
-          ? `${Math.round(speedBps / 1024)} KB/s`
+          ? `${Math.round(speedBps / 1024)} KB/${lang === 'tr' ? 'sn' : 's'}`
           : '';
     const etaLabel =
       etaSec > 0
@@ -608,14 +679,23 @@ export async function downloadWithParallelRange(
           : ` · Resumed (${resumedChunks})`
         : '';
 
-    const ratio = Math.min(0.95, 0.22 + (totalDone / totalBytes) * 0.73);
     const parts = [
       `${workerCount}× ${lang === 'tr' ? 'Parça' : 'Chunks'}`,
       `${formatBytes(totalDone)} / ${formatBytes(totalBytes)}`,
       speedLabel,
       etaLabel,
     ].filter(Boolean);
-    onProgress?.(ratio, `${parts.join(' · ')}${resumeTag}`);
+    onProgress?.(ratio, `${parts.join(' · ')}${resumeTag}`, {
+      isDownload: true,
+      phase: 'downloading',
+      filename: metaSnapshot.filename,
+      bytesLoaded: totalDone,
+      bytesTotal: totalBytes,
+      speedBps: speedBps > 0 ? speedBps : undefined,
+      segmentsDone: metaSnapshot.completedChunks,
+      segmentsTotal: totalChunks,
+      concurrency: workerCount,
+    });
   };
 
   reportProgress(true);
@@ -683,19 +763,74 @@ export async function downloadWithParallelRange(
             return;
           }
           // Honor Retry-After header for HTTP 429; otherwise exponential backoff + jitter
+          const isHttp429 = err instanceof RangeHttpError && err.status === 429;
           const retryHintMs =
             err instanceof RangeHttpError && err.retryAfterMs > 0 ? err.retryAfterMs : 0;
-          const baseBackoff =
-            err instanceof RangeHttpError && err.status === 429
-              ? Math.max(retryHintMs, 1500 * Math.pow(2, attempt - 1))
-              : Math.min(7000, 600 * Math.pow(2, attempt - 1));
+          const baseBackoff = isHttp429
+            ? Math.max(retryHintMs, 1500 * Math.pow(2, attempt - 1))
+            : Math.min(7000, 600 * Math.pow(2, attempt - 1));
           const backoffMs = Math.min(30_000, baseBackoff) + Math.floor(Math.random() * 350);
+          const untilMs = Date.now() + backoffMs;
+          if (isHttp429 && untilMs > activeRateLimitUntilMs) {
+            activeRateLimitUntilMs = untilMs;
+          }
           try {
-            await waitForOnlineOrDelay(backoffMs, workerAbort.signal);
+            await waitForOnlineOrDelay(backoffMs, workerAbort.signal, (remainingMs, offline) => {
+              const secLeft = Math.max(1, Math.ceil(remainingMs / 1000));
+              const {totalDone, ratio} = computeCurrentProgress(performance.now());
+              if (offline) {
+                onProgress?.(
+                  ratio,
+                  lang === 'tr'
+                    ? `Bağlantı bekleniyor (${secLeft} sn · deneme ${attempt}/${maxRetriesPerChunk})`
+                    : `Waiting for connection (${secLeft}s · attempt ${attempt}/${maxRetriesPerChunk})`,
+                  {
+                    isDownload: true,
+                    phase: 'offline_wait',
+                    filename: metaSnapshot.filename,
+                    bytesLoaded: totalDone,
+                    bytesTotal: totalBytes,
+                    segmentsDone: metaSnapshot.completedChunks,
+                    segmentsTotal: totalChunks,
+                    concurrency: workerCount,
+                    attempt,
+                    maxAttempts: maxRetriesPerChunk,
+                    retryAfterSec: secLeft,
+                    rateLimitUntilMs: Date.now() + remainingMs,
+                  }
+                );
+              } else if (isHttp429 && untilMs >= activeRateLimitUntilMs - 400) {
+                onProgress?.(
+                  ratio,
+                  lang === 'tr'
+                    ? `HTTP 429 hız sınırı · ${secLeft} sn bekleniyor (${attempt}/${maxRetriesPerChunk})`
+                    : `HTTP 429 rate limit · waiting ${secLeft}s (${attempt}/${maxRetriesPerChunk})`,
+                  {
+                    isDownload: true,
+                    phase: 'rate_limited',
+                    filename: metaSnapshot.filename,
+                    bytesLoaded: totalDone,
+                    bytesTotal: totalBytes,
+                    segmentsDone: metaSnapshot.completedChunks,
+                    segmentsTotal: totalChunks,
+                    concurrency: workerCount,
+                    httpStatus: 429,
+                    attempt,
+                    maxAttempts: maxRetriesPerChunk,
+                    retryAfterSec: secLeft,
+                    rateLimitUntilMs: Date.now() + remainingMs,
+                  }
+                );
+              }
+            });
           } catch (waitErr) {
             if (signal?.aborted) throw new Error('Cancelled');
             if (workerAbort.signal.aborted) return;
             throw waitErr;
+          } finally {
+            if (Date.now() >= activeRateLimitUntilMs) {
+              activeRateLimitUntilMs = 0;
+            }
           }
         }
       }

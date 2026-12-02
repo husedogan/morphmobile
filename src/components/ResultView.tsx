@@ -523,9 +523,12 @@ export const ResultView: React.FC<ResultViewProps> = ({
 export const ErrorView: React.FC<{
   message: string;
   lang: Lang;
+  title?: string;
+  reportCode?: string;
+  nextStep?: string;
   onDismiss: () => void;
   onShowToast?: (msg: string) => void;
-}> = ({message, lang, onDismiss, onShowToast}) => {
+}> = ({message, lang, title, reportCode, nextStep, onDismiss, onShowToast}) => {
   const [copied, setCopied] = React.useState(false);
   const [showDetails, setShowDetails] = React.useState(false);
   const [latestText, setLatestText] = React.useState<string>('');
@@ -565,8 +568,23 @@ export const ErrorView: React.FC<{
       <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 text-[var(--danger)]">
         <AlertTriangle className="h-7 w-7" />
       </div>
-      <h2 className="mt-5 break-normal text-xl font-bold text-[var(--ink)]">{t('ProcessFailed', lang)}</h2>
-      <p className="mt-2 break-words text-sm leading-relaxed text-[var(--muted)]">{message}</p>
+      <h2 className="mt-5 break-normal text-xl font-bold text-[var(--ink)]">
+        {title || t('ProcessFailed', lang)}
+      </h2>
+      {reportCode && (
+        <span className="font-mono-num mt-2 inline-flex items-center rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-text)]">
+          {lang === 'tr' ? `Rapor Kodu: ${reportCode}` : `Report Code: ${reportCode}`}
+        </span>
+      )}
+      <p className="mt-2.5 break-words text-sm leading-relaxed text-[var(--muted)]">{message}</p>
+      {nextStep && (
+        <div className="mt-3 w-full max-w-md rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-left text-xs leading-relaxed text-[var(--ink)]">
+          <span className="font-bold text-[var(--accent-text)]">
+            {lang === 'tr' ? 'Önerilen sonraki adım: ' : 'Suggested next step: '}
+          </span>
+          <span>{nextStep}</span>
+        </div>
+      )}
 
       <div className="mt-5 flex w-full max-w-sm flex-wrap items-center justify-center gap-2">
         <button

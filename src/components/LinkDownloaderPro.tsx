@@ -1298,10 +1298,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       (linkError.fromSniffer && linkError.referer ? linkError.referer : linkError.url).trim();
 
     return (
-      <div className="space-y-3 rounded-3xl border border-amber-500/35 bg-amber-500/8 p-4">
+      <div
+        id="morph-link-error-card"
+        className="space-y-3 rounded-3xl border border-amber-500/35 bg-amber-500/8 p-4"
+      >
         <div className="flex items-start justify-between gap-2.5">
           <div className="flex min-w-0 items-start gap-2.5">
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-amber-500/18 text-amber-400">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-amber-500/18 text-amber-700 dark:text-amber-300">
               <AlertTriangle className="h-4 w-4" />
             </div>
             <div className="min-w-0">
@@ -1353,7 +1356,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 onClick={() =>
                   retryFailedLink(linkError.fromSniffer ? 'builtin' : undefined, true)
                 }
-                className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-amber-400/60 bg-amber-500/18 px-3.5 py-2 text-left text-xs font-extrabold leading-snug break-normal text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-45"
+                className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-amber-500/55 bg-amber-500/16 px-3.5 py-2 text-left text-xs font-extrabold leading-snug break-normal text-amber-800 dark:text-amber-200 transition-colors hover:bg-amber-500/24 disabled:opacity-45"
               >
                 <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                 <span>
@@ -1625,9 +1628,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           {linkError && (() => {
             const isSimpleRateLimit = /429|Too Many Requests|hız sınırı/i.test(linkError.message);
             return (
-              <div className="space-y-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3 text-xs">
+              <div
+                id="morph-link-error-card"
+                className="space-y-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3 text-xs"
+              >
                 <div className="flex items-start gap-2.5">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
                   <div className="min-w-0 flex-1">
                     <p className="font-bold text-[var(--ink)]">
                       {isSimpleRateLimit
@@ -1661,7 +1667,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       onClick={() =>
                         retryFailedLink(linkError.fromSniffer ? 'builtin' : undefined, true)
                       }
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-500/18 px-3 text-xs font-extrabold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-45"
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-500/55 bg-amber-500/16 px-3 text-xs font-extrabold text-amber-800 dark:text-amber-200 transition-colors hover:bg-amber-500/24 disabled:opacity-45"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       <span>{isTr ? '1× Yavaş Modda Tekrar Dene' : 'Retry 1× Slow Mode'}</span>

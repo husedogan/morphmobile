@@ -326,6 +326,33 @@ html[data-corners="soft"] .rounded-xl {
   will-change: transform;
 }
 
+@keyframes morph-indeterminate-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
+}
+
+.morph-indeterminate-bar {
+  width: 34%;
+  animation: morph-indeterminate-slide 1.35s ease-in-out infinite;
+  will-change: transform;
+}
+
+html.reduce-motion .morph-indeterminate-bar,
+html.reduce-motion .morph-progress-sheen {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .morph-indeterminate-bar,
+  .morph-progress-sheen {
+    animation: none !important;
+  }
+}
+
 @keyframes morph-flame-flicker {
   0%,
   100% {
