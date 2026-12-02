@@ -1315,11 +1315,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       {category === 'appearance' && (
         <div className="mt-4 space-y-4">
           {/* Compact Top Bar: Language + Simple Mode */}
-          <section className="grid grid-cols-1 divide-y divide-[var(--line)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+          <section className="grid grid-cols-1 divide-y divide-[var(--line)]/65 overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
             {/* Language Switcher */}
-            <div className="flex items-center justify-between gap-3 px-4 py-3">
-              <span className="text-xs font-bold text-[var(--ink)]">{t('Language', lang)}</span>
-              <div className="inline-flex gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
+            <div className="flex min-h-[60px] items-center justify-between gap-3 px-4 py-3">
+              <span className="text-sm font-bold text-[var(--ink)]">{t('Language', lang)}</span>
+              <div className="inline-flex gap-1 rounded-xl bg-[var(--inset)] p-1 ring-1 ring-[var(--line)]/70">
                 {(
                   [
                     ['tr', 'Türkçe'],
@@ -1333,10 +1333,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onChangePrefs((p) => ({...p, lang: code}))}
-                      className={`min-h-[34px] rounded-lg border px-3 text-xs font-bold transition-all whitespace-nowrap break-normal ${
+                      className={`min-h-[36px] rounded-lg px-3 text-xs font-bold transition-all whitespace-nowrap break-normal ${
                         active
-                          ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          ? 'bg-[var(--surface)] text-[var(--accent-text)] shadow-sm ring-1 ring-[var(--accent)]/45'
+                          : 'bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                       }`}
                     >
                       {label}
@@ -1364,23 +1364,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               }}
               aria-pressed={simpleMode}
               data-active={simpleMode ? 'true' : 'false'}
-              className="morph-setting-row flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+              className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3 text-left"
             >
-              <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex min-w-0 items-center gap-3">
                 <span
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
                     simpleMode
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'bg-[var(--inset)] text-[var(--muted)]'
                   }`}
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Sparkles className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="text-xs font-bold leading-snug text-[var(--ink)]">
+                  <p className="text-sm font-bold leading-snug text-[var(--ink)]">
                     {lang === 'tr' ? 'Basit Mod' : 'Simple Mode'}
                   </p>
-                  <p className="text-[10.5px] leading-snug text-[var(--muted)]">
+                  <p className="break-normal text-[11px] leading-snug text-[var(--muted)]">
                     {lang === 'tr' ? 'Sade arayüzü açar' : 'Minimal clean UI'}
                   </p>
                 </div>
@@ -1428,17 +1428,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                <div className="inline-flex gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
+                <div className="inline-flex gap-1 rounded-xl bg-[var(--inset)] p-1 ring-1 ring-[var(--line)]/70">
                   <button
                     type="button"
                     onClick={() => onChangePrefs((p) => ({...p, theme: 'system'}))}
                     aria-pressed={prefs.theme === 'system'}
                     title={t('ThemeModeSystem', lang)}
                     aria-label={t('ThemeModeSystem', lang)}
-                    className={`flex h-8 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-95 ${
+                    className={`flex h-8 w-9 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 ${
                       prefs.theme === 'system'
-                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                        ? 'bg-[var(--surface)] text-[var(--accent-text)] shadow-sm ring-1 ring-[var(--accent)]/45'
+                        : 'bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     <Monitor className="h-4 w-4" />
@@ -1450,10 +1450,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     aria-pressed={dayNightSelected}
                     title={dayNightActionLabel}
                     aria-label={dayNightActionLabel}
-                    className={`flex h-8 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-95 ${
+                    className={`flex h-8 w-9 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 ${
                       dayNightSelected
-                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                        ? 'bg-[var(--surface)] text-[var(--accent-text)] shadow-sm ring-1 ring-[var(--accent)]/45'
+                        : 'bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -1463,7 +1463,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAllThemes((v) => !v)}
-                  className="min-h-[38px] rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] whitespace-nowrap"
+                  className="min-h-[40px] rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]/60 whitespace-nowrap"
                 >
                   {showAllThemes
                     ? lang === 'tr' ? 'Daralt' : 'Less'
@@ -1611,13 +1611,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
             return (
               <section className="overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
-                {/* Collapsible Header with Live Combined Preview + Inline Visibility Switch */}
+                {/* Collapsible Header with Live Combined Preview + Clean Inline Visibility Switch */}
                 <div className="flex items-center gap-2 px-4 py-3.5 sm:px-5">
                   <button
                     type="button"
                     aria-expanded={wheelExpanded}
                     onClick={() => setWheelExpanded((v) => !v)}
-                    className="flex min-w-0 flex-1 items-center gap-3 text-left transition-opacity hover:opacity-90"
+                    className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left transition-opacity hover:opacity-90"
                   >
                     <div
                       className={`flex h-11 shrink-0 items-center justify-center ${
@@ -1658,16 +1658,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       </span>
                     </div>
                     <div className="min-w-0 flex-1">
-                      <h2 className="text-sm font-bold leading-snug text-[var(--ink)] sm:text-[15px]">
+                      <h2 className="break-normal text-sm font-bold leading-snug text-[var(--ink)] sm:text-[15px]">
                         {t('WheelFabSectionTitle', lang)}
                       </h2>
-                      <p className="mt-0.5 text-[11px] font-medium leading-snug text-[var(--muted)]">
-                        {activeOuterMeta ? (lang === 'tr' ? activeOuterMeta.titleTr : activeOuterMeta.titleEn) : ''}
-                        {' · '}
-                        {activeInnerMeta ? (lang === 'tr' ? activeInnerMeta.titleTr : activeInnerMeta.titleEn) : ''}
-                        {' · '}
-                        {lang === 'tr' ? activeMenuStyleMeta.titleTr : activeMenuStyleMeta.titleEn}
-                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[10.5px] font-medium leading-snug text-[var(--muted)]">
+                        {[
+                          activeOuterMeta ? (lang === 'tr' ? activeOuterMeta.titleTr : activeOuterMeta.titleEn) : '',
+                          activeInnerMeta ? (lang === 'tr' ? activeInnerMeta.titleTr : activeInnerMeta.titleEn) : '',
+                          lang === 'tr' ? activeMenuStyleMeta.titleTr : activeMenuStyleMeta.titleEn,
+                        ]
+                          .filter(Boolean)
+                          .map((part, idx) => (
+                            <span key={`${part}-${idx}`} className="inline-flex items-center gap-1 whitespace-nowrap">
+                              {idx > 0 && <span aria-hidden="true" className="opacity-55">·</span>}
+                              <span>{part}</span>
+                            </span>
+                          ))}
+                      </div>
                     </div>
                   </button>
 
@@ -1683,11 +1690,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         nextEnabled ? t('QuickWheelEnabledToast', lang) : t('QuickWheelDisabledToast', lang)
                       );
                     }}
-                    className="flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] py-1.5 pl-2.5 pr-1.5 transition-colors hover:border-[var(--accent)]/50"
+                    className="flex min-h-[44px] shrink-0 items-center justify-center rounded-xl px-1 transition-opacity active:opacity-80"
                   >
-                    <span className="text-[11px] font-semibold text-[var(--ink)]">
-                      {wheelEnabled ? (lang === 'tr' ? 'Açık' : 'On') : lang === 'tr' ? 'Gizli' : 'Off'}
-                    </span>
                     <span className="morph-switch" data-checked={wheelEnabled ? 'true' : 'false'}>
                       <span className="morph-switch-thumb" />
                     </span>
@@ -1698,7 +1702,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     aria-expanded={wheelExpanded}
                     aria-label={t('WheelFabSectionTitle', lang)}
                     onClick={() => setWheelExpanded((v) => !v)}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
                   >
                     <ChevronDown
                       className={`h-4 w-4 transition-transform duration-200 ${
@@ -1892,7 +1896,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       {lang === 'tr' ? activeMenuStyleMeta.titleTr : activeMenuStyleMeta.titleEn}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-3 gap-2">
                     {WHEEL_MENU_STYLES.map((styleItem) => {
                       const selected = activeMenuStyle === styleItem.id;
                       const styleTitle = lang === 'tr' ? styleItem.titleTr : styleItem.titleEn;
@@ -1902,22 +1906,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           type="button"
                           title={lang === 'tr' ? styleItem.descTr : styleItem.descEn}
                           aria-label={styleTitle}
+                          aria-pressed={selected}
                           onClick={() =>
                             onChangePrefs((p) => ({
                               ...p,
                               wheelMenuStyle: styleItem.id,
                             }))
                           }
-                          className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-center transition-colors active:scale-[0.96] ${
+                          className={`flex min-h-[60px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.96] ${
                             selected
-                              ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                              : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
+                              : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                           }`}
                         >
-                          <svg viewBox="0 0 28 28" fill="none" className="h-5.5 w-5.5 shrink-0">
+                          <svg viewBox="0 0 28 28" fill="none" className="h-6 w-6 shrink-0">
                             {renderWheelMenuStylePreviewSvg(styleItem.id)}
                           </svg>
-                          <span className="break-normal text-[11px] font-semibold leading-tight [hyphens:none]">
+                          <span className="whitespace-nowrap break-normal text-[11px] font-semibold leading-none [hyphens:none]">
                             {styleTitle}
                           </span>
                         </button>
@@ -2523,100 +2528,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               })}
             </div>
 
-            {/* Compact Single-Row Engine & Module Status List */}
-            <div className="mt-4 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
-              <div className="flex items-center justify-between border-b border-[var(--line)]/70 px-3.5 py-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
-                  {lang === 'tr' ? 'Motor & Modül Durumu' : 'Engine & Module Status'}
-                </span>
-                <span className="font-mono-num text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  {isNativeApp() ? 'APK' : 'WEB'}
-                </span>
-              </div>
-              <div className="divide-y divide-[var(--line)]/50">
-                {[
-                  {
-                    name: 'Morph Core',
-                    role: lang === 'tr' ? 'Dahili medya & dönüştürme' : 'Built-in media & conversion',
-                    ready: true,
-                    status: lang === 'tr' ? 'Hazır' : 'Ready',
-                    tag: `v${APP_VERSION}`,
-                  },
-                  {
-                    name: 'HLS Native',
-                    role: lang === 'tr' ? 'M3U8 akış & paralel indirme' : 'M3U8 stream & parallel download',
-                    ready: isNativeApp(),
-                    status: isNativeApp() ? (lang === 'tr' ? 'Hazır' : 'Ready') : 'APK',
-                    tag: isNativeApp() ? 'Android' : 'Web',
-                  },
-                  {
-                    name: 'yt-dlp',
-                    role: lang === 'tr' ? 'Çoklu platform video çözücü' : 'Multi-platform video extractor',
-                    ready: Boolean(engineCards?.ytdlp_native?.installed),
-                    status: engineCards?.ytdlp_native?.installed
-                      ? lang === 'tr'
-                        ? 'Hazır'
-                        : 'Ready'
-                      : isNativeApp()
-                        ? lang === 'tr'
-                          ? 'Kurulum'
-                          : 'Install'
-                        : 'APK',
-                    tag: engineCards?.ytdlp_native?.version || 'Native',
-                  },
-                  {
-                    name: 'NewPipe',
-                    role: lang === 'tr' ? 'Hafif yayın & ses çıkarıcı' : 'Lightweight stream extractor',
-                    ready: Boolean(engineCards?.newpipe?.installed),
-                    status: engineCards?.newpipe?.installed
-                      ? lang === 'tr'
-                        ? 'Hazır'
-                        : 'Ready'
-                      : isNativeApp()
-                        ? lang === 'tr'
-                          ? 'Pasif'
-                          : 'Off'
-                        : 'APK',
-                    tag: engineCards?.newpipe?.version || 'Native',
-                  },
-                  {
-                    name: 'FFmpeg WASM',
-                    role: lang === 'tr' ? 'Tarayıcı içi video & ses motoru' : 'In-browser video & audio engine',
-                    ready: true,
-                    status: lang === 'tr' ? 'Hazır' : 'Ready',
-                    tag: 'WASM',
-                  },
-                  {
-                    name: lang === 'tr' ? 'PDF Motoru' : 'PDF Engine',
-                    role: lang === 'tr' ? 'İmza, redaksiyon & düzenleme' : 'Sign, redact & organize',
-                    ready: true,
-                    status: lang === 'tr' ? 'Hazır' : 'Ready',
-                    tag: 'Offline',
-                  },
-                ].map((mod) => (
-                  <div key={mod.name} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[var(--ink)]">{mod.name}</p>
-                      <p className="text-[11px] leading-snug text-[var(--muted)]">{mod.role}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="font-mono-num text-[10px] font-medium text-[var(--muted)]">
-                        {mod.tag}
-                      </span>
-                      <span
-                        className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                          mod.ready
-                            ? 'border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent-text)]'
-                            : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
-                        }`}
-                      >
-                        {mod.status}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
           </section>
 
           {/* 2. Smart Download Preferences (Quality, Speed & Data Controls) */}

@@ -4,7 +4,6 @@ import {
   ArrowLeftRight,
   ArrowUp,
   Check,
-  ChevronRight,
   Cpu,
   Download,
   Eye,
@@ -307,7 +306,6 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                 {lang === 'tr' ? 'Bağlantı yapıştır, video veya ses indir' : 'Paste a link to save video or audio'}
               </p>
             </div>
-            <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)]" />
           </button>
 
           {/* Library Shortcut (only when files exist) */}
@@ -321,7 +319,6 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
               <span className="flex-1 text-sm font-bold text-[var(--ink)]">
                 {t('Library', lang)} ({exportCount})
               </span>
-              <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)]" />
             </button>
           )}
         </div>
@@ -667,7 +664,6 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
               {t('DownloadLinkDesc', lang)}
             </p>
           </div>
-          <ChevronRight className="h-4.5 w-4.5 shrink-0 text-[var(--muted)]" />
         </button>
 
         {/* Library & History Shortcut */}
@@ -681,7 +677,6 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
             <span className="flex-1 text-xs font-semibold text-[var(--ink)]">
               {t('Library', lang)} · {exportCount} {t('HistoryRecords', lang)}
             </span>
-            <ChevronRight className="h-4.5 w-4.5 shrink-0 text-[var(--muted)]" />
           </button>
         )}
 

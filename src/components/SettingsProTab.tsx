@@ -179,25 +179,24 @@ export const SettingsAccordionCard: React.FC<{
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="flex min-h-[42px] min-w-0 flex-1 items-center gap-3 text-left transition-opacity hover:opacity-90"
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left transition-opacity hover:opacity-90"
         >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-soft)]/70 text-[var(--accent-text)]">
             {icon}
           </div>
           <div className="min-w-0 flex-1">
-            <h2 className="text-sm font-bold leading-snug text-[var(--ink)] sm:text-[15px]">
+            <h2 className="break-normal text-sm font-bold leading-snug text-[var(--ink)] sm:text-[15px]">
               {title}
             </h2>
-            {badge && (
-              <p className="mt-0.5 text-[11px] font-semibold leading-snug text-[var(--accent-text)]">
+            {badge ? (
+              <p className="mt-0.5 break-normal text-[11px] font-semibold leading-snug text-[var(--accent-text)]">
                 {badge}
               </p>
-            )}
-            {subtitle && (
-              <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+            ) : subtitle ? (
+              <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
                 {subtitle}
               </p>
-            )}
+            ) : null}
           </div>
         </button>
 
@@ -208,7 +207,7 @@ export const SettingsAccordionCard: React.FC<{
           aria-expanded={open}
           aria-label={title}
           onClick={() => setOpen((v) => !v)}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
         >
           <ChevronDown
             className={`h-4 w-4 transition-transform duration-200 ${
@@ -219,7 +218,10 @@ export const SettingsAccordionCard: React.FC<{
       </div>
 
       {open && (
-        <div className="border-t border-[var(--line)]/75 px-4 pb-4 pt-3.5 sm:px-5 sm:pb-5">
+        <div className="border-t border-[var(--line)]/70 px-4 pb-4 pt-3.5 sm:px-5 sm:pb-5">
+          {badge && subtitle && (
+            <p className="mb-3 text-[11px] leading-snug text-[var(--muted)]">{subtitle}</p>
+          )}
           {children}
         </div>
       )}

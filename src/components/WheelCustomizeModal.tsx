@@ -301,7 +301,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                   })()}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-3 gap-2">
                 {WHEEL_MENU_STYLES.map((styleItem) => {
                   const selected = menuStyle === styleItem.id;
                   const styleTitle = lang === 'tr' ? styleItem.titleTr : styleItem.titleEn;
@@ -309,17 +309,18 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                     <button
                       key={styleItem.id}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => onChangeMenuStyle(styleItem.id)}
-                      className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-center transition-colors active:scale-[0.97] ${
+                      className={`flex min-h-[58px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.97] ${
                         selected
-                          ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
+                          : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                       }`}
                     >
-                      <svg viewBox="0 0 28 28" fill="none" className="h-5 w-5 shrink-0">
+                      <svg viewBox="0 0 28 28" fill="none" className="h-6 w-6 shrink-0">
                         {renderWheelMenuStylePreviewSvg(styleItem.id)}
                       </svg>
-                      <span className="break-normal text-[11px] font-semibold leading-tight [hyphens:none]">
+                      <span className="whitespace-nowrap break-normal text-[11px] font-semibold leading-none [hyphens:none]">
                         {styleTitle}
                       </span>
                     </button>

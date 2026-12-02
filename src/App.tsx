@@ -3413,7 +3413,7 @@ export default function App() {
               !hasBlockingOverlay && (
                 <nav
                   aria-label={lang === 'tr' ? 'Alt gezinme' : 'Bottom navigation'}
-                  className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--line)]/70 bg-[var(--paper)]/95 px-4 px-safe pt-1 pb-[calc(var(--morph-safe-bottom)+0.35rem)] backdrop-blur-md md:hidden [@media(max-height:500px)]:hidden"
+                  className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--line)]/75 bg-[var(--paper)]/95 px-4 px-safe pt-1.5 pb-[calc(var(--morph-safe-bottom)+0.45rem)] backdrop-blur-md md:hidden [@media(max-height:500px)]:hidden"
                 >
                   {(
                     [
@@ -3426,18 +3426,24 @@ export default function App() {
                       <button
                         key={id}
                         type="button"
+                        aria-current={active ? 'page' : undefined}
                         onClick={() => setTab(id)}
-                        className={`relative flex min-h-[44px] flex-1 flex-col items-center justify-center gap-1 py-1 text-[11px] font-semibold transition-colors ${
+                        className={`flex min-h-[50px] flex-1 flex-col items-center justify-center gap-1 py-0.5 text-[11px] font-semibold transition-colors active:scale-[0.97] ${
                           active
                             ? 'text-[var(--accent-text)]'
                             : 'text-[var(--muted)] hover:text-[var(--ink)]'
                         }`}
                       >
-                        {active && (
-                          <span className="absolute top-0 h-[2px] w-8 rounded-full bg-[var(--accent)]" />
-                        )}
-                        <Icon className="h-[18px] w-[18px]" />
-                        <span>{label}</span>
+                        <span
+                          className={`flex h-7 w-14 items-center justify-center rounded-full border transition-all ${
+                            active
+                              ? 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                              : 'border-transparent bg-transparent'
+                          }`}
+                        >
+                          <Icon className="h-[18px] w-[18px]" />
+                        </span>
+                        <span className="leading-none">{label}</span>
                       </button>
                     );
                   })}
