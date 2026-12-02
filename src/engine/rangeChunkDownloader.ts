@@ -204,7 +204,7 @@ function chooseChunkSize(totalBytes: number, connections: number): number {
 
 async function waitForOnlineOrDelay(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) throw new Error('Cancelled');
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false && typeof window !== 'undefined') {
     await new Promise<void>((resolve, reject) => {
       const onOnline = () => {
         cleanup();
@@ -214,14 +214,14 @@ async function waitForOnlineOrDelay(ms: number, signal?: AbortSignal): Promise<v
         cleanup();
         reject(new Error('Cancelled'));
       };
-      const timer = window.setTimeout(() => {
+      const timer = globalThis.setTimeout(() => {
         cleanup();
         resolve();
       }, Math.max(ms, 8000));
       const cleanup = () => {
         window.removeEventListener('online', onOnline);
         signal?.removeEventListener('abort', onAbort);
-        window.clearTimeout(timer);
+        globalThis.clearTimeout(timer);
       };
       window.addEventListener('online', onOnline, {once: true});
       signal?.addEventListener('abort', onAbort, {once: true});
@@ -229,12 +229,12 @@ async function waitForOnlineOrDelay(ms: number, signal?: AbortSignal): Promise<v
     return;
   }
   await new Promise<void>((resolve, reject) => {
-    const timer = window.setTimeout(() => {
+    const timer = globalThis.setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
       resolve();
     }, ms);
     const onAbort = () => {
-      window.clearTimeout(timer);
+      globalThis.clearTimeout(timer);
       reject(new Error('Cancelled'));
     };
     signal?.addEventListener('abort', onAbort, {once: true});
@@ -254,6 +254,73 @@ function parseFilenameFromUrl(urlStr: string): string {
   return '';
 }
 
+export class RangeHttpError extends Error {
+  status: number;
+  retryAfterMs: number;
+  nonRetryable: boolean;
+
+  constructor(status: number, retryAfterMs = 0, message?: string) {
+    super(message || `HTTP ${status}`);
+    this.name = 'RangeHttpError';
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+    this.nonRetryable = status === 401 || status === 403 || status === 404 || status === 410;
+  }
+}
+
+export class RangePayloadError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RangePayloadError';
+  }
+}
+
+function parseRetryAfterHeaderMs(headerVal: string | null): number {
+  if (!headerVal) return 0;
+  const trimmed = headerVal.trim();
+  if (!trimmed) return 0;
+  const sec = Number(trimmed);
+  if (Number.isFinite(sec) && sec >= 0) {
+    return Math.min(30_000, Math.round(sec * 1000));
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    return Math.max(0, Math.min(30_000, parsedDate - Date.now()));
+  }
+  return 0;
+}
+
+function looksLikeDisguisedErrorBytes(bytes: Uint8Array, contentType: string): boolean {
+  const ct = (contentType || '').toLowerCase();
+  if (ct.includes('text/html') || ct.includes('application/xhtml')) return true;
+  if (bytes.byteLength === 0) return true;
+  try {
+    const sample = new TextDecoder('utf-8', {fatal: false})
+      .decode(bytes.subarray(0, Math.min(512, bytes.byteLength)))
+      .replace(/^\uFEFF/, '')
+      .trimStart()
+      .toLowerCase();
+    if (
+      sample.startsWith('<!doctype') ||
+      sample.startsWith('<html') ||
+      sample.startsWith('<head') ||
+      sample.startsWith('<body') ||
+      sample.includes('cf-browser-verification') ||
+      sample.includes('just a moment') ||
+      sample.startsWith('{"error"') ||
+      sample.startsWith('{"detail"') ||
+      sample.startsWith('{"message"') ||
+      sample.startsWith('{"status":"fail"') ||
+      sample.startsWith('{"require_login"')
+    ) {
+      return true;
+    }
+  } catch {
+    // ignore decode issues
+  }
+  return false;
+}
+
 export async function probeRemoteRange(
   url: string,
   headers?: Record<string, string>,
@@ -268,6 +335,8 @@ export async function probeRemoteRange(
         signal,
       });
       if (!r.ok) return null;
+      const rCt = (r.headers.get('content-type') || '').toLowerCase();
+      if (!rCt.includes('application/json')) return null;
       const data = (await r.json()) as RangeProbeResult;
       return data?.ok ? data : null;
     } catch {
@@ -318,7 +387,8 @@ async function fetchRangeBytes(
   end: number,
   headers: Record<string, string> | undefined,
   signal?: AbortSignal,
-  onChunkBytes?: (delta: number) => void
+  onChunkBytes?: (delta: number) => void,
+  chunkIndex = 0
 ): Promise<ArrayBuffer> {
   let res: Response;
   if (!isNativeApp()) {
@@ -339,16 +409,40 @@ async function fetchRangeBytes(
     });
   }
 
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
   if (res.status !== 206 && res.status !== 200) {
-    throw new Error(`HTTP ${res.status}`);
+    const retryAfterMs = parseRetryAfterHeaderMs(res.headers.get('retry-after'));
+    let detailMsg = '';
+    if (ct.includes('application/json')) {
+      try {
+        const j = (await res.json()) as {detail?: string};
+        if (j?.detail) detailMsg = j.detail;
+      } catch {
+        // ignore JSON parse failure
+      }
+    }
+    throw new RangeHttpError(res.status, retryAfterMs, detailMsg || `HTTP ${res.status}`);
+  }
+  if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+    throw new RangePayloadError('Sunucu medya yerine HTML sayfası döndürdü.');
   }
   const expectedLen = end - start + 1;
 
   if (!res.body) {
     const buf = await res.arrayBuffer();
+    const view = new Uint8Array(buf);
+    if (view.byteLength === 0) {
+      throw new RangePayloadError('Sunucu boş (0 B) parça döndürdü.');
+    }
+    if (chunkIndex === 0 && looksLikeDisguisedErrorBytes(view, ct)) {
+      throw new RangePayloadError('Sunucu medya yerine HTML/hata yanıtı döndürdü.');
+    }
     onChunkBytes?.(buf.byteLength);
     if (res.status === 200 && buf.byteLength > expectedLen) {
       return buf.slice(start, end + 1);
+    }
+    if (buf.byteLength !== expectedLen) {
+      throw new Error(`Incomplete chunk (${buf.byteLength}/${expectedLen})`);
     }
     return buf;
   }
@@ -374,6 +468,9 @@ async function fetchRangeBytes(
     reader.releaseLock();
   }
 
+  if (got === 0) {
+    throw new RangePayloadError('Sunucu boş (0 B) parça döndürdü.');
+  }
   const merged = new Uint8Array(got);
   let offset = 0;
   for (const p of pieces) {
@@ -381,6 +478,9 @@ async function fetchRangeBytes(
     offset += p.byteLength;
   }
 
+  if (chunkIndex === 0 && looksLikeDisguisedErrorBytes(merged, ct)) {
+    throw new RangePayloadError('Sunucu medya yerine HTML/hata yanıtı döndürdü.');
+  }
   if (res.status === 200 && merged.byteLength > expectedLen) {
     return merged.slice(start, end + 1).buffer;
   }
@@ -546,7 +646,8 @@ export async function downloadWithParallelRange(
             (delta) => {
               inFlightBytes.set(idx, (inFlightBytes.get(idx) || 0) + delta);
               reportProgress(false);
-            }
+            },
+            idx
           );
           inFlightBytes.delete(idx);
           buffers[idx] = buf;
@@ -561,8 +662,19 @@ export async function downloadWithParallelRange(
           break;
         } catch (err) {
           inFlightBytes.delete(idx);
-          if (workerAbort.signal.aborted || signal?.aborted) {
+          if (signal?.aborted) {
             throw new Error('Cancelled');
+          }
+          if (workerAbort.signal.aborted) {
+            return;
+          }
+          if (
+            err instanceof RangePayloadError ||
+            (err instanceof RangeHttpError && err.nonRetryable)
+          ) {
+            fatalError = err;
+            workerAbort.abort();
+            return;
           }
           attempt += 1;
           if (attempt > maxRetriesPerChunk) {
@@ -570,9 +682,21 @@ export async function downloadWithParallelRange(
             workerAbort.abort();
             return;
           }
-          // Exponential backoff + jitter for shaky connections
-          const backoffMs = Math.min(7000, 600 * Math.pow(2, attempt - 1)) + Math.floor(Math.random() * 350);
-          await waitForOnlineOrDelay(backoffMs, workerAbort.signal);
+          // Honor Retry-After header for HTTP 429; otherwise exponential backoff + jitter
+          const retryHintMs =
+            err instanceof RangeHttpError && err.retryAfterMs > 0 ? err.retryAfterMs : 0;
+          const baseBackoff =
+            err instanceof RangeHttpError && err.status === 429
+              ? Math.max(retryHintMs, 1500 * Math.pow(2, attempt - 1))
+              : Math.min(7000, 600 * Math.pow(2, attempt - 1));
+          const backoffMs = Math.min(30_000, baseBackoff) + Math.floor(Math.random() * 350);
+          try {
+            await waitForOnlineOrDelay(backoffMs, workerAbort.signal);
+          } catch (waitErr) {
+            if (signal?.aborted) throw new Error('Cancelled');
+            if (workerAbort.signal.aborted) return;
+            throw waitErr;
+          }
         }
       }
       if (!success && !fatalError) {
@@ -585,7 +709,17 @@ export async function downloadWithParallelRange(
 
   try {
     const poolSize = Math.min(workerCount, Math.max(1, pendingIndices.length));
-    await Promise.all(Array.from({length: poolSize}, () => runWorker()));
+    try {
+      await Promise.all(Array.from({length: poolSize}, () => runWorker()));
+    } catch (poolErr) {
+      if (signal?.aborted) {
+        throw new Error('Cancelled');
+      }
+      if (fatalError) {
+        throw fatalError;
+      }
+      throw poolErr;
+    }
 
     if (signal?.aborted) {
       throw new Error('Cancelled');
@@ -602,13 +736,21 @@ export async function downloadWithParallelRange(
       parts.push(b);
     }
 
-    // All chunks assembled cleanly — delete checkpoint cache
+    const blob = new Blob(parts, {type: probe.contentType || 'application/octet-stream'});
+    if (blob.size <= 0) {
+      throw new RangePayloadError('İndirilen dosya boş (0 B).');
+    }
+    const headBytes = new Uint8Array(await blob.slice(0, 512).arrayBuffer());
+    if (looksLikeDisguisedErrorBytes(headBytes, probe.contentType || '')) {
+      throw new RangePayloadError('İndirilen içerik geçerli bir dosya yerine HTML/hata yanıtı döndürdü.');
+    }
+
+    // All chunks assembled & validated cleanly — delete checkpoint cache
     if (db) {
       await idbDeleteCheckpoint(db, resumeKey, totalChunks);
     }
 
     const elapsedSec = Math.max(0.1, (performance.now() - startTime) / 1000);
-    const blob = new Blob(parts, {type: probe.contentType || 'application/octet-stream'});
     reportProgress(true);
 
     return {

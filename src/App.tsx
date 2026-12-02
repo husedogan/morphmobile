@@ -66,6 +66,7 @@ import {
   isSupportedMediaUrl,
   loadDownloadHistory,
   saveDownloadHistoryEntry,
+  updateDownloadHistoryStatus,
 } from './engine/linkMetadata';
 import {fileExtLower, isRichDocumentExt} from './engine/previewParsers';
 import {importMorphPackage} from './engine/projectStorage';
@@ -133,7 +134,12 @@ import {
   savePrefs,
   subscribeLibraryChanges,
 } from './engine/libraryDb';
-import {LinkDownloadError, downloadBuiltInLink, getDownloadEngineLabel} from './engine/linkDownloader';
+import {
+  LinkDownloadError,
+  downloadBuiltInLink,
+  getDownloadEngineLabel,
+  sanitizeEngineErrorMessage,
+} from './engine/linkDownloader';
 import type {LinkDownloadFailureState} from './components/LinkDownloaderPro';
 import {applyScreenOrientationPref} from './engine/morphEnginesBridge';
 import {
@@ -1324,7 +1330,7 @@ export default function App() {
           {
             referer: options.referer,
             origin: options.origin,
-            cookie: options.cookie,
+            cookie: options.cookie || options.cookies,
             userAgent: options.userAgent,
             audioUrl: options.audioUrl,
             pairedAudioUrl: options.pairedAudioUrl,
@@ -1332,10 +1338,19 @@ export default function App() {
             forceHls: options.forceHls === '1',
             skipHtmlSniff: options.skipHtmlSniff === '1',
             rateLimited: rateLimitedOverride,
+            trimStart: options.trimStart,
+            trimEnd: options.trimEnd,
+            sponsorBlock: Boolean(options.sponsorBlock),
+            subtitles: Boolean(options.subtitles && options.subtitles !== 'off'),
+            embedChapters: options.embedChapters === '1',
+            embedMetadata: options.embedMetadata === '1',
           }
         );
         await saveExportItems([item]);
         prependLibraryItems([item]);
+        if (cleanUrl && prefs.proDlSaveHistory !== false) {
+          updateDownloadHistoryStatus(cleanUrl, 'completed', {title: item.name});
+        }
         const autoCat = applyAutoCategorization([item], prefs.proDlAutoCategorize !== false);
 
         if (isQueueItem) {
@@ -1372,16 +1387,30 @@ export default function App() {
       } catch (err) {
         if (isQueueItem) {
           if (ctrl.signal.aborted) {
+            if (cleanUrl && prefs.proDlSaveHistory !== false) {
+              updateDownloadHistoryStatus(cleanUrl, 'cancelled');
+            }
             throw new Error('Cancelled');
+          }
+          if (cleanUrl && prefs.proDlSaveHistory !== false) {
+            const qErr = err instanceof Error ? sanitizeEngineErrorMessage(err.message, lang) : '';
+            updateDownloadHistoryStatus(cleanUrl, 'failed', {errorMsg: qErr});
           }
           throw err;
         }
         activeServerJobIdRef.current = null;
         if (ctrl.signal.aborted) {
+          if (cleanUrl && prefs.proDlSaveHistory !== false) {
+            updateDownloadHistoryStatus(cleanUrl, 'cancelled');
+          }
           setJob({status: 'idle'});
           return;
         }
-        const message = err instanceof Error ? err.message : t('ProcessFailed', lang);
+        const rawMessage = err instanceof Error ? err.message : t('ProcessFailed', lang);
+        const message = sanitizeEngineErrorMessage(rawMessage, lang);
+        if (cleanUrl && prefs.proDlSaveHistory !== false) {
+          updateDownloadHistoryStatus(cleanUrl, 'failed', {errorMsg: message});
+        }
         const triedEngines =
           err instanceof LinkDownloadError
             ? err.meta.triedEngines
@@ -1399,7 +1428,7 @@ export default function App() {
           isSocial,
           referer: options.referer,
           origin: options.origin,
-          cookie: options.cookie,
+          cookie: options.cookie || options.cookies,
           userAgent: options.userAgent,
           audioUrl: options.audioUrl,
           pairedAudioUrl: options.pairedAudioUrl,

@@ -109,6 +109,13 @@ export class DiagnosticSession {
 
   finish(status: DiagnosticStatus, opts?: {outputBytes?: number; error?: string}): DownloadDiagnosticReport {
     const {host, sample} = sanitizeDiagnosticUrl(this.init.rawUrl);
+    const cleanErr = opts?.error
+      ? opts.error
+          .replace(/Deprecated Feature:[\s\S]*?(?=WARNING:|ERROR:|HTTP|$)/gi, '')
+          .replace(/WARNING:\s*ffmpeg-location[^\n]*(?:\n|$)/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : undefined;
     const report: DownloadDiagnosticReport = {
       id: this.id,
       createdAt: Date.now(),
@@ -131,7 +138,7 @@ export class DiagnosticSession {
       status,
       elapsedMs: Date.now() - this.startedAt,
       outputBytes: opts?.outputBytes ?? 0,
-      error: opts?.error,
+      error: cleanErr || opts?.error,
       steps: [...this.steps],
     };
     saveDiagnosticReport(report);

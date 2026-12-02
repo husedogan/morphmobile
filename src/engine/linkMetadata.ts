@@ -69,6 +69,8 @@ export interface DownloadHistoryEntry {
   quality?: string;
   thumbnailUrl?: string;
   createdAt: number;
+  status?: 'completed' | 'failed' | 'cancelled';
+  errorMsg?: string;
 }
 
 export interface DownloadQueueItem {
@@ -185,11 +187,42 @@ export interface SmartLinkAnalysis {
   host: string;
   hintTr?: string;
   hintEn?: string;
+  verifiedMedia?: boolean;
+  fixedSourceQuality?: boolean;
+}
+
+export interface LinkInputValidationResult {
+  valid: boolean;
+  reason: 'empty' | 'multi_url' | 'unsupported_scheme' | 'malformed' | 'ok';
+  urls?: string[];
+  normalizedUrl?: string;
+}
+
+export function validateLinkInput(rawInput: string): LinkInputValidationResult {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return {valid: false, reason: 'empty'};
+
+  const extractedUrls = extractAllUrlsFromPastedText(trimmed);
+  if (extractedUrls.length >= 2) {
+    return {valid: false, reason: 'multi_url', urls: extractedUrls};
+  }
+
+  const schemeMatch = trimmed.match(/^([a-z][a-z0-9+.-]*):/i);
+  if (schemeMatch && !/^(https?)$/i.test(schemeMatch[1])) {
+    return {valid: false, reason: 'unsupported_scheme'};
+  }
+
+  const analysis = analyzeSmartLink(trimmed);
+  if (!analysis) {
+    return {valid: false, reason: 'malformed'};
+  }
+  return {valid: true, reason: 'ok', normalizedUrl: analysis.normalizedUrl};
 }
 
 export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
   const trimmed = rawInput.trim();
   if (!trimmed || trimmed.length < 4) return null;
+  if (/\s/.test(trimmed)) return null;
 
   const candidate = /^https?:\/\//i.test(trimmed)
     ? trimmed
@@ -201,31 +234,35 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
   let u: URL;
   try {
     u = new URL(candidate);
-    if (!u.hostname.includes('.')) return null;
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname.includes('.')) return null;
   } catch {
     return null;
   }
 
   const host = u.hostname.toLowerCase().replace(/^(?:www|m|mobile)\./, '');
   const path = u.pathname.toLowerCase();
-  const normalizedUrl = u.toString();
+  // Preserve signed/expiring query tokens verbatim instead of letting URL.toString() re-encode parameters
+  const normalizedUrl = candidate;
 
   // 1. Direct media / file extensions
   const extMatch = path.match(/\.([a-z0-9]{2,5})$/i);
   const ext = extMatch?.[1]?.toLowerCase() || '';
   if (['mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi', 'm3u8', 'mpd'].includes(ext)) {
+    const isAdaptive = ext === 'm3u8' || ext === 'mpd';
     return {
       valid: true,
       normalizedUrl,
       platformId: 'direct_video',
       platformName: host,
       contentKind: 'video',
-      contentTypeTr: ext === 'm3u8' || ext === 'mpd' ? 'Canlı / HLS Akışı' : `Doğrudan Video (${ext.toUpperCase()})`,
-      contentTypeEn: ext === 'm3u8' || ext === 'mpd' ? 'HLS / DASH Stream' : `Direct Video (${ext.toUpperCase()})`,
+      contentTypeTr: isAdaptive ? 'Canlı / HLS Akışı' : `Doğrudan Video (${ext.toUpperCase()})`,
+      contentTypeEn: isAdaptive ? 'HLS / DASH Stream' : `Direct Video (${ext.toUpperCase()})`,
       accentHex: '#38BDF8',
       suggestedFormat: 'video',
       badgeText: ext.toUpperCase(),
       host,
+      verifiedMedia: true,
+      fixedSourceQuality: !isAdaptive,
     };
   }
   if (['mp3', 'm4a', 'wav', 'ogg', 'flac', 'aac', 'opus'].includes(ext)) {
@@ -241,6 +278,8 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       suggestedFormat: 'audio',
       badgeText: ext.toUpperCase(),
       host,
+      verifiedMedia: true,
+      fixedSourceQuality: true,
     };
   }
   if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'svg'].includes(ext)) {
@@ -256,6 +295,8 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       suggestedFormat: 'thumbnail',
       badgeText: ext.toUpperCase(),
       host,
+      verifiedMedia: true,
+      fixedSourceQuality: true,
     };
   }
   if (
@@ -294,6 +335,8 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       suggestedFormat: 'file',
       badgeText: ext.toUpperCase(),
       host,
+      verifiedMedia: true,
+      fixedSourceQuality: true,
     };
   }
 
@@ -368,6 +411,9 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
         badgeText: 'LIST',
         videoId,
         host,
+        verifiedMedia: true,
+        hintTr: 'Oynatma listeleri yalnızca Android yt-dlp motorunda tam indirilir; tekil video bağlantısı daha kararlıdır.',
+        hintEn: 'Full playlists require the Android yt-dlp engine; single video links work across all modes.',
       };
     }
     return {
@@ -383,6 +429,7 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       badgeText: 'HD',
       videoId,
       host,
+      verifiedMedia: true,
     };
   }
 
@@ -502,6 +549,9 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       suggestedFormat: 'audio',
       badgeText: 'AUDIO',
       host,
+      verifiedMedia: false,
+      hintTr: 'Spotify ses akışları DRM korumalıdır; indirme yalnızca desteklenen bir yedek motor/çözücü yanıt verirse çalışır.',
+      hintEn: 'Spotify audio is DRM-protected; download works only if a configured backup resolver supports the track.',
     };
   }
 
@@ -595,6 +645,7 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
   // 12. Twitch
   if (host === 'twitch.tv' || host.endsWith('.twitch.tv')) {
     const isClip = host.startsWith('clips.') || path.includes('/clip/');
+    const isLive = !isClip && !path.includes('/videos/');
     return {
       valid: true,
       normalizedUrl,
@@ -607,6 +658,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       suggestedFormat: 'video',
       badgeText: isClip ? 'CLIP' : 'VOD',
       host,
+      verifiedMedia: isClip,
+      hintTr: isLive
+        ? 'Canlı Twitch yayınları için Android yt-dlp veya Akış Avcısı gerekebilir.'
+        : undefined,
+      hintEn: isLive
+        ? 'Live Twitch streams may require Android yt-dlp or Stream Sniffer.'
+        : undefined,
     };
   }
 
@@ -624,6 +682,7 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       suggestedFormat: 'video',
       badgeText: 'VIDEO',
       host,
+      verifiedMedia: true,
     };
   }
 
@@ -691,33 +750,50 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
                               : host.includes('turbobit')
                                 ? 'Turbobit'
                                 : 'Nitroflare';
+    const isMega = cloudName === 'MEGA';
+    const needsDebrid = cloudName === 'Rapidgator' || cloudName === 'Turbobit' || cloudName === 'Nitroflare';
     return {
       valid: true,
       normalizedUrl,
       platformId: 'cloud',
       platformName: cloudName,
       contentKind: 'file',
-      contentTypeTr: 'Doğrudan Bulut Dosyası',
-      contentTypeEn: 'Direct Cloud File',
+      contentTypeTr: 'Bulut / Barındırıcı Dosyası',
+      contentTypeEn: 'Cloud / Hoster File',
       accentHex: '#38BDF8',
       suggestedFormat: 'file',
       badgeText: 'CLOUD',
       host,
+      verifiedMedia: !isMega && !needsDebrid,
+      fixedSourceQuality: true,
+      hintTr: isMega
+        ? 'MEGA bağlantıları istemci şifre çözme gerektirdiğinden her ortamda çözümlenemeyebilir.'
+        : needsDebrid
+          ? `${cloudName} bağlantıları için Ayarlar bölümünde Debrid API anahtarı veya Akış Avcısı gerekebilir.`
+          : undefined,
+      hintEn: isMega
+        ? 'MEGA links use client-side encryption and may not resolve directly on all platforms.'
+        : needsDebrid
+          ? `${cloudName} links may require a Debrid API key in Settings or Stream Sniffer.`
+          : undefined,
     };
   }
 
-  // 15. Generic web link
+  // 15. Generic web link — domain/URL parsed cleanly, but playable/direct media NOT yet verified
   return {
     valid: true,
     normalizedUrl,
     platformId: 'web',
     platformName: host,
     contentKind: 'video',
-    contentTypeTr: 'Web Medya Bağlantısı',
-    contentTypeEn: 'Web Media Link',
+    contentTypeTr: 'Web Sayfası (Doğrulanmadı)',
+    contentTypeEn: 'Webpage (Unverified)',
     accentHex: '#818CF8',
     suggestedFormat: 'video',
     host,
+    verifiedMedia: false,
+    hintTr: 'Bağlantı biçimi geçerli ancak doğrudan medya akışı doğrulanmadı. Sayfa içinde video varsa Akış Avcısı sekmesi önerilir.',
+    hintEn: 'URL format is valid, but direct media is not verified yet. Use Stream Sniffer if the page embeds a player.',
   };
 }
 
@@ -754,20 +830,49 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
   if (!/^https?:\/\/\S+/i.test(url)) return null;
   const {platform, videoId} = detectPlatformFromUrl(url);
 
-  // Direct file probe
-  if (/\.(mp4|webm|mov|mkv|mp3|m4a|wav|ogg|flac|m3u8|jpg|jpeg|png|webp)(\?|$)/i.test(url)) {
+  // Direct file probe (browser HEAD -> CapacitorHttp on APK -> /api/probe-media on Web server)
+  if (/\.(mp4|webm|mov|mkv|mp3|m4a|wav|ogg|flac|m3u8|pdf|zip|rar|7z|apk|jpg|jpeg|png|webp)(\?|$)/i.test(url)) {
     const fileName = decodeURIComponent(url.split('?')[0].split('/').pop() || 'media');
     let directBytes: number | undefined;
     let directMime: string | undefined;
-    try {
-      const head = await fetch(url, {method: 'HEAD', signal});
-      if (head.ok) {
-        const len = Number(head.headers.get('content-length') || '0');
+
+    if (isNativeApp()) {
+      try {
+        const len = await probeDirectContentLength(url, {'User-Agent': BROWSER_USER_AGENT}, {useNativeFetch: true, signal});
         if (len > 0) directBytes = len;
-        directMime = head.headers.get('content-type') || undefined;
+      } catch {
+        // Ignore probe failure
       }
-    } catch {
-      // CORS may block HEAD; keep filename fallback
+    } else {
+      try {
+        const head = await fetch(url, {method: 'HEAD', signal});
+        if (head.ok) {
+          const len = Number(head.headers.get('content-length') || '0');
+          if (len > 0) directBytes = len;
+          directMime = head.headers.get('content-type') || undefined;
+        }
+      } catch {
+        // CORS may block HEAD on Web; try server /api/probe-media safely if available
+      }
+      if (!directBytes) {
+        try {
+          const probeRes = await fetch('/api/probe-media', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({url}),
+            signal,
+          });
+          if (probeRes.ok && (probeRes.headers.get('content-type') || '').includes('application/json')) {
+            const p = (await probeRes.json()) as {ok?: boolean; isHtml?: boolean; sizeBytes?: number; contentType?: string};
+            if (p?.ok && !p.isHtml) {
+              if (p.sizeBytes && p.sizeBytes > 0) directBytes = p.sizeBytes;
+              if (p.contentType) directMime = p.contentType;
+            }
+          }
+        } catch {
+          // Static PWA / offline — ignore gracefully
+        }
+      }
     }
     return {
       url,
@@ -1117,10 +1222,18 @@ export function extractMediaUrlsFromText(
 export function parseCurlSniffInput(rawText: string): SniffedMediaItem | null {
   const trimmed = rawText.trim();
   if (!/^curl\s+/i.test(trimmed)) return null;
+  const decodeAnsiC = (s: string) =>
+    s
+      .replace(/\\n/g, '\n')
+      .replace(/\\r/g, '\r')
+      .replace(/\\t/g, '\t')
+      .replace(/\\'/g, "'")
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, '\\');
   const cleaned = trimmed.replace(/\\\r?\n/g, ' ').replace(/\^\r?\n/g, ' ');
   const urlMatch =
-    cleaned.match(/curl\s+(?:-[a-zA-Z]+\s+(?:'[^']*'|"[^"]*"|\S+)\s+)*['"]?(https?:\/\/[^'"\s]+)['"]?/i) ||
-    cleaned.match(/['"](https?:\/\/[^'"\s]+)['"]/i) ||
+    cleaned.match(/curl\s+(?:-[a-zA-Z]+\s+(?:\$?'[^']*'|"[^"]*"|\S+)\s+)*\$?['"]?(https?:\/\/[^'"\s]+)['"]?/i) ||
+    cleaned.match(/\$?['"](https?:\/\/[^'"\s]+)['"]/i) ||
     cleaned.match(/(https?:\/\/[^\s'"]+)/i);
   const url = urlMatch?.[1]?.trim();
   if (!url || !/^https?:\/\//i.test(url)) return null;
@@ -1130,10 +1243,10 @@ export function parseCurlSniffInput(rawText: string): SniffedMediaItem | null {
   let cookie = '';
   let userAgent = '';
 
-  const headerRe = /(?:-H|--header)\s+(['"])([^'"]+)\1/gi;
+  const headerRe = /(?:-H|--header)\s+\$?(['"])((?:\\.|(?!\1)[^\\])*)\1/gi;
   let hm: RegExpExecArray | null;
   while ((hm = headerRe.exec(cleaned)) !== null) {
-    const line = hm[2];
+    const line = decodeAnsiC(hm[2]);
     const colon = line.indexOf(':');
     if (colon <= 0) continue;
     const key = line.slice(0, colon).trim().toLowerCase();
@@ -1143,10 +1256,10 @@ export function parseCurlSniffInput(rawText: string): SniffedMediaItem | null {
     else if (key === 'cookie') cookie = val;
     else if (key === 'user-agent') userAgent = val;
   }
-  const cookieFlag = cleaned.match(/(?:-b|--cookie)\s+(['"])([^'"]+)\1/i);
-  if (!cookie && cookieFlag?.[2]) cookie = cookieFlag[2].trim();
-  const uaFlag = cleaned.match(/(?:-A|--user-agent)\s+(['"])([^'"]+)\1/i);
-  if (!userAgent && uaFlag?.[2]) userAgent = uaFlag[2].trim();
+  const cookieFlag = cleaned.match(/(?:-b|--cookie)\s+\$?(['"])((?:\\.|(?!\1)[^\\])*)\1/i);
+  if (!cookie && cookieFlag?.[2]) cookie = decodeAnsiC(cookieFlag[2]).trim();
+  const uaFlag = cleaned.match(/(?:-A|--user-agent)\s+\$?(['"])((?:\\.|(?!\1)[^\\])*)\1/i);
+  if (!userAgent && uaFlag?.[2]) userAgent = decodeAnsiC(uaFlag[2]).trim();
 
   const lower = url.split('?')[0].toLowerCase();
   const isHls = /\.m3u8(?:[?#&]|$)|\/hls2?\/|master\.txt|chunklist|playlist/i.test(url);
@@ -1740,16 +1853,18 @@ export async function probeSniffedStreamInfo(
           if (nextLine) {
             try {
               const absUrl = new URL(nextLine, item.url).toString();
-              const height = rMatch?.[1] ? rMatch[1].split('x')[1] : '';
-              const matchedAudio =
-                (audGrpMatch?.[1] ? audioGroups.get(audGrpMatch[1]) : undefined) || defaultAudioUrl || undefined;
-              variants.push({
-                label: height ? `${height}p` : bw > 0 ? `${Math.round(bw / 1000)}k` : `Akış ${variants.length + 1}`,
-                url: absUrl,
-                audioUrl: matchedAudio,
-                bandwidth: bw || undefined,
-                resolution: rMatch?.[1],
-              });
+              if (!variants.some((v) => v.url === absUrl)) {
+                const height = rMatch?.[1] ? rMatch[1].split('x')[1] : '';
+                const matchedAudio =
+                  (audGrpMatch?.[1] ? audioGroups.get(audGrpMatch[1]) : undefined) || defaultAudioUrl || undefined;
+                variants.push({
+                  label: height ? `${height}p` : bw > 0 ? `${Math.round(bw / 1000)}k` : `Akış ${variants.length + 1}`,
+                  url: absUrl,
+                  audioUrl: matchedAudio,
+                  bandwidth: bw || undefined,
+                  resolution: rMatch?.[1],
+                });
+              }
             } catch {
               // ignore bad variant url
             }
@@ -1760,6 +1875,16 @@ export async function probeSniffedStreamInfo(
           }
         }
         variants.sort((a, b) => (b.bandwidth || 0) - (a.bandwidth || 0));
+        // Disambiguate colliding resolution labels using bitrate
+        const labelFreq = new Map<string, number>();
+        for (const v of variants) {
+          labelFreq.set(v.label, (labelFreq.get(v.label) || 0) + 1);
+        }
+        for (const v of variants) {
+          if ((labelFreq.get(v.label) || 0) > 1 && v.bandwidth && v.bandwidth > 0) {
+            v.label = `${v.label} · ${(v.bandwidth / 1_000_000).toFixed(1)} Mbps`;
+          }
+        }
         if (bestVariantRel) {
           try {
             mediaUrl = new URL(bestVariantRel, item.url).toString();
@@ -1839,7 +1964,9 @@ export function loadDownloadHistory(): DownloadHistoryEntry[] {
   }
 }
 
-export function saveDownloadHistoryEntry(entry: Omit<DownloadHistoryEntry, 'id' | 'createdAt'>): DownloadHistoryEntry[] {
+export function saveDownloadHistoryEntry(
+  entry: Omit<DownloadHistoryEntry, 'id' | 'createdAt'>
+): DownloadHistoryEntry[] {
   const cleanUrl = (entry.url || '').trim();
   if (!cleanUrl) return loadDownloadHistory();
   const safeThumb =
@@ -1852,11 +1979,41 @@ export function saveDownloadHistoryEntry(entry: Omit<DownloadHistoryEntry, 'id' 
       ...entry,
       url: cleanUrl,
       thumbnailUrl: safeThumb,
+      status: entry.status ?? 'completed',
       id: `dlh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       createdAt: Date.now(),
     },
     ...current,
   ].slice(0, 40);
+  try {
+    localStorage.setItem(DL_HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // ignore quota error
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(DL_HISTORY_UPDATED_EVENT));
+  }
+  return next;
+}
+
+export function updateDownloadHistoryStatus(
+  url: string,
+  status: 'completed' | 'failed' | 'cancelled',
+  opts?: {title?: string; errorMsg?: string}
+): DownloadHistoryEntry[] {
+  const cleanUrl = url.trim();
+  if (!cleanUrl) return loadDownloadHistory();
+  const current = loadDownloadHistory();
+  const idx = current.findIndex((e) => e.url.trim() === cleanUrl);
+  if (idx < 0) return current;
+  const updated: DownloadHistoryEntry = {
+    ...current[idx],
+    status,
+    title: opts?.title?.trim() || current[idx].title,
+    errorMsg: status === 'completed' ? undefined : opts?.errorMsg?.slice(0, 140),
+  };
+  const next = [...current];
+  next[idx] = updated;
   try {
     localStorage.setItem(DL_HISTORY_KEY, JSON.stringify(next));
   } catch {

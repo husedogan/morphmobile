@@ -775,8 +775,24 @@ async function startServer() {
         headers: mergedUpstreamHeaders,
       });
       if (!upstream.ok) {
-        res.status(isSocial ? 422 : 502).json({
-          detail: isSocial ? buildBlockedSocialDetail() : `Uzak sunucu yanıt vermedi (HTTP ${upstream.status}).`,
+        const retryAfter = upstream.headers.get('retry-after');
+        if (retryAfter) res.setHeader('Retry-After', retryAfter);
+        const passStatus =
+          upstream.status === 429 ||
+          upstream.status === 401 ||
+          upstream.status === 403 ||
+          upstream.status === 404
+            ? upstream.status
+            : isSocial
+              ? 422
+              : 502;
+        res.status(passStatus).json({
+          detail:
+            upstream.status === 429
+              ? `Uzak sunucu hız sınırına takıldı (HTTP 429${retryAfter ? `, Retry-After: ${retryAfter}` : ''}).`
+              : isSocial
+                ? buildBlockedSocialDetail()
+                : `Uzak sunucu yanıt vermedi (HTTP ${upstream.status}).`,
         });
         return;
       }
@@ -1704,13 +1720,15 @@ async function startServer() {
                     (audGrpMatch?.[1] ? audioGroups.get(audGrpMatch[1]) : undefined) ||
                     defaultAudioUrl ||
                     undefined;
-                  variants.push({
-                    label,
-                    url: absVariant,
-                    audioUrl: matchedAudio,
-                    bandwidth: bw,
-                    resolution: resMatch?.[1],
-                  });
+                  if (!variants.some((v) => v.url === absVariant)) {
+                    variants.push({
+                      label,
+                      url: absVariant,
+                      audioUrl: matchedAudio,
+                      bandwidth: bw,
+                      resolution: resMatch?.[1],
+                    });
+                  }
                 } catch {
                   // ignore bad variant url
                 }
@@ -1718,6 +1736,15 @@ async function startServer() {
             }
           }
           variants.sort((a, b) => (b.bandwidth || 0) - (a.bandwidth || 0));
+          const labelCounts = new Map<string, number>();
+          for (const v of variants) {
+            labelCounts.set(v.label, (labelCounts.get(v.label) || 0) + 1);
+          }
+          for (const v of variants) {
+            if ((labelCounts.get(v.label) || 0) > 1 && v.bandwidth) {
+              v.label = `${v.label} · ${(v.bandwidth / 1_000_000).toFixed(1)} Mbps`;
+            }
+          }
         }
       } else {
         await probeRes.body?.cancel().catch(() => {});
@@ -1797,8 +1824,18 @@ async function startServer() {
       });
 
       if (upstream.status !== 206 && upstream.status !== 200) {
+        const retryAfter = upstream.headers.get('retry-after');
         await upstream.body?.cancel().catch(() => {});
-        res.status(502).json({detail: `Upstream HTTP ${upstream.status}`});
+        if (retryAfter) res.setHeader('Retry-After', retryAfter);
+        const passStatus =
+          upstream.status === 429 ||
+          upstream.status === 401 ||
+          upstream.status === 403 ||
+          upstream.status === 404 ||
+          upstream.status === 410
+            ? upstream.status
+            : 502;
+        res.status(passStatus).json({detail: `Upstream HTTP ${upstream.status}`});
         return;
       }
 

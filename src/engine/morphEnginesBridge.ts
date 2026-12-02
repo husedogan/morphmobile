@@ -103,6 +103,12 @@ export interface MorphEnginesPlugin {
     cookie?: string;
     userAgent?: string;
     rateLimited?: boolean;
+    trimStart?: string;
+    trimEnd?: string;
+    sponsorBlock?: boolean;
+    subtitles?: boolean;
+    embedChapters?: boolean;
+    embedMetadata?: boolean;
   }): Promise<NativeYtDlpDownloadResult>;
   downloadHlsToMp4(options: {
     url: string;
@@ -741,6 +747,9 @@ export async function resolveViaCobaltEngine(
       const parsed = parseCobaltJson(v7Text);
       if (parsed) return parsed;
     }
+    if (v10Res.status === 429 || v7Res.status === 429) {
+      throw new Error('Cobalt sunucusu çok fazla istek döndürdü (HTTP 429). Kısa süre sonra tekrar dene.');
+    }
     throw new Error(`Cobalt sunucusu geçerli akış döndürmedi (HTTP ${v10Res.status}/${v7Res.status}).`);
   }
 
@@ -756,9 +765,21 @@ export async function resolveViaCobaltEngine(
     }),
     signal,
   });
+  const proxyCt = (proxyRes.headers.get('content-type') || '').toLowerCase();
   const text = await proxyRes.text();
+  if (proxyCt.includes('text/html') || (!proxyRes.ok && text.trimStart().toLowerCase().startsWith('<'))) {
+    throw new Error(
+      'Bu statik PWA ortamında /api/cobalt-proxy sunucusu yok. Node sunucusu ile çalıştırın veya Android APK kullanın.'
+    );
+  }
   if (!proxyRes.ok) {
     let detail = `Cobalt HTTP ${proxyRes.status}`;
+    if (proxyRes.status === 429) {
+      const ra = proxyRes.headers.get('retry-after');
+      detail = ra
+        ? `Cobalt hız sınırı (HTTP 429 · ${ra} sn sonra tekrar dene).`
+        : 'Cobalt sunucusu hız sınırı döndürdü (HTTP 429).';
+    }
     try {
       const errObj = JSON.parse(text);
       if (errObj?.detail) detail = errObj.detail;

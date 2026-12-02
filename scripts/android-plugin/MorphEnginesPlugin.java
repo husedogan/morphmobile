@@ -994,8 +994,13 @@ public class MorphEnginesPlugin extends Plugin {
 
             int status = conn.getResponseCode();
             if (status < 200 || status >= 300) {
+                long retryMs = parseRetryAfterMs(conn);
                 conn.disconnect();
-                throw new IOException("Medya akışı HTTP " + status + " döndürdü.");
+                throw new HttpStatusException(status, retryMs);
+            }
+            if (isHtmlHeadBytes(null, 0, conn.getContentType())) {
+                conn.disconnect();
+                throw new IOException("Medya akışı yerine HTML/koruma sayfası döndü.");
             }
 
             boolean isPartial = (status == HttpURLConnection.HTTP_PARTIAL);
@@ -1019,6 +1024,7 @@ public class MorphEnginesPlugin extends Plugin {
                 append = false;
             }
 
+            boolean firstBlock = !append;
             try (
                 InputStream in = conn.getInputStream();
                 FileOutputStream out = new FileOutputStream(destFile, append)
@@ -1028,6 +1034,12 @@ public class MorphEnginesPlugin extends Plugin {
                 long lastEmit = 0L;
                 while ((r = in.read(buf)) != -1) {
                     if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                    if (firstBlock) {
+                        firstBlock = false;
+                        if (isHtmlHeadBytes(buf, r, conn.getContentType())) {
+                            throw new IOException("Medya akışı yerine HTML/koruma yanıtı döndü.");
+                        }
+                    }
                     out.write(buf, 0, r);
                     downloaded += r;
                     long now = System.currentTimeMillis();
@@ -1040,6 +1052,9 @@ public class MorphEnginesPlugin extends Plugin {
                 conn.disconnect();
             }
 
+            if (downloaded <= 0L) {
+                throw new IOException("Medya akışı boş (0 B) yanıt döndürdü.");
+            }
             if (onProgress != null) {
                 onProgress.onProgress(downloaded, totalBytes);
             }
@@ -1784,15 +1799,22 @@ public class MorphEnginesPlugin extends Plugin {
         if (ct.contains("text/html") || ct.contains("application/xhtml")) return true;
         if (head != null && len > 0) {
             String s = new String(head, 0, Math.min(len, 512), StandardCharsets.UTF_8)
+                .replace("\uFEFF", "")
                 .trim()
                 .toLowerCase(Locale.ROOT);
             if (
                 s.startsWith("<!doctype") ||
                 s.startsWith("<html") ||
                 s.startsWith("<head") ||
+                s.startsWith("<body") ||
                 s.contains("just a moment") ||
                 s.contains("challenge-platform") ||
-                s.contains("cf-browser-verification")
+                s.contains("cf-browser-verification") ||
+                s.startsWith("{\"error\"") ||
+                s.startsWith("{\"detail\"") ||
+                s.startsWith("{\"message\"") ||
+                s.startsWith("{\"status\":\"fail\"") ||
+                s.startsWith("{\"require_login\"")
             ) {
                 return true;
             }
@@ -2353,7 +2375,18 @@ public class MorphEnginesPlugin extends Plugin {
                                 } catch (IOException ioe) {
                                     if (chunkRead > 0) downloadedAtomic.addAndGet(-chunkRead);
                                     lastErr = ioe;
-                                    if (attempt < 3) Thread.sleep(500L * (attempt + 1));
+                                    if (ioe instanceof HttpStatusException) {
+                                        int hs = ((HttpStatusException) ioe).statusCode;
+                                        if (hs == 401 || hs == 403 || hs == 404 || hs == 410) {
+                                            break;
+                                        }
+                                    }
+                                    if (attempt < 3) {
+                                        long retryWait = (ioe instanceof HttpStatusException && ((HttpStatusException) ioe).statusCode == 429)
+                                            ? Math.max(((HttpStatusException) ioe).retryAfterMs, 1500L * (attempt + 1))
+                                            : 500L * (attempt + 1);
+                                        Thread.sleep(Math.min(20_000L, retryWait));
+                                    }
                                 } finally {
                                     if (cConn != null) cConn.disconnect();
                                 }
@@ -2604,6 +2637,12 @@ public class MorphEnginesPlugin extends Plugin {
         final String origin = call.getString("origin", "");
         final String explicitCookie = call.getString("cookie", "");
         final String customUa = call.getString("userAgent", "");
+        final String trimStart = call.getString("trimStart", "");
+        final String trimEnd = call.getString("trimEnd", "");
+        final String sponsorBlock = call.getString("sponsorBlock", "");
+        final String subtitles = call.getString("subtitles", "");
+        final boolean embedChapters = Boolean.TRUE.equals(call.getBoolean("embedChapters", false));
+        final boolean embedMetadata = Boolean.TRUE.equals(call.getBoolean("embedMetadata", false));
 
         final String trimmedUrl = url != null ? url.trim() : "";
         if (trimmedUrl.isEmpty() || !trimmedUrl.matches("(?i)^https?://.+") || trimmedUrl.startsWith("-")) {
@@ -2661,6 +2700,32 @@ public class MorphEnginesPlugin extends Plugin {
                     req.addOption("--user-agent", customUa.trim());
                 } else {
                     req.addOption("--user-agent", USER_AGENT);
+                }
+                if (trimStart != null && !trimStart.trim().isEmpty() && trimEnd != null && !trimEnd.trim().isEmpty()) {
+                    String sClean = trimStart.trim().replaceAll("[^0-9:.,]", "");
+                    String eClean = trimEnd.trim().replaceAll("[^0-9:.,]", "");
+                    if (!sClean.isEmpty() && !eClean.isEmpty()) {
+                        req.addOption("--download-sections", "*" + sClean + "-" + eClean);
+                    }
+                }
+                if (sponsorBlock != null && !sponsorBlock.trim().isEmpty()) {
+                    String sbClean = sponsorBlock.trim().replaceAll("[^a-zA-Z0-9_,\\-]", "");
+                    if (!sbClean.isEmpty()) {
+                        req.addOption("--sponsorblock-remove", sbClean);
+                    }
+                }
+                if (subtitles != null && !subtitles.trim().isEmpty() && !"off".equalsIgnoreCase(subtitles.trim())) {
+                    String subLang = "auto".equalsIgnoreCase(subtitles.trim()) ? "tr,en" : subtitles.trim().replaceAll("[^a-zA-Z0-9_,\\-]", "");
+                    req.addOption("--write-subs");
+                    req.addOption("--write-auto-subs");
+                    if (!subLang.isEmpty()) req.addOption("--sub-langs", subLang);
+                    req.addOption("--embed-subs");
+                }
+                if (embedMetadata) {
+                    req.addOption("--embed-metadata");
+                }
+                if (embedChapters) {
+                    req.addOption("--embed-chapters");
                 }
                 req.addOption("-o", new File(stageDir, "%(title).80B.%(ext)s").getAbsolutePath());
 

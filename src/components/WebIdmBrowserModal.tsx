@@ -117,6 +117,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [loadingPage, setLoadingPage] = useState(Boolean(startUrl));
   const [challengeWarning, setChallengeWarning] = useState(false);
+  const [proxyUnavailable, setProxyUnavailable] = useState(false);
   const [dismissChallengeOverlay, setDismissChallengeOverlay] = useState(false);
 
   const [streams, setStreams] = useState<SniffedMediaItem[]>([]);
@@ -133,6 +134,14 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
   const seenUrlsRef = useRef<Set<string>>(new Set());
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const addressInputRef = useRef<HTMLInputElement | null>(null);
+  const probeAbortRef = useRef<AbortController>(new AbortController());
+
+  useEffect(() => {
+    const ctrl = probeAbortRef.current;
+    return () => {
+      ctrl.abort();
+    };
+  }, []);
 
   const probeOne = useCallback(
     async (item: SniffedMediaItem) => {
@@ -142,6 +151,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
         const info = await probeSniffedStreamInfo(item, {
           userAgent: customUserAgent?.trim() || item.userAgent,
           useNativeFetch: false,
+          signal: probeAbortRef.current.signal,
         });
         if (info.isHtmlJunk) {
           setStreams((prev) => prev.filter((p) => p.url !== item.url));
@@ -201,8 +211,21 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
     let cancelled = false;
     const controller = new AbortController();
     setChallengeWarning(false);
+    setProxyUnavailable(false);
     setDismissChallengeOverlay(false);
     setLoadingPage(true);
+
+    fetch('/api/ping', {signal: controller.signal})
+      .then((r) => {
+        const ct = (r.headers.get('content-type') || '').toLowerCase();
+        if (!cancelled && (!r.ok || !ct.includes('application/json'))) {
+          setProxyUnavailable(true);
+          setLoadingPage(false);
+        }
+      })
+      .catch(() => {
+        // Offline or network block; background scan continues
+      });
 
     void sniffMediaStreams(activeUrl, controller.signal, {
       followIframes: true,
@@ -643,16 +666,59 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
       {/* Main Browser Viewport */}
       <div className="relative flex-1 overflow-hidden bg-[#07070d]">
         {activeUrl ? (
-          <iframe
-            ref={iframeRef}
-            key={proxyIframeSrc}
-            src={proxyIframeSrc}
-            title={isTr ? 'Canlı Yakalama Tarayıcısı' : 'Live Capture Browser'}
-            sandbox="allow-scripts allow-forms allow-presentation allow-popups-to-escape-sandbox"
-            allow="autoplay; fullscreen; encrypted-media"
-            onLoad={() => setLoadingPage(false)}
-            className="h-full w-full border-0 bg-white"
-          />
+          proxyUnavailable ? (
+            <div className="flex h-full items-center justify-center p-4">
+              <div className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-2xl">
+                <div className="flex items-start gap-3.5">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/12 text-amber-400">
+                    <ShieldAlert className="h-6 w-6" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-[15px] font-extrabold tracking-tight text-[var(--ink)]">
+                      {isTr ? 'Canlı tarayıcı vekili bu PWA ortamında kapalı' : 'Live browser proxy unavailable in static PWA'}
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
+                      {isTr
+                        ? 'Statik web (PWA) barındırmasında sunucu tabanlı /api/idm-proxy rotası çalışmaz. Sayfayı kendi tarayıcında açıp F12 → Ağ sekmesinden .m3u8/.mp4 veya "Copy as cURL" kopyalayarak buraya yapıştırabilir ya da Android APK sürümünü kullanabilirsin.'
+                        : 'Static web (PWA) hosting does not run the /api/idm-proxy backend route. Open the site in your browser, copy the .m3u8/.mp4 URL or "Copy as cURL", and paste it below — or use the Android APK.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-4 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setCurlPanelOpen(true)}
+                    className="morph-accent-btn flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl text-xs font-extrabold shadow-md active:scale-[0.99]"
+                  >
+                    <Terminal className="h-4 w-4" />
+                    <span className="break-normal">
+                      {isTr ? 'Akış / cURL Yapıştır' : 'Paste Stream / cURL'}
+                    </span>
+                  </button>
+                  <a
+                    href={activeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                    <span>{isTr ? 'Yeni Sekmede Aç' : 'Open in Browser Tab'}</span>
+                  </a>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <iframe
+              ref={iframeRef}
+              key={proxyIframeSrc}
+              src={proxyIframeSrc}
+              title={isTr ? 'Canlı Yakalama Tarayıcısı' : 'Live Capture Browser'}
+              sandbox="allow-scripts allow-forms allow-presentation allow-popups-to-escape-sandbox"
+              allow="autoplay; fullscreen; encrypted-media"
+              onLoad={() => setLoadingPage(false)}
+              className="h-full w-full border-0 bg-white"
+            />
+          )
         ) : (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center">
             <div className="flex h-16 w-16 items-center justify-center rounded-3xl border border-[var(--line)] bg-[var(--surface)] text-[var(--accent)] shadow-xl">
@@ -670,7 +736,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
         )}
 
         {/* Modern Human-Verification Challenge Overlay (replaces stuck infinite verification spinners) */}
-        {challengeWarning && !dismissChallengeOverlay && activeUrl && (
+        {challengeWarning && !proxyUnavailable && !dismissChallengeOverlay && activeUrl && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#07070d]/92 p-4 backdrop-blur-md">
             <div className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-2xl">
               <div className="flex items-start gap-3.5">

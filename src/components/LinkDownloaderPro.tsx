@@ -70,6 +70,7 @@ import {
   saveDownloadHistoryEntry,
   saveDownloadQueue,
   sniffMediaStreams,
+  validateLinkInput,
 } from '../engine/linkMetadata';
 import {MorphEnginesNative, PartialDownloadEntry} from '../engine/morphEnginesBridge';
 import {isNativeApp} from '../engine/nativeBridge';
@@ -547,10 +548,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [copiedFullUrl, setCopiedFullUrl] = useState(false);
   const [webIdmBrowserUrl, setWebIdmBrowserUrl] = useState<string | null>(null);
   const urlHoldTimerRef = useRef<number | null>(null);
+  const probeAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     return () => {
       sniffAbortRef.current?.abort();
+      probeAbortRef.current?.abort();
     };
   }, []);
 
@@ -619,6 +622,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   }, [url, sbCats.join(','), prefs?.proDlLivePreview]);
 
   const activeEngine: DownloadEngineId = prefs?.downloadEngine ?? 'builtin';
+  const inputValidation = useMemo(() => validateLinkInput(url), [url]);
   const smartAnalysis = useMemo(
     () => (smartDetectEnabled ? analyzeSmartLink(url) : null),
     [url, smartDetectEnabled]
@@ -645,10 +649,16 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     [qualityChoices, quality]
   );
 
+  const hasExactSize = Boolean(meta?.directBytes && meta.directBytes > 0);
+  const hasDurationEstimate = !hasExactSize && Boolean(meta?.durationSec && meta.durationSec > 0);
+
   const estimatedBytes = useMemo(() => {
-    if (meta?.directBytes) return meta.directBytes;
+    if (meta?.directBytes && meta.directBytes > 0) return meta.directBytes;
     if (format === 'thumbnail') return 180 * 1024;
-    return estimateSizeByQuality(quality, meta?.durationSec ?? 210);
+    if (meta?.durationSec && meta.durationSec > 0) {
+      return estimateSizeByQuality(quality, meta.durationSec);
+    }
+    return 0;
   }, [meta, format, quality]);
 
   const predictedCategory = useMemo(() => {
@@ -710,7 +720,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     overrideQuality?: string,
     overrideEngine?: DownloadEngineId
   ) => {
-    const clean = (smartAnalysis?.normalizedUrl || url).trim();
+    if (!inputValidation.valid) return;
+    const clean = (inputValidation.normalizedUrl || smartAnalysis?.normalizedUrl || url).trim();
     if (!clean) return;
     onClearLinkError?.();
     const fmt = overrideFormat ?? format;
@@ -731,6 +742,41 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     void Promise.resolve(onRun(clean, opts)).finally(() => {
       if (isNativeApp()) void refreshPartialDownloads();
     });
+  };
+
+  const moveMultiPastedUrlsToQueue = (urls: string[]) => {
+    if (urls.length === 0) return;
+    setQueue((prev) => {
+      const existing = new Set(prev.map((q) => q.url));
+      const added: DownloadQueueItem[] = urls
+        .filter((u) => !existing.has(u))
+        .map((u) => {
+          const analysis = analyzeSmartLink(u);
+          const itemFormat: DownloadQueueItem['format'] =
+            analysis?.suggestedFormat ?? (format === 'audio' ? 'audio' : format === 'file' ? 'file' : 'video');
+          const itemQuality =
+            itemFormat === 'audio' ? (prefs?.proDlDefaultAudioQuality ?? 'mp3_320') : quality;
+          const platformLabel = analysis?.platformName ?? detectPlatformFromUrl(u).platform;
+          return {
+            id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            url: u,
+            title: `${platformLabel} · ${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 42)}`,
+            format: itemFormat,
+            quality: itemQuality,
+            selected: true,
+            status: 'pending',
+          };
+        });
+      const next = [...prev, ...added];
+      saveDownloadQueue(next);
+      return next;
+    });
+    setUrl('');
+    onClearLinkError?.();
+    if (!showQueueTab && onChangePrefs) {
+      onChangePrefs((p) => ({...p, expDlShowQueueTab: true}));
+    }
+    setActiveTab('queue');
   };
 
   // Queue helpers
@@ -914,18 +960,26 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       .filter((t) => !t.sizeBytes && !(t.variants && t.variants.length > 0))
       .slice(0, 10);
     if (targets.length === 0) return;
+
+    probeAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    probeAbortRef.current = ctrl;
+
     const initialFlags: Record<string, boolean> = {};
     targets.forEach((t) => {
       initialFlags[t.url] = true;
     });
     setProbingSizeUrls(initialFlags);
+
     await Promise.all(
       targets.map(async (item) => {
         try {
           const metaInfo = await probeSniffedStreamInfo(item, {
             userAgent: snifferUserAgent.trim() || item.userAgent || undefined,
             useNativeFetch: prefs?.expSnifferNativeFetch !== false,
+            signal: ctrl.signal,
           });
+          if (ctrl.signal.aborted) return;
           if (metaInfo.isHtmlJunk) {
             setSniffedItems((prev) => prev.filter((p) => p.url !== item.url));
             return;
@@ -935,17 +989,38 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             metaInfo.durationSec ||
             metaInfo.resolution ||
             metaInfo.isHls ||
+            metaInfo.isMasterHls ||
+            metaInfo.audioUrl ||
             (metaInfo.variants && metaInfo.variants.length > 0)
           ) {
-            setSniffedItems((prev) =>
-              prev.map((p) => (p.url === item.url ? {...p, ...metaInfo} : p))
-            );
+            setSniffedItems((prev) => {
+              const updated = prev.map((p) => (p.url === item.url ? {...p, ...metaInfo} : p));
+              // Remove duplicate standalone HLS child variant/audio entries covered by a probed Master HLS item
+              const childUrls = new Set<string>();
+              for (const entry of updated) {
+                if (entry.isMasterHls || (entry.variants && entry.variants.length > 0)) {
+                  if (entry.audioUrl) childUrls.add(entry.audioUrl);
+                  for (const v of entry.variants ?? []) {
+                    if (v.url && v.url !== entry.url) childUrls.add(v.url);
+                    if (v.audioUrl && v.audioUrl !== entry.url) childUrls.add(v.audioUrl);
+                  }
+                }
+              }
+              return childUrls.size > 0
+                ? sortSniffedStreams(updated.filter((p) => !childUrls.has(p.url)))
+                : updated;
+            });
           }
         } finally {
-          setProbingSizeUrls((prev) => ({...prev, [item.url]: false}));
+          if (!ctrl.signal.aborted) {
+            setProbingSizeUrls((prev) => ({...prev, [item.url]: false}));
+          }
         }
       })
     );
+    if (probeAbortRef.current === ctrl) {
+      probeAbortRef.current = null;
+    }
   };
 
   const cancelQuickSniff = () => {
@@ -1464,6 +1539,24 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </button>
             </div>
 
+            {url.trim().length > 0 && !inputValidation.valid && (
+              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs">
+                <p className="text-[11px] font-medium text-amber-200">
+                  {inputValidation.reason === 'multi_url'
+                    ? isTr
+                      ? `${inputValidation.urls?.length || 2} bağlantı algılandı.`
+                      : `${inputValidation.urls?.length || 2} links detected.`
+                    : inputValidation.reason === 'unsupported_scheme'
+                      ? isTr
+                        ? 'Yalnızca http:// veya https:// bağlantıları desteklenir.'
+                        : 'Only http:// and https:// links are supported.'
+                      : isTr
+                        ? 'Geçerli bir bağlantı adresi (ör. https://...) girin.'
+                        : 'Enter a valid URL (e.g. https://...).'}
+                </p>
+              </div>
+            )}
+
             {smartAnalysis && (
               <div className="mt-2.5 flex items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
                 <span
@@ -1628,7 +1721,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
           <button
             type="button"
-            disabled={!url.trim()}
+            disabled={!inputValidation.valid}
             onClick={() =>
               triggerSingleDownload(
                 'none',
@@ -1861,7 +1954,20 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     </div>
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-semibold text-[var(--ink)]">{h.title}</p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate text-xs font-semibold text-[var(--ink)]">{h.title}</p>
+                      {h.status === 'failed' ? (
+                        <span className="shrink-0 text-[10px] font-bold text-amber-400">
+                          {isTr ? '· Başarısız' : '· Failed'}
+                        </span>
+                      ) : h.status === 'cancelled' ? (
+                        <span className="shrink-0 text-[10px] font-semibold text-[var(--muted)]">
+                          {isTr ? '· İptal' : '· Cancelled'}
+                        </span>
+                      ) : (
+                        <span className="shrink-0 text-[10px] font-bold text-emerald-400">✓</span>
+                      )}
+                    </div>
                     <p className="truncate text-[10px] text-[var(--muted)]">
                       {h.platform} · {h.format.toUpperCase()} {h.quality ? `(${h.quality})` : ''}
                     </p>
@@ -1929,6 +2035,39 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <span>{isTr ? 'Yapıştır' : 'Paste'}</span>
               </button>
             </div>
+
+            {/* Inline Single-URL Validation & Multi-URL Queue Redirect */}
+            {url.trim().length > 0 && !inputValidation.valid && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/8 px-3 py-2 text-xs">
+                <div className="flex min-w-0 items-center gap-2">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <span className="text-[11px] font-medium text-amber-200">
+                    {inputValidation.reason === 'multi_url'
+                      ? isTr
+                        ? `${inputValidation.urls?.length || 2} bağlantı algılandı — tekli alanda birden fazla link var.`
+                        : `${inputValidation.urls?.length || 2} links pasted in single URL field.`
+                      : inputValidation.reason === 'unsupported_scheme'
+                        ? isTr
+                          ? 'Desteklenmeyen bağlantı şeması. Yalnızca http:// veya https:// desteklenir.'
+                          : 'Unsupported URL scheme. Only http:// or https:// links are supported.'
+                        : isTr
+                          ? 'Geçersiz bağlantı biçimi. Tam bir web adresi (ör. https://...) yapıştır.'
+                          : 'Malformed URL. Paste a valid web link (e.g. https://...).'}
+                  </span>
+                </div>
+                {inputValidation.reason === 'multi_url' && inputValidation.urls && (
+                  <button
+                    type="button"
+                    onClick={() => moveMultiPastedUrlsToQueue(inputValidation.urls || [])}
+                    className="min-h-[34px] shrink-0 rounded-xl border border-[var(--accent)]/60 bg-[var(--accent-soft)] px-3 text-[11px] font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/25"
+                  >
+                    {isTr
+                      ? `Kuyruğa Aktar (${inputValidation.urls.length})`
+                      : `Move to Queue (${inputValidation.urls.length})`}
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Quiet monochrome platform icons when input is empty */}
             {!url.trim() && smartDetectEnabled && showSupportedIcons && (
@@ -2064,10 +2203,30 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               })}
             </div>
 
-            {/* Quality & Estimated Size Selector */}
+            {/* Quality & Size Selector (honest source/duration breakdown) */}
             {format !== 'thumbnail' &&
               format !== 'file' &&
-              (qualitySheetEnabled ? (
+              (smartAnalysis?.fixedSourceQuality ? (
+                <div className="mt-2.5 flex min-h-[50px] items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-[var(--muted)]">
+                      {isTr ? 'Kaynak kalitesi' : 'Source quality'}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
+                      {isTr
+                        ? 'Doğrudan dosya — özgün kalitede indirilir'
+                        : 'Direct media — downloads at original quality'}
+                    </p>
+                  </div>
+                  <span className="font-mono-num shrink-0 text-xs font-bold text-[var(--accent-text)]">
+                    {hasExactSize && meta?.directBytes
+                      ? formatBytes(meta.directBytes)
+                      : isTr
+                        ? 'Özgün'
+                        : 'Original'}
+                  </span>
+                </div>
+              ) : qualitySheetEnabled ? (
                 <button
                   type="button"
                   onClick={() => setQualitySheetOpen(true)}
@@ -2075,7 +2234,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 >
                   <div className="min-w-0">
                     <p className="text-[11px] font-medium text-[var(--muted)]">
-                      {isTr ? 'Kalite ve tahmini boyut' : 'Quality & estimated size'}
+                      {hasExactSize
+                        ? isTr
+                          ? 'Dosya boyutu (sunucu)'
+                          : 'File size (server)'
+                        : hasDurationEstimate
+                          ? isTr
+                            ? 'Kalite ve tahmini boyut'
+                            : 'Quality & estimated size'
+                          : isTr
+                            ? 'Kalite seçimi (süre bekleniyor)'
+                            : 'Quality (duration unknown)'}
                     </p>
                     <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
                       {selectedQualityInfo.label}
@@ -2086,7 +2255,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <span className="font-mono-num text-xs font-bold text-[var(--accent-text)]">
-                      ~{formatBytes(estimatedBytes)}
+                      {hasExactSize && meta?.directBytes
+                        ? formatBytes(meta.directBytes)
+                        : hasDurationEstimate && estimatedBytes > 0
+                          ? `~${formatBytes(estimatedBytes)}`
+                          : isTr
+                            ? 'Boyut belirsiz'
+                            : 'Size unknown'}
                     </span>
                     <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
                   </div>
@@ -2095,7 +2270,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <div className="mt-2.5 grid grid-cols-2 gap-1.5">
                   {qualityChoices.map((q) => {
                     const active = quality === q.id;
-                    const est = estimateSizeByQuality(q.id, meta?.durationSec ?? 210);
+                    const est =
+                      meta?.durationSec && meta.durationSec > 0
+                        ? estimateSizeByQuality(q.id, meta.durationSec)
+                        : 0;
                     return (
                       <button
                         key={q.id}
@@ -2109,7 +2287,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       >
                         <span className="truncate text-xs font-bold">{q.label}</span>
                         <span className="font-mono-num truncate text-[10.5px] text-[var(--muted)]">
-                          {q.codec} · ~{formatBytes(est)}
+                          {est > 0 ? `${q.codec} · ~${formatBytes(est)}` : q.codec}
                         </span>
                       </button>
                     );
@@ -2121,7 +2299,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             <div className="mt-3.5 space-y-2">
               <button
                 type="button"
-                disabled={!url.trim()}
+                disabled={!inputValidation.valid}
                 onClick={() => triggerSingleDownload('none')}
                 className="morph-accent-btn flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl text-sm font-extrabold shadow-md transition-transform active:scale-[0.99] disabled:opacity-45"
               >
@@ -2135,9 +2313,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       ? isTr
                         ? 'Dosyayı İndir'
                         : 'Download File'
-                      : isTr
-                        ? `İndir · ${selectedQualityInfo.shortLabel}`
-                        : `Download · ${selectedQualityInfo.shortLabel}`}
+                      : smartAnalysis?.fixedSourceQuality
+                        ? isTr
+                          ? 'İndir · Kaynak Kalite'
+                          : 'Download · Source'
+                        : isTr
+                          ? `İndir · ${selectedQualityInfo.shortLabel}`
+                          : `Download · ${selectedQualityInfo.shortLabel}`}
                 </span>
               </button>
 
@@ -2145,7 +2327,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <div className="grid grid-cols-1 gap-2 min-[340px]:grid-cols-2">
                   <button
                     type="button"
-                    disabled={!url.trim()}
+                    disabled={!inputValidation.valid}
                     onClick={() => triggerSingleDownload('video_editor')}
                     className="flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-center text-[11.5px] font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                   >
@@ -2154,7 +2336,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={!url.trim()}
+                    disabled={!inputValidation.valid}
                     onClick={() => triggerSingleDownload('audio_studio')}
                     className="flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-center text-[11.5px] font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                   >
@@ -2389,6 +2571,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             );
                           })}
                         </div>
+                        {!isNativeApp() && (activeEngine === 'newpipe' || activeEngine === 'ytdlp_native') && (
+                          <p className="mt-1.5 text-[10.5px] leading-snug text-amber-300/90">
+                            {isTr
+                              ? `${activeEngine === 'newpipe' ? 'NewPipe' : 'yt-dlp'} yalnızca Android APK içinde çalışır; Web modunda otomatik yedek motor devralır.`
+                              : `${activeEngine === 'newpipe' ? 'NewPipe' : 'yt-dlp'} runs natively inside the Android APK; web mode falls back automatically.`}
+                          </p>
+                        )}
                       </>
                     )}
 
@@ -3192,6 +3381,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      probeAbortRef.current?.abort();
+                      setProbingSizeUrls({});
                       setSniffedItems([]);
                       setSelectedSniffUrls(new Set());
                       setPreviewStreamUrl(null);
@@ -3726,7 +3917,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             <div className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
               {qualityChoices.map((q) => {
                 const active = quality === q.id;
-                const est = estimateSizeByQuality(q.id, meta?.durationSec ?? 210);
+                const est =
+                  meta?.durationSec && meta.durationSec > 0
+                    ? estimateSizeByQuality(q.id, meta.durationSec)
+                    : 0;
                 return (
                   <button
                     key={q.id}
@@ -3751,7 +3945,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           active ? 'text-[var(--accent-text)]' : 'text-[var(--muted)]'
                         }`}
                       >
-                        ~{formatBytes(est)}
+                        {est > 0
+                          ? `~${formatBytes(est)}`
+                          : isTr
+                            ? 'Süre yok'
+                            : 'No duration'}
                       </span>
                       <span
                         className={`flex h-5 w-5 items-center justify-center rounded-full border ${

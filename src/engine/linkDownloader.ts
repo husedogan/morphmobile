@@ -78,7 +78,62 @@ export function getDownloadEngineLabel(id: DownloadEngineId, lang: 'tr' | 'en' =
   }
 }
 
-async function validateDownloadedMediaBlob(
+export function sanitizeEngineErrorMessage(raw: string, lang: 'tr' | 'en' = 'tr'): string {
+  const input = (raw || '').trim();
+  if (!input) {
+    return lang === 'tr' ? 'Bilinmeyen indirme hatası.' : 'Unknown download error.';
+  }
+  if (/^(cancelled|aborted|iptal edildi)$/i.test(input)) {
+    return 'Cancelled';
+  }
+
+  // Strip verbose yt-dlp / Python warnings that clutter mobile error cards
+  let cleaned = input
+    .replace(/Deprecated Feature:[\s\S]*?(?=WARNING:|ERROR:|Unable to download|HTTP Error|$)/gi, '')
+    .replace(/WARNING:\s*ffmpeg-location[\s\S]*?(?=ERROR:|Unable to download|HTTP Error|$)/gi, '')
+    .replace(/\(caused by <[^>]+>\)\)?/gi, '')
+    .replace(/ERROR:\s*\[[^\]]+\]\s*\S+?:\s*/gi, '')
+    .replace(/Unable to download webpage:\s*/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (/HTTP\s*(?:Error\s*)?429|Too Many Requests|hız sınırı/i.test(cleaned)) {
+    return lang === 'tr'
+      ? 'Sunucu/CDN hız sınırı algılandı (HTTP 429: Çok fazla istek). Kısa süre bekleyip 1× hızda tekrar dene.'
+      : 'Server/CDN rate limit reached (HTTP 429: Too Many Requests). Wait a moment and retry at 1× speed.';
+  }
+  if (/HTTP\s*(?:Error\s*)?403|Forbidden/i.test(cleaned)) {
+    return lang === 'tr'
+      ? 'Erişim reddedildi (HTTP 403). Bağlantı süresi dolmuş olabilir veya Referer/Çerez gerekiyor.'
+      : 'Access forbidden (HTTP 403). The link may have expired or requires Referer/Cookies.';
+  }
+  if (/HTTP\s*(?:Error\s*)?401|Unauthorized|Sign in to confirm|login required/i.test(cleaned)) {
+    return lang === 'tr'
+      ? 'Oturum veya doğrulama gerekiyor (HTTP 401). Hesap çerezi veya farklı motor gerekebilir.'
+      : 'Authentication required (HTTP 401). Account cookies or another engine may be required.';
+  }
+  if (/HTTP\s*(?:Error\s*)?4(?:04|10)|Not Found|Gone/i.test(cleaned)) {
+    return lang === 'tr'
+      ? 'Medya kaynağı bulunamadı veya bağlantının süresi doldu (HTTP 404/410).'
+      : 'Media source not found or link expired (HTTP 404/410).';
+  }
+  if (/Unsupported URL/i.test(cleaned)) {
+    return lang === 'tr'
+      ? 'Bu sayfa adresi doğrudan motor tarafından çözümlenemedi. Akış Avcısı (Tarayıcıda Aç & Yakala) ile medyayı yakalayabilirsin.'
+      : 'This page URL could not be extracted directly. Try Stream Sniffer (Open Browser & Capture).';
+  }
+  if (/DRM|Widevine|FairPlay|encrypted/i.test(cleaned) && !cleaned.includes('Şifreli')) {
+    return lang === 'tr'
+      ? 'İçerik DRM veya şifreleme ile korunuyor; doğrudan indirilemez.'
+      : 'Content is DRM-protected or encrypted and cannot be downloaded directly.';
+  }
+  if (cleaned.length > 220) {
+    cleaned = `${cleaned.slice(0, 217)}…`;
+  }
+  return cleaned || (lang === 'tr' ? 'İndirme tamamlanamadı.' : 'Download failed.');
+}
+
+export async function validateDownloadedMediaBlob(
   blob: Blob,
   mime: string,
   mode: string,
@@ -120,21 +175,28 @@ async function validateDownloadedMediaBlob(
     );
   }
 
-  // Sniff the first 256 bytes of small blobs (< 256 KB) to catch disguised HTML/Cloudflare/JSON error stubs
-  if (blob.size <= 256 * 1024) {
+  // Sniff the first 512 bytes of blobs (or < 1 MB payloads) to catch disguised HTML/Cloudflare/JSON error stubs
+  if (blob.size <= 1024 * 1024) {
     try {
-      const headText = (await blob.slice(0, 256).text()).trimStart().toLowerCase();
+      const headText = (await blob.slice(0, 512).text())
+        .replace(/^\uFEFF/, '')
+        .trimStart()
+        .toLowerCase();
       const isHtmlOrChallengeStub =
         headText.startsWith('<!doctype') ||
         headText.startsWith('<html') ||
         headText.startsWith('<head') ||
         headText.startsWith('<body') ||
         headText.includes('cf-browser-verification') ||
-        headText.includes('just a moment');
+        headText.includes('just a moment') ||
+        headText.includes('attention required! | cloudflare');
       const isApiErrorStub =
-        (isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail') &&
+        (isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail' || mode === 'file') &&
         (headText.startsWith('<?xml') ||
           headText.startsWith('{"message"') ||
+          headText.startsWith('{"detail"') ||
+          headText.startsWith('{"code"') ||
+          headText.startsWith('{"ok":false') ||
           headText.startsWith('{"status":"fail"') ||
           headText.startsWith('{"require_login"') ||
           headText.startsWith('{"error"'));
@@ -589,6 +651,12 @@ export interface LinkDownloadExtraOptions {
   forceHls?: boolean;
   skipHtmlSniff?: boolean;
   rateLimited?: boolean;
+  trimStart?: string;
+  trimEnd?: string;
+  sponsorBlock?: boolean;
+  subtitles?: boolean;
+  embedChapters?: boolean;
+  embedMetadata?: boolean;
 }
 
 async function downloadNativeHlsStream(
@@ -1090,6 +1158,12 @@ async function runSingleEngineAttempt(
         cookie: extraOptions?.cookie?.trim() || undefined,
         userAgent: extraOptions?.userAgent?.trim() || undefined,
         rateLimited: isRateLimited,
+        trimStart: extraOptions?.trimStart?.trim() || undefined,
+        trimEnd: extraOptions?.trimEnd?.trim() || undefined,
+        sponsorBlock: extraOptions?.sponsorBlock,
+        subtitles: extraOptions?.subtitles,
+        embedChapters: extraOptions?.embedChapters,
+        embedMetadata: extraOptions?.embedMetadata,
       });
 
       diag.setEffectiveEngine('ytdlp_native', res.ytdlpVersion || '0.18.1');
@@ -1211,6 +1285,7 @@ async function runSingleEngineAttempt(
       });
       if (rangeRes) {
         const fname = guessFilename(cobaltTarget.url, rangeRes.contentType, cobaltTarget.suggestedName || rangeRes.filename);
+        await validateDownloadedMediaBlob(rangeRes.blob, rangeRes.contentType || 'video/mp4', mode, cobaltTarget.url, lang);
         diag.step(
           'cobalt',
           `Paralel Range hızlandırıcı (${rangeRes.connectionsUsed}×, ${rangeRes.totalChunks} parça${rangeRes.resumedChunks > 0 ? `, ${rangeRes.resumedChunks} devam` : ''})`
@@ -1246,6 +1321,7 @@ async function runSingleEngineAttempt(
     const ct = r.headers.get('content-type') || 'video/mp4';
     const fname = guessFilename(cobaltTarget.url, ct, cobaltTarget.suggestedName);
     const rawBlob = await readResponseWithProgress(r, len, fname, onProgress, signal);
+    await validateDownloadedMediaBlob(rawBlob, ct, mode, cobaltTarget.url, lang);
     const finalMedia = await convertVideoBlobToMp3IfRequested(rawBlob, fname, ct, mode, onProgress, signal);
     onProgress(0.98, finalMedia.filename);
     return {
@@ -1447,20 +1523,45 @@ async function runSingleEngineAttempt(
       userAgent: extraOptions?.userAgent?.trim() || undefined,
       audioUrl: effectiveAudioUrl,
       forceHls: extraOptions?.forceHls === true ? true : undefined,
+      trimStart: extraOptions?.trimStart?.trim() || undefined,
+      trimEnd: extraOptions?.trimEnd?.trim() || undefined,
+      sponsorBlock: extraOptions?.sponsorBlock,
+      subtitles: extraOptions?.subtitles,
+      embedChapters: extraOptions?.embedChapters,
+      embedMetadata: extraOptions?.embedMetadata,
       enableExtraCloudResolvers,
       debrid: debridConfig,
     }),
     signal,
   });
+  const resCtLower = (res.headers.get('content-type') || '').toLowerCase();
+  if ((res.status === 404 || res.status === 405) && resCtLower.includes('text/html')) {
+    throw new Error(
+      lang === 'tr'
+        ? 'Bu statik web (PWA) ortamında sunucu indirme rotası (/api/download-link) çalışmıyor. Doğrudan medya/CORS uyumlu bağlantılar kullanın, Node sunucusu ile açın veya Android APK sürümünü kullanın.'
+        : 'Server download route (/api/download-link) is unavailable in static web PWA mode. Use CORS-enabled direct links, run the Node server, or use the Android APK.'
+    );
+  }
   if (!res.ok) {
-    const errJson = await res.json().catch(() => ({}));
-    throw new Error(errJson.detail || `Bağlantı indirilemedi (${res.status}).`);
+    const errJson = (await res.json().catch(() => ({}))) as {detail?: string};
+    if (res.status === 429) {
+      const ra = res.headers.get('retry-after');
+      throw new Error(
+        errJson.detail ||
+          (lang === 'tr'
+            ? `Sunucu hız sınırı algılandı (HTTP 429${ra ? ` · ${ra} sn sonra tekrar dene` : ''}).`
+            : `Rate limit reached (HTTP 429${ra ? ` · retry after ${ra}s` : ''}).`)
+      );
+    }
+    throw new Error(errJson.detail || `Bağlantı indirilemedi (HTTP ${res.status}).`);
   }
 
   const contentType = res.headers.get('content-type') || 'application/octet-stream';
   if (contentType.includes('text/html') || contentType.includes('application/xhtml')) {
     throw new Error(
-      'Bu bağlantı doğrudan dosya yerine HTML sayfası döndürdü. Herkese açık bir medya/dosya bağlantısı yapıştır.'
+      lang === 'tr'
+        ? 'Bu bağlantı doğrudan dosya yerine HTML sayfası döndürdü. Herkese açık bir medya/dosya bağlantısı yapıştır.'
+        : 'This link returned an HTML webpage instead of direct media.'
     );
   }
 
@@ -1502,6 +1603,43 @@ async function runSingleEngineAttempt(
   };
 }
 
+class HlsHttpStatusError extends Error {
+  readonly status: number;
+  readonly nonRetryable: boolean;
+  readonly retryAfterMs: number;
+  constructor(status: number, retryAfterMs = 0) {
+    super(`HTTP ${status}`);
+    this.status = status;
+    this.nonRetryable = status === 401 || status === 403 || status === 404 || status === 410;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+function parseHlsRetryAfterMs(hdr: string | null | undefined): number {
+  if (!hdr) return 0;
+  const sec = Number(hdr.trim());
+  if (Number.isFinite(sec) && sec > 0) return Math.min(8_000, Math.round(sec * 1000));
+  return 0;
+}
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Cancelled'));
+      return;
+    }
+    const timer = globalThis.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      globalThis.clearTimeout(timer);
+      reject(new Error('Cancelled'));
+    };
+    signal?.addEventListener('abort', onAbort, {once: true});
+  });
+}
+
 async function fetchTextWithHeaders(
   targetUrl: string,
   headers: Record<string, string>,
@@ -1516,13 +1654,35 @@ async function fetchTextWithHeaders(
       responseType: 'text',
     });
     if (res.status < 200 || res.status >= 400 || typeof res.data !== 'string') {
-      throw new Error(`HTTP ${res.status}`);
+      throw new HlsHttpStatusError(res.status);
     }
     return res.data;
   }
   const res = await fetch(targetUrl, {signal, headers});
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    throw new HlsHttpStatusError(res.status, parseHlsRetryAfterMs(res.headers.get('retry-after')));
+  }
   return await res.text();
+}
+
+function isDisguisedTextSegment(bytes: Uint8Array): boolean {
+  if (bytes.byteLength === 0) return true;
+  if (bytes[0] === 0x47) return false; // MPEG-TS sync byte
+  const sliceLen = Math.min(bytes.byteLength, 256);
+  const head = new TextDecoder('utf-8', {fatal: false})
+    .decode(bytes.subarray(0, sliceLen))
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .toLowerCase();
+  return (
+    head.startsWith('<!doctype') ||
+    head.startsWith('<html') ||
+    head.startsWith('<head') ||
+    head.startsWith('<body') ||
+    head.startsWith('{"error"') ||
+    head.startsWith('{"detail"') ||
+    head.startsWith('{"message"')
+  );
 }
 
 async function fetchBinaryWithHeaders(
@@ -1534,6 +1694,7 @@ async function fetchBinaryWithHeaders(
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (signal?.aborted) throw new Error('Cancelled');
     try {
+      let bytes: Uint8Array;
       if (isNativeApp()) {
         const res = await CapacitorHttp.get({
           url: targetUrl,
@@ -1543,25 +1704,39 @@ async function fetchBinaryWithHeaders(
           responseType: 'arraybuffer',
         });
         if (res.status < 200 || res.status >= 400) {
-          throw new Error(`HTTP ${res.status}`);
+          const ra = parseHlsRetryAfterMs(headerLookup(res.headers, 'retry-after'));
+          throw new HlsHttpStatusError(res.status, ra);
         }
         if (typeof res.data === 'string') {
           const bin = atob(res.data);
-          const bytes = new Uint8Array(bin.length);
+          bytes = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-          return bytes;
+        } else if (res.data instanceof ArrayBuffer) {
+          bytes = new Uint8Array(res.data);
+        } else {
+          bytes = new Uint8Array(res.data as ArrayLike<number>);
         }
-        if (res.data instanceof ArrayBuffer) return new Uint8Array(res.data);
-        return new Uint8Array(res.data as ArrayLike<number>);
+      } else {
+        const res = await fetch(targetUrl, {signal, headers});
+        if (!res.ok) {
+          throw new HlsHttpStatusError(res.status, parseHlsRetryAfterMs(res.headers.get('retry-after')));
+        }
+        bytes = new Uint8Array(await res.arrayBuffer());
       }
-      const res = await fetch(targetUrl, {signal, headers});
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return new Uint8Array(await res.arrayBuffer());
+      if (isDisguisedTextSegment(bytes)) {
+        throw new Error(bytes.byteLength === 0 ? 'Segment boş (0 B) döndü.' : 'Segment yerine HTML/hata sayfası döndü.');
+      }
+      return bytes;
     } catch (err) {
       if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) throw err;
+      if (err instanceof HlsHttpStatusError && err.nonRetryable) throw err;
       lastErr = err;
       if (attempt < 2) {
-        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        const retryWait =
+          err instanceof HlsHttpStatusError && err.retryAfterMs > 0
+            ? err.retryAfterMs
+            : 600 * (attempt + 1);
+        await abortableSleep(retryWait, signal);
       }
     }
   }
@@ -1593,6 +1768,13 @@ async function downloadAndMuxHlsStream(
   onProgress(0.14, lang === 'tr' ? 'HLS (.m3u8) listesi okunuyor…' : 'Reading HLS (.m3u8) playlist…');
   let activeUrl = playlistUrl;
   let manifest = await fetchTextWithHeaders(activeUrl, headers, signal);
+  if (!manifest.replace(/^\uFEFF/, '').trimStart().toUpperCase().startsWith('#EXTM3U')) {
+    throw new Error(
+      lang === 'tr'
+        ? 'HLS listesi yerine HTML/koruma sayfası döndü. Referer veya Tarayıcıda Aç & Yakala gerekebilir.'
+        : 'Received HTML/challenge page instead of a valid HLS (#EXTM3U) playlist.'
+    );
+  }
 
   if (/#EXT-X-KEY:[^\r\n]*METHOD=(?!NONE)/i.test(manifest)) {
     throw new Error(
@@ -1921,14 +2103,16 @@ export async function downloadBuiltInLink(
       const hqRes = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
       const r = await fetch(maxRes, {signal}).then((res) => (res.ok ? res : fetch(hqRes, {signal})));
       if (r.ok) {
+        const imgCt = r.headers.get('content-type') || 'image/jpeg';
         const blob = await r.blob();
+        await validateDownloadedMediaBlob(blob, imgCt, 'thumbnail', normalized, lang);
         diag.step('builtin', `YouTube kapak görseli indirildi (${formatBytes(blob.size)})`);
         diag.finish('success', {outputBytes: blob.size});
         onProgress(0.96, `youtube-${ytId}-cover.jpg`);
         return {
           id: createId(),
           name: `youtube-${ytId}-cover.jpg`,
-          mime: blob.type || 'image/jpeg',
+          mime: blob.type || imgCt || 'image/jpeg',
           size: blob.size,
           createdAt: Date.now(),
           tool: title,
@@ -2079,13 +2263,15 @@ export async function downloadBuiltInLink(
         if (signal?.aborted || (nativeHlsErr instanceof Error && nativeHlsErr.message === 'Cancelled')) {
           throw nativeHlsErr;
         }
-        const nMsg = nativeHlsErr instanceof Error ? nativeHlsErr.message : String(nativeHlsErr);
+        const rawMsg = nativeHlsErr instanceof Error ? nativeHlsErr.message : String(nativeHlsErr);
+        const nMsg = sanitizeEngineErrorMessage(rawMsg, lang);
+        const cleanNativeErr = nativeErrMsg ? sanitizeEngineErrorMessage(nativeErrMsg, lang) : '';
         diag.step('ytdlp_native', `Native yt-dlp HLS uyarısı: ${nMsg}`);
-        const combinedIs429 = hitRateLimit || /429|Too Many Requests|hız sınırı/i.test(nMsg);
+        const combinedIs429 = hitRateLimit || /429|Too Many Requests|hız sınırı/i.test(rawMsg);
         const combinedMsg = combinedIs429
-          ? `Sunucu/CDN çok fazla istek algıladı (HTTP 429). Birkaç saniye bekleyip 1× yavaş hızda tekrar deneyebilirsin. (${nativeErrMsg ? `Native HLS: ${nativeErrMsg}; ` : ''}yt-dlp: ${nMsg})`
-          : nativeErrMsg
-            ? `Native HLS başarısız (${nativeErrMsg}); yt-dlp de tamamlayamadı (${nMsg}). Doğru Referer veya Akış Avcısı gerekebilir.`
+          ? `Sunucu/CDN hız sınırı algıladı (HTTP 429). Kısa süre bekleyip 1× hızda tekrar dene.`
+          : cleanNativeErr && cleanNativeErr !== nMsg
+            ? `${cleanNativeErr} (${nMsg})`
             : nMsg;
         const rep = diag.finish('failed', {error: combinedMsg});
         throw new LinkDownloadError(`${combinedMsg} (Rapor Kodu: ${rep.id})`, {
@@ -2199,14 +2385,18 @@ export async function downloadBuiltInLink(
         throw err;
       }
 
-      const msg = err instanceof Error ? err.message : String(err);
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const msg = sanitizeEngineErrorMessage(rawMsg, lang);
       diag.step(engine, `Hata: ${msg}`);
       if (primaryError === null) primaryError = msg;
       lastError = msg;
     }
   }
 
-  const finalError = primaryError || lastError || (lang === 'tr' ? 'Bağlantı indirilemedi.' : 'Download failed.');
+  const finalError = sanitizeEngineErrorMessage(
+    primaryError || lastError || (lang === 'tr' ? 'Bağlantı indirilemedi.' : 'Download failed.'),
+    lang
+  );
   const rep = diag.finish('failed', {error: finalError});
   throw new LinkDownloadError(`${finalError} (Rapor Kodu: ${rep.id})`, {
     triedEngines,
