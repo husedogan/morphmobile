@@ -4853,8 +4853,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
             ] as const;
 
+            const rawJobDetailLevel = prefs.expJobDetailLevel as string | undefined;
             const activeJobDetailLevel: ExpJobDetailLevel =
-              prefs.expJobDetailLevel ?? (prefs.expJobDetailedMetrics ? 'detailed' : 'standard');
+              rawJobDetailLevel === 'technical'
+                ? 'technical'
+                : rawJobDetailLevel === 'detailed' || (!rawJobDetailLevel && prefs.expJobDetailedMetrics)
+                  ? 'detailed'
+                  : 'standard';
 
             const allUiModules = [
               {
@@ -5229,7 +5234,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         })}
                       </div>
 
-                      {/* Stepped Expanded Job Detail Selector (Temel / Standart / Ayrıntılı) */}
+                      {/* Stepped Expanded Job Detail Selector (Standart / Ayrıntılı / Teknik) */}
                       <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
                         <div className="mb-2 flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">
@@ -5246,28 +5251,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           {(
                             [
                               {
-                                id: 'basic' as const,
-                                labelTr: 'Temel',
-                                labelEn: 'Basic',
+                                id: 'standard' as const,
+                                labelTr: 'Standart',
+                                labelEn: 'Standard',
                                 descTr: 'Sade yüzde',
                                 descEn: 'Clean %',
                                 Icon: Gauge,
                               },
                               {
-                                id: 'standard' as const,
-                                labelTr: 'Standart',
-                                labelEn: 'Standard',
-                                descTr: 'Adım & Süre',
-                                descEn: 'Step & ETA',
-                                Icon: Clock,
-                              },
-                              {
                                 id: 'detailed' as const,
                                 labelTr: 'Ayrıntılı',
                                 labelEn: 'Detailed',
-                                descTr: 'Alt Aşama & Hız',
-                                descEn: 'Stages & Pace',
+                                descTr: 'Aşama & Süre',
+                                descEn: 'Stages & ETA',
                                 Icon: BarChart3,
+                              },
+                              {
+                                id: 'technical' as const,
+                                labelTr: 'Teknik',
+                                labelEn: 'Technical',
+                                descTr: 'Kod & Motor',
+                                descEn: 'Code & Trace',
+                                Icon: Terminal,
                               },
                             ] as const
                           ).map((lvl) => {
@@ -5282,7 +5287,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   onChangePrefs((p) => ({
                                     ...p,
                                     expJobDetailLevel: lvl.id,
-                                    expJobDetailedMetrics: lvl.id === 'detailed',
+                                    expJobDetailedMetrics: lvl.id !== 'standard',
                                   }))
                                 }
                                 className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-1.5 text-center transition-all active:scale-[0.98] ${

@@ -583,7 +583,7 @@ export type ExpLauncherStyle =
 
 export type ExpLauncherLabelMode = 'wrap' | 'marquee' | 'cloud' | 'compact' | 'hidden';
 export type ExpLauncherTextSize = 'sm' | 'md' | 'lg';
-export type ExpJobDetailLevel = 'basic' | 'standard' | 'detailed';
+export type ExpJobDetailLevel = 'standard' | 'detailed' | 'technical';
 
 export interface Prefs {
   theme: 'system' | 'dark' | 'light';

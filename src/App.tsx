@@ -3393,7 +3393,7 @@ export default function App() {
           setPrefs((p) => ({
             ...p,
             expJobDetailLevel: lvl,
-            expJobDetailedMetrics: lvl === 'detailed',
+            expJobDetailedMetrics: lvl !== 'standard',
           }))
         }
         onExpandedChange={setJobOverlayExpanded}

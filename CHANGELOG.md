@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.2.99] — Beta
+- **Mockup Odaklı Yüzen Kapsül, Bağlı 4 Aşamalı İzleyici & Kaydırılmış 3 Detay Kademesi (`JobOverlay.tsx`, `SettingsScreen.tsx`, `models.ts`, `App.tsx`):**
+  - Kenardaki yüzen kapsül mevcut kompakt boyutunu koruyarak sol tarafta parlak halkalı aşama simgesi, ortada işlem adı + kısa veri/hız alt satırı + parlak ilerleme çubuğu, sağda ise yüzde (`%`) ve genişletme okunu barındıran yapıya yükseltildi.
+  - Genişletilmiş işlem penceresinde bağlantılı yatay 4 aşamalı zaman çizgisi (`Hazırlık`, `Aktarım/İşleme`, `Analiz`, `Birleştir/Sonlandır`), aktif aşama ilerleme kartı ve 2×2 telemetri ızgarası bir araya getirildi.
+  - Eski `Temel` kademesi kaldırılarak detay seviyeleri **Standart** (sade yüzde), **Ayrıntılı** (aşama, süre ve hız) ve kod düzeyine kadar canlı bilgi sunan yeni **Teknik** (`STAGE_CODE`, ham oran `RAW_RATIO`, aşama deltası, hız vektörü ve canlı zaman damgalı adım günlüğü) kademelerine kaydırıldı.
+
 ## [1.2.97] — Beta
 - **Yüzen İşlem Kapsülü Korunarak İyileştirme & Sıfırdan Özel Aşama Simgeleri (`JobOverlay.tsx`):**
   - İki satırlı kompakt ortalı yüzen kapsül biçimi korunup üst/alt boşluk dengesi, iç derinlik vurgusu ve dönen halka merkezindeki canlı çekirdek noktası ile görünümü iyileştirildi.
