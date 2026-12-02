@@ -3328,15 +3328,15 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private static File getPublicMorphDir(Context appCtx) {
-        File docsMorph = new File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+        File dlMorph = new File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             "Morph"
         );
-        if (!docsMorph.exists() && !docsMorph.mkdirs()) {
-            docsMorph = new File(appCtx.getExternalFilesDir(null), "Morph");
-            if (!docsMorph.exists()) docsMorph.mkdirs();
+        if (!dlMorph.exists() && !dlMorph.mkdirs()) {
+            dlMorph = new File(appCtx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Morph");
+            if (!dlMorph.exists()) dlMorph.mkdirs();
         }
-        return docsMorph;
+        return dlMorph;
     }
 
     private static File uniqueDestinationFile(File dir, String cleanName) {
@@ -5179,9 +5179,9 @@ public class MorphEnginesPlugin extends Plugin {
         }
         File morphDir = getPublicMorphDir(appCtx);
         try {
-            // Open Documents/Morph directly in Android Files app (matches getPublicMorphDir)
+            // Open Download/Morph directly in Android Files app (matches getPublicMorphDir)
             Uri docDirUri = Uri.parse(
-                "content://com.android.externalstorage.documents/document/primary%3ADocuments%2FMorph"
+                "content://com.android.externalstorage.documents/document/primary%3ADownload%2FMorph"
             );
             android.content.Intent safIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
             safIntent.setDataAndType(docDirUri, "vnd.android.document/directory");

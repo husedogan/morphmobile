@@ -1,5 +1,10 @@
 # Sürüm Geçmişi
 
+## [1.3.9] — Beta
+- **İndirme Klasörü `Download/Morph` Olarak Değiştirildi (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `nativeBridge.ts`):**
+  - Android'de tüm indirilen videolar, HLS birleştirmeleri ve dışa aktarılan dosyalar artık `Documents/Morph` yerine doğrudan **`Download/Morph`** (İndirilenler → Morph) klasörüne kaydediliyor.
+  - `openDownloadsFolder` ("Klasörü Aç") düğmesi de doğrudan `Download/Morph` klasörünü açacak şekilde eşitlendi.
+
 ## [1.3.7] — Beta
 - **Klasörü Aç ↔ `Documents/Morph` Eşitlemesi & `yt-dlp` Arka Plan Koruması (`MorphEnginesPlugin.java`):**
   - `openDownloadsFolder` artık `Download` yerine dosyaların gerçekten kaydedildiği `Documents/Morph` klasörünü doğrudan Android Dosyalar uygulamasında açıyor (SAF + klasör + İndirilenler yedek zinciriyle).

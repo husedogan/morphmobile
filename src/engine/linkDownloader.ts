@@ -550,8 +550,9 @@ async function streamNativeUrlToDisk(
 
   const safeName = sanitizeNativeFilename(destFilename);
   const targetCandidates: Array<{dir: Directory; path: string}> = [
+    {dir: Directory.ExternalStorage, path: `Download/Morph/${safeName}`},
+    {dir: Directory.ExternalStorage, path: `Download/Morph/${Date.now().toString(36).slice(-4)}-${safeName}`},
     {dir: Directory.Documents, path: `Morph/${safeName}`},
-    {dir: Directory.Documents, path: `Morph/${Date.now().toString(36).slice(-4)}-${safeName}`},
     {dir: Directory.External, path: `Morph/${safeName}`},
     {dir: Directory.Cache, path: safeName},
   ];

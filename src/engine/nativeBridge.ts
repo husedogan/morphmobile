@@ -248,7 +248,19 @@ export async function saveOrDownloadBlob(
     const safeName = sanitizeFileName(filename);
     const uniquePath = `Morph/${Date.now().toString(36).slice(-4)}-${safeName}`;
 
-    // 1. Try public Documents/Morph using chunked writer (prevents OOM on 2-hour videos)
+    // 1. Try public Download/Morph first, then Documents/Morph using chunked writer
+    try {
+      await writeBlobToNativeChunked(blob, `Download/Morph/${safeName}`, Directory.ExternalStorage);
+      return 'saved';
+    } catch {
+      try {
+        await writeBlobToNativeChunked(blob, `Download/${uniquePath}`, Directory.ExternalStorage);
+        return 'saved';
+      } catch {
+        // Fall through to Documents/Morph
+      }
+    }
+
     try {
       await writeBlobToNativeChunked(blob, `Morph/${safeName}`, Directory.Documents);
       return 'saved';
@@ -337,7 +349,7 @@ export async function saveOrDownloadExportItem(
   if (item.blob.size === 0) {
     throw new Error(
       isNativeApp()
-        ? 'Bu büyük video zaten cihazın Documents/Morph klasörüne kaydedildi.'
+        ? 'Bu büyük video zaten cihazın Download/Morph klasörüne kaydedildi.'
         : 'Büyük video oturumu kapandığı için tarayıcı önbelleğinde tutulamadı; bağlantıyı yeniden indirebilirsin.'
     );
   }
