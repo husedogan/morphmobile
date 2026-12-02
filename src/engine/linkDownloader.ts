@@ -1891,8 +1891,14 @@ class HlsHttpStatusError extends Error {
 
 function parseHlsRetryAfterMs(hdr: string | null | undefined): number {
   if (!hdr) return 0;
-  const sec = Number(hdr.trim());
-  if (Number.isFinite(sec) && sec > 0) return Math.min(8_000, Math.round(sec * 1000));
+  const trimmed = hdr.trim();
+  if (!trimmed) return 0;
+  const sec = Number(trimmed);
+  if (Number.isFinite(sec) && sec > 0) return Math.min(120_000, Math.round(sec * 1000));
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    return Math.max(0, Math.min(120_000, parsedDate - Date.now()));
+  }
   return 0;
 }
 

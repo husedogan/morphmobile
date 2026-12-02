@@ -325,11 +325,11 @@ function parseRetryAfterHeaderMs(headerVal: string | null): number {
   if (!trimmed) return 0;
   const sec = Number(trimmed);
   if (Number.isFinite(sec) && sec >= 0) {
-    return Math.min(30_000, Math.round(sec * 1000));
+    return Math.min(120_000, Math.round(sec * 1000));
   }
   const parsedDate = Date.parse(trimmed);
   if (!Number.isNaN(parsedDate)) {
-    return Math.max(0, Math.min(30_000, parsedDate - Date.now()));
+    return Math.max(0, Math.min(120_000, parsedDate - Date.now()));
   }
   return 0;
 }
@@ -762,14 +762,19 @@ export async function downloadWithParallelRange(
             workerAbort.abort();
             return;
           }
-          // Honor Retry-After header for HTTP 429; otherwise exponential backoff + jitter
+          // Honor explicit Retry-After header for HTTP 429; otherwise bounded exponential backoff + jitter
           const isHttp429 = err instanceof RangeHttpError && err.status === 429;
           const retryHintMs =
             err instanceof RangeHttpError && err.retryAfterMs > 0 ? err.retryAfterMs : 0;
-          const baseBackoff = isHttp429
-            ? Math.max(retryHintMs, 1500 * Math.pow(2, attempt - 1))
-            : Math.min(7000, 600 * Math.pow(2, attempt - 1));
-          const backoffMs = Math.min(30_000, baseBackoff) + Math.floor(Math.random() * 350);
+          const backoffMs =
+            isHttp429 && retryHintMs > 0
+              ? Math.min(120_000, retryHintMs)
+              : Math.min(
+                  30_000,
+                  isHttp429
+                    ? 1500 * Math.pow(2, attempt - 1)
+                    : Math.min(7000, 600 * Math.pow(2, attempt - 1))
+                ) + Math.floor(Math.random() * 350);
           const untilMs = Date.now() + backoffMs;
           if (isHttp429 && untilMs > activeRateLimitUntilMs) {
             activeRateLimitUntilMs = untilMs;

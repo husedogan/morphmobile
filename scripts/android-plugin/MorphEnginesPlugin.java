@@ -329,8 +329,9 @@ public class MorphEnginesPlugin extends Plugin {
             adaptiveGapMs.compareAndSet(curGap, bumpedGap);
             long baseBackoff = Math.min(8000L, 1200L * (1L << Math.min(attempt, 3)));
             long jitter = ThreadLocalRandom.current().nextLong(250L);
-            long effectiveRetry = retryAfterMs > 0L ? Math.min(20_000L, retryAfterMs) : 0L;
-            long waitMs = Math.max(effectiveRetry, baseBackoff) + jitter;
+            long waitMs = retryAfterMs > 0L
+                ? Math.min(120_000L, retryAfterMs)
+                : (baseBackoff + jitter);
             long targetUntil = System.currentTimeMillis() + waitMs;
             while (true) {
                 long prev = cooldownUntilMs.get();
@@ -2413,22 +2414,34 @@ public class MorphEnginesPlugin extends Plugin {
                                     }
                                     if (attempt < 3) {
                                         boolean is429Retry = ioe instanceof HttpStatusException && ((HttpStatusException) ioe).statusCode == 429;
-                                        long retryWait = is429Retry
-                                            ? Math.max(((HttpStatusException) ioe).retryAfterMs, 1500L * (attempt + 1))
-                                            : 500L * (attempt + 1);
-                                        long cappedWait = Math.min(20_000L, retryWait);
+                                        long explicitRetryMs = is429Retry ? ((HttpStatusException) ioe).retryAfterMs : 0L;
+                                        long cappedWait = is429Retry
+                                            ? (explicitRetryMs > 0L
+                                                ? Math.min(120_000L, explicitRetryMs)
+                                                : Math.min(15_000L, 1500L * (attempt + 1)))
+                                            : Math.min(10_000L, 500L * (attempt + 1));
                                         if (is429Retry) {
                                             long waitEnd = System.currentTimeMillis() + cappedWait;
+                                            int lastRemSec = -1;
                                             while (true) {
                                                 if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                                                 long rem = waitEnd - System.currentTimeMillis();
                                                 if (rem <= 0) break;
                                                 int remSec = Math.max(1, (int) Math.ceil(rem / 1000.0));
-                                                emitDiskProgressEx(processId, downloadedAtomic.get(), effTotalBytes, 0L, remSec, "rate_limited", 429, remSec, attempt + 1);
-                                                Thread.sleep(Math.min(1000L, rem));
+                                                if (remSec != lastRemSec) {
+                                                    lastRemSec = remSec;
+                                                    emitDiskProgressEx(processId, downloadedAtomic.get(), effTotalBytes, 0L, remSec, "rate_limited", 429, remSec, attempt + 1);
+                                                }
+                                                Thread.sleep(Math.min(250L, rem));
                                             }
                                         } else {
-                                            Thread.sleep(cappedWait);
+                                            long waitEnd = System.currentTimeMillis() + cappedWait;
+                                            while (true) {
+                                                if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                                                long rem = waitEnd - System.currentTimeMillis();
+                                                if (rem <= 0) break;
+                                                Thread.sleep(Math.min(250L, rem));
+                                            }
                                         }
                                     }
                                 } finally {
@@ -5188,10 +5201,21 @@ public class MorphEnginesPlugin extends Plugin {
         if (conn == null) return 0L;
         String ra = conn.getHeaderField("Retry-After");
         if (ra == null || ra.trim().isEmpty()) return 0L;
+        String trimmed = ra.trim();
         try {
-            long sec = Long.parseLong(ra.trim());
-            if (sec > 0) return Math.min(15000L, Math.max(500L, sec * 1000L));
+            long sec = Long.parseLong(trimmed);
+            if (sec > 0) return Math.min(120_000L, Math.max(500L, sec * 1000L));
         } catch (NumberFormatException ignored) {
+        }
+        try {
+            java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US);
+            fmt.setTimeZone(java.util.TimeZone.getTimeZone("GMT"));
+            java.util.Date parsed = fmt.parse(trimmed);
+            if (parsed != null) {
+                long delta = parsed.getTime() - System.currentTimeMillis();
+                if (delta > 0L) return Math.min(120_000L, Math.max(500L, delta));
+            }
+        } catch (Exception ignored) {
         }
         return 0L;
     }

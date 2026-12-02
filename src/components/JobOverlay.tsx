@@ -1265,9 +1265,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             type="button"
             onClick={() => onDismissTerminal?.()}
             aria-label={lang === 'tr' ? 'Kapat' : 'Close'}
-            className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+            className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
       );
@@ -1563,12 +1563,25 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     },
   ];
 
-  // Real metrics (never invent %/sec speed!)
-  const speedDisplay = speedReal || (isWaitingPaused ? (lang === 'tr' ? 'Bekleniyor' : 'Paused') : '—');
+  // Honest telemetry readouts — never invent speed, bytes, or segment counts when absent
+  const naText = lang === 'tr' ? 'Mevcut değil' : 'N/A';
+  const measuringText = lang === 'tr' ? 'Ölçülüyor…' : 'Measuring…';
+  const speedDisplay = speedReal
+    ? speedReal
+    : isWaitingPaused
+      ? lang === 'tr'
+        ? 'Bekleniyor'
+        : 'Paused'
+      : isDlJob && activeStageKind === 'download'
+        ? measuringText
+        : naText;
+  const hasRealDataOrSegments =
+    (segDoneReal !== null && segDoneReal !== undefined && Boolean(segTotalReal)) ||
+    Boolean(bytesSummaryReal);
   const dataOrSegmentDisplay =
     segDoneReal !== null && segDoneReal !== undefined && segTotalReal
       ? `${segDoneReal}/${segTotalReal}${bytesSummaryReal ? ` · ${bytesSummaryReal}` : ''}`
-      : bytesSummaryReal || activeStageVisual.label;
+      : bytesSummaryReal || naText;
 
   const remainingDisplay = isRateLimitedState
     ? rateLimitSecLeft
@@ -1585,14 +1598,17 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       : etaSec !== null
         ? formatDurationShort(etaSec, lang)
         : isIndeterminate || elapsedSec < 3
-          ? lang === 'tr'
-            ? 'Ölçülüyor…'
-            : 'Measuring…'
+          ? measuringText
           : isPostTransferStage
             ? lang === 'tr'
               ? 'Hesaplanıyor…'
               : 'Calculating…'
-            : '—';
+            : naText;
+
+  const showDistinctSubStageBar =
+    isPostTransferStage ||
+    telemetry.subPct !== null ||
+    (segTotalReal !== null && segTotalReal !== undefined && segTotalReal > 0);
 
   return (
     <div
@@ -1704,9 +1720,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           </div>
         </div>
 
-        {/* Single crisp live 429 or Offline banner */}
+        {/* Single stable HTTP 429 or Offline wait line (Morph theme tokens) */}
         {(isRateLimitedState || isOfflineWaitState) && (
-          <div className="mt-3 flex items-center gap-2 rounded-2xl border border-amber-500/45 bg-amber-500/12 px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200">
+          <div className="mt-3 flex items-center gap-2 rounded-2xl border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-2 text-xs font-semibold text-[var(--warn-text)]">
             {isOfflineWaitState ? (
               <WifiOff className="h-4 w-4 shrink-0" />
             ) : (
@@ -1744,34 +1760,25 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           )}
         </div>
 
-        {/* Summary Metric Line */}
+        {/* Concise Summary Line (zero duplication with Detailed 2x2 grid) */}
         <div className="mt-2.5 flex items-center justify-between gap-2">
-          <div className="font-mono-num flex min-w-0 items-center gap-2.5 overflow-hidden whitespace-nowrap">
+          <div className="font-mono-num flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
             <span className="shrink-0 text-sm font-extrabold text-[var(--accent-text)]">
-              {isIndeterminate
-                ? bytesSummaryReal || (lang === 'tr' ? 'Ölçülüyor…' : 'Probing…')
-                : `%${pct}`}
+              {isIndeterminate ? measuringText : `%${pct}`}
             </span>
-            {effectiveDetailLevel === 'standard' && bytesSummaryReal && !isIndeterminate && (
+            {effectiveDetailLevel === 'standard' && bytesSummaryReal && (
               <span className="truncate text-[11px] font-medium text-[var(--muted)]">
                 {bytesSummaryReal}
               </span>
             )}
-            {effectiveDetailLevel !== 'standard' && elapsedSec >= 1 && (
-              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--muted)]">
-                <Clock className="h-3.5 w-3.5 shrink-0" />
-                {formatDurationShort(elapsedSec, lang)}
-              </span>
-            )}
-            {effectiveDetailLevel !== 'standard' && etaSec !== null && (
-              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--muted)]">
-                <Hourglass className="h-3.5 w-3.5 shrink-0" />
-                {formatDurationShort(etaSec, lang)}
+            {effectiveDetailLevel !== 'standard' && !isRateLimitedState && !isOfflineWaitState && (
+              <span className="truncate text-[11px] font-medium text-[var(--muted)]">
+                {safeDisplayStep}
               </span>
             )}
           </div>
-          {jobMeta?.sourceDomain && effectiveDetailLevel === 'standard' && (
-            <span className="truncate text-[10.5px] font-medium text-[var(--muted)]">
+          {jobMeta?.sourceDomain && (
+            <span className="shrink-0 truncate max-w-[42%] text-[10.5px] font-medium text-[var(--muted)]">
               {jobMeta.sourceDomain}
             </span>
           )}
@@ -1780,7 +1787,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         {/* Tier 2 & Tier 3: Ayrıntılı (+ Teknik if unlocked) */}
         {(effectiveDetailLevel === 'detailed' || effectiveDetailLevel === 'technical') && (
           <div className="mt-3 space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
-            {/* 4-Stage Pipeline Stepper */}
+            {/* 4-Stage Pipeline Stepper (Morph theme gradient rail) */}
             <div className="relative px-1 pt-0.5">
               <div
                 aria-hidden="true"
@@ -1790,7 +1797,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   className="h-full rounded-full transition-[width] duration-300"
                   style={{
                     width: `${Math.min(100, Math.max(0, (activePipeIdx / Math.max(1, stageSteps.length - 1)) * 100))}%`,
-                    background: `linear-gradient(90deg, #10b981 0%, #06b6d4 55%, ${activeStageVisual.accentHex} 100%)`,
+                    background: 'linear-gradient(90deg, var(--accent) 0%, var(--accent-end) 100%)',
                   }}
                 />
               </div>
@@ -1852,41 +1859,40 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               </div>
             </div>
 
-            {/* Active Sub-Stage Progress Card */}
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/85 p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <ActiveStageIcon
-                    className={`h-3.5 w-3.5 shrink-0 ${activeStageVisual.textClass} ${
-                      activeStageVisual.pulseIcon && !reducedMotion ? 'animate-pulse' : ''
-                    }`}
-                  />
-                  <span className="truncate text-[11px] font-bold text-[var(--ink)]">
-                    {lang === 'tr' ? `${activeStageVisual.label} İlerlemesi` : `${activeStageVisual.label} Progress`}
+            {/* Independent Sub-Stage Bar (rendered only when sub-stage has distinct progress from main bar) */}
+            {showDistinctSubStageBar && (
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/85 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <ActiveStageIcon
+                      className={`h-3.5 w-3.5 shrink-0 ${activeStageVisual.textClass} ${
+                        activeStageVisual.pulseIcon && !reducedMotion ? 'animate-pulse' : ''
+                      }`}
+                    />
+                    <span className="truncate text-[11px] font-bold text-[var(--ink)]">
+                      {lang === 'tr' ? `${activeStageVisual.label} İlerlemesi` : `${activeStageVisual.label} Progress`}
+                    </span>
+                  </div>
+                  <span className={`font-mono-num shrink-0 text-[11.5px] font-extrabold ${activeStageVisual.textClass}`}>
+                    {activeStagePct === null ? '—' : `%${activeStagePct}`}
                   </span>
                 </div>
-                <span className={`font-mono-num shrink-0 text-[11.5px] font-extrabold ${activeStageVisual.textClass}`}>
-                  {activeStagePct === null ? '—' : `%${activeStagePct}`}
-                </span>
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[var(--inset)]">
+                  {activeStagePct === null ? (
+                    <div className={`morph-indeterminate-bar h-full rounded-full ${activeStageVisual.barClass}`} />
+                  ) : (
+                    <div
+                      className={`relative h-full overflow-hidden rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
+                      style={{width: `${activeStagePct}%`}}
+                    >
+                      <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
+                    </div>
+                  )}
+                </div>
               </div>
-              <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[var(--inset)]">
-                {activeStagePct === null ? (
-                  <div className={`morph-indeterminate-bar h-full rounded-full ${activeStageVisual.barClass}`} />
-                ) : (
-                  <div
-                    className={`relative h-full overflow-hidden rounded-full transition-[width] duration-200 ${activeStageVisual.barClass}`}
-                    style={{width: `${activeStagePct}%`}}
-                  >
-                    <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
-                  </div>
-                )}
-              </div>
-              <p className="mt-1.5 truncate text-[10.5px] leading-snug text-[var(--muted)]">
-                {safeDisplayStep}
-              </p>
-            </div>
+            )}
 
-            {/* 2x2 Real Telemetry Readout */}
+            {/* 2x2 Honest Telemetry Readout */}
             <div className="grid grid-cols-2 gap-1.5">
               <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
                 <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
@@ -1906,13 +1912,13 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                       ? lang === 'tr'
                         ? 'Parça / Veri'
                         : 'Segments'
-                      : bytesSummaryReal
+                      : hasRealDataOrSegments
                         ? lang === 'tr'
                           ? 'Aktarılan'
                           : 'Transferred'
                         : lang === 'tr'
-                          ? 'Aşama'
-                          : 'Stage'}
+                          ? 'Veri Boyutu'
+                          : 'Data Size'}
                   </span>
                 </div>
                 <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
@@ -1941,7 +1947,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               </div>
             </div>
 
-            {/* Tier 3: Teknik Inspector (strictly gated behind Admin 070420 unlock) */}
+            {/* Tier 3: Teknik Inspector (strictly gated behind Admin 070420 unlock — zero fabricated HTTP/attempt values) */}
             {effectiveDetailLevel === 'technical' && (() => {
               const stageCode = getStageCodeTag(activeStageKind, jobStep, jobMeta);
               const cpuCores =
@@ -1951,21 +1957,23 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               const platformStr =
                 jobMeta?.platform === 'android' || isNativeApp() ? 'Android APK' : 'Web / PWA';
               const runtimeLabel = `${platformStr}${cpuCores > 0 ? ` · ${cpuCores}C` : ''}`;
-              const selectedEng = jobMeta?.selectedEngine || (isDlJob ? 'builtin' : 'local');
+              const selectedEng = jobMeta?.selectedEngine || (isDlJob ? naText : 'local');
               const activeEng = jobMeta?.activeEngine || selectedEng;
-              const httpAttemptLabel =
-                jobMeta?.httpStatus || jobMeta?.attempt
-                  ? `${jobMeta?.httpStatus ? `HTTP ${jobMeta.httpStatus}` : 'OK'} · ${jobMeta?.attempt ?? 1}/${jobMeta?.maxAttempts ?? 1}${rateLimitSecLeft ? ` (${rateLimitSecLeft}s)` : ''}`
-                  : isDlJob
-                    ? 'HTTP 200 · 1/1'
-                    : 'LOCAL';
+              const httpPart = jobMeta?.httpStatus ? `HTTP ${jobMeta.httpStatus}` : naText;
+              const attemptPart =
+                jobMeta?.attempt !== undefined
+                  ? `${jobMeta.attempt}/${jobMeta.maxAttempts ?? jobMeta.attempt}`
+                  : null;
+              const httpAttemptLabel = attemptPart
+                ? `${httpPart} · ${attemptPart}${rateLimitSecLeft ? ` (${rateLimitSecLeft}s)` : ''}`
+                : isDlJob
+                  ? httpPart
+                  : 'LOCAL';
               const workerSlotLabel = jobMeta?.concurrency
                 ? `${jobMeta.concurrency}×${segTotalReal ? ` · ${segDoneReal ?? 0}/${segTotalReal}` : ''}`
                 : segTotalReal
                   ? `${segDoneReal ?? 0}/${segTotalReal}`
-                  : isIndeterminate
-                    ? 'STREAM'
-                    : `${pct}%`;
+                  : naText;
 
               return (
                 <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--surface)]/95 p-2.5 font-mono text-[10px]">
@@ -2076,7 +2084,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 e.stopPropagation();
                 onCancel();
               }}
-              className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-rose-500/50 bg-rose-500/12 px-3 text-xs font-extrabold text-rose-700 dark:text-rose-300 transition-colors hover:border-rose-500 hover:bg-rose-500/20 active:scale-95"
+              className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--danger)]/50 bg-[var(--danger)]/12 px-3 text-xs font-extrabold text-[var(--danger)] transition-colors hover:border-[var(--danger)] hover:bg-[var(--danger)]/20 active:scale-95"
             >
               <Square className="h-3 w-3 shrink-0 fill-current" />
               <span className="break-normal">
