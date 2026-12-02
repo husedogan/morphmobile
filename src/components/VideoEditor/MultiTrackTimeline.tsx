@@ -777,7 +777,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 src={fallbackImgSrc}
                 alt=""
                 draggable={false}
-                className="h-full w-full object-cover opacity-35 blur-[1px]"
+                className="h-full w-full object-cover opacity-55"
               />
             ) : (
               <div className="h-full w-full animate-pulse bg-white/[0.04]" />
@@ -1912,9 +1912,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
   return (
     <section
-      className={`relative flex flex-col overflow-hidden bg-[#0B0B0E] ${
+      className={`relative flex flex-col overflow-hidden bg-[#09090B] ${
         isPortraitMode && isInspectorOpen
-          ? 'h-[182px] min-h-[168px] shrink-0 border-t border-white/[0.06]'
+          ? 'h-[182px] min-h-[168px] shrink-0 border-t border-white/[0.08]'
           : 'min-h-0 flex-1'
       }`}
     >
@@ -1923,7 +1923,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       {floatingAddPortal}
       {/* Context-Aware Action Bar (Compact 360px+ Fit + Show Hidden Tools ^ Trigger + Zoom + Landscape Height) */}
       <div
-        className={`relative z-20 flex shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#111115] ${
+        className={`relative z-20 flex shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0E0E11] ${
           isCompactLandscape
             ? 'h-8 gap-1 px-1.5'
             : 'h-10 gap-1 px-1.5 sm:h-11 sm:gap-1.5 sm:px-2'
@@ -2178,16 +2178,16 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       left: `${Math.min(94, Math.max(0, leftPct))}%`,
                       width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
                     }}
-                    className={`absolute inset-y-0 overflow-hidden rounded-lg ${
+                    className={`absolute inset-y-0 overflow-hidden rounded-md ${
                       isSelected
-                        ? 'z-20 cursor-grab touch-none ring-2 ring-[#F43F5E] shadow-[0_0_16px_rgba(244,63,94,0.35)] active:cursor-grabbing'
+                        ? 'z-20 cursor-grab touch-none ring-[1.5px] ring-[#F43F5E] active:cursor-grabbing'
                         : isSecondarySource
-                          ? 'cursor-grab ring-1 ring-[#34D399]/45 hover:ring-[#34D399]'
-                          : 'cursor-grab ring-1 ring-white/15 hover:ring-white/35'
+                          ? 'cursor-grab ring-1 ring-[#34D399]/50 hover:ring-[#34D399]'
+                          : 'cursor-grab ring-1 ring-white/[0.14] hover:ring-white/35'
                     }`}
                   >
                     {/* Filmstrip Frames (Fixed-width aspect-preserving sub-second tiles, zero stretching) */}
-                    <div className="relative h-full w-full overflow-hidden bg-[#141418]">
+                    <div className="relative h-full w-full overflow-hidden bg-[#0C0C0E]">
                       {renderVideoFilmstripCells(
                         clip,
                         Math.min(94, Math.max(0, leftPct)),
@@ -2833,7 +2833,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           {/* PLAYHEAD NEEDLE + INTERACTIVE SPLIT TRIGGER — ends just ~8px below the lowest track bar */}
           <div
             style={{left: `${playheadPct}%`}}
-            className="pointer-events-none absolute bottom-0 top-0 z-40 w-[2px] -translate-x-1/2 bg-white shadow-[0_0_8px_rgba(255,255,255,0.8)]"
+            className="pointer-events-none absolute bottom-0 top-0 z-40 w-[1.5px] -translate-x-1/2 bg-[#F43F5E] shadow-[0_0_6px_rgba(244,63,94,0.65)]"
           >
             {/* Draggable Playhead Cap on Ruler */}
             <div

@@ -1279,10 +1279,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
         const count = 10;
         const canvas = document.createElement('canvas');
-        canvas.width = 160;
-        canvas.height = 90;
+        canvas.width = 256;
+        canvas.height = 144;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
 
         const frames: string[] = [];
         for (let i = 0; i < count; i++) {
@@ -1299,7 +1301,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           });
           ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
           try {
-            frames.push(canvas.toDataURL('image/jpeg', 0.65));
+            frames.push(canvas.toDataURL('image/jpeg', 0.82));
           } catch {
             break;
           }
@@ -8780,6 +8782,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     />
   );
 
+  const selectedContextLabel =
+    selectedLayerType === 'video'
+      ? selectedClip?.label || tr('Video', 'Video')
+      : selectedLayerType === 'audio'
+        ? project.audioClips.find((a) => a.id === selectedAudioId)?.label || tr('Ses', 'Audio')
+        : selectedLayerType === 'text'
+          ? project.textClips.find((t) => t.id === selectedTextId)?.text || tr('Metin', 'Text')
+          : null;
+
   const studioDockNode = (
     <StudioDock
       isTr={isTr}
@@ -8788,6 +8799,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       isPortraitMode={isPortraitMode}
       isCompactLandscape={isCompactLandscape}
       hasActiveWatermark={hasActiveWatermark}
+      selectedContextLabel={selectedContextLabel}
+      onQuickSplit={handleSplitAtPlayhead}
+      onQuickDelete={handleNormalDelete}
       onSelectTab={handleSelectDockTab}
     />
   );

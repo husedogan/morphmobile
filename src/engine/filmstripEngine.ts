@@ -45,10 +45,68 @@ export interface FilmstripClipSpan {
   reversed?: boolean;
 }
 
-const MAX_CACHE_ENTRIES = 360;
-const THUMB_TARGET_HEIGHT_PX = 64;
+const MAX_CACHE_ENTRIES = 260;
+const THUMB_BASE_HEIGHT_PX = 64;
 const NOTIFY_DEBOUNCE_MS = 65;
 const MAX_RETRY_ATTEMPTS = 2;
+
+let cachedEncodeMime: 'image/webp' | 'image/jpeg' | null = null;
+
+function getBestThumbMime(): 'image/webp' | 'image/jpeg' {
+  if (cachedEncodeMime) return cachedEncodeMime;
+  try {
+    const test = document.createElement('canvas');
+    test.width = 4;
+    test.height = 4;
+    const url = test.toDataURL('image/webp', 0.82);
+    cachedEncodeMime = url.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg';
+  } catch {
+    cachedEncodeMime = 'image/jpeg';
+  }
+  return cachedEncodeMime;
+}
+
+function getTargetThumbHeightPx(): number {
+  const dpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+    ? window.devicePixelRatio
+    : 2;
+  const scale = Math.min(2.5, Math.max(1.5, dpr));
+  return Math.round(THUMB_BASE_HEIGHT_PX * scale);
+}
+
+/**
+ * Draws the current video frame into the thumbnail canvas with center-cover
+ * aspect preservation so vertical (9:16) or ultrawide (21:9) videos never stretch.
+ */
+function drawVideoCoverSharp(
+  ctx: CanvasRenderingContext2D,
+  vid: HTMLVideoElement,
+  dstW: number,
+  dstH: number
+): void {
+  const srcW = vid.videoWidth || dstW;
+  const srcH = vid.videoHeight || dstH;
+  const srcRatio = srcW / Math.max(1, srcH);
+  const dstRatio = dstW / Math.max(1, dstH);
+
+  let sx = 0;
+  let sy = 0;
+  let sw = srcW;
+  let sh = srcH;
+
+  if (srcRatio > dstRatio) {
+    sw = srcH * dstRatio;
+    sx = (srcW - sw) * 0.5;
+  } else if (srcRatio < dstRatio) {
+    sh = srcW / dstRatio;
+    sy = (srcH - sh) * 0.5;
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.clearRect(0, 0, dstW, dstH);
+  ctx.drawImage(vid, sx, sy, sw, sh, 0, 0, dstW, dstH);
+}
 
 const frameCache = new Map<string, string>(); // cacheKey -> JPEG dataUrl (LRU order)
 const pendingKeys = new Set<string>();
@@ -426,9 +484,10 @@ async function processAssetQueue(versionKey: string): Promise<void> {
           vid.videoWidth > 0 && vid.videoHeight > 0
             ? Math.max(0.5, Math.min(1.85, vid.videoWidth / vid.videoHeight))
             : job.aspectRatio;
+        const targetH = getTargetThumbHeightPx();
         canvas = document.createElement('canvas');
-        canvas.height = THUMB_TARGET_HEIGHT_PX;
-        canvas.width = Math.max(36, Math.min(124, Math.round(THUMB_TARGET_HEIGHT_PX * naturalAspect)));
+        canvas.height = targetH;
+        canvas.width = Math.max(72, Math.min(280, Math.round(targetH * naturalAspect)));
       }
 
       const safeTarget = Math.min(
@@ -448,11 +507,32 @@ async function processAssetQueue(versionKey: string): Promise<void> {
           setTimeout(onSeeked, 420);
         });
 
+        // Wait one decoded video/render frame after seeked so Android WebView/Chrome
+        // does not capture a stale or partially decoded intermediate frame.
+        if (vid && typeof (vid as HTMLVideoElement & {requestVideoFrameCallback?: (cb: () => void) => number}).requestVideoFrameCallback === 'function') {
+          await new Promise<void>((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              resolve();
+            };
+            try {
+              (vid as HTMLVideoElement & {requestVideoFrameCallback: (cb: () => void) => number}).requestVideoFrameCallback(finish);
+            } catch {
+              finish();
+            }
+            setTimeout(finish, 90);
+          });
+        } else if (typeof requestAnimationFrame === 'function') {
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }
+
         if (sessionGeneration !== myGen) break;
         const ctx = canvas.getContext('2d');
         if (ctx && vid.readyState >= 2) {
-          ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+          drawVideoCoverSharp(ctx, vid, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL(getBestThumbMime(), 0.82);
           setCachedFrame(job.cacheKey, dataUrl);
           failedAttempts.delete(job.cacheKey);
           scheduleNotify();

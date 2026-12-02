@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React from 'react';
 import {
   AudioLines,
   Crop,
@@ -7,6 +7,7 @@ import {
   Scissors,
   SlidersHorizontal,
   Stamp,
+  Trash2,
   Type,
 } from 'lucide-react';
 import type {VideoEditorTab} from '../VideoEditor';
@@ -18,13 +19,15 @@ interface StudioDockProps {
   isPortraitMode: boolean;
   isCompactLandscape?: boolean;
   hasActiveWatermark?: boolean;
+  selectedContextLabel?: string | null;
+  onQuickSplit?: () => void;
+  onQuickDelete?: () => void;
   onSelectTab: (tab: VideoEditorTab) => void;
 }
 
 /**
- * Ergonomic Bottom Thumb-Zone Studio Dock (8-tool horizontal bar).
- * Automatically hides & transforms into Morph's corner Radial Wheel when the
- * user drags the Preview Monitor down into near-fullscreen expanded mode.
+ * Matte Studio Bottom Dock with single-accent active highlight, readable micro-labels,
+ * and a contextual quick-action strip whenever a clip/layer is actively selected.
  */
 export const StudioDock: React.FC<StudioDockProps> = ({
   isTr,
@@ -33,89 +36,135 @@ export const StudioDock: React.FC<StudioDockProps> = ({
   isPortraitMode,
   isCompactLandscape = false,
   hasActiveWatermark = false,
+  selectedContextLabel = null,
+  onQuickSplit,
+  onQuickDelete,
   onSelectTab,
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
-  const [hoveredTab, setHoveredTab] = useState<VideoEditorTab | null>(null);
 
   const items: {
     id: VideoEditorTab;
     label: string;
-    accent: string;
-    icon: React.ComponentType<{className?: string; style?: React.CSSProperties}>;
+    icon: React.ComponentType<{className?: string}>;
     badge?: boolean;
   }[] = [
-    {id: 'trim', label: tr('Klip', 'Clip'), accent: '#F43F5E', icon: Scissors},
-    {id: 'audio', label: tr('Ses', 'Audio'), accent: '#34D399', icon: AudioLines},
-    {id: 'transform', label: tr('Kadraj', 'Crop'), accent: '#2DD4BF', icon: Crop},
-    {id: 'color', label: tr('Renk', 'Color'), accent: '#A78BFA', icon: Palette},
-    {id: 'text', label: tr('Metin', 'Text'), accent: '#C084FC', icon: Type},
-    {id: 'watermark', label: tr('Filigran', 'Mark'), accent: '#FB923C', icon: Stamp, badge: hasActiveWatermark},
-    {id: 'fx', label: tr('Hız/FX', 'FX'), accent: '#F472B6', icon: Gauge},
-    {id: 'export', label: tr('Aktar', 'Export'), accent: '#FB7185', icon: SlidersHorizontal},
+    {id: 'trim', label: tr('Klip', 'Clip'), icon: Scissors},
+    {id: 'audio', label: tr('Ses', 'Audio'), icon: AudioLines},
+    {id: 'transform', label: tr('Kadraj', 'Crop'), icon: Crop},
+    {id: 'color', label: tr('Renk', 'Color'), icon: Palette},
+    {id: 'text', label: tr('Metin', 'Text'), icon: Type},
+    {id: 'watermark', label: tr('Filigran', 'Mark'), icon: Stamp, badge: hasActiveWatermark},
+    {id: 'fx', label: tr('Hız/FX', 'FX'), icon: Gauge},
+    {id: 'export', label: tr('Aktar', 'Export'), icon: SlidersHorizontal},
   ];
 
+  const showContextStrip = Boolean(selectedContextLabel) && !isCompactLandscape && !isInspectorOpen;
+
   return (
-    <nav
-      className={`no-scrollbar flex shrink-0 items-center justify-between gap-0.5 overflow-x-auto border-t border-white/[0.08] bg-[#0B0B0E] px-1.5 ${
-        isPortraitMode ? 'pb-safe pt-1' : 'py-0.5'
-      }`}
-    >
-      {items.map((tab) => {
-        const Icon = tab.icon;
-        const isHighlighted = activeTab === tab.id && (!isPortraitMode || isInspectorOpen);
-        const isHovered = hoveredTab === tab.id;
-        const isTinted = isHighlighted || isHovered;
-        return (
+    <div className="shrink-0 border-t border-white/[0.08] bg-[#09090B]">
+      {showContextStrip && (
+        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-white/[0.07] bg-[#0E0E11] px-2 py-1">
+          <span className="max-w-[92px] shrink-0 truncate rounded-md border border-white/[0.08] bg-[#16161B] px-2 py-1 text-[10px] font-bold text-white/80">
+            {selectedContextLabel}
+          </span>
+          {onQuickSplit && (
+            <button
+              type="button"
+              onClick={onQuickSplit}
+              className="flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2 text-[10.5px] font-semibold text-white/85 transition-colors hover:border-[var(--accent)]/50 hover:text-white active:scale-95"
+            >
+              <Scissors className="h-3 w-3 text-[var(--accent)]" />
+              <span>{tr('Böl', 'Split')}</span>
+            </button>
+          )}
           <button
-            key={tab.id}
             type="button"
-            title={tab.label}
-            aria-label={tab.label}
-            onMouseEnter={() => setHoveredTab(tab.id)}
-            onMouseLeave={() => setHoveredTab((cur) => (cur === tab.id ? null : cur))}
-            onFocus={() => setHoveredTab(tab.id)}
-            onBlur={() => setHoveredTab((cur) => (cur === tab.id ? null : cur))}
-            onClick={() => onSelectTab(tab.id)}
-            style={{
-              backgroundColor: isHighlighted
-                ? `${tab.accent}24`
-                : isHovered
-                  ? `${tab.accent}18`
-                  : 'transparent',
-              borderColor: isHighlighted
-                ? `${tab.accent}66`
-                : isHovered
-                  ? `${tab.accent}4D`
-                  : 'transparent',
-              color: isTinted ? tab.accent : undefined,
-            }}
-            className={`group relative flex min-w-0 flex-1 items-center justify-center rounded-xl border px-0.5 transition-colors sm:px-1 ${
-              isCompactLandscape
-                ? 'min-h-[34px] py-1'
-                : 'min-h-[var(--ve-dock-h,44px)] py-1.5'
-            } ${isTinted ? '' : 'text-white/60'}`}
+            onClick={() => onSelectTab('transform')}
+            className="flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2 text-[10.5px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
           >
-            <Icon
-              className={`shrink-0 transition-transform group-active:scale-90 ${
-                isCompactLandscape
-                  ? 'h-4 w-4'
-                  : 'h-[19px] w-[19px]'
-              }`}
-              style={isTinted ? {color: tab.accent} : undefined}
-            />
-            {isHighlighted && (
-              <span
-                style={{backgroundColor: tab.accent}}
-                className="absolute bottom-1 h-[2.5px] w-4 rounded-full"
-              />
-            )}
-            {tab.badge && !isHighlighted && (
-              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#34D399]" />
-            )}
+            <Crop className="h-3 w-3" />
+            <span>{tr('Kırp', 'Crop')}</span>
           </button>
-        );
-      })}
-    </nav>
+          <button
+            type="button"
+            onClick={() => onSelectTab('fx')}
+            className="flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2 text-[10.5px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
+          >
+            <Gauge className="h-3 w-3" />
+            <span>{tr('Hız', 'Speed')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectTab('audio')}
+            className="flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2 text-[10.5px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
+          >
+            <AudioLines className="h-3 w-3" />
+            <span>{tr('Ses', 'Audio')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectTab('color')}
+            className="flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2 text-[10.5px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
+          >
+            <Palette className="h-3 w-3" />
+            <span>{tr('Renk', 'Color')}</span>
+          </button>
+          {onQuickDelete && (
+            <button
+              type="button"
+              onClick={onQuickDelete}
+              className="ml-auto flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-rose-500/25 bg-rose-500/10 px-2 text-[10.5px] font-semibold text-rose-300 transition-colors hover:bg-rose-500/20 active:scale-95"
+            >
+              <Trash2 className="h-3 w-3" />
+              <span>{tr('Sil', 'Delete')}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      <nav
+        className={`no-scrollbar flex items-center justify-between gap-0.5 overflow-x-auto bg-[#09090B] px-1.5 ${
+          isPortraitMode ? 'pb-safe pt-1' : 'py-0.5'
+        }`}
+      >
+        {items.map((tab) => {
+          const Icon = tab.icon;
+          const isHighlighted = activeTab === tab.id && (!isPortraitMode || isInspectorOpen);
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              title={tab.label}
+              aria-label={tab.label}
+              onClick={() => onSelectTab(tab.id)}
+              className={`group relative flex min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 transition-colors ${
+                isCompactLandscape
+                  ? 'min-h-[34px] py-1'
+                  : 'min-h-[var(--ve-dock-h,46px)] py-1.5'
+              } ${
+                isHighlighted
+                  ? 'border-[var(--accent)]/45 bg-[var(--accent)]/14 text-[var(--accent)]'
+                  : 'border-transparent text-white/60 hover:bg-white/[0.05] hover:text-white/90'
+              }`}
+            >
+              <Icon
+                className={`shrink-0 transition-transform group-active:scale-90 ${
+                  isCompactLandscape ? 'h-3.5 w-3.5' : 'h-[17px] w-[17px]'
+                }`}
+              />
+              {!isCompactLandscape && (
+                <span className="max-w-full truncate text-[9.5px] font-semibold leading-none tracking-tight">
+                  {tab.label}
+                </span>
+              )}
+              {tab.badge && !isHighlighted && (
+                <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+              )}
+            </button>
+          );
+        })}
+      </nav>
+    </div>
   );
 };

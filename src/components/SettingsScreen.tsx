@@ -2540,7 +2540,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     role: lang === 'tr' ? 'Dahili medya & dönüştürme' : 'Built-in media & conversion',
                     ready: true,
                     status: lang === 'tr' ? 'Hazır' : 'Ready',
-                    tag: 'v1.3.11',
+                    tag: `v${APP_VERSION}`,
                   },
                   {
                     name: 'HLS Native',

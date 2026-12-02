@@ -181,17 +181,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           >
             <Save className="h-4 w-4" />
             {hasUnsavedChanges && (
-              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#F43F5E] shadow-[0_0_6px_#F43F5E]" />
+              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
             )}
-          </StudioTooltipBtn>
-
-          <StudioTooltipBtn
-            tooltip={tr('Projeler, Şablonlar & .morph', 'Projects, Templates & .morph')}
-            placement="bottom"
-            onClick={onOpenProjects}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white"
-          >
-            <FolderOpen className="h-4 w-4" />
           </StudioTooltipBtn>
 
           <div ref={moreMenuRef} className="relative">
@@ -211,16 +202,28 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
               {(hasActiveOverflowTool || proxyRecommended) && !moreOpen && (
                 <span
                   className={`absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ${
-                    isProxyEnabled
-                      ? 'bg-[#34D399] shadow-[0_0_6px_#34D399]'
-                      : 'bg-[#F43F5E] shadow-[0_0_6px_#F43F5E]'
+                    isProxyEnabled ? 'bg-[#34D399]' : 'bg-[var(--accent)]'
                   }`}
                 />
               )}
             </button>
 
             {moreOpen && (
-              <div className="morph-nle-scroll absolute right-0 top-[calc(100%+6px)] z-50 max-h-[calc(100dvh-64px)] w-56 origin-top-right overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#14141A]/98 p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.72)] backdrop-blur-xl">
+              <div className="morph-nle-scroll absolute right-0 top-[calc(100%+6px)] z-50 max-h-[calc(100dvh-64px)] w-56 origin-top-right overflow-y-auto rounded-xl border border-white/[0.1] bg-[#111114] p-1.5 shadow-[0_14px_36px_rgba(0,0,0,0.75)]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenProjects();
+                    setMoreOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-white/85 transition-colors hover:bg-white/[0.07]"
+                >
+                  <span className="flex items-center gap-2">
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                    <span>{tr('Projeler & .morph', 'Projects & .morph')}</span>
+                  </span>
+                </button>
+                <div className="my-1 h-px bg-white/[0.08]" />
                 <button
                   type="button"
                   onClick={() => {
@@ -484,11 +487,12 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           placement="bottom"
           align="right"
           onClick={onExport}
-          className={`morph-accent-btn flex min-w-[34px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-extrabold shadow-sm transition-transform active:scale-95 sm:ml-1 sm:rounded-xl sm:px-3 ${
-            isCompactLandscape ? 'h-7.5' : 'h-8 sm:h-[var(--ve-btn-size,38px)]'
+          className={`morph-accent-btn flex min-w-[34px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-extrabold transition-transform active:scale-95 sm:ml-1 sm:rounded-lg sm:px-3 sm:text-xs ${
+            isCompactLandscape ? 'h-7.5' : 'h-8 sm:h-[var(--ve-btn-size,36px)]'
           }`}
         >
-          <Share className="h-3.5 w-3.5" />
+          <Share className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden min-[360px]:inline sm:hidden">{tr('Aktar', 'Export')}</span>
           <span className="hidden sm:inline">{tr('Dışa Aktar', 'Export')}</span>
         </StudioTooltipBtn>
       </div>

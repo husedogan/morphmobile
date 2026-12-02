@@ -1066,14 +1066,14 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
         />
       </div>
 
-      {/* Minimalist Transport Bar — Safe 360px-412px Fit & Compact Landscape Mode */}
+      {/* Minimalist Matte Transport Bar — Safe 360px-412px Fit & Compact Landscape Mode */}
       <div
-        className={`relative z-30 flex shrink-0 items-center justify-between gap-0.5 bg-[#0D0D10] ${
+        className={`relative z-30 flex shrink-0 items-center justify-between gap-0.5 bg-[#09090B] ${
           isCompactLandscape
-            ? 'min-h-8 border-y border-white/[0.07] px-1.5 py-0.5'
+            ? 'min-h-8 border-y border-white/[0.08] px-1.5 py-0.5'
             : isPortraitMode && !isFullscreenPreview && !(isInspectorOpen && !isExpandedWheelMode)
-              ? 'min-h-10 border-t border-white/[0.07] px-1.5 pt-1 pb-0.5 sm:gap-1.5 sm:px-3.5'
-              : 'min-h-11 border-y border-white/[0.07] px-1.5 py-1 sm:min-h-12 sm:gap-1.5 sm:px-3.5'
+              ? 'min-h-10 border-t border-white/[0.08] px-1.5 pt-1 pb-0.5 sm:gap-1.5 sm:px-3.5'
+              : 'min-h-11 border-y border-white/[0.08] px-1.5 py-1 sm:min-h-12 sm:gap-1.5 sm:px-3.5'
         }`}
       >
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
@@ -1081,10 +1081,10 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             tooltip={isPlaying ? tr('Duraklat', 'Pause') : tr('Oynat', 'Play')}
             align="left"
             onClick={onTogglePlay}
-            className={`flex items-center justify-center rounded-lg bg-white/[0.09] text-white transition-transform hover:bg-white/[0.15] active:scale-95 ${
+            className={`flex items-center justify-center rounded-lg border border-white/[0.12] bg-[#16161A] text-white transition-colors hover:bg-white/[0.14] active:scale-95 ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)]'
             }`}
           >
             {isPlaying ? (
@@ -1121,7 +1121,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
 
         {/* Center: Crisp Tabular Timecode */}
         <div
-          className={`font-mono-num flex min-w-0 shrink-0 items-baseline gap-0.5 whitespace-nowrap font-bold tracking-tight ${
+          className={`font-mono-num flex min-w-0 shrink-0 items-baseline gap-0.5 whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111114] px-2 py-0.5 font-bold tracking-tight ${
             isCompactLandscape ? 'text-[10px]' : 'text-[9.5px] min-[420px]:text-[11px] sm:gap-1 sm:text-xs'
           }`}
         >

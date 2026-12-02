@@ -1,5 +1,16 @@
 # Sürüm Geçmişi
 
+## [1.3.13] — Beta
+- **Video Editör Zaman Çizelgesi — Keskin Yüksek Çözünürlüklü Film Şeridi Kareleri (`filmstripEngine.ts`, `MultiTrackTimeline.tsx`, `VideoEditor.tsx`):**
+  - Zaman çizelgesindeki bulanık video kareleri giderildi: kare tuval çözünürlüğü ekran piksel yoğunluğuna (`devicePixelRatio`) göre `144–160 px` yüksekliğe (en fazla `280 px` genişlik) yükseltildi, yüksek kaliteli yumuşatma (`imageSmoothingQuality: 'high'`) ve `0.82` WebP/JPEG sıkıştırmaya geçildi.
+  - Dikey (9:16) ve geniş (21:9) videolarda esneme olmaması için merkezden oran koruyucu kırpma (center-cover crop) eklendi; `seeked` sonrası `requestVideoFrameCallback` beklenerek erken/ara kare yakalanması önlendi ve yedek karedeki `blur-[1px]` kaldırıldı.
+- **Video Editör Mat Stüdyo Tasarımı & Bağlamsal Alt Araç Çubuğu (`StudioHeader.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `StudioDock.tsx`, `VideoEditor.tsx`):**
+  - Üst başlık, oynatma çubuğu, zaman çizelgesi ve alt dock tek tutarlı mat koyu yüzeye (`#09090B` / `#0E0E11`) ve keskin `1px` ayırıcılara geçirildi; oynatma çubuğuna çerçeveli monospace zaman kodu, zaman çizelgesine yüksek kontrastlı oynatma iğnesi ve keskin klip sınırları eklendi.
+  - Mobil üst başlıkta ikincil `Projeler & .morph` erişimi `⋯` menüsüne alınarak başlık + Kaydet + Dışa Aktar düzeni ferahlatıldı.
+  - Alt araç çubuğunda pasif ikonlar tek nötr tona, yalnızca aktif sekme ana vurgu rengine geçirildi; ikon altlarına okunaklı kısa etiketler ve bir klip seçildiğinde doğrudan açılan bağlamsal hızlı aksiyon şeridi (`Böl`, `Kırp`, `Hız`, `Ses`, `Renk`, `Sil`) eklendi.
+- **Ayarlar — Dinamik `Morph Core` Sürüm Etiketi (`SettingsScreen.tsx`):**
+  - Motor & Modül Durumu tablosundaki `Morph Core` sürüm etiketi sabit metin yerine dinamik `APP_VERSION` değerine bağlandı.
+
 ## [1.3.11] — Beta
 - **Ses Pro Stüdyosu — Gerçek LUFS Ölçer, Platform Ses Seviyesi Ön Ayarları & Kayıpsız FLAC Dışa Aktarım (`AudioProStudio.tsx`, `audioProOps.ts`, `ffmpegOps.ts`):**
   - Ses parçalarının tahmini entegre ses yüksekliğini (`LUFS`) anlık hesaplayan `estimateIntegratedLufs` ölçeri ve tek dokunuşla hedef ses seviyesi ön ayarları (`Tepe -1 dB`, `YouTube -14 LUFS`, `Podcast -16 LUFS`, `Yayın -12 LUFS`) eklendi.
