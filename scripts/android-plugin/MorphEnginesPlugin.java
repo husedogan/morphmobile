@@ -2715,6 +2715,8 @@ public class MorphEnginesPlugin extends Plugin {
         executor.execute(() -> {
             File stageDir = new File(appCtx.getCacheDir(), "ytdlp-" + processId.replaceAll("[^a-zA-Z0-9_-]", ""));
             if (!stageDir.exists()) stageDir.mkdirs();
+            PowerManager.WakeLock wakeLock = acquireWakeLockSafe(appCtx, "ytdlp");
+            startDownloadServiceSafe(appCtx, "yt-dlp indiriliyor");
 
             try {
                 ensureYtDlpReady(appCtx);
@@ -2908,6 +2910,8 @@ public class MorphEnginesPlugin extends Plugin {
             } catch (Exception e) {
                 call.reject("yt-dlp indirme hatası: " + cleanYtDlpErrorMessage(e.getMessage()), e);
             } finally {
+                releaseWakeLockSafe(wakeLock);
+                stopDownloadServiceSafe(appCtx);
                 deleteDirRecursive(stageDir);
             }
         });
@@ -5168,9 +5172,39 @@ public class MorphEnginesPlugin extends Plugin {
     @PluginMethod
     public void openDownloadsFolder(PluginCall call) {
         Activity activity = getActivity();
-        if (activity == null) {
+        Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (activity == null || appCtx == null) {
             call.reject("Activity unavailable");
             return;
+        }
+        File morphDir = getPublicMorphDir(appCtx);
+        try {
+            // Open Documents/Morph directly in Android Files app (matches getPublicMorphDir)
+            Uri docDirUri = Uri.parse(
+                "content://com.android.externalstorage.documents/document/primary%3ADocuments%2FMorph"
+            );
+            android.content.Intent safIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            safIntent.setDataAndType(docDirUri, "vnd.android.document/directory");
+            safIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivity(safIntent);
+            JSObject res = new JSObject();
+            res.put("opened", true);
+            res.put("path", morphDir.getAbsolutePath());
+            call.resolve(res);
+            return;
+        } catch (Exception ignoredSaf) {
+        }
+        try {
+            android.content.Intent folderIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            folderIntent.setDataAndType(Uri.fromFile(morphDir), "resource/folder");
+            folderIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(folderIntent);
+            JSObject res = new JSObject();
+            res.put("opened", true);
+            res.put("path", morphDir.getAbsolutePath());
+            call.resolve(res);
+            return;
+        } catch (Exception ignoredFolder) {
         }
         try {
             android.content.Intent dlIntent = new android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS);
@@ -5178,22 +5212,10 @@ public class MorphEnginesPlugin extends Plugin {
             activity.startActivity(dlIntent);
             JSObject res = new JSObject();
             res.put("opened", true);
+            res.put("path", morphDir.getAbsolutePath());
             call.resolve(res);
-        } catch (Exception primaryErr) {
-            try {
-                File pubDl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                File morphDir = new File(pubDl, "Morph");
-                File target = morphDir.exists() ? morphDir : pubDl;
-                android.content.Intent fallback = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-                fallback.setDataAndType(Uri.parse(target.getAbsolutePath()), "resource/folder");
-                fallback.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                activity.startActivity(fallback);
-                JSObject res = new JSObject();
-                res.put("opened", true);
-                call.resolve(res);
-            } catch (Exception e) {
-                call.reject("Klasör açılamadı: " + e.getMessage(), e);
-            }
+        } catch (Exception e) {
+            call.reject("Klasör açılamadı: " + e.getMessage(), e);
         }
     }
 

@@ -1,5 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.3.7] — Beta
+- **Klasörü Aç ↔ `Documents/Morph` Eşitlemesi & `yt-dlp` Arka Plan Koruması (`MorphEnginesPlugin.java`):**
+  - `openDownloadsFolder` artık `Download` yerine dosyaların gerçekten kaydedildiği `Documents/Morph` klasörünü doğrudan Android Dosyalar uygulamasında açıyor (SAF + klasör + İndirilenler yedek zinciriyle).
+  - `downloadWithYtDlp` motoruna `PowerManager.WakeLock` ve `MorphDownloadService` ön plan koruması eklendi; böylece uzun `yt-dlp` indirmelerinde ekran kilitlense de aktarım kesilmez.
+- **Akış Avcısı Deneysel Anahtar Tutarlılığı & Kart Sadeleştirmesi (`LinkDownloaderPro.tsx`):**
+  - `expSnifferIframeFollow`, `expSnifferNativeFetch`, `expSnifferHlsMux`, `expSnifferSizeProbe` ve `expSnifferCustomHeaders` kontrolleri `DEFAULT_PREFS` (`false`) ile birebir uyumlu hale getirildi (`Özel Başlıklar` yalnızca ilgili deneysel anahtar açıkken görünür).
+  - Yakalanan akışlar alt bilgi satırı artık gerçek aktif hız modunu dinamik gösterir (`Çoklu Parça (4×)` vs `Tekli Akış (1×)`).
+  - Hata danışman kartı dar ekranlarda en fazla 2 yedek motor düğmesi gösterecek şekilde sadeleştirildi.
+
 ## [1.3.5] — Beta
 - **Açık "İndirmeyi İptal Et / Durdur" Çubuğu & Anında Yerel Soket İptali (`JobOverlay.tsx`, `MorphEnginesPlugin.java`):**
   - İşlem penceresinde yalnızca kapatma simgesi gibi duran üstteki `[X]` düğmesi kaldırılarak her detay seviyesinin (Standart / Ayrıntılı / Teknik) en altına belirgin **"Kapsüle Küçült"** ve **"İndirmeyi İptal Et"** / **"İşlemi Durdur"** düğme çubuğu eklendi.

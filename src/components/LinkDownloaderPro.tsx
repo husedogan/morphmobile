@@ -948,14 +948,14 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       userAgent: snifferUserAgent.trim() || s.userAgent || '',
       ...(explicitAudioUrl ? {audioUrl: explicitAudioUrl} : {}),
       ...(pairedAudioUrl ? {pairedAudioUrl} : {}),
-      hlsMux: isHlsStream || (sniffFormat !== 'file' && prefs?.expSnifferHlsMux !== false) ? '1' : '0',
+      hlsMux: isHlsStream || (sniffFormat !== 'file' && Boolean(prefs?.expSnifferHlsMux)) ? '1' : '0',
       forceHls: isHlsStream ? '1' : '0',
       skipHtmlSniff: '1',
     });
   };
 
   const probeDetectedSizes = async (items: SniffedMediaItem[]) => {
-    if (prefs?.expSnifferSizeProbe === false || items.length === 0) return;
+    if (!prefs?.expSnifferSizeProbe || items.length === 0) return;
     const targets = items
       .filter((t) => !t.sizeBytes && !(t.variants && t.variants.length > 0))
       .slice(0, 10);
@@ -976,7 +976,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         try {
           const metaInfo = await probeSniffedStreamInfo(item, {
             userAgent: snifferUserAgent.trim() || item.userAgent || undefined,
-            useNativeFetch: prefs?.expSnifferNativeFetch !== false,
+            useNativeFetch: isNativeApp() || Boolean(prefs?.expSnifferNativeFetch),
             signal: ctrl.signal,
           });
           if (ctrl.signal.aborted) return;
@@ -1057,8 +1057,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       const effectiveReferer = (overrideReferer ?? snifferReferer).trim() || undefined;
       const results = sortSniffedStreams(
         await sniffMediaStreams(target, ctrl.signal, {
-          followIframes: prefs?.expSnifferIframeFollow !== false,
-          useNativeFetch: isNativeApp() || prefs?.expSnifferNativeFetch !== false,
+          followIframes: Boolean(prefs?.expSnifferIframeFollow),
+          useNativeFetch: isNativeApp() || Boolean(prefs?.expSnifferNativeFetch),
           grabAllFiles: true,
           referer: effectiveReferer,
           userAgent: snifferUserAgent.trim() || undefined,
@@ -1388,7 +1388,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     : 'Stream Sniffer (Open & Capture)'}
               </span>
             </button>
-            {candidateEngines.map((eng) => (
+            {candidateEngines.slice(0, 2).map((eng) => (
               <button
                 key={eng.id}
                 type="button"
@@ -1399,7 +1399,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <span>{isTr ? eng.tr : eng.en}</span>
               </button>
             ))}
-            {!isNativeApp() && (
+            {!isNativeApp() && candidateEngines.length === 0 && (
               <button
                 type="button"
                 disabled
@@ -3271,34 +3271,36 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               className="mt-2.5 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
             />
 
-            <div className="mt-2.5">
-              <button
-                type="button"
-                onClick={() => setShowSnifferHeaders((v) => !v)}
-                className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
-              >
-                {showSnifferHeaders ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                <span>{isTr ? 'Özel Başlıklar (Referer / User-Agent)' : 'Custom Headers (Referer / User-Agent)'}</span>
-              </button>
-              {showSnifferHeaders && (
-                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <input
-                    type="url"
-                    value={snifferReferer}
-                    onChange={(e) => setSnifferReferer(e.target.value)}
-                    placeholder={isTr ? 'Özel Referer (isteğe bağlı)' : 'Custom Referer (optional)'}
-                    className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={snifferUserAgent}
-                    onChange={(e) => setSnifferUserAgent(e.target.value)}
-                    placeholder={isTr ? 'Özel User-Agent (isteğe bağlı)' : 'Custom User-Agent (optional)'}
-                    className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-              )}
-            </div>
+            {Boolean(prefs?.expSnifferCustomHeaders) && (
+              <div className="mt-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowSnifferHeaders((v) => !v)}
+                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  {showSnifferHeaders ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  <span>{isTr ? 'Özel Başlıklar (Referer / User-Agent)' : 'Custom Headers (Referer / User-Agent)'}</span>
+                </button>
+                {showSnifferHeaders && (
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="url"
+                      value={snifferReferer}
+                      onChange={(e) => setSnifferReferer(e.target.value)}
+                      placeholder={isTr ? 'Özel Referer (isteğe bağlı)' : 'Custom Referer (optional)'}
+                      className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={snifferUserAgent}
+                      onChange={(e) => setSnifferUserAgent(e.target.value)}
+                      placeholder={isTr ? 'Özel User-Agent (isteğe bağlı)' : 'Custom User-Agent (optional)'}
+                      className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
               <button
@@ -3365,6 +3367,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               return true;
             });
             const dlConns = prefs?.proDlRangeConnections ?? prefs?.concurrentFragments ?? 4;
+            const isMultiPartActive = prefs?.proDlRangeAccel !== false && dlConns > 1;
             const allFilteredSelected =
               filteredStreams.length > 0 && filteredStreams.every((item) => selectedSniffUrls.has(item.url));
             const selectedStreams = sniffedItems.filter((item) => selectedSniffUrls.has(item.url));
@@ -3380,8 +3383,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     </p>
                     <p className="truncate text-[10px] text-[var(--muted)]">
                       {isTr
-                        ? `Akışlar hazır · Çoklu Parça (${dlConns}×) · Oturum korumalı`
-                        : `Streams ready · Multi-Part (${dlConns}×) · Session preserved`}
+                        ? isMultiPartActive
+                          ? `Akışlar hazır · Çoklu Parça (${dlConns}×) · Oturum korumalı`
+                          : 'Akışlar hazır · Tekli Akış (1×) · Oturum korumalı'
+                        : isMultiPartActive
+                          ? `Streams ready · Multi-Part (${dlConns}×) · Session preserved`
+                          : 'Streams ready · Single Stream (1×) · Session preserved'}
                     </p>
                   </div>
                   <button
