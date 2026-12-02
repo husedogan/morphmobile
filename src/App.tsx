@@ -2916,7 +2916,7 @@ export default function App() {
       <div>
       {/* Compact 3-Zone Top Bar with Android/iOS Safe-Area Top & Horizontal Insets */}
       <header className="morph-app-header sticky top-0 z-30 border-b border-[var(--line)]/70 bg-[var(--paper)]/92 pt-safe px-safe backdrop-blur-md">
-        <div className="mx-auto flex h-13 max-w-6xl items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6 [@media(max-height:500px)]:h-11">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
             type="button"
@@ -2926,12 +2926,12 @@ export default function App() {
               resetNavigationFlow();
               setTab('studio');
             }}
-            className="flex min-h-[44px] items-center gap-2 whitespace-nowrap shrink-0 text-left [@media(max-height:500px)]:min-h-[38px]"
+            className="flex min-h-[44px] items-center gap-2 whitespace-nowrap shrink-0 text-left"
           >
             <img
               src={isDark ? '/morph-wordmark.png' : '/morph-wordmark-light.png'}
               alt="Morph"
-              className="h-7 w-auto object-contain select-none [@media(max-height:500px)]:h-6"
+              className="h-7 w-auto object-contain select-none"
             />
           </button>
 
@@ -2961,7 +2961,7 @@ export default function App() {
                     resetNavigationFlow();
                     setTab(id);
                   }}
-                  className={`whitespace-nowrap shrink-0 border-b-2 py-1 text-sm font-semibold transition-colors [@media(max-height:500px)]:text-xs ${
+                  className={`whitespace-nowrap shrink-0 border-b-2 py-1 text-sm font-semibold transition-colors ${
                     active
                       ? 'border-[var(--accent)] text-[var(--ink)]'
                       : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -2981,9 +2981,9 @@ export default function App() {
                 onClick={() => setShowTerminal(true)}
                 aria-label={lang === 'tr' ? 'Morph Terminali Aç' : 'Open Morph Terminal'}
                 title={lang === 'tr' ? 'Morph Terminal (Ctrl+`)' : 'Morph Terminal (Ctrl+`)'}
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] [@media(max-height:500px)]:h-8 [@media(max-height:500px)]:w-8"
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
               >
-                <Terminal className="h-4 w-4" />
+                <Terminal className="h-4.5 w-4.5" />
               </button>
             )}
             <div
@@ -3011,7 +3011,7 @@ export default function App() {
               }}
               onBlur={() => setShowGearCloud(false)}
               aria-label={t('Settings', lang)}
-              className={`group flex h-10 w-10 items-center justify-center rounded-full border transition-colors [@media(max-height:500px)]:h-8 [@media(max-height:500px)]:w-8 ${
+              className={`group flex h-11 w-11 items-center justify-center rounded-full border transition-colors ${
                 tab === 'settings' && !toolMode
                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
@@ -3020,8 +3020,8 @@ export default function App() {
               <Settings
                 className={
                   prefs.expSpinningGear
-                    ? 'morph-gear-spin h-4.5 w-4.5 [@media(max-height:500px)]:h-4 [@media(max-height:500px)]:w-4'
-                    : 'h-4.5 w-4.5 transition-transform duration-300 group-hover:rotate-45 [@media(max-height:500px)]:h-4 [@media(max-height:500px)]:w-4'
+                    ? 'morph-gear-spin h-5 w-5'
+                    : 'h-5 w-5 transition-transform duration-300 group-hover:rotate-45'
                 }
               />
             </button>

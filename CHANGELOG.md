@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.3.19] — Beta
+- **Üst Çubuk Dikey & Yatay Birebir Boyut Eşitlemesi (`App.tsx`):**
+  - Yatay modda Morph logosunu ve Ayarlar dişlisini küçülten tüm `max-height: 500px` kısıtlamaları kaldırıldı; üst çubuk yüksekliği her iki yönde sabit `56px` (`h-14`) yapılarak hem birebir aynı boyut korundu hem de Ayarlar dişlisinin alt çizgiye taşması tamamen önlendi.
+- **Kitaplık Klasör Simgeleri — 318 Simge Paketi & Sosyal Medya Simgeleri (`libraryFolderIcons.tsx`, `LibraryScreen.tsx`):**
+  - Klasör simge seçiciye YouTube, Instagram, TikTok, X, WhatsApp, Telegram, Discord, Spotify, Twitch, Reddit, LinkedIn, GitHub, Pinterest, Snapchat, Facebook, Threads, SoundCloud ve Vimeo dahil **318 simge** (tam 6'nın katı — 53×6 satır) eklendi.
+
 ## [1.3.17] — Beta
 - **Tüm Kaydırma Çubuklarının Kesin Olarak Kaldırılması (`index.css`, `scripts/prepare-android.mjs`):**
   - Masaüstü (`min-width: 1024px`) ve `.morph-nle-scroll` sınıflarında kalan tüm görünür CSS kaydırma çubuğu kuralları kaldırılarak her ekranda (Ana Ekran, Ayarlar, Kitaplık, Modallar, Video Editör) kaydırma çizgisi tamamen gizlendi.

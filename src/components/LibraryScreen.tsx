@@ -71,6 +71,7 @@ import {
 } from '../engine/workspaceProStore';
 import {FileThumb} from './FileThumb';
 import {PdfCanvasViewer} from './PdfCanvasViewer';
+import {FOLDER_ICON_OPTIONS} from '../data/libraryFolderIcons';
 
 interface LibraryScreenProps {
   items: ExportItem[];
@@ -92,46 +93,6 @@ interface LibraryScreenProps {
 
 type FilterKind = 'all' | 'image' | 'pdf' | 'archive' | 'other';
 type SortKind = 'newest' | 'oldest' | 'largest' | 'smallest';
-
-const FOLDER_ICON_OPTIONS: ReadonlyArray<{id: string; Icon: React.FC<{className?: string; style?: React.CSSProperties}>}> = [
-  {id: 'grid', Icon: LayoutGrid},
-  {id: 'folder', Icon: FolderOpen},
-  {id: 'work', Icon: Briefcase},
-  {id: 'heart', Icon: Heart},
-  {id: 'star', Icon: Star},
-  {id: 'bookmark', Icon: Bookmark},
-  {id: 'flame', Icon: Flame},
-  {id: 'zap', Icon: Zap},
-  {id: 'music', Icon: Music},
-  {id: 'headphones', Icon: Headphones},
-  {id: 'video', Icon: Video},
-  {id: 'film', Icon: Film},
-  {id: 'camera', Icon: Camera},
-  {id: 'image', Icon: ImageIcon},
-  {id: 'doc', Icon: FileText},
-  {id: 'book', Icon: BookOpen},
-  {id: 'archive', Icon: Archive},
-  {id: 'package', Icon: Package},
-  {id: 'code', Icon: Code},
-  {id: 'terminal', Icon: Terminal},
-  {id: 'cpu', Icon: Cpu},
-  {id: 'globe', Icon: Globe},
-  {id: 'share', Icon: Share2},
-  {id: 'send', Icon: Send},
-  {id: 'download', Icon: Download},
-  {id: 'cloud', Icon: Cloud},
-  {id: 'lock', Icon: Lock},
-  {id: 'shield', Icon: Shield},
-  {id: 'key', Icon: Key},
-  {id: 'award', Icon: Award},
-  {id: 'gift', Icon: Gift},
-  {id: 'bag', Icon: ShoppingBag},
-  {id: 'coffee', Icon: Coffee},
-  {id: 'game', Icon: Gamepad2},
-  {id: 'palette', Icon: Palette},
-  {id: 'compass', Icon: Compass},
-  {id: 'pin', Icon: MapPin},
-];
 
 const ALL_FOLDER_ICON_KEY = 'morph_lib_all_icon_v1';
 const FOLDER_ICON_SIZE_KEY = 'morph_lib_folder_icon_px_v1';
@@ -954,7 +915,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   ))}
                 </div>
               )}
-              <div className="mt-2.5 grid max-h-40 grid-cols-6 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-9">
+              <div className="mt-2.5 grid max-h-52 grid-cols-6 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-12">
                 {FOLDER_ICON_OPTIONS.map(({id, Icon}) => {
                   const sel = newFolderIcon === id;
                   const activeCol = editingFolderId === 'all' ? 'var(--accent)' : newFolderColor;
