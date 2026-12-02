@@ -1,5 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.3.3] — Beta
+- **HLS & `yt-dlp` HTTP 429 Hız Sınırı Koruması, WebView Liste Önbelleği & Netscape Çerez Aktarımı (`MorphEnginesPlugin.java`, `morphEnginesBridge.ts`, `linkDownloader.ts`):**
+  - Canlı tarayıcıdaki `JS-Spy` (`fetch`/`XHR`) ve HTTP yoklamalarıyla alınan `#EXTM3U` oynatma listeleri sınırlı bellek önbelleğine alındı ve yoklama istekleri `2` iş parçacığı + `220 ms` aralıkla sınırlandırıldı; böylece indirme başlatıldığında aynı şifreli/süreli URL sunucudan tekrar istenip `HTTP 429` tetiklemesi engellendi.
+  - Yerel HLS motoruna `Accept-Language`, `Sec-Fetch-*` ve otomatik `Origin` başlıkları, `Retry-After` destekli üstel yeniden deneme ve ilk `429` uyarısında segment indirimini otomatik `1×` ardışık yavaş moda düşüren dinamik hız dengeleyici (`HlsRateLimiter`) eklendi.
+  - Native HLS → `yt-dlp` otomatik yedeğine `2.5 sn` soğuma süresi ve `1×` yavaş mod aktarımı eklendi; `yt-dlp` artık çerezleri başlık (`Cookie:`) yerine geçici Netscape `cookies.txt` (`--cookies`) üzerinden iletiyor ve ham `--ffmpeg-location` uyarılarını gizliyor.
+- **Akış Avcısı & Kuyruk Hata Kartı Görünürlüğü + Akıllı Yeniden Deneme (`LinkDownloaderPro.tsx`, `App.tsx`):**
+  - İndirme başarısız olduğunda kapsülün sessizce kaybolması giderildi: artık hem anlık üst bildirim gösteriliyor hem de hata danışman kartı **Akış Avcısı** ve **Kuyruk** sekmelerinde doğrudan görünüyor.
+  - Hata kartındaki yeniden deneme ve yedek motor düğmeleri hatalı kalan asıl akış URL’sini ve yakalanan başlıkları (`Referer`, `Origin`, `Cookie`, `User-Agent`, HLS bayrakları) koruyacak şekilde düzeltildi; `HTTP 429` hataları için özel **"1× Yavaş Modda Tekrar Dene"** düğmesi eklendi.
+
 ## [1.3.1] — Beta
 - **Yüzen İşlem Kapsülü, Modern Aşama Çizgisi & Yönetici Panelinden Kontrollü Teknik Telemetri (`JobOverlay.tsx`, `AdminPanel.tsx`, `SettingsScreen.tsx`, `models.ts`, `libraryDb.ts`, `App.tsx`):**
   - Kenardaki yüzen kapsül mevcut kompakt boyutunu koruyarak derinlikli buzlu cam gövdesi, çift halkalı aşama simgesi, ışıltılı gradyan ilerleme çubuğu ve yuvarlatılmış genişletme düğmesiyle iyileştirildi.

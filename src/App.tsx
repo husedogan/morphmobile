@@ -1282,10 +1282,28 @@ export default function App() {
                     ? '360p'
                     : prefs.preferredVideoQuality;
 
+        const parsedConnections = options.connections ? Number(options.connections) : NaN;
+        const rateLimitedOverride = options.rateLimited === '1';
+        const clampedRangeConns: Prefs['proDlRangeConnections'] | undefined =
+          Number.isFinite(parsedConnections) && parsedConnections >= 1
+            ? parsedConnections <= 2
+              ? 2
+              : parsedConnections <= 4
+                ? 4
+                : parsedConnections <= 6
+                  ? 6
+                  : 8
+            : undefined;
         const effectivePrefs: Prefs = {
           ...prefs,
           ...(options.engine ? {downloadEngine: options.engine as Prefs['downloadEngine']} : {}),
           ...(mappedQuality ? {preferredVideoQuality: mappedQuality} : {}),
+          ...(Number.isFinite(parsedConnections) && parsedConnections >= 1
+            ? {
+                concurrentFragments: Math.min(8, Math.max(1, Math.round(parsedConnections))),
+                ...(clampedRangeConns ? {proDlRangeConnections: clampedRangeConns} : {}),
+              }
+            : {}),
         };
 
         let fallbackNotice = '';
@@ -1313,6 +1331,7 @@ export default function App() {
             hlsMux: options.hlsMux !== '0',
             forceHls: options.forceHls === '1',
             skipHtmlSniff: options.skipHtmlSniff === '1',
+            rateLimited: rateLimitedOverride,
           }
         );
         await saveExportItems([item]);
@@ -1379,12 +1398,28 @@ export default function App() {
           isInstagram,
           isSocial,
           referer: options.referer,
+          origin: options.origin,
+          cookie: options.cookie,
+          userAgent: options.userAgent,
+          audioUrl: options.audioUrl,
+          pairedAudioUrl: options.pairedAudioUrl,
+          isHls: options.forceHls === '1' || options.hlsMux === '1',
+          fromSniffer: options.skipHtmlSniff === '1',
         });
+        const isRateLimitMsg = /429|Too Many Requests|hız sınırı/i.test(message);
+        const failToastMsg = isRateLimitMsg
+          ? lang === 'tr'
+            ? 'Sunucu hız sınırı (HTTP 429) — ayrıntılar ekranda'
+            : 'Server rate limit (HTTP 429) — see details'
+          : message.length > 90
+            ? `${message.slice(0, 87)}…`
+            : message;
         if (toolModeRef.current === 'web') {
           setJob({status: 'idle'});
+          showToast(failToastMsg);
         } else {
           setJob({status: 'failed', message});
-          showToast(message);
+          showToast(failToastMsg);
         }
       } finally {
         if (isQueueItem) {

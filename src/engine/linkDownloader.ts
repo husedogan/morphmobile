@@ -588,6 +588,7 @@ export interface LinkDownloadExtraOptions {
   hlsMux?: boolean;
   forceHls?: boolean;
   skipHtmlSniff?: boolean;
+  rateLimited?: boolean;
 }
 
 async function downloadNativeHlsStream(
@@ -616,6 +617,7 @@ async function downloadNativeHlsStream(
       onProgress(ratio, ev.line || `HLS %${Math.round(pct)}`);
     });
 
+    const isRateLimited = Boolean(extraOptions?.rateLimited);
     const res = await MorphEnginesNative.downloadHlsToMp4({
       url: playlistUrl,
       audioUrl: extraOptions?.audioUrl?.trim() || undefined,
@@ -624,7 +626,8 @@ async function downloadNativeHlsStream(
       origin: extraOptions?.origin?.trim() || undefined,
       cookie: extraOptions?.cookie?.trim() || undefined,
       userAgent: extraOptions?.userAgent?.trim() || undefined,
-      concurrentFragments: prefs.concurrentFragments ?? 4,
+      concurrentFragments: isRateLimited ? 1 : (prefs.concurrentFragments ?? 4),
+      rateLimited: isRateLimited,
       processId: procId,
     });
 
@@ -799,7 +802,10 @@ async function finalizeNativeDiskDownload(
         cookie: effectiveCookie || undefined,
         userAgent: uaHdr || undefined,
         extraHeaders: Object.keys(nativeExtraHeaders).length > 0 ? nativeExtraHeaders : undefined,
-        connections: prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4,
+        connections:
+          prefs.concurrentFragments === 1
+            ? 1
+            : (prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4),
         processId: procId,
       });
 
@@ -1053,7 +1059,9 @@ async function runSingleEngineAttempt(
     }
     await ensureStoragePermission(true);
     const procId = `morph-ytdlp-${Date.now().toString(36)}`;
-    diag.step('ytdlp_native', `Yerel Python/yt-dlp işlemi başlatılıyor (${quality}, ${prefs.concurrentFragments ?? 4}x parça)`);
+    const isRateLimited = Boolean(extraOptions?.rateLimited);
+    const effectiveFragments = isRateLimited ? 1 : (prefs.concurrentFragments ?? 4);
+    diag.step('ytdlp_native', `Yerel Python/yt-dlp işlemi başlatılıyor (${quality}, ${effectiveFragments}× parça${isRateLimited ? ', yavaş mod' : ''})`);
     onProgress(0.18, 'yt-dlp hazırlanıyor…');
 
     let listener: PluginListenerHandle | null = null;
@@ -1075,10 +1083,13 @@ async function runSingleEngineAttempt(
         url: normalized,
         mode,
         quality,
-        concurrentFragments: prefs.concurrentFragments ?? 4,
+        concurrentFragments: effectiveFragments,
         processId: procId,
         referer: extraOptions?.referer?.trim() || undefined,
+        origin: extraOptions?.origin?.trim() || undefined,
+        cookie: extraOptions?.cookie?.trim() || undefined,
         userAgent: extraOptions?.userAgent?.trim() || undefined,
+        rateLimited: isRateLimited,
       });
 
       diag.setEffectiveEngine('ytdlp_native', res.ytdlpVersion || '0.18.1');
@@ -1371,7 +1382,10 @@ async function runSingleEngineAttempt(
     !extraOptions?.forceHls &&
     !hasSplitAudioPair
   ) {
-    const rangeConns = prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4;
+    const rangeConns =
+      extraOptions?.rateLimited || prefs.concurrentFragments === 1
+        ? 1
+        : (prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4);
     const rangeRes = await downloadWithParallelRange({
       url: normalized,
       headers: Object.keys(webExtraHeaders).length > 0 ? webExtraHeaders : undefined,
@@ -2021,6 +2035,30 @@ export async function downloadBuiltInLink(
         }
       }
 
+      const hitRateLimit = /429|Too Many Requests|hız sınırı/i.test(nativeErrMsg);
+      if (hitRateLimit) {
+        onProgress(0.12, 'Sunucu hız sınırı (429) — 2.5 sn beklenip yt-dlp 1× modda deneniyor…');
+        await new Promise<void>((resolve, reject) => {
+          if (signal?.aborted) {
+            reject(new Error('Cancelled'));
+            return;
+          }
+          const timer = globalThis.setTimeout(() => {
+            signal?.removeEventListener('abort', onCancelSleep);
+            resolve();
+          }, 2500);
+          const onCancelSleep = () => {
+            globalThis.clearTimeout(timer);
+            reject(new Error('Cancelled'));
+          };
+          signal?.addEventListener('abort', onCancelSleep, {once: true});
+        });
+      }
+
+      const ytdlpFallbackOptions: LinkDownloadExtraOptions | undefined = hitRateLimit
+        ? {...extraOptions, rateLimited: true}
+        : extraOptions;
+
       try {
         await ensureStoragePermission(true);
         const ytdlpHls = await runSingleEngineAttempt(
@@ -2033,7 +2071,7 @@ export async function downloadBuiltInLink(
           diag,
           onProgress,
           signal,
-          extraOptions
+          ytdlpFallbackOptions
         );
         diag.finish('success', {outputBytes: ytdlpHls.size});
         return ytdlpHls;
@@ -2043,9 +2081,12 @@ export async function downloadBuiltInLink(
         }
         const nMsg = nativeHlsErr instanceof Error ? nativeHlsErr.message : String(nativeHlsErr);
         diag.step('ytdlp_native', `Native yt-dlp HLS uyarısı: ${nMsg}`);
-        const combinedMsg = nativeErrMsg
-          ? `Native HLS başarısız (${nativeErrMsg}); yt-dlp de tamamlayamadı (${nMsg}). Doğru Referer veya Akış Avcısı gerekebilir.`
-          : nMsg;
+        const combinedIs429 = hitRateLimit || /429|Too Many Requests|hız sınırı/i.test(nMsg);
+        const combinedMsg = combinedIs429
+          ? `Sunucu/CDN çok fazla istek algıladı (HTTP 429). Birkaç saniye bekleyip 1× yavaş hızda tekrar deneyebilirsin. (${nativeErrMsg ? `Native HLS: ${nativeErrMsg}; ` : ''}yt-dlp: ${nMsg})`
+          : nativeErrMsg
+            ? `Native HLS başarısız (${nativeErrMsg}); yt-dlp de tamamlayamadı (${nMsg}). Doğru Referer veya Akış Avcısı gerekebilir.`
+            : nMsg;
         const rep = diag.finish('failed', {error: combinedMsg});
         throw new LinkDownloadError(`${combinedMsg} (Rapor Kodu: ${rep.id})`, {
           triedEngines: ['builtin', 'ytdlp_native'],

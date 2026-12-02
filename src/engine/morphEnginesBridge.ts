@@ -99,7 +99,10 @@ export interface MorphEnginesPlugin {
     concurrentFragments: number;
     processId: string;
     referer?: string;
+    origin?: string;
+    cookie?: string;
     userAgent?: string;
+    rateLimited?: boolean;
   }): Promise<NativeYtDlpDownloadResult>;
   downloadHlsToMp4(options: {
     url: string;
@@ -110,6 +113,7 @@ export interface MorphEnginesPlugin {
     cookie?: string;
     userAgent?: string;
     concurrentFragments?: number;
+    rateLimited?: boolean;
     processId: string;
   }): Promise<NativeNewPipeDownloadResult>;
   downloadMuxedStreamsToMp4(options: {

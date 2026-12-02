@@ -87,6 +87,13 @@ export interface LinkDownloadFailureState {
   isSocial: boolean;
   referer?: string;
   frameUrl?: string;
+  origin?: string;
+  cookie?: string;
+  userAgent?: string;
+  audioUrl?: string;
+  pairedAudioUrl?: string;
+  isHls?: boolean;
+  fromSniffer?: boolean;
 }
 
 export interface LinkDownloaderProProps {
@@ -1082,6 +1089,335 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     void handleInAppBrowserSniff(trimmed);
   };
 
+  const retryFailedLink = (
+    overrideEngine?: DownloadEngineId,
+    gentleRateLimit = false,
+    overrideFormat?: 'video' | 'audio' | 'thumbnail' | 'file'
+  ) => {
+    if (!linkError?.url.trim()) return;
+    const targetUrl = linkError.url.trim();
+    const fmt = overrideFormat ?? linkError.format;
+    const q = linkError.quality || quality;
+    onClearLinkError?.();
+    const opts: Record<string, string> = {
+      ...buildDownloadOptions(
+        fmt,
+        q,
+        overrideEngine ?? (linkError.fromSniffer ? 'builtin' : activeEngine)
+      ),
+      ...(linkError.referer ? {referer: linkError.referer} : {}),
+      ...(linkError.origin ? {origin: linkError.origin} : {}),
+      ...(linkError.cookie ? {cookie: linkError.cookie} : {}),
+      ...(linkError.userAgent ? {userAgent: linkError.userAgent} : {}),
+      ...(linkError.audioUrl ? {audioUrl: linkError.audioUrl} : {}),
+      ...(linkError.pairedAudioUrl ? {pairedAudioUrl: linkError.pairedAudioUrl} : {}),
+      ...(linkError.isHls ? {hlsMux: '1', forceHls: '1'} : {}),
+      ...(linkError.fromSniffer ? {skipHtmlSniff: '1'} : {}),
+      ...(gentleRateLimit ? {connections: '1', rateLimited: '1'} : {}),
+    };
+    recordHistoryEntry({
+      url: targetUrl,
+      title: targetUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
+      platform: detectPlatformFromUrl(linkError.referer || targetUrl).platform,
+      format: fmt,
+      quality: q,
+    });
+    void Promise.resolve(onRun(targetUrl, opts)).finally(() => {
+      if (isNativeApp()) void refreshPartialDownloads();
+    });
+  };
+
+  const renderLinkErrorCard = () => {
+    if (!linkError) return null;
+    const isRateLimitErr = /429|Too Many Requests|hız sınırı/i.test(linkError.message);
+    if (!errorAdvisorEnabled) {
+      return (
+        <div className="space-y-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3.5">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-[var(--ink)]">
+                {isRateLimitErr
+                  ? isTr
+                    ? 'Sunucu hız sınırı aşıldı (HTTP 429)'
+                    : 'Server rate limit exceeded (HTTP 429)'
+                  : isTr
+                    ? 'İndirme tamamlanamadı'
+                    : 'Download could not complete'}
+              </p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                {linkError.message}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => retryFailedLink(undefined, isRateLimitErr)}
+                className="flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)]"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>
+                  {isRateLimitErr
+                    ? isTr
+                      ? '1× Tekrar'
+                      : 'Retry 1×'
+                    : isTr
+                      ? 'Tekrar'
+                      : 'Retry'}
+                </span>
+              </button>
+              {onClearLinkError && (
+                <button
+                  type="button"
+                  onClick={onClearLinkError}
+                  aria-label={isTr ? 'Kapat' : 'Dismiss'}
+                  className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const isYouTubeErr =
+      smartAnalysis?.platformId === 'youtube' ||
+      smartAnalysis?.platformId === 'youtube_music' ||
+      /(?:youtube\.com|youtu\.be)/i.test(linkError.url);
+    const hasCobaltUrl = Boolean((prefs?.cobaltUrl || '').trim());
+    const headline = linkError.isInstagram
+      ? isTr
+        ? 'Instagram erişim doğrulaması istedi'
+        : 'Instagram requested access verification'
+      : isYouTubeErr
+        ? isTr
+          ? 'YouTube sunucu doğrulamasına takıldı'
+          : 'YouTube blocked server fetch'
+        : isRateLimitErr
+          ? isTr
+            ? 'Sunucu hız sınırı aşıldı (HTTP 429)'
+            : 'Server rate limit exceeded (HTTP 429)'
+          : isTr
+            ? 'İndirme tamamlanamadı'
+            : 'Download could not complete';
+
+    const nativeOrder: Array<{id: DownloadEngineId; tr: string; en: string}> = isYouTubeErr
+      ? [
+          {id: 'newpipe', tr: 'NewPipe ile Dene', en: 'Try with NewPipe'},
+          {id: 'ytdlp_native', tr: 'yt-dlp ile Dene', en: 'Try with yt-dlp'},
+        ]
+      : [
+          {id: 'ytdlp_native', tr: 'yt-dlp ile Dene', en: 'Try with yt-dlp'},
+          {id: 'newpipe', tr: 'NewPipe ile Dene', en: 'Try with NewPipe'},
+        ];
+    const candidateEngines = [
+      ...(isNativeApp() ? nativeOrder : []),
+      ...(hasCobaltUrl
+        ? [{id: 'cobalt' as DownloadEngineId, tr: 'Cobalt ile Dene', en: 'Try with Cobalt'}]
+        : []),
+    ].filter((e) => !linkError.triedEngines.includes(e.id));
+
+    const snifferTargetUrl =
+      (linkError.fromSniffer && linkError.referer ? linkError.referer : linkError.url).trim();
+
+    return (
+      <div className="space-y-3 rounded-3xl border border-amber-500/35 bg-amber-500/8 p-4">
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-amber-500/18 text-amber-400">
+              <AlertTriangle className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-[var(--ink)]">{headline}</p>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--muted)] break-words">
+                {linkError.message}
+              </p>
+            </div>
+          </div>
+          {onClearLinkError && (
+            <button
+              type="button"
+              onClick={onClearLinkError}
+              aria-label={isTr ? 'Kapat' : 'Dismiss'}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        {linkError.triedLabels.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-amber-500/20 pt-2.5 text-xs">
+            <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+            <span className="text-[var(--muted)]">
+              {linkError.triedLabels.length > 1
+                ? isTr
+                  ? 'Otomatik yedek denendi:'
+                  : 'Auto-fallback tried:'
+                : isTr
+                  ? 'Denenen motor:'
+                  : 'Engine tried:'}
+            </span>
+            <span className="font-bold text-[var(--ink)]">
+              {linkError.triedLabels.join(' → ')}
+            </span>
+          </div>
+        )}
+
+        <div className="space-y-2.5">
+          <p className="text-xs font-semibold text-[var(--ink)]">
+            {isTr ? 'Önerilen adımlar:' : 'Recommended actions:'}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {isRateLimitErr && (
+              <button
+                type="button"
+                disabled={!linkError.url.trim()}
+                onClick={() =>
+                  retryFailedLink(linkError.fromSniffer ? 'builtin' : undefined, true)
+                }
+                className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-amber-400/60 bg-amber-500/18 px-3.5 py-2 text-left text-xs font-extrabold leading-snug break-normal text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-45"
+              >
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {isTr ? '1× Yavaş Modda Tekrar Dene' : 'Retry in 1× Slow Mode'}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!snifferTargetUrl}
+              title={
+                !snifferTargetUrl
+                  ? isTr
+                    ? 'Önce geçerli bir bağlantı girin'
+                    : 'Enter a valid URL first'
+                  : undefined
+              }
+              onClick={() => openSnifferFromError(snifferTargetUrl, linkError.referer)}
+              className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
+            >
+              <Radar className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {activeTab === 'sniffer'
+                  ? isTr
+                    ? 'Tarayıcıyı Tekrar Aç & Yakala'
+                    : 'Re-open Browser & Capture'
+                  : isTr
+                    ? 'Akış Avcısı (Tarayıcıda Aç & Yakala)'
+                    : 'Stream Sniffer (Open & Capture)'}
+              </span>
+            </button>
+            {candidateEngines.map((eng) => (
+              <button
+                key={eng.id}
+                type="button"
+                onClick={() => retryFailedLink(eng.id, isRateLimitErr)}
+                className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
+              >
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                <span>{isTr ? eng.tr : eng.en}</span>
+              </button>
+            ))}
+            {!isNativeApp() && (
+              <button
+                type="button"
+                disabled
+                title={
+                  isTr
+                    ? 'yt-dlp Yerel Motor yalnızca Android APK içinde çalışır'
+                    : 'yt-dlp Local Engine requires the Android APK'
+                }
+                className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--muted)] opacity-60"
+              >
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {isTr
+                    ? 'yt-dlp Yerel Motor (Android APK gerektirir)'
+                    : 'yt-dlp Local Engine (Android APK required)'}
+                </span>
+              </button>
+            )}
+            {candidateEngines.length === 0 && isNativeApp() && !isRateLimitErr && (
+              <button
+                type="button"
+                onClick={() => retryFailedLink(undefined, false)}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{isTr ? 'Tekrar Dene' : 'Try Again'}</span>
+              </button>
+            )}
+            {linkError.isInstagram && !showSubtitlesAndCookie && onChangePrefs && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangePrefs((p) => ({...p, expDlShowSubtitlesAndCookie: true}));
+                  setFocusedProTool('meta');
+                  setShowProOptions(true);
+                }}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <Cookie className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                <span>{isTr ? 'Çerez Profilini Aç' : 'Open Cookie Profile'}</span>
+              </button>
+            )}
+            {linkError.format !== 'thumbnail' && !linkError.fromSniffer && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFormat('thumbnail');
+                  retryFailedLink(undefined, false, 'thumbnail');
+                }}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <ImageIcon className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                <span>{isTr ? 'Kapak Görseli İndir' : 'Download Cover'}</span>
+              </button>
+            )}
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <Settings className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                <span>
+                  {!hasCobaltUrl
+                    ? isTr
+                      ? 'Cobalt / Motor Ekle'
+                      : 'Add Cobalt / Engine'
+                    : isTr
+                      ? 'İndirme Motorları'
+                      : 'Download Engines'}
+                </span>
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] leading-relaxed text-[var(--muted)]">
+            {isRateLimitErr
+              ? isTr
+                ? 'Yayın sunucusu ardışık istekleri geçici olarak sınırladı (429). 5-10 saniye bekleyip "1× Yavaş Modda Tekrar Dene"yi kullanabilir ya da oynatıcı sekmesinde süreli bağlantıyı yeniden yakalayabilirsin.'
+                : 'The streaming host temporarily rate-limited requests (429). Wait 5-10 seconds and tap "Retry in 1× Slow Mode", or re-capture a fresh stream token in the browser.'
+              : linkError.isInstagram
+                ? isTr
+                  ? 'Instagram bağlantıları bazen giriş doğrulaması ister. Ayarlar → İndirme Motorları üzerinden Cobalt veya yt-dlp sunucusu tanımlayabilir ya da çerez profiliyle tekrar deneyebilirsin.'
+                  : 'Instagram often enforces login checks. Configure Cobalt or a yt-dlp server in Settings → Download Engines, or retry with a cookie profile.'
+                : isYouTubeErr
+                  ? isTr
+                    ? 'YouTube bot doğrulamalarında Android üzerinde NewPipe/yt-dlp, web üzerinde Cobalt sunucusu en yüksek başarı oranını verir.'
+                    : 'For YouTube bot checks, NewPipe/yt-dlp on Android or a Cobalt server on web offers the highest reliability.'
+                  : isTr
+                    ? 'Ayarlar → İndirme Motorları bölümünden Cobalt, NewPipe veya yt-dlp ekleyerek engelli bağlantılarda otomatik yedekleme kullanabilirsin.'
+                    : 'Configure Cobalt, NewPipe, or yt-dlp in Settings → Download Engines for automatic backup downloads.'}
+          </p>
+        </div>
+      </div>
+    );
+  };
+
   if (simpleMode && !(advisorSnifferActive && activeTab === 'sniffer')) {
     const simpleFmt: 'video' | 'audio' | 'file' =
       format === 'file' ? 'file' : format === 'audio' ? 'audio' : 'video';
@@ -1193,77 +1529,102 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             </button>
           </div>
 
-          {linkError && (
-            <div className="space-y-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3 text-xs">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                <div className="min-w-0 flex-1">
-                  <p className="font-bold text-[var(--ink)]">
-                    {isTr ? 'İndirme tamamlanamadı' : 'Download could not complete'}
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
-                    {linkError.message}
-                  </p>
+          {linkError && (() => {
+            const isSimpleRateLimit = /429|Too Many Requests|hız sınırı/i.test(linkError.message);
+            return (
+              <div className="space-y-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3 text-xs">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-[var(--ink)]">
+                      {isSimpleRateLimit
+                        ? isTr
+                          ? 'Sunucu hız sınırı aşıldı (HTTP 429)'
+                          : 'Server rate limit exceeded (HTTP 429)'
+                        : isTr
+                          ? 'İndirme tamamlanamadı'
+                          : 'Download could not complete'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)] break-words">
+                      {linkError.message}
+                    </p>
+                  </div>
+                  {onClearLinkError && (
+                    <button
+                      type="button"
+                      onClick={onClearLinkError}
+                      aria-label={isTr ? 'Kapat' : 'Dismiss'}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--ink)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
-                {onClearLinkError && (
+                <div className="flex flex-wrap gap-2">
+                  {isSimpleRateLimit && (
+                    <button
+                      type="button"
+                      disabled={!linkError.url.trim()}
+                      onClick={() =>
+                        retryFailedLink(linkError.fromSniffer ? 'builtin' : undefined, true)
+                      }
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-500/18 px-3 text-xs font-extrabold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-45"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>{isTr ? '1× Yavaş Modda Tekrar Dene' : 'Retry 1× Slow Mode'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={onClearLinkError}
-                    aria-label={isTr ? 'Kapat' : 'Dismiss'}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--ink)]"
+                    disabled={!linkError.url.trim()}
+                    title={
+                      !linkError.url.trim()
+                        ? isTr
+                          ? 'Önce geçerli bir bağlantı girin'
+                          : 'Enter a valid URL first'
+                        : undefined
+                    }
+                    onClick={() =>
+                      openSnifferFromError(
+                        linkError.fromSniffer && linkError.referer ? linkError.referer : linkError.url,
+                        linkError.referer
+                      )
+                    }
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <Radar className="h-3.5 w-3.5" />
+                    <span>
+                      {isTr ? 'Akış Avcısı (Tarayıcıda Aç & Yakala)' : 'Stream Sniffer (Open & Capture)'}
+                    </span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    disabled={!isNativeApp() || !linkError.url.trim()}
+                    title={
+                      !isNativeApp()
+                        ? isTr
+                          ? 'yt-dlp Yerel Motor yalnızca Android APK içinde çalışır'
+                          : 'yt-dlp Local Engine requires the Android APK'
+                        : undefined
+                    }
+                    onClick={() => retryFailedLink('ytdlp_native', isSimpleRateLimit)}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    <span>
+                      {isNativeApp()
+                        ? isTr
+                          ? 'yt-dlp Yerel Motor ile Dene'
+                          : 'Try with yt-dlp Local Engine'
+                        : isTr
+                          ? 'yt-dlp Yerel Motor (Android APK gerektirir)'
+                          : 'yt-dlp Local Engine (Android APK required)'}
+                    </span>
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={!linkError.url.trim()}
-                  title={
-                    !linkError.url.trim()
-                      ? isTr
-                        ? 'Önce geçerli bir bağlantı girin'
-                        : 'Enter a valid URL first'
-                      : undefined
-                  }
-                  onClick={() => openSnifferFromError(linkError.url, linkError.referer)}
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
-                >
-                  <Radar className="h-3.5 w-3.5" />
-                  <span>
-                    {isTr ? 'Akış Avcısı (Tarayıcıda Aç & Yakala)' : 'Stream Sniffer (Open & Capture)'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!isNativeApp() || !linkError.url.trim()}
-                  title={
-                    !isNativeApp()
-                      ? isTr
-                        ? 'yt-dlp Yerel Motor yalnızca Android APK içinde çalışır'
-                        : 'yt-dlp Local Engine requires the Android APK'
-                      : undefined
-                  }
-                  onClick={() =>
-                    triggerSingleDownload('none', linkError.format, linkError.quality, 'ytdlp_native')
-                  }
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-50"
-                >
-                  <RefreshCw className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                  <span>
-                    {isNativeApp()
-                      ? isTr
-                        ? 'yt-dlp Yerel Motor ile Dene'
-                        : 'Try with yt-dlp Local Engine'
-                      : isTr
-                        ? 'yt-dlp Yerel Motor (Android APK gerektirir)'
-                        : 'yt-dlp Local Engine (Android APK required)'}
-                  </span>
-                </button>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           <button
             type="button"
@@ -1927,249 +2288,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           )}
 
           {/* Smart Error & Backup Engine Suggestion Card (shown ONLY when a download fails) */}
-          {linkError &&
-            (errorAdvisorEnabled ? (
-              (() => {
-                const isYouTubeErr =
-                  smartAnalysis?.platformId === 'youtube' ||
-                  smartAnalysis?.platformId === 'youtube_music' ||
-                  /(?:youtube\.com|youtu\.be)/i.test(linkError.url);
-                const hasCobaltUrl = Boolean((prefs?.cobaltUrl || '').trim());
-                const headline = linkError.isInstagram
-                  ? isTr
-                    ? 'Instagram erişim doğrulaması istedi'
-                    : 'Instagram requested access verification'
-                  : isYouTubeErr
-                    ? isTr
-                      ? 'YouTube sunucu doğrulamasına takıldı'
-                      : 'YouTube blocked server fetch'
-                    : isTr
-                      ? 'İndirme tamamlanamadı'
-                      : 'Download could not complete';
-
-                const nativeOrder: Array<{id: DownloadEngineId; tr: string; en: string}> = isYouTubeErr
-                  ? [
-                      {id: 'newpipe', tr: 'NewPipe ile Dene', en: 'Try with NewPipe'},
-                      {id: 'ytdlp_native', tr: 'yt-dlp ile Dene', en: 'Try with yt-dlp'},
-                    ]
-                  : [
-                      {id: 'ytdlp_native', tr: 'yt-dlp ile Dene', en: 'Try with yt-dlp'},
-                      {id: 'newpipe', tr: 'NewPipe ile Dene', en: 'Try with NewPipe'},
-                    ];
-                const candidateEngines = [
-                  ...(isNativeApp() ? nativeOrder : []),
-                  ...(hasCobaltUrl
-                    ? [{id: 'cobalt' as DownloadEngineId, tr: 'Cobalt ile Dene', en: 'Try with Cobalt'}]
-                    : []),
-                ].filter((e) => !linkError.triedEngines.includes(e.id));
-
-                return (
-                  <div className="space-y-3 rounded-3xl border border-amber-500/35 bg-amber-500/8 p-4">
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex min-w-0 items-start gap-2.5">
-                        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-amber-500/18 text-amber-400">
-                          <AlertTriangle className="h-4 w-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-extrabold text-[var(--ink)]">{headline}</p>
-                          <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
-                            {linkError.message}
-                          </p>
-                        </div>
-                      </div>
-                      {onClearLinkError && (
-                        <button
-                          type="button"
-                          onClick={onClearLinkError}
-                          aria-label={isTr ? 'Kapat' : 'Dismiss'}
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-
-                    {linkError.triedLabels.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-amber-500/20 pt-2.5 text-xs">
-                        <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                        <span className="text-[var(--muted)]">
-                          {linkError.triedLabels.length > 1
-                            ? isTr
-                              ? 'Otomatik yedek denendi:'
-                              : 'Auto-fallback tried:'
-                            : isTr
-                              ? 'Denenen motor:'
-                              : 'Engine tried:'}
-                        </span>
-                        <span className="font-bold text-[var(--ink)]">
-                          {linkError.triedLabels.join(' → ')}
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="space-y-2.5">
-                      <p className="text-xs font-semibold text-[var(--ink)]">
-                        {isTr ? 'Önerilen adımlar:' : 'Recommended actions:'}
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={!linkError.url.trim()}
-                          title={
-                            !linkError.url.trim()
-                              ? isTr
-                                ? 'Önce geçerli bir bağlantı girin'
-                                : 'Enter a valid URL first'
-                              : undefined
-                          }
-                          onClick={() => openSnifferFromError(linkError.url, linkError.referer)}
-                          className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
-                        >
-                          <Radar className="h-3.5 w-3.5 shrink-0" />
-                          <span>
-                            {isTr ? 'Akış Avcısı (Tarayıcıda Aç & Yakala)' : 'Stream Sniffer (Open & Capture)'}
-                          </span>
-                        </button>
-                        {candidateEngines.map((eng) => (
-                          <button
-                            key={eng.id}
-                            type="button"
-                            onClick={() =>
-                              triggerSingleDownload('none', linkError.format, linkError.quality, eng.id)
-                            }
-                            className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
-                          >
-                            <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-                            <span>{isTr ? eng.tr : eng.en}</span>
-                          </button>
-                        ))}
-                        {!isNativeApp() && (
-                          <button
-                            type="button"
-                            disabled
-                            title={
-                              isTr
-                                ? 'yt-dlp Yerel Motor yalnızca Android APK içinde çalışır'
-                                : 'yt-dlp Local Engine requires the Android APK'
-                            }
-                            className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--muted)] opacity-60"
-                          >
-                            <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-                            <span>
-                              {isTr
-                                ? 'yt-dlp Yerel Motor (Android APK gerektirir)'
-                                : 'yt-dlp Local Engine (Android APK required)'}
-                            </span>
-                          </button>
-                        )}
-                        {candidateEngines.length === 0 && isNativeApp() && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              triggerSingleDownload('none', linkError.format, linkError.quality)
-                            }
-                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
-                          >
-                            <RefreshCw className="h-3.5 w-3.5" />
-                            <span>{isTr ? 'Tekrar Dene' : 'Try Again'}</span>
-                          </button>
-                        )}
-                        {linkError.isInstagram && !showSubtitlesAndCookie && onChangePrefs && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onChangePrefs((p) => ({...p, expDlShowSubtitlesAndCookie: true}));
-                              setFocusedProTool('meta');
-                              setShowProOptions(true);
-                            }}
-                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
-                          >
-                            <Cookie className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                            <span>{isTr ? 'Çerez Profilini Aç' : 'Open Cookie Profile'}</span>
-                          </button>
-                        )}
-                        {linkError.format !== 'thumbnail' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFormat('thumbnail');
-                              triggerSingleDownload('none', 'thumbnail', quality);
-                            }}
-                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
-                          >
-                            <ImageIcon className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                            <span>{isTr ? 'Kapak Görseli İndir' : 'Download Cover'}</span>
-                          </button>
-                        )}
-                        {onOpenSettings && (
-                          <button
-                            type="button"
-                            onClick={onOpenSettings}
-                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
-                          >
-                            <Settings className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                            <span>
-                              {!hasCobaltUrl
-                                ? isTr
-                                  ? 'Cobalt / Motor Ekle'
-                                  : 'Add Cobalt / Engine'
-                                : isTr
-                                  ? 'İndirme Motorları'
-                                  : 'Download Engines'}
-                            </span>
-                          </button>
-                        )}
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-[var(--muted)]">
-                        {linkError.isInstagram
-                          ? isTr
-                            ? 'Instagram bağlantıları bazen giriş doğrulaması ister. Ayarlar → İndirme Motorları üzerinden Cobalt veya yt-dlp sunucusu tanımlayabilir ya da çerez profiliyle tekrar deneyebilirsin.'
-                            : 'Instagram often enforces login checks. Configure Cobalt or a yt-dlp server in Settings → Download Engines, or retry with a cookie profile.'
-                          : isYouTubeErr
-                            ? isTr
-                              ? 'YouTube bot doğrulamalarında Android üzerinde NewPipe/yt-dlp, web üzerinde Cobalt sunucusu en yüksek başarı oranını verir.'
-                              : 'For YouTube bot checks, NewPipe/yt-dlp on Android or a Cobalt server on web offers the highest reliability.'
-                            : isTr
-                              ? 'Ayarlar → İndirme Motorları bölümünden Cobalt, NewPipe veya yt-dlp ekleyerek engelli bağlantılarda otomatik yedekleme kullanabilirsin.'
-                              : 'Configure Cobalt, NewPipe, or yt-dlp in Settings → Download Engines for automatic backup downloads.'}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })()
-            ) : (
-              <div className="flex items-start gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-[var(--ink)]">
-                    {isTr ? 'İndirme tamamlanamadı' : 'Download could not complete'}
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
-                    {linkError.message}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => triggerSingleDownload('none', linkError.format, linkError.quality)}
-                    className="flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)]"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    <span>{isTr ? 'Tekrar' : 'Retry'}</span>
-                  </button>
-                  {onClearLinkError && (
-                    <button
-                      type="button"
-                      onClick={onClearLinkError}
-                      aria-label={isTr ? 'Kapat' : 'Dismiss'}
-                      className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--muted)] hover:text-[var(--ink)]"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+          {renderLinkErrorCard()}
 
           {/* Modular Advanced Controls Dock — Each sub-section renders independently per Experimental picks */}
           {(() => {
@@ -2619,6 +2738,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       {/* ==================== TAB 2: MULTI-LINK QUEUE ==================== */}
       {activeTab === 'queue' && showQueueTab && (
         <div className="mt-4 space-y-4">
+          {renderLinkErrorCard()}
           <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
             <p className="text-xs font-bold text-[var(--ink)]">
               {isTr ? 'Çoklu Bağlantı / Oynatma Listesi Ekle' : 'Add Multiple Links / Playlist'}
@@ -2893,6 +3013,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </button>
             </div>
           )}
+          {renderLinkErrorCard()}
           <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
             <div className="flex items-center gap-2">
               <Radar className="h-4.5 w-4.5 text-[var(--accent-text)]" />
