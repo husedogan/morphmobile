@@ -1,18 +1,12 @@
 # Sürüm Geçmişi
 
 ## [1.3.9] — Beta
-- **İndirme Klasörü `Download/Morph` Olarak Değiştirildi (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `nativeBridge.ts`):**
-  - Android'de tüm indirilen videolar, HLS birleştirmeleri ve dışa aktarılan dosyalar artık `Documents/Morph` yerine doğrudan **`Download/Morph`** (İndirilenler → Morph) klasörüne kaydediliyor.
-  - `openDownloadsFolder` ("Klasörü Aç") düğmesi de doğrudan `Download/Morph` klasörünü açacak şekilde eşitlendi.
-
-## [1.3.7] — Beta
-- **Klasörü Aç ↔ `Documents/Morph` Eşitlemesi & `yt-dlp` Arka Plan Koruması (`MorphEnginesPlugin.java`):**
-  - `openDownloadsFolder` artık `Download` yerine dosyaların gerçekten kaydedildiği `Documents/Morph` klasörünü doğrudan Android Dosyalar uygulamasında açıyor (SAF + klasör + İndirilenler yedek zinciriyle).
-  - `downloadWithYtDlp` motoruna `PowerManager.WakeLock` ve `MorphDownloadService` ön plan koruması eklendi; böylece uzun `yt-dlp` indirmelerinde ekran kilitlense de aktarım kesilmez.
+- **İndirme Klasörü `Download/Morph` & `yt-dlp` Arka Plan Koruması (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `nativeBridge.ts`):**
+  - Android'de tüm indirilen videolar, HLS birleştirmeleri ve dışa aktarılan dosyalar artık `Documents/Morph` yerine doğrudan **`Download/Morph`** (İndirilenler → Morph) klasörüne kaydediliyor; `openDownloadsFolder` ("Klasörü Aç") düğmesi de doğrudan `Download/Morph` klasörünü açıyor.
+  - `downloadWithYtDlp` motoruna `PowerManager.WakeLock` ve `MorphDownloadService` ön plan koruması eklendi; uzun `yt-dlp` indirmelerinde ekran kilitlense de aktarım kesilmez.
 - **Akış Avcısı Deneysel Anahtar Tutarlılığı & Kart Sadeleştirmesi (`LinkDownloaderPro.tsx`):**
   - `expSnifferIframeFollow`, `expSnifferNativeFetch`, `expSnifferHlsMux`, `expSnifferSizeProbe` ve `expSnifferCustomHeaders` kontrolleri `DEFAULT_PREFS` (`false`) ile birebir uyumlu hale getirildi (`Özel Başlıklar` yalnızca ilgili deneysel anahtar açıkken görünür).
-  - Yakalanan akışlar alt bilgi satırı artık gerçek aktif hız modunu dinamik gösterir (`Çoklu Parça (4×)` vs `Tekli Akış (1×)`).
-  - Hata danışman kartı dar ekranlarda en fazla 2 yedek motor düğmesi gösterecek şekilde sadeleştirildi.
+  - Yakalanan akışlar alt bilgi satırı artık gerçek aktif hız modunu dinamik gösterir (`Çoklu Parça (4×)` vs `Tekli Akış (1×)`) ve hata danışman kartı dar ekranlarda en fazla 2 yedek motor düğmesi gösterir.
 
 ## [1.3.5] — Beta
 - **Açık "İndirmeyi İptal Et / Durdur" Çubuğu & Anında Yerel Soket İptali (`JobOverlay.tsx`, `MorphEnginesPlugin.java`):**
@@ -32,33 +26,13 @@
   - Hata kartındaki yeniden deneme ve yedek motor düğmeleri hatalı kalan asıl akış URL’sini ve yakalanan başlıkları (`Referer`, `Origin`, `Cookie`, `User-Agent`, HLS bayrakları) koruyacak şekilde düzeltildi; `HTTP 429` hataları için özel **"1× Yavaş Modda Tekrar Dene"** düğmesi eklendi.
 
 ## [1.3.1] — Beta
-- **Yüzen İşlem Kapsülü, Modern Aşama Çizgisi & Yönetici Panelinden Kontrollü Teknik Telemetri (`JobOverlay.tsx`, `AdminPanel.tsx`, `SettingsScreen.tsx`, `models.ts`, `libraryDb.ts`, `App.tsx`):**
-  - Kenardaki yüzen kapsül mevcut kompakt boyutunu koruyarak derinlikli buzlu cam gövdesi, çift halkalı aşama simgesi, ışıltılı gradyan ilerleme çubuğu ve yuvarlatılmış genişletme düğmesiyle iyileştirildi.
-  - Genişletilmiş penceredeki 4 düğümlü yatay aşama çizgisi saydam ikon arkalarından geçen düz sarı çizgi yerine opak düğüm maskeleri ve çok duraklı gradyan bağlantı hattıyla yenilendi; aktif aşama ilerleme çubuğuna akıcı gradyan dolgu ve parıltı eklendi.
-  - **Teknik Telemetri** görünümü yalnızca **Yönetici Paneli → Sistem** altındaki **Teknik Telemetri** düğmesinden açılıp kapatılacak şekilde gizlendi (normal kullanıcı Ayarları yalnızca **Standart** ve **Ayrıntılı** kademelerini görür); kod ve adım izi görünümü tek satır başlık, hizalı 2×2 metrik kartları ve tekrarlayan yüzde satırlarını tek satırda güncelleyen sütunlu adım iziyle yeniden düzenlendi.
-
-## [1.2.99] — Beta
-- **Mockup Odaklı Yüzen Kapsül, Bağlı 4 Aşamalı İzleyici & Kaydırılmış 3 Detay Kademesi (`JobOverlay.tsx`, `SettingsScreen.tsx`, `models.ts`, `App.tsx`):**
-  - Kenardaki yüzen kapsül mevcut kompakt boyutunu koruyarak sol tarafta parlak halkalı aşama simgesi, ortada işlem adı + kısa veri/hız alt satırı + parlak ilerleme çubuğu, sağda ise yüzde (`%`) ve genişletme okunu barındıran yapıya yükseltildi.
-  - Genişletilmiş işlem penceresinde bağlantılı yatay 4 aşamalı zaman çizgisi (`Hazırlık`, `Aktarım/İşleme`, `Analiz`, `Birleştir/Sonlandır`), aktif aşama ilerleme kartı ve 2×2 telemetri ızgarası bir araya getirildi.
-  - Eski `Temel` kademesi kaldırılarak detay seviyeleri **Standart** (sade yüzde), **Ayrıntılı** (aşama, süre ve hız) ve kod düzeyine kadar canlı bilgi sunan yeni **Teknik** (`STAGE_CODE`, ham oran `RAW_RATIO`, aşama deltası, hız vektörü ve canlı zaman damgalı adım günlüğü) kademelerine kaydırıldı.
-
-## [1.2.97] — Beta
-- **Yüzen İşlem Kapsülü Korunarak İyileştirme & Sıfırdan Özel Aşama Simgeleri (`JobOverlay.tsx`):**
-  - İki satırlı kompakt ortalı yüzen kapsül biçimi korunup üst/alt boşluk dengesi, iç derinlik vurgusu ve dönen halka merkezindeki canlı çekirdek noktası ile görünümü iyileştirildi.
-  - Hazırlık, İndirme/Aktarım, İşleme, Analiz (köşe tarama çerçeveli zaman/sinyal çubukları), Birleştirme (çift akıştan tek çıktıya birleşme) ve Sonlandırma aşamaları için `14px–20px` boyutlarda keskin okunurluk sunan özgün özel SVG simgeler sıfırdan tasarlandı.
-- **Bağlantı İndirici Üst İndirilenler Kısayolu & Son Bağlantılar Kayıt Düzeltmesi (`LinkDownloaderPro.tsx`, `linkMetadata.ts`, `ToolFlow.tsx`, `App.tsx`):**
-  - Bağlantı İndirici üst başlık çubuğuna doğrudan Kitaplık / İndirilenler ekranına geçiş sağlayan **İndirilenler** (`FolderDown`) simge düğmesi eklendi.
-  - Yalnızca tekli indirmede değil; **Akış Avcısı**, **Canlı Tarayıcı**, **Kuyruk**, **Yarım Kalan İndirmeler** ve genel indirme çağrılarında da bağlantılar artık anlık olarak **Son İndirilen Bağlantılar** listesine kaydedilip canlı senkronize ediliyor.
-
-## [1.2.95] — Beta
-- **Yüzen İşlem Kapsülü Yeniden Tasarımı (`JobOverlay.tsx`):**
-  - Küçültülmüş yüzen kapsül; sol tarafta dairesel `rAF` ilerleme halkasının merkezine oturtulmuş aktif aşama simgeli gömülü rozet, sağ tarafta net `%` ilerleme + canlı durum noktası ve altında aktif işlem etiketiyle (`Birleştiriliyor`, `Analiz ediliyor`, `İndiriliyor` vb.) alt çizgi ilerleme şeridine sahip daha dengeli bir kapsül tasarımına geçirildi.
-- **Ayrıntılı İşlem Penceresi Sadeleştirme & Kesilme Düzeltmesi (`JobOverlay.tsx`):**
-  - Üstteki 4 aşamalı süreç ızgarası (`Hazırlık`, `Aktarım/İşleme`, `Analiz`, `Birleştir/Sonlandır`) tek yetkili aşama göstergesi haline getirilerek en alttaki yinelenen adım izi satırı ve pencere başlığındaki tekrarlanan durum yazısı kaldırıldı.
-  - Telemetri kartlarındaki `Toplam Geçen` alanında üç nokta (`...`) kesilmesine yol açan parantez içi ikinci süre ve `Aktif Aşama` kartındaki gereksiz `(adım)` eki kaldırıldı.
-- **30 Saniye Çark Yanması Parmak Basılı Kalma Koruması (`WheelMenu.tsx`):**
-  - Çark merkeze çekilip parmak kaldırılmadan 30 saniye sonunda küle dönüştüğünde, parmak ekranda basılı kalsa bile aktif sürükleme/işaretçi dinleyicileri anında sonlandırılarak küllenme sonrası çarkın yeniden parmağın altına sıçraması tamamen giderildi.
+- **Yüzen İşlem Kapsülü, Özel Aşama Simgeleri, Modern 4 Aşamalı İzleyici & Teknik Telemetri (`JobOverlay.tsx`, `AdminPanel.tsx`, `SettingsScreen.tsx`, `models.ts`, `libraryDb.ts`, `App.tsx`):**
+  - Kenardaki yüzen kapsül derinlikli buzlu cam gövdesi, sıfırdan tasarlanmış özel SVG aşama simgeleri, çift halkalı ilerleme göstergesi, ışıltılı gradyan ilerleme çubuğu ve yuvarlatılmış genişletme düğmesiyle yenilendi.
+  - Genişletilmiş penceredeki 4 düğümlü yatay aşama çizgisi (`Hazırlık`, `Aktarım/İşleme`, `Analiz`, `Birleştir/Sonlandır`) opak düğüm maskeleri, çok duraklı gradyan bağlantı hattı ve 2×2 metrik kartlarıyla sadeleştirildi.
+  - Detay kademeleri **Standart** ve **Ayrıntılı** olarak düzenlendi; **Teknik Telemetri** görünümü yalnızca **Yönetici Paneli → Sistem** altındaki **Teknik Telemetri** düğmesinden açılıp kapatılacak şekilde gizlendi.
+- **Bağlantı İndirici İndirilenler Kısayolu, Son Bağlantılar Senkronu & Çark Yanması Koruması (`LinkDownloaderPro.tsx`, `linkMetadata.ts`, `WheelMenu.tsx`):**
+  - Bağlantı İndirici üst çubuğuna doğrudan Kitaplık / İndirilenler ekranına geçiş sağlayan **İndirilenler** (`FolderDown`) kısayolu eklendi ve tüm indirme akışları (Akış Avcısı, Canlı Tarayıcı, Kuyruk, Yarım Kalanlar) anlık olarak **Son İndirilen Bağlantılar** listesine kaydedilmeye başlandı.
+  - Çark merkeze çekilip 30 saniye sonunda küle dönüştüğünde parmak basılı kalsa bile aktif sürükleme dinleyicileri sonlandırılarak çarkın yeniden parmak altına sıçraması giderildi.
 
 ## [1.2.93] — Beta
 - **Aşama Odaklı Geri Bildirim Simgeleri & Zengin Ayrıntılı İlerleme (`JobOverlay.tsx`, `MorphEnginesPlugin.java`, `SettingsScreen.tsx`):**
@@ -75,15 +49,9 @@
 - **Kapsül Yüzen İndirme Simgesi, Üst Konum & Kademeli Detay (`JobOverlay.tsx`, `SettingsScreen.tsx`, `models.ts`, `libraryDb.ts`, `App.tsx`):**
   - Küçültülmüş yüzen indirme göstergesi serbestçe sürüklenebilir kapsül biçimine geçirildi; üst satırda ilerleme halkası ile yüzdeyi, hemen altında ise aktif işlem adımını (`İndiriliyor`, `Birleştiriliyor`, vb.) gösteriyor.
   - Genişletilmiş işlem penceresi alt kenardan ekranın üst kısmına taşındı; **Ayarlar → Deneysel → Bağlantı İndirici → Görünüm** altına 3 kademeli **İşlem Penceresi Detayı** (`Temel` / `Standart` / `Ayrıntılı`) seçicisi ve pencere içi kademe geçişi eklendi.
-- **MP4 Birleştirme Aşaması İlerleme & ETA Düzeltmesi (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `JobOverlay.tsx`):**
+- **MP4 Birleştirme Aşaması İlerleme, ETA & Klasörde Aç Simgesi (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `JobOverlay.tsx`, `ResultView.tsx`, `LibraryScreen.tsx`):**
   - Android yerel HLS/akış birleştirme (`remuxTsToMp4`, `muxMp4VideoAndAudio`, `scanTrackSampleTimes`) sırasında donan `%92` beklemesi yerine örnek bazlı gerçek ilerleme (`80% → 99%`) yayınlanarak akıcı birleştirme takibi sağlandı; aşama değiştikçe tersine artan ETA hatası ve `-` işareti gibi görünen `~` öneki düzeltildi.
-
-## [1.2.89] — Beta
-- **Serbest Sürüklenebilir Mini İndirme Küresi (`JobOverlay.tsx`):**
-  - Küçültülmüş yüzen indirme çubuğu, Hızlı Çark boyutunda (`58×58px`) dairesel mini yüzen küreye dönüştürüldü; ekranın güvenli alan sınırları içinde istenen her yere sürüklenip bırakılabiliyor ve dokunulduğunda tam detay penceresine genişliyor.
-  - Dairesel ilerleme halkası ve `requestAnimationFrame` tabanlı dönen parıltı katmanı ortadaki düz ve yatay `%` değeriyle ayrıştırılarak yüzde okumasının eğik veya taşmış görünmesi giderildi.
-- **Sonuç & Kitaplık Kartlarında Klasörde Aç Simgesi (`ResultView.tsx`, `LibraryScreen.tsx`):**
-  - İndirilen/çıktı kartlarındaki dışa aç simgesi (`ExternalLink`), kullanıcının belirttiği biçimde `FolderOpen` (klasörde aç) simgesiyle değiştirildi.
+  - Sonuç ve Kitaplık kartlarındaki dışa aç simgesi `FolderOpen` (klasörde aç) simgesiyle güncellendi.
 
 ## [1.2.85] — Beta
 - **Yüzen İndirme Çubuğu 60fps Animasyon & Arka Plan Sürekliliği (`JobOverlay.tsx`, `App.tsx`):**
@@ -92,11 +60,6 @@
 - **Ayarlar & Akış Avcısı Etiket / Simge Düzenlemesi (`SettingsScreen.tsx`, `WebIdmBrowserModal.tsx`, `LinkDownloaderPro.tsx`, `MorphEnginesPlugin.java`):**
   - Ayarlar’daki görünür `Pro` ifadeleri (`Tam Pro` → `Tümü`) kaldırılarak deneysel indirme metinleri sadeleştirildi.
   - Canlı yakalama ve Akış Avcısı ekranlarında `Video+Ses` / `Ses + video birleştirildi` metinleri `Akış` olarak güncellendi; her yakalanan medya kartında yan yana medya + ses (`Film` + `Volume2` / `🎬🔊`), video-özel (`Film` / `🎬`) veya yalnızca ses (`Volume2` / `🔊`) simge göstergeleri eklendi.
-
-## [1.2.83] — Beta
-- **Deneysel → Bağlantı İndirici Tam Okunabilirlik & Başlık Düzenlemesi (`SettingsScreen.tsx`, `LinkDownloaderPro.tsx`):**
-  - Mobil ekranlarda üç nokta (`...`) ile kesilen açıklama metinleri, modül kutucukları (`Motor Seç`, `Sponsor Atla`, `Altyazı/Çerez`, `Hız & Klasör` vb.) ve anahtar satırlarındaki tüm `truncate` sınıfları kaldırılarak tam okunabilirliğe geçirildi.
-  - `Bağlantı İndirici` kart başlığındaki `0/8` sayaç etiketi alt satırdan sağ üst köşedeki düzenli simgeli göstergeye alındı ve alt başlık tek satırda sadeleştirildi.
 
 ## [1.2.81] — Beta
 - **Yüzen İndirme Çubuğu Animasyon & Buton Onarımı (`JobOverlay.tsx`, `index.css`):**
