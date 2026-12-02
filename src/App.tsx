@@ -3413,7 +3413,7 @@ export default function App() {
               !hasBlockingOverlay && (
                 <nav
                   aria-label={lang === 'tr' ? 'Alt gezinme' : 'Bottom navigation'}
-                  className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--line)] bg-[var(--surface)]/95 px-3 px-safe pt-1.5 pb-[calc(var(--morph-safe-bottom)+0.5rem)] backdrop-blur-md md:hidden [@media(max-height:500px)]:hidden"
+                  className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--line)]/70 bg-[var(--paper)]/95 px-4 px-safe pt-1 pb-[calc(var(--morph-safe-bottom)+0.35rem)] backdrop-blur-md md:hidden [@media(max-height:500px)]:hidden"
                 >
                   {(
                     [
@@ -3427,13 +3427,16 @@ export default function App() {
                         key={id}
                         type="button"
                         onClick={() => setTab(id)}
-                        className={`flex min-h-[44px] min-w-[116px] flex-col items-center justify-center gap-0.5 rounded-2xl px-4 py-1 text-[11px] font-semibold transition-colors ${
+                        className={`relative flex min-h-[44px] flex-1 flex-col items-center justify-center gap-1 py-1 text-[11px] font-semibold transition-colors ${
                           active
-                            ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                            ? 'text-[var(--accent-text)]'
                             : 'text-[var(--muted)] hover:text-[var(--ink)]'
                         }`}
                       >
-                        <Icon className="h-4 w-4" />
+                        {active && (
+                          <span className="absolute top-0 h-[2px] w-8 rounded-full bg-[var(--accent)]" />
+                        )}
+                        <Icon className="h-[18px] w-[18px]" />
                         <span>{label}</span>
                       </button>
                     );

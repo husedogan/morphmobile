@@ -1,54 +1,21 @@
 # Sürüm Geçmişi
 
-## [1.3.19] — Beta
-- **Üst Çubuk Dikey & Yatay Birebir Boyut Eşitlemesi (`App.tsx`):**
-  - Yatay modda Morph logosunu ve Ayarlar dişlisini küçülten tüm `max-height: 500px` kısıtlamaları kaldırıldı; üst çubuk yüksekliği her iki yönde sabit `56px` (`h-14`) yapılarak hem birebir aynı boyut korundu hem de Ayarlar dişlisinin alt çizgiye taşması tamamen önlendi.
-- **Kitaplık Klasör Simgeleri — 318 Simge Paketi & Sosyal Medya Simgeleri (`libraryFolderIcons.tsx`, `LibraryScreen.tsx`):**
-  - Klasör simge seçiciye YouTube, Instagram, TikTok, X, WhatsApp, Telegram, Discord, Spotify, Twitch, Reddit, LinkedIn, GitHub, Pinterest, Snapchat, Facebook, Threads, SoundCloud ve Vimeo dahil **318 simge** (tam 6'nın katı — 53×6 satır) eklendi.
-
-## [1.3.17] — Beta
-- **Tüm Kaydırma Çubuklarının Kesin Olarak Kaldırılması (`index.css`, `scripts/prepare-android.mjs`):**
-  - Masaüstü (`min-width: 1024px`) ve `.morph-nle-scroll` sınıflarında kalan tüm görünür CSS kaydırma çubuğu kuralları kaldırılarak her ekranda (Ana Ekran, Ayarlar, Kitaplık, Modallar, Video Editör) kaydırma çizgisi tamamen gizlendi.
-  - Android APK'da CSS'ten bağımsız olarak görünen yerel WebView kaydırma çizgisi için `MainActivity.java` içine `setVerticalScrollBarEnabled(false)`, `setHorizontalScrollBarEnabled(false)` ve `OVER_SCROLL_NEVER` eklendi.
-
-## [1.3.15] — Beta
-- **Arayüz Düzeltmeleri & Yerel Uygulama Hissi (`index.css`, `App.tsx`, `StudioScreen.tsx`, `LibraryScreen.tsx`):**
-  - Ana ekran, ayarlar ve tüm listelerde kenarda çıkan tarayıcı kaydırma çubukları küresel olarak gizlendi; uygulama arayüzündeki başlık/buton metinlerinin yanlışlıkla seçilip kopyalanması engellendi (giriş kutuları ve kod blokları seçilebilir kaldı).
-  - Yatay modda (`max-height: 500px`) üst çizgiye taşan Ayarlar dişlisi düğmesi kompakt boyuta çekilerek hizalandı; ana ekran başlık ve kart tipografisi daha dengeli oranlara indirildi.
-  - Kitaplık klasör simgesi değiştirme basılı tutma süresi `3 sn` yerine `0.85 sn` (1 sn hissi) yapıldı, parmak kayma toleransı artırıldı ve dokunmatik iptal hatası giderildi.
-- **Video Editör — Canlı Kare Önizleme Penceresi, Çift Aktar Temizliği & Profesyonel Kurgu Araçları (`MultiTrackTimeline.tsx`, `StudioDock.tsx`, `VideoEditor.tsx`, `AutoCaptionPanel.tsx`, `autoCaptionEngine.ts`, `videoTimelineEngine.ts`):**
-  - Zaman cetveli veya oynatma kafası sürüklenirken parmağın üzerinde canlı kare önizleme penceresi (zaman kodu ile) açılıyor; alt çubuktaki tekrar eden `Aktar` düğmesi kaldırılarak yalnızca üst başlıktaki `Dışa Aktar` bırakıldı.
-  - `.VTT` (WebVTT) altyazı dışa aktarımı, Slip & Roll trim kontrolleri, tıklanabilir görsel işlem geçmişi (History Stack), 3-yönlü ton dengesi (Gölge / Orta / Parlak), PNG kare dizisi (`.ZIP`) dışa aktarımı, tam sayı tick zaman yardımcıları ve Dışa Aktarım Ön Denetimi (Preflight Check) eklendi.
-- **Ses Stüdyosu — 16-bit TPDF Dither & Otomatik Denge (`audioProOps.ts`, `AudioProStudio.tsx`):**
-  - 16-bit PCM dışa aktarım için TPDF Dither ve pürüzsüz RMS tabanlı Auto-Ducking denge zarfı eklendi.
-- **PDF & Belge Stüdyosu — Alan Denetçisi, AcroForm Doldurucu, Sarı Vurgu & Markdown→PDF (`pdfProExtras.ts`, `PdfAndArchiveProModal.tsx`, `DocumentViewerModal.tsx`):**
-  - PDF Alan Denetçisi (boyut, sayfa başı KB, form/yer imi sayısı), AcroForm form alanlarını doldurup düzleştirme (Flatten), siyah sansür yanında sarı fosforlu vurgulama (Highlight) ve Markdown/TXT dosyalarını seçilebilir PDF olarak dışa aktarma eklendi.
-- **Fotoğraf Stüdyosu — Pro Geliştir Sekmesi (`ImageDevelopPanel.tsx`, `ImageProStudioModal.tsx`):**
-  - Tıkla-nötrle Beyaz Dengesi damlalığı, Leke Temizleme (Spot Healing) fırçası, canlı RGB Histogram + pozlama kırpılma uyarısı, Ufuk düzeltme (`-15°..+15°`), doğal vinyet ve düzenleme tarifini kopyala/yapıştır eklendi.
-
-## [1.3.13] — Beta
-- **Video Editör Zaman Çizelgesi — Keskin Yüksek Çözünürlüklü Film Şeridi Kareleri (`filmstripEngine.ts`, `MultiTrackTimeline.tsx`, `VideoEditor.tsx`):**
-  - Zaman çizelgesindeki bulanık video kareleri giderildi: kare tuval çözünürlüğü ekran piksel yoğunluğuna (`devicePixelRatio`) göre `144–160 px` yüksekliğe (en fazla `280 px` genişlik) yükseltildi, yüksek kaliteli yumuşatma (`imageSmoothingQuality: 'high'`) ve `0.82` WebP/JPEG sıkıştırmaya geçildi.
-  - Dikey (9:16) ve geniş (21:9) videolarda esneme olmaması için merkezden oran koruyucu kırpma (center-cover crop) eklendi; `seeked` sonrası `requestVideoFrameCallback` beklenerek erken/ara kare yakalanması önlendi ve yedek karedeki `blur-[1px]` kaldırıldı.
-- **Video Editör Mat Stüdyo Tasarımı & Bağlamsal Alt Araç Çubuğu (`StudioHeader.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `StudioDock.tsx`, `VideoEditor.tsx`):**
-  - Üst başlık, oynatma çubuğu, zaman çizelgesi ve alt dock tek tutarlı mat koyu yüzeye (`#09090B` / `#0E0E11`) ve keskin `1px` ayırıcılara geçirildi; oynatma çubuğuna çerçeveli monospace zaman kodu, zaman çizelgesine yüksek kontrastlı oynatma iğnesi ve keskin klip sınırları eklendi.
-  - Mobil üst başlıkta ikincil `Projeler & .morph` erişimi `⋯` menüsüne alınarak başlık + Kaydet + Dışa Aktar düzeni ferahlatıldı.
-  - Alt araç çubuğunda pasif ikonlar tek nötr tona, yalnızca aktif sekme ana vurgu rengine geçirildi; ikon altlarına okunaklı kısa etiketler ve bir klip seçildiğinde doğrudan açılan bağlamsal hızlı aksiyon şeridi (`Böl`, `Kırp`, `Hız`, `Ses`, `Renk`, `Sil`) eklendi.
-- **Ayarlar — Dinamik `Morph Core` Sürüm Etiketi (`SettingsScreen.tsx`):**
-  - Motor & Modül Durumu tablosundaki `Morph Core` sürüm etiketi sabit metin yerine dinamik `APP_VERSION` değerine bağlandı.
-
-## [1.3.11] — Beta
-- **Ses Pro Stüdyosu — Gerçek LUFS Ölçer, Platform Ses Seviyesi Ön Ayarları & Kayıpsız FLAC Dışa Aktarım (`AudioProStudio.tsx`, `audioProOps.ts`, `ffmpegOps.ts`):**
-  - Ses parçalarının tahmini entegre ses yüksekliğini (`LUFS`) anlık hesaplayan `estimateIntegratedLufs` ölçeri ve tek dokunuşla hedef ses seviyesi ön ayarları (`Tepe -1 dB`, `YouTube -14 LUFS`, `Podcast -16 LUFS`, `Yayın -12 LUFS`) eklendi.
-  - Dışa aktarım seçeneklerine kayıpsız **`FLAC`** biçimi eklendi.
-- **PDF Stüdyosu — Kayıtlı İmza Ön Ayarları (`PdfAndArchiveProModal.tsx`):**
-  - Çizilen el yazısı imzalar artık cihaza kaydedilebiliyor (en fazla 4 imza) ve sonraki PDF belgelerine tek dokunuşla uygulanıp gerektiğinde silinebiliyor.
-- **Video Editör & Proje Şeması İyileştirmeleri (`StudioHeader.tsx`, `projectStorage.ts`):**
-  - Video Editör üst çubuğu mat `#09090B` zemin ve ince kenar çizgisiyle daha keskin ve sade bir stüdyo görünümüne kavuşturuldu.
-  - `.morph` proje paketi manifesti geriye dönük uyumlu `schemaVersion: 2` sürümüne yükseltildi.
-- **Motor & Modül Durum Listesi ve Otomatik Çeviri Denetimi (`SettingsScreen.tsx`, `scripts/check-i18n.mjs`, `package.json`):**
-  - Ayarlar → İndirme Motorları bölümüne `Morph Core`, `HLS Native`, `yt-dlp`, `NewPipe`, `FFmpeg WASM` ve `PDF Motoru` için tek satırlı canlı durum tablosu eklendi.
-  - TR ↔ EN çeviri anahtar eşitliğini doğrulayan `npm run check:i18n` (`scripts/check-i18n.mjs`) aracı eklendi.
+## [1.3.21] — Beta
+- **Açılır Çark Tasarımı & Tipografi İyileştirmeleri (`WheelMenu.tsx`, `models.ts`):**
+  - `Ayrık Dilim` ve `Yörünge` çark tasarımları kaldırıldı (eski kayıtlar otomatik `Klasik`'e geçer).
+  - `Geometrik` çarkın merkez çokgeni artık dilim sayısıyla birebir eşleşip paralel hizalanıyor, etiketler poligon düz duvarlarına değmeden tam ortalanıyor ve tüm çark stillerinde metin taşmaları/sıkışmaları giderildi.
+- **Yerel Uygulama Hissi, Dikey/Yatay Eşit Üst Çubuk & 318 Kitaplık Simgesi (`index.css`, `prepare-android.mjs`, `App.tsx`, `StudioScreen.tsx`, `LibraryScreen.tsx`, `libraryFolderIcons.tsx`):**
+  - Tüm ekranlarda CSS ve Android yerel WebView kaydırma çizgileri tamamen kaldırıldı; arayüz yazılarının yanlışlıkla kopyalanması engellendi (giriş/kod alanları hariç).
+  - Üst çubuk dikey ve yatay modda birebir aynı boyutta (`56px`) sabitlendi, ana ekran kutucuk ve yazı boyutları dengelendi; çark kapalıyken çıkan alt Stüdyo/Kitaplık çubuğundaki kaba düğme çerçeveleri kaldırılarak sade çerçevesiz yerel sekme görünümüne geçirildi.
+  - Kitaplık klasör simge değiştirme basılı tutma süresi `0.85 sn` yapıldı ve 18 sosyal medya simgesi dahil **318 simge** (tam 6'nın katı — 53×6) eklendi.
+- **Video Editör — Keskin Film Şeridi, Canlı Önizleme Penceresi & Mat Stüdyo (`filmstripEngine.ts`, `MultiTrackTimeline.tsx`, `StudioHeader.tsx`, `PreviewMonitor.tsx`, `StudioDock.tsx`, `VideoEditor.tsx`, `AutoCaptionPanel.tsx`, `projectStorage.ts`):**
+  - Yüksek DPI (`144–160 px`, WebP/JPEG `0.82`) keskin film şeridi kareleri, cetvel/iğne sürüklerken açılan canlı kare önizleme pop-up'ı, mat `#09090B` stüdyo arayüzü ve tek `Dışa Aktar` düğmesi eklendi.
+  - `.VTT` altyazı dışa aktarımı, Slip & Roll trim, tıklanabilir görsel işlem geçmişi, 3-yönlü ton dengesi (Lift/Gamma/Gain), PNG kare dizisi (`.ZIP`), Dışa Aktarım Ön Denetimi (Preflight) ve `.morph` `schemaVersion: 2` eklendi.
+- **Ses, PDF & Fotoğraf Pro Stüdyo Yenilikleri (`AudioProStudio.tsx`, `audioProOps.ts`, `PdfAndArchiveProModal.tsx`, `pdfProExtras.ts`, `DocumentViewerModal.tsx`, `ImageDevelopPanel.tsx`, `ImageProStudioModal.tsx`, `SettingsScreen.tsx`):**
+  - **Ses:** Gerçek `LUFS` ölçer, platform ses ön ayarları (`-14/-16/-12 LUFS`), kayıpsız `FLAC` dışa aktarım, 16-bit `TPDF Dither` ve `Auto-Ducking` zarfı.
+  - **PDF & Belge:** Kayıtlı imzalar (4 adede kadar), PDF Alan Denetçisi, AcroForm form doldurma & düzleştirme, sarı fosforlu vurgulama (Highlight) ve Markdown/TXT → seçilebilir PDF.
+  - **Fotoğraf:** Pro Geliştir sekmesi (Beyaz Dengesi damlalığı, Leke Silme fırçası, canlı RGB Histogram + kırpılma uyarısı, Ufuk düzeltme, doğal vinyet ve tarif kopyala/yapıştır).
+  - **Ayarlar & Kalite:** Tek satırlı Motor & Modül Durumu tablosu ve otomatik TR/EN çeviri denetimi (`npm run check:i18n`).
 
 ## [1.3.9] — Beta
 - **İndirme Klasörü `Download/Morph` & `yt-dlp` Arka Plan Koruması (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `nativeBridge.ts`):**

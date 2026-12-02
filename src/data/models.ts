@@ -334,25 +334,11 @@ export const WHEEL_MENU_STYLES: readonly WheelMenuStyleMeta[] = [
     descEn: 'Standard radial ring slices',
   },
   {
-    id: 'floating_petals',
-    titleTr: 'Ayrık Dilim',
-    titleEn: 'Floating',
-    descTr: 'Yuvarlatılmış ayrık yaprak dilimler',
-    descEn: 'Rounded separated floating petals',
-  },
-  {
     id: 'cyber_hex',
     titleTr: 'Geometrik',
     titleEn: 'Polygon',
-    descTr: 'Keskin köşeli poligon halka ve göbek',
-    descEn: 'Chiseled polygonal ring and hub',
-  },
-  {
-    id: 'neon_orbit',
-    titleTr: 'Yörünge',
-    titleEn: 'Orbit',
-    descTr: 'Yörünge halkası üzerinde uydu düğmeler',
-    descEn: 'Satellite nodes on orbital tracks',
+    descTr: 'Paralel göbekli keskin poligon dilimler',
+    descEn: 'Aligned sharp polygonal ring and hub',
   },
   {
     id: 'cinema_dial',

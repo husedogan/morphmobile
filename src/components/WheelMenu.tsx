@@ -425,13 +425,16 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
   title,
   actions,
   lang,
-  menuStyle = 'classic',
+  menuStyle: rawMenuStyle = 'classic',
   expWheelCenterHoldCustomize = false,
   onDismiss,
   onSelect,
   onDisabledSelect,
   onOpenCustomize,
 }) => {
+  // Retired styles ('floating_petals', 'neon_orbit') fall back seamlessly to 'classic'
+  const menuStyle: WheelMenuStylePref =
+    rawMenuStyle === 'floating_petals' || rawMenuStyle === 'neon_orbit' ? 'classic' : rawMenuStyle;
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [holdProgress, setHoldProgress] = useState<number>(0);
   const [orbitDeg, setOrbitDeg] = useState<number>(0);
@@ -612,72 +615,38 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
     const startBase = -90 - step / 2;
     const baseGapDeg = rCount === 1 ? 0 : rCount >= 8 ? 0.9 : 1.15;
     const gapDeg =
-      menuStyle === 'floating_petals'
+      menuStyle === 'cyber_hex'
         ? rCount === 1
           ? 0
           : rCount >= 8
-            ? 2.8
-            : 3.8
-        : menuStyle === 'cyber_hex'
-          ? rCount === 1
-            ? 0
-            : rCount >= 8
-              ? 1.2
-              : 1.6
-          : baseGapDeg;
+            ? 1.2
+            : 1.6
+        : baseGapDeg;
 
     // Exact trigonometric chord width at inner side of label zone so text/numbers never cross wedge walls
-    const halfAngleRad = Math.min(Math.PI / 3.2, (Math.PI * 0.8) / Math.max(2, rCount));
-    const safeChordPx = Math.max(40, 2 * (labelR - 8) * Math.sin(halfAngleRad));
-    const safeRadialPx = Math.max(36, (ringOut - ringIn) * 0.9);
-    const labelWidthPct = Math.min(26, (safeChordPx / geo.size) * 100);
+    const sliceHalfRad = (Math.PI / Math.max(2, rCount));
+    const polyApothemFactor = menuStyle === 'cyber_hex' ? Math.max(0.84, Math.cos(sliceHalfRad)) : 1;
+    const effectiveLabelR =
+      menuStyle === 'cyber_hex'
+        ? ((ringIn + ringOut) * 0.5) * polyApothemFactor
+        : labelR;
+    const halfAngleRad = Math.min(Math.PI / 3.4, (Math.PI * 0.78) / Math.max(2, rCount));
+    const safeChordPx = Math.max(38, 2 * (effectiveLabelR - 10) * Math.sin(halfAngleRad) * 0.84);
+    const safeRadialPx = Math.max(34, (ringOut - ringIn) * 0.82 * polyApothemFactor);
+    const labelWidthPct = Math.min(24, (safeChordPx / geo.size) * 100);
     const labelMaxHeightPct = (safeRadialPx / geo.size) * 100;
 
-    const iconSizeClass = geo.dualRing ? 'h-[14px] w-[14px]' : rCount >= 7 ? 'h-[16px] w-[16px]' : 'h-[18px] w-[18px]';
+    const iconSizeClass = geo.dualRing ? 'h-[13px] w-[13px]' : rCount >= 7 ? 'h-[15px] w-[15px]' : 'h-[17px] w-[17px]';
     const labelTextClass =
       geo.dualRing
-        ? 'text-[9px] leading-[1.18] py-[1px]'
+        ? 'text-[8.5px] leading-[1.12] py-[0.5px]'
         : rCount >= 7
-          ? 'text-[10.5px] leading-[1.24] py-[2px]'
-          : 'text-[11px] leading-[1.24] py-[2px]';
+          ? 'text-[9.5px] leading-[1.15] py-[1px]'
+          : 'text-[10px] leading-[1.16] py-[1px]';
 
     const ringBackdrop: React.ReactNode[] = [];
 
-    if (menuStyle === 'neon_orbit') {
-      ringBackdrop.push(
-        <g key={`orbit-track-${indexOffset}`} pointerEvents="none">
-          <circle
-            cx={geo.cx}
-            cy={geo.cy}
-            r={ringOut - 4}
-            fill="var(--paper)"
-            fillOpacity={0.52}
-            stroke="var(--line)"
-            strokeOpacity={0.55}
-            strokeWidth="1.1"
-          />
-          <circle
-            cx={geo.cx}
-            cy={geo.cy}
-            r={labelR}
-            fill="none"
-            stroke="var(--accent)"
-            strokeOpacity={0.38}
-            strokeWidth="1.5"
-            strokeDasharray="5 4"
-          />
-          <circle
-            cx={geo.cx}
-            cy={geo.cy}
-            r={(ringIn + labelR) / 2}
-            fill="none"
-            stroke="var(--line)"
-            strokeOpacity={0.5}
-            strokeWidth="1"
-          />
-        </g>
-      );
-    } else if (menuStyle === 'cinema_dial' && !isInnerRing) {
+    if (menuStyle === 'cinema_dial' && !isInnerRing) {
       const bezelR = ringOut + 3.5;
       ringBackdrop.push(
         <g key="cinema-bezel" pointerEvents="none">
@@ -752,72 +721,6 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
       const pos = polarToCartesian(geo.cx, geo.cy, labelR, midAngle);
       const isActive = globalIdx === activeIndex;
 
-      if (menuStyle === 'neon_orbit') {
-        const podR = geo.dualRing ? 26 : rCount >= 7 ? 32 : 37;
-        const spokeStart = polarToCartesian(geo.cx, geo.cy, ringIn + 2, midAngle);
-        const spokeEnd = polarToCartesian(geo.cx, geo.cy, Math.max(ringIn + 4, labelR - podR), midAngle);
-        if (action.disabled) {
-          return (
-            <g key={action.id}>
-              <line
-                x1={spokeStart.x}
-                y1={spokeStart.y}
-                x2={spokeEnd.x}
-                y2={spokeEnd.y}
-                stroke="var(--muted)"
-                strokeOpacity="0.25"
-                strokeWidth="1.2"
-                strokeDasharray="3 2.5"
-              />
-              <circle
-                cx={pos.x}
-                cy={pos.y}
-                r={podR}
-                fill="var(--paper)"
-                fillOpacity={0.9}
-                stroke="var(--muted)"
-                strokeOpacity={isActive ? 0.55 : 0.3}
-                strokeWidth="1.2"
-                strokeDasharray="3.5 2.8"
-              />
-              <circle cx={pos.x} cy={pos.y} r={podR} fill="url(#morph-disabled-hatch)" pointerEvents="none" />
-            </g>
-          );
-        }
-        return (
-          <g key={action.id}>
-            <line
-              x1={spokeStart.x}
-              y1={spokeStart.y}
-              x2={spokeEnd.x}
-              y2={spokeEnd.y}
-              stroke={isActive ? 'var(--accent)' : 'var(--line)'}
-              strokeOpacity={isActive ? 0.95 : 0.75}
-              strokeWidth={isActive ? '2.2' : '1.3'}
-            />
-            <circle
-              cx={pos.x}
-              cy={pos.y}
-              r={podR}
-              fill={isActive ? 'var(--accent)' : 'var(--surface)'}
-              fillOpacity={0.97}
-              stroke={isActive ? 'var(--accent)' : 'var(--line)'}
-              strokeWidth={isActive ? '2' : '1.35'}
-              className="transition-colors duration-100"
-            />
-            <circle
-              cx={pos.x}
-              cy={pos.y}
-              r={podR - 3.2}
-              fill="none"
-              stroke={isActive ? 'var(--accent-single-ink)' : 'var(--accent)'}
-              strokeOpacity={isActive ? 0.35 : 0.28}
-              strokeWidth="1.1"
-            />
-          </g>
-        );
-      }
-
       if (menuStyle === 'crystal_ring') {
         const divAngle = startBase + localIdx * step;
         const divIn = polarToCartesian(geo.cx, geo.cy, ringIn + 6, divAngle);
@@ -852,8 +755,8 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
         );
       }
 
-      const effIn = menuStyle === 'floating_petals' ? ringIn + 4 : menuStyle === 'cinema_dial' ? ringIn + 2 : ringIn;
-      const effOut = menuStyle === 'floating_petals' ? ringOut - 3 : menuStyle === 'cinema_dial' ? ringOut - 4 : ringOut;
+      const effIn = menuStyle === 'cinema_dial' ? ringIn + 2 : ringIn;
+      const effOut = menuStyle === 'cinema_dial' ? ringOut - 4 : ringOut;
       const d =
         menuStyle === 'cyber_hex'
           ? describePolygonSlice(geo.cx, geo.cy, effIn + 1, effOut - 1, sAngle, eAngle)
@@ -869,7 +772,6 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
               stroke="var(--muted)"
               strokeOpacity={isActive ? 0.55 : 0.28}
               strokeWidth="1.15"
-              strokeLinejoin={menuStyle === 'floating_petals' ? 'round' : undefined}
               strokeDasharray="3.5 2.8"
             />
             <path d={d} fill="url(#morph-disabled-hatch)" pointerEvents="none" />
@@ -883,36 +785,24 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
             d={d}
             fill={isActive ? 'var(--accent)' : 'var(--surface)'}
             fillOpacity={isActive ? 0.96 : 0.97}
-            stroke={
-              isActive
-                ? 'var(--accent)'
-                : menuStyle === 'floating_petals' || menuStyle === 'cyber_hex'
-                  ? 'var(--accent)'
-                  : 'var(--line)'
-            }
-            strokeOpacity={
-              isActive
-                ? 1
-                : menuStyle === 'floating_petals' || menuStyle === 'cyber_hex'
-                  ? 0.34
-                  : 1
-            }
-            strokeWidth={menuStyle === 'floating_petals' ? '1.6' : '1.25'}
-            strokeLinejoin={menuStyle === 'floating_petals' ? 'round' : undefined}
+            stroke={isActive ? 'var(--accent)' : 'var(--line)'}
+            strokeOpacity={1}
+            strokeWidth={menuStyle === 'cyber_hex' ? '1.35' : '1.25'}
+            strokeLinejoin={menuStyle === 'cyber_hex' ? 'miter' : undefined}
             className="transition-colors duration-100"
           />
-          {menuStyle === 'floating_petals' && !isActive && (
+          {menuStyle === 'cyber_hex' && (
             <path
-              d={describeRingSlice(
+              d={describePolygonSlice(
                 geo.cx,
                 geo.cy,
-                effIn + 2.5,
-                effIn + 5,
-                sAngle + Math.min(5, step * 0.12),
-                eAngle - Math.min(5, step * 0.12)
+                effOut - 4.5,
+                effOut - 1.5,
+                sAngle + Math.min(3.5, step * 0.08),
+                eAngle - Math.min(3.5, step * 0.08)
               )}
-              fill="var(--accent)"
-              fillOpacity="0.45"
+              fill={isActive ? 'var(--accent-single-ink)' : 'var(--accent)'}
+              fillOpacity={isActive ? 0.9 : 0.52}
               pointerEvents="none"
             />
           )}
@@ -945,16 +835,16 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
     const labels = ringItems.map((action, localIdx) => {
       const globalIdx = indexOffset + localIdx;
       const midAngle = -90 + localIdx * step;
-      const pos = polarToCartesian(geo.cx, geo.cy, labelR, midAngle);
+      const pos = polarToCartesian(geo.cx, geo.cy, effectiveLabelR, midAngle);
       const Icon = action.icon;
       const isActive = globalIdx === activeIndex && !action.disabled;
       const isDisabled = Boolean(action.disabled);
-      const showIconBadge = menuStyle === 'crystal_ring' || menuStyle === 'floating_petals';
+      const showIconBadge = menuStyle === 'crystal_ring';
 
       return (
         <div
           key={action.id}
-          className="pointer-events-none absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center overflow-visible px-0.5 text-center"
+          className="pointer-events-none absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center overflow-hidden px-0.5 text-center"
           style={{
             left: `${(pos.x / geo.size) * 100}%`,
             top: `${(pos.y / geo.size) * 100}%`,
@@ -1201,13 +1091,19 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
 
           {/* Center Hub */}
           {menuStyle === 'cyber_hex' ? (
-            <path
-              d={describeRegularPolygon(geo.cx, geo.cy, geo.centerR, Math.max(6, Math.min(8, geo.outerCount)))}
-              fill="var(--paper)"
-              stroke={holdProgress > 0.01 ? 'var(--accent)' : 'var(--accent)'}
-              strokeOpacity={holdProgress > 0.01 ? 0.85 : 0.45}
-              strokeWidth="1.5"
-            />
+            (() => {
+              const hubSides = Math.max(4, geo.dualRing ? geo.innerCount : geo.outerCount);
+              const hubOffsetDeg = -90 - 180 / hubSides;
+              return (
+                <path
+                  d={describeRegularPolygon(geo.cx, geo.cy, geo.centerR, hubSides, hubOffsetDeg)}
+                  fill="var(--paper)"
+                  stroke={holdProgress > 0.01 ? 'var(--accent)' : 'var(--line)'}
+                  strokeOpacity={1}
+                  strokeWidth="1.5"
+                />
+              );
+            })()
           ) : (
             <circle
               cx={geo.cx}
@@ -1217,14 +1113,14 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
               stroke={
                 holdProgress > 0.01
                   ? 'var(--accent)'
-                  : menuStyle === 'cinema_dial' || menuStyle === 'neon_orbit'
+                  : menuStyle === 'cinema_dial'
                     ? 'var(--accent)'
                     : 'var(--line)'
               }
               strokeOpacity={
                 holdProgress > 0.01
                   ? 0.65
-                  : menuStyle === 'cinema_dial' || menuStyle === 'neon_orbit'
+                  : menuStyle === 'cinema_dial'
                     ? 0.45
                     : 1
               }
