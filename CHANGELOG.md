@@ -1,5 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.2.95] — Beta
+- **Yüzen İşlem Kapsülü Yeniden Tasarımı (`JobOverlay.tsx`):**
+  - Küçültülmüş yüzen kapsül; sol tarafta dairesel `rAF` ilerleme halkasının merkezine oturtulmuş aktif aşama simgeli gömülü rozet, sağ tarafta net `%` ilerleme + canlı durum noktası ve altında aktif işlem etiketiyle (`Birleştiriliyor`, `Analiz ediliyor`, `İndiriliyor` vb.) alt çizgi ilerleme şeridine sahip daha dengeli bir kapsül tasarımına geçirildi.
+- **Ayrıntılı İşlem Penceresi Sadeleştirme & Kesilme Düzeltmesi (`JobOverlay.tsx`):**
+  - Üstteki 4 aşamalı süreç ızgarası (`Hazırlık`, `Aktarım/İşleme`, `Analiz`, `Birleştir/Sonlandır`) tek yetkili aşama göstergesi haline getirilerek en alttaki yinelenen adım izi satırı ve pencere başlığındaki tekrarlanan durum yazısı kaldırıldı.
+  - Telemetri kartlarındaki `Toplam Geçen` alanında üç nokta (`...`) kesilmesine yol açan parantez içi ikinci süre ve `Aktif Aşama` kartındaki gereksiz `(adım)` eki kaldırıldı.
+- **30 Saniye Çark Yanması Parmak Basılı Kalma Koruması (`WheelMenu.tsx`):**
+  - Çark merkeze çekilip parmak kaldırılmadan 30 saniye sonunda küle dönüştüğünde, parmak ekranda basılı kalsa bile aktif sürükleme/işaretçi dinleyicileri anında sonlandırılarak küllenme sonrası çarkın yeniden parmağın altına sıçraması tamamen giderildi.
+
 ## [1.2.93] — Beta
 - **Aşama Odaklı Geri Bildirim Simgeleri & Zengin Ayrıntılı İlerleme (`JobOverlay.tsx`, `MorphEnginesPlugin.java`, `SettingsScreen.tsx`):**
   - Analiz ediliyor (`ScanSearch`), birleştiriliyor (`Combine`), sonlandırılıyor (`FileCheck2`), indiriliyor (`ArrowDownToLine`), işleniyor (`RefreshCw`) ve hazırlanıyor (`SlidersHorizontal`) aşamaları için hem yüzen kapsül üzerinde hem de genişletilmiş pencere rozetinde ayrık simgeli ve renk vurgulu görsel geri bildirim eklendi.

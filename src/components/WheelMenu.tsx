@@ -1886,6 +1886,8 @@ export const WheelFab: React.FC<{
     return () => {
       cleanupWindowListenersRef.current?.();
       cleanupWindowListenersRef.current = null;
+      ashUnlockCleanupRef.current?.();
+      ashUnlockCleanupRef.current = null;
     };
   }, []);
 
@@ -1912,6 +1914,9 @@ export const WheelFab: React.FC<{
   const innerBurnDirRef = useRef<1 | -1>(1);
   const phaseRef = useRef<WheelPhase>('idle');
   const vibrated15Ref = useRef(false);
+  const ashLockUntilPointerUpRef = useRef(false);
+  const activeTouchPointerIdRef = useRef<number | null>(null);
+  const ashUnlockCleanupRef = useRef<(() => void) | null>(null);
   const onHoverChangeRef = useRef(onHoverChange);
   const fxRef = useRef({
     elapsed: 0,
@@ -1934,6 +1939,7 @@ export const WheelFab: React.FC<{
 
   const isHeating =
     expWheelBurnEffect &&
+    !ashLockUntilPointerUpRef.current &&
     (effectiveSpinEnabled && effectiveSpinTrigger === 'press'
       ? isPressing
       : isPressing || isHovering);
@@ -2219,6 +2225,45 @@ export const WheelFab: React.FC<{
             const cx = rect ? rect.left + rect.width / 2 : window.innerWidth - 48;
             const cy = rect ? rect.top + rect.height / 2 : window.innerHeight - 48;
             vibrateIfAllowed([22, 35, 16]);
+
+            // Terminate the active drag/press listener session immediately so a finger
+            // still held on the screen can NEVER teleport the respawned wheel back under it.
+            cleanupWindowListenersRef.current?.();
+            cleanupWindowListenersRef.current = null;
+            ashUnlockCleanupRef.current?.();
+            if (activeTouchPointerIdRef.current !== null) {
+              const lockedPointerId = activeTouchPointerIdRef.current;
+              ashLockUntilPointerUpRef.current = true;
+              const unlockOnRelease = (ev: PointerEvent) => {
+                if (ev.pointerId !== lockedPointerId) return;
+                ashLockUntilPointerUpRef.current = false;
+                activeTouchPointerIdRef.current = null;
+                window.removeEventListener('pointerup', unlockOnRelease, true);
+                window.removeEventListener('pointercancel', unlockOnRelease, true);
+                if (ashUnlockCleanupRef.current === detachUnlock) {
+                  ashUnlockCleanupRef.current = null;
+                }
+              };
+              const detachUnlock = () => {
+                window.removeEventListener('pointerup', unlockOnRelease, true);
+                window.removeEventListener('pointercancel', unlockOnRelease, true);
+                ashLockUntilPointerUpRef.current = false;
+                activeTouchPointerIdRef.current = null;
+                if (ashUnlockCleanupRef.current === detachUnlock) {
+                  ashUnlockCleanupRef.current = null;
+                }
+              };
+              ashUnlockCleanupRef.current = detachUnlock;
+              window.addEventListener('pointerup', unlockOnRelease, true);
+              window.addEventListener('pointercancel', unlockOnRelease, true);
+            } else {
+              ashLockUntilPointerUpRef.current = false;
+            }
+            suppressClickRef.current = true;
+            window.setTimeout(() => {
+              suppressClickRef.current = false;
+            }, 340);
+
             if (rect && !isLandscapeFixedRef.current) {
               const ratio = cx / Math.max(1, window.innerWidth);
               const dropSide: WheelSidePref = ratio < 0.34 ? 'left' : ratio > 0.66 ? 'right' : 'center';
@@ -2309,7 +2354,7 @@ export const WheelFab: React.FC<{
   }, [expWheelBurnEffect, isHeating, phase]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (phaseRef.current !== 'idle') return;
+    if (phaseRef.current !== 'idle' || ashLockUntilPointerUpRef.current) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
@@ -2328,6 +2373,7 @@ export const WheelFab: React.FC<{
 
     const downAt = performance.now();
     const pointerId = e.pointerId;
+    activeTouchPointerIdRef.current = pointerId;
     const targetBtn = e.currentTarget;
     const dragThreshold = isLandscapeFixedRef.current
       ? DRAG_DISTANCE_LANDSCAPE_PX
@@ -2352,7 +2398,7 @@ export const WheelFab: React.FC<{
 
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
-      if (phaseRef.current !== 'idle') return;
+      if (phaseRef.current !== 'idle' || ashLockUntilPointerUpRef.current) return;
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       const dist = Math.hypot(dx, dy);
@@ -2382,6 +2428,9 @@ export const WheelFab: React.FC<{
 
     const cleanup = (ev: PointerEvent, cancelled: boolean) => {
       if (ev.pointerId !== pointerId) return;
+      if (activeTouchPointerIdRef.current === pointerId) {
+        activeTouchPointerIdRef.current = null;
+      }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
@@ -2481,6 +2530,13 @@ export const WheelFab: React.FC<{
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
+      try {
+        if (targetBtn.hasPointerCapture?.(pointerId)) {
+          targetBtn.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore release error
+      }
       if (cleanupWindowListenersRef.current === detachListeners) {
         cleanupWindowListenersRef.current = null;
       }
