@@ -1494,6 +1494,41 @@ html[data-chaos-nuke="on"] #root [data-chaos-nuke-target="true"]:hover {
   animation: morph-chaos-gpu-tear 420ms steps(3, end) infinite;
 }
 
+/* Native App Feel: Hide browser scrollbars globally while preserving smooth touch/wheel scroll */
+html,
+body,
+* {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+*::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* Native App Feel: Disable accidental text selection on UI chrome, keep inputs & code selectable */
+html,
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input,
+textarea,
+[contenteditable="true"],
+pre,
+code,
+.selectable-text,
+.selectable-text * {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+
 
 
 

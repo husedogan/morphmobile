@@ -461,6 +461,24 @@ export function downloadSrtFile(textClips: TimelineTextClip[], baseFileName: str
   return true;
 }
 
+export function downloadVttFile(textClips: TimelineTextClip[], baseFileName: string): boolean {
+  const srt = exportTextClipsToSrt(textClips);
+  if (!srt.trim()) return false;
+  const vttBody = srt.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+  const content = `WEBVTT\n\n${vttBody}`;
+  const cleanBase = baseFileName.replace(/\.[^/.]+$/, '') || 'morph-subtitles';
+  const blob = new Blob([content], {type: 'text/vtt;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${cleanBase}.vtt`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return true;
+}
+
 export async function requestAutoCaptions(params: {
   audioBase64: string;
   mimeType: string;

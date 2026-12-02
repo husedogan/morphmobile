@@ -610,6 +610,24 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     width: 420,
   });
   const [, setFilmstripRevision] = useState<number>(0);
+  const [scrubPopupPos, setScrubPopupPos] = useState<{x: number; y: number} | null>(null);
+
+  const beginPlayheadScrubWithPopup = (e: React.PointerEvent) => {
+    setScrubPopupPos({x: e.clientX, y: e.clientY});
+    const onMove = (ev: PointerEvent) => {
+      setScrubPopupPos({x: ev.clientX, y: ev.clientY});
+    };
+    const onEnd = () => {
+      setScrubPopupPos(null);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    onStartTimelineDrag(e, 'playhead');
+  };
 
   useEffect(() => {
     return subscribeFilmstripUpdates(() => {
@@ -1921,6 +1939,68 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       {cutMenuPortal}
       {hiddenTrayPortal}
       {floatingAddPortal}
+      {scrubPopupPos &&
+        typeof document !== 'undefined' &&
+        (() => {
+          const activeV1 =
+            v1Clips.find((c) => playhead >= c.timelineStart && playhead <= clipTimelineEnd(c)) ||
+            v1Clips[0];
+          const srcDesc = activeV1 ? mediaSources?.get(getClipMediaId(activeV1)) : undefined;
+          let previewSrc: string | undefined;
+          if (activeV1 && srcDesc) {
+            const offsetInClip = Math.max(0, playhead - activeV1.timelineStart) * (activeV1.speed || 1);
+            const targetSec = Math.min(
+              activeV1.sourceEnd,
+              Math.max(activeV1.sourceStart, activeV1.sourceStart + offsetInClip)
+            );
+            const targetMs = Math.round(targetSec * 1000);
+            previewSrc =
+              getNearestCachedFilmstripFrame(srcDesc.versionKey, targetMs, 2500) ||
+              thumbnails[
+                Math.min(
+                  thumbnails.length - 1,
+                  Math.max(0, Math.floor((playhead / Math.max(0.1, safeCanvasDur)) * thumbnails.length))
+                )
+              ];
+          } else if (thumbnails.length > 0) {
+            previewSrc =
+              thumbnails[
+                Math.min(
+                  thumbnails.length - 1,
+                  Math.max(0, Math.floor((playhead / Math.max(0.1, safeCanvasDur)) * thumbnails.length))
+                )
+              ];
+          }
+          const clampedX = Math.min(
+            Math.max(82, scrubPopupPos.x),
+            (typeof window !== 'undefined' ? window.innerWidth : 390) - 82
+          );
+          const popupTop = Math.max(54, scrubPopupPos.y - 108);
+          return createPortal(
+            <div
+              style={{left: `${clampedX}px`, top: `${popupTop}px`}}
+              className="pointer-events-none fixed z-[120] -translate-x-1/2 overflow-hidden rounded-xl border border-white/20 bg-[#09090B] shadow-[0_12px_32px_rgba(0,0,0,0.85)]"
+            >
+              <div className="relative h-[82px] w-[146px] bg-black">
+                {previewSrc ? (
+                  <img
+                    src={previewSrc}
+                    alt=""
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-[10px] font-semibold text-white/45">
+                    {formatSecondsShort(playhead)}
+                  </div>
+                )}
+                <div className="font-mono-num absolute bottom-1 right-1 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {formatSecondsShort(playhead)}
+                </div>
+              </div>
+            </div>,
+            document.body
+          );
+        })()}
       {/* Context-Aware Action Bar (Compact 360px+ Fit + Show Hidden Tools ^ Trigger + Zoom + Landscape Height) */}
       <div
         className={`relative z-20 flex shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0E0E11] ${
@@ -2125,7 +2205,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           <div className={`relative flex flex-col ${isCompactLandscape ? 'gap-1 pb-1.5' : 'gap-1.5 pb-2'}`}>
           {/* SCRUBBABLE TIME RULER */}
           <div
-            onPointerDown={(e) => onStartTimelineDrag(e, 'playhead')}
+            onPointerDown={beginPlayheadScrubWithPopup}
             title={tr('Zamanı kaydırmak için cetveli sürükleyin', 'Drag ruler to scrub playhead')}
             className={`font-mono-num sticky top-0 z-30 flex cursor-ew-resize touch-none items-end justify-between border-b border-white/[0.08] bg-[#0B0B0E]/95 px-1 pb-1 text-[9px] font-medium text-white/50 backdrop-blur-xs hover:bg-white/[0.04] ${
               isCompactLandscape ? 'h-5' : 'h-6'
@@ -2837,7 +2917,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           >
             {/* Draggable Playhead Cap on Ruler */}
             <div
-              onPointerDown={(e) => onStartTimelineDrag(e, 'playhead')}
+              onPointerDown={beginPlayheadScrubWithPopup}
               className="pointer-events-auto absolute top-0.5 left-1/2 flex h-3.5 w-3.5 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-[3px] bg-[#F43F5E] shadow-md"
             >
               <span className="h-2 w-[1.5px] rounded-full bg-white/85" />

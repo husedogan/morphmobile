@@ -41,6 +41,13 @@ import {
   loadPipelines,
   savePipelines,
 } from '../engine/workspaceProStore';
+import {
+  PdfFormFieldEntry,
+  PdfSpaceAuditResult,
+  auditPdfSpace,
+  fillAndFlattenPdfForm,
+  readPdfFormFields,
+} from '../engine/pdfProExtras';
 
 export type PdfArchiveTab = 'pdf_organize' | 'pdf_sign' | 'archive' | 'pipeline';
 
@@ -63,6 +70,7 @@ interface PdfRedactBox {
   y: number;
   w: number;
   h: number;
+  kind?: 'redact' | 'highlight';
 }
 
 function hexToPdfRgb(hex: string) {
@@ -156,6 +164,40 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     diagonal: true,
   });
   const [subjectNote, setSubjectNote] = useState('');
+  const [drawBoxKind, setDrawBoxKind] = useState<'redact' | 'highlight'>('redact');
+  const [pdfAudit, setPdfAudit] = useState<PdfSpaceAuditResult | null>(null);
+  const [pdfFormFields, setPdfFormFields] = useState<PdfFormFieldEntry[]>([]);
+  const [pdfFormValues, setPdfFormValues] = useState<Record<string, string | boolean>>({});
+  const [flattenForm, setFlattenForm] = useState(true);
+
+  useEffect(() => {
+    if (!pdfFile) {
+      setPdfAudit(null);
+      setPdfFormFields([]);
+      setPdfFormValues({});
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [auditRes, fieldsRes] = await Promise.all([
+          auditPdfSpace(pdfFile),
+          readPdfFormFields(pdfFile),
+        ]);
+        if (cancelled) return;
+        setPdfAudit(auditRes);
+        setPdfFormFields(fieldsRes);
+        const initVals: Record<string, string | boolean> = {};
+        for (const f of fieldsRes) initVals[f.name] = f.value;
+        setPdfFormValues(initVals);
+      } catch {
+        // ignore unreadable metadata
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfFile]);
   const sigCanvasRef = useRef<HTMLCanvasElement>(null);
   const signPageCanvasRef = useRef<HTMLCanvasElement>(null);
   const signStageRef = useRef<HTMLDivElement>(null);
@@ -518,17 +560,28 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
           };
         };
 
-        // 1. Per-page visual black redaction rectangles
+        // 1. Per-page visual black redaction or yellow highlight rectangles
         const boxesForPage = redactions.filter((b) => b.pageNum === pageNumber);
         for (const box of boxesForPage) {
           const r = toPdfRect(box.x, box.y, box.w, box.h);
-          pg.drawRectangle({
-            x: r.x,
-            y: r.y,
-            width: r.w,
-            height: r.h,
-            color: rgb(0, 0, 0),
-          });
+          if (box.kind === 'highlight') {
+            pg.drawRectangle({
+              x: r.x,
+              y: r.y,
+              width: r.w,
+              height: r.h,
+              color: rgb(1, 0.92, 0.25),
+              opacity: 0.42,
+            });
+          } else {
+            pg.drawRectangle({
+              x: r.x,
+              y: r.y,
+              width: r.w,
+              height: r.h,
+              color: rgb(0, 0, 0),
+            });
+          }
         }
 
         // 2. Signature PNG on target page(s) with rotation-aware drawImage
@@ -1148,7 +1201,34 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                             ? 'Filigranı sayfa üzerinde sürükle ve köşeden boyutlandır.'
                             : 'Drag watermark on page and resize from corner.'}
                     </p>
-                    {redactions.some((r) => r.pageNum === signPageNum) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {signToolMode === 'redact' && (
+                        <div className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setDrawBoxKind('redact')}
+                            className={`rounded-md px-2 py-1 text-[10.5px] font-bold transition-colors ${
+                              drawBoxKind === 'redact'
+                                ? 'bg-black text-white'
+                                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            {isTr ? 'Siyah Sansür' : 'Black Redact'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDrawBoxKind('highlight')}
+                            className={`rounded-md px-2 py-1 text-[10.5px] font-bold transition-colors ${
+                              drawBoxKind === 'highlight'
+                                ? 'bg-yellow-300 text-black'
+                                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            {isTr ? 'Sarı Vurgu' : 'Highlight'}
+                          </button>
+                        </div>
+                      )}
+                      {redactions.some((r) => r.pageNum === signPageNum) && (
                       <div className="flex items-center gap-1.5">
                         {selectedRedactId && (
                           <button
@@ -1176,6 +1256,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                         </button>
                       </div>
                     )}
+                    </div>
                   </div>
 
                   <div
@@ -1272,6 +1353,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                             y,
                             w,
                             h,
+                            kind: drawBoxKind,
                           };
                           setRedactions((prev) => [...prev, newBox]);
                           setSelectedRedactId(newBox.id);
@@ -1293,10 +1375,12 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                       </div>
                     )}
 
-                    {/* Draft Redaction Preview */}
+                    {/* Draft Redaction / Highlight Preview */}
                     {draftRedact && (
                       <div
-                        className="pointer-events-none absolute border-2 border-dashed border-[var(--accent)] bg-black/85"
+                        className={`pointer-events-none absolute border-2 border-dashed border-[var(--accent)] ${
+                          drawBoxKind === 'highlight' ? 'bg-yellow-300/45' : 'bg-black/85'
+                        }`}
                         style={{
                           left: `${Math.min(draftRedact.x0, draftRedact.x1) * 100}%`,
                           top: `${Math.min(draftRedact.y0, draftRedact.y1) * 100}%`,
@@ -1339,7 +1423,9 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                             width: `${box.w * 100}%`,
                             height: `${box.h * 100}%`,
                           }}
-                          className={`absolute cursor-move bg-black ${
+                          className={`absolute cursor-move ${
+                            box.kind === 'highlight' ? 'bg-yellow-300/45' : 'bg-black'
+                          } ${
                             isSel ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-white/40'
                           }`}
                         >
@@ -1645,6 +1731,109 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* PDF Space Audit & AcroForm Field Filler */}
+              {pdfAudit && (
+                <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[var(--ink)]">
+                      {isTr ? 'PDF Alan Denetçisi & Formlar' : 'PDF Space Audit & Forms'}
+                    </span>
+                    <span className="font-mono-num rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
+                      ~%{pdfAudit.estimatedSavingsPct} {isTr ? 'tasarruf potansiyeli' : 'est. savings'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2">
+                      <p className="text-[10px] text-[var(--muted)]">{isTr ? 'Boyut' : 'Size'}</p>
+                      <p className="font-mono-num text-xs font-extrabold text-[var(--ink)]">
+                        {formatBytes(pdfAudit.totalBytes)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2">
+                      <p className="text-[10px] text-[var(--muted)]">{isTr ? 'Sayfa Başına' : 'Per Page'}</p>
+                      <p className="font-mono-num text-xs font-extrabold text-[var(--ink)]">
+                        {formatBytes(pdfAudit.avgBytesPerPage)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2">
+                      <p className="text-[10px] text-[var(--muted)]">{isTr ? 'Form / Yer İmi' : 'Forms / TOC'}</p>
+                      <p className="font-mono-num text-xs font-extrabold text-[var(--ink)]">
+                        {pdfAudit.formFieldCount} / {pdfAudit.hasOutlines ? '✓' : '—'}
+                      </p>
+                    </div>
+                  </div>
+                  {pdfFormFields.length > 0 && (
+                    <div className="space-y-2 border-t border-[var(--line)] pt-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-[var(--ink)]">
+                          {isTr
+                            ? `AcroForm Alanları (${pdfFormFields.length})`
+                            : `AcroForm Fields (${pdfFormFields.length})`}
+                        </span>
+                        <label className="flex items-center gap-1.5 text-[10.5px] font-semibold text-[var(--muted)]">
+                          <input
+                            type="checkbox"
+                            checked={flattenForm}
+                            onChange={(e) => setFlattenForm(e.target.checked)}
+                            className="accent-[var(--accent)]"
+                          />
+                          <span>{isTr ? 'Düzleştir (Kilitle)' : 'Flatten (Lock)'}</span>
+                        </label>
+                      </div>
+                      <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                        {pdfFormFields.slice(0, 12).map((field) => (
+                          <div key={field.name} className="flex items-center gap-2">
+                            <span className="w-28 shrink-0 truncate text-[10.5px] font-semibold text-[var(--muted)]">
+                              {field.name}
+                            </span>
+                            {field.kind === 'checkbox' ? (
+                              <input
+                                type="checkbox"
+                                checked={Boolean(pdfFormValues[field.name])}
+                                onChange={(e) =>
+                                  setPdfFormValues((prev) => ({...prev, [field.name]: e.target.checked}))
+                                }
+                                className="h-4 w-4 accent-[var(--accent)]"
+                              />
+                            ) : (
+                              <input
+                                type="text"
+                                value={String(pdfFormValues[field.name] ?? '')}
+                                onChange={(e) =>
+                                  setPdfFormValues((prev) => ({...prev, [field.name]: e.target.value}))
+                                }
+                                className="min-h-[34px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                              />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || !pdfFile}
+                        onClick={async () => {
+                          if (!pdfFile) return;
+                          setBusy(true);
+                          try {
+                            const blob = await fillAndFlattenPdfForm(pdfFile, pdfFormValues, flattenForm);
+                            const base = pdfFile.name.replace(/\.pdf$/i, '') || 'document';
+                            onExportBlobs([{blob, name: `${base}_filled.pdf`}], isTr ? 'PDF Form' : 'PDF Form');
+                            onShowToast?.(isTr ? 'Form doldurulup kaydedildi' : 'Form filled & saved');
+                          } catch {
+                            onShowToast?.(isTr ? 'Form kaydedilemedi' : 'Failed to save form');
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="morph-accent-btn flex min-h-[38px] w-full items-center justify-center rounded-xl text-xs font-extrabold"
+                      >
+                        {isTr ? 'Formu Doldur & PDF Kaydet' : 'Fill Form & Save PDF'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Optional Text Watermark Controls */}
               <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-2.5">

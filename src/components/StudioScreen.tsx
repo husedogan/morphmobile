@@ -355,14 +355,14 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
       />
 
       {/* Editorial Hero */}
-      <div className="mb-5 [@media(orientation:landscape)_and_(max-height:639px)]:pr-20 [@media(orientation:landscape)_and_(max-width:1023px)]:pr-20">
-        <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--accent-text)]">
+      <div className="mb-4 [@media(orientation:landscape)_and_(max-height:639px)]:pr-20 [@media(orientation:landscape)_and_(max-width:1023px)]:pr-20">
+        <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--accent-text)]">
           {t('Workspace', lang)}
         </p>
-        <h1 className="mt-1 text-balance text-2xl font-extrabold tracking-tight text-[var(--ink)] sm:text-4xl">
+        <h1 className="mt-0.5 text-balance text-xl font-extrabold tracking-tight text-[var(--ink)] sm:text-2xl">
           {files.length === 0 ? t('HeroTitleEmpty', lang) : t('HeroTitleReady', lang)}
         </h1>
-        <p className="mt-1.5 text-sm leading-snug text-[var(--muted)] sm:text-[15px]">
+        <p className="mt-1 text-xs leading-snug text-[var(--muted)] sm:text-[13px]">
           {(() => {
             const raw = t('HeroSubtitle', lang);
             const parts = raw.split(/;\s*|\s*—\s*/);
@@ -481,7 +481,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`w-full rounded-3xl border bg-[var(--surface)] p-5 transition-colors ${
+          className={`w-full rounded-2xl border bg-[var(--surface)] p-4 transition-colors ${
             dragging
               ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/30'
               : 'border-[var(--line)]'
@@ -489,10 +489,10 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--muted)]">
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--muted)]">
                 {t('SourceFiles', lang)}
               </p>
-              <h2 className="mt-1.5 text-xl font-extrabold text-[var(--ink)]">
+              <h2 className="mt-1 text-base font-extrabold text-[var(--ink)]">
                 {files.length === 0
                   ? t('DropPrompt', lang)
                   : `${files.length} ${t('FilesReady', lang)}`}
@@ -653,21 +653,21 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
         <button
           type="button"
           onClick={onOpenLinkDownload}
-          className="flex w-full items-center gap-3.5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 text-left transition-colors hover:border-[var(--accent)]"
+          className="flex w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--accent)]"
         >
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
-            <Download className="h-5 w-5" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
+            <Download className="h-4.5 w-4.5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--muted)]">
+            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--muted)]">
               {t('ServerLabel', lang)}
             </p>
-            <h3 className="mt-0.5 text-base font-bold text-[var(--ink)]">{t('DownloadLink', lang)}</h3>
-            <p className="text-xs leading-relaxed text-[var(--muted)]">
+            <h3 className="mt-0.5 text-sm font-bold text-[var(--ink)]">{t('DownloadLink', lang)}</h3>
+            <p className="text-[11.5px] leading-snug text-[var(--muted)]">
               {t('DownloadLinkDesc', lang)}
             </p>
           </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)]" />
+          <ChevronRight className="h-4.5 w-4.5 shrink-0 text-[var(--muted)]" />
         </button>
 
         {/* Library & History Shortcut */}
@@ -675,19 +675,19 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
           <button
             type="button"
             onClick={onOpenLibrary}
-            className="flex min-h-[56px] w-full items-center gap-3 rounded-3xl border border-[var(--line)] bg-[var(--surface)] px-5 py-4 text-left transition-colors hover:border-[var(--accent)]"
+            className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-left transition-colors hover:border-[var(--accent)]"
           >
-            <FolderOpen className="h-5 w-5 shrink-0 text-[var(--accent)]" />
-            <span className="flex-1 text-sm font-semibold text-[var(--ink)]">
+            <FolderOpen className="h-4.5 w-4.5 shrink-0 text-[var(--accent)]" />
+            <span className="flex-1 text-xs font-semibold text-[var(--ink)]">
               {t('Library', lang)} · {exportCount} {t('HistoryRecords', lang)}
             </span>
-            <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)]" />
+            <ChevronRight className="h-4.5 w-4.5 shrink-0 text-[var(--muted)]" />
           </button>
         )}
 
         {/* Card 3: Built-in Engines & Smart Update Control */}
         {showIntegratedEngines && (
-        <section className="morph-engine-card w-full rounded-3xl border border-[var(--line)] p-5">
+        <section className="morph-engine-card w-full rounded-2xl border border-[var(--line)] p-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">

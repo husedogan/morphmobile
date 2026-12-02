@@ -109,6 +109,8 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
   const [compressorEnabled, setCompressorEnabled] = useState(false);
   const [normalizeEnabled, setNormalizeEnabled] = useState(true);
   const [targetLufs, setTargetLufs] = useState<number | null>(null);
+  const [ditherEnabled, setDitherEnabled] = useState(true);
+  const [autoDucking, setAutoDucking] = useState(false);
   const [gain, setGain] = useState(1);
   const measuredLufs = useMemo(() => (buffer ? estimateIntegratedLufs(buffer) : null), [buffer]);
 
@@ -678,6 +680,8 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         compressorEnabled,
         normalizeEnabled,
         targetLufs,
+        ditherEnabled,
+        autoDucking,
         removeSilenceEnabled: removeSilence,
         silenceThresholdDb: silenceDb,
         silenceMinDurationSec: silenceMinSec,
@@ -1335,6 +1339,28 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                           ))}
                         </div>
                       )}
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => setAutoDucking((v) => !v)}
+                        className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-left text-xs font-bold text-[var(--ink)]"
+                      >
+                        <span>{isTr ? 'Otomatik Denge (Auto-Ducking)' : 'Auto-Ducking Envelope'}</span>
+                        <span className="morph-switch shrink-0" data-checked={autoDucking ? 'true' : 'false'}>
+                          <span className="morph-switch-thumb" />
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDitherEnabled((v) => !v)}
+                        className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-left text-xs font-bold text-[var(--ink)]"
+                      >
+                        <span>{isTr ? '16-bit TPDF Dither' : '16-bit TPDF Dither'}</span>
+                        <span className="morph-switch shrink-0" data-checked={ditherEnabled ? 'true' : 'false'}>
+                          <span className="morph-switch-thumb" />
+                        </span>
+                      </button>
                     </div>
                   </div>
                 </div>

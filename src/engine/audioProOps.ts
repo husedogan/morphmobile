@@ -113,6 +113,10 @@ export interface AudioStudioOptions {
   normalizeEnabled: boolean;
   /** Optional platform loudness target in LUFS (e.g. -14 YouTube, -16 Podcast, -12 Broadcast) */
   targetLufs?: number | null;
+  /** Optional 16-bit TPDF dither before PCM quantization */
+  ditherEnabled?: boolean;
+  /** Optional smooth RMS auto-ducking / leveling envelope */
+  autoDucking?: boolean;
   /** Strip detected silent intervals */
   removeSilenceEnabled: boolean;
   silenceThresholdDb: number;
@@ -767,10 +771,34 @@ export async function processAudioStudio(
     }
   }
 
-  return encodeWavBlob(rendered);
+  if (opts.autoDucking) {
+    const sr = rendered.sampleRate;
+    const attackCoeff = Math.exp(-1 / Math.max(1, sr * 0.03));
+    const releaseCoeff = Math.exp(-1 / Math.max(1, sr * 0.25));
+    const threshold = 0.22;
+    const duckDepth = 0.52;
+    let env = 0;
+    const numCh = rendered.numberOfChannels;
+    const chData: Float32Array[] = [];
+    for (let c = 0; c < numCh; c++) chData.push(rendered.getChannelData(c));
+    for (let i = 0; i < rendered.length; i++) {
+      let sq = 0;
+      for (let c = 0; c < numCh; c++) sq += chData[c][i] * chData[c][i];
+      const level = Math.sqrt(sq / Math.max(1, numCh));
+      const coeff = level > env ? attackCoeff : releaseCoeff;
+      env = coeff * env + (1 - coeff) * level;
+      if (env > threshold) {
+        const excess = Math.min(1, (env - threshold) / (1 - threshold));
+        const gain = 1 - excess * (1 - duckDepth);
+        for (let c = 0; c < numCh; c++) chData[c][i] *= gain;
+      }
+    }
+  }
+
+  return encodeWavBlob(rendered, Boolean(opts.ditherEnabled));
 }
 
-export function encodeWavBlob(buffer: AudioBuffer): Blob {
+export function encodeWavBlob(buffer: AudioBuffer, tpdfDither = false): Blob {
   const numCh = buffer.numberOfChannels;
   const sr = buffer.sampleRate;
   const len = buffer.length;
@@ -804,7 +832,8 @@ export function encodeWavBlob(buffer: AudioBuffer): Blob {
   let offset = 44;
   for (let i = 0; i < len; i++) {
     for (let c = 0; c < numCh; c++) {
-      const s = Math.max(-1, Math.min(1, channels[c][i]));
+      const dither = tpdfDither ? (Math.random() - Math.random()) / 32768 : 0;
+      const s = Math.max(-1, Math.min(1, channels[c][i] + dither));
       view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
       offset += 2;
     }

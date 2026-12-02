@@ -36,6 +36,7 @@ interface AutoCaptionPanelProps {
   onTranslate: () => void;
   onApplyStyleAll: () => void;
   onExportSrt: () => void;
+  onExportVtt?: () => void;
   onClearAll: () => void;
 }
 
@@ -60,6 +61,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
   onTranslate,
   onApplyStyleAll,
   onExportSrt,
+  onExportVtt,
   onClearAll,
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
@@ -244,6 +246,17 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
               <Download className="h-3.5 w-3.5" />
               <span>{tr('.SRT İndir', 'Export .SRT')}</span>
             </button>
+
+            {onExportVtt && (
+              <button
+                type="button"
+                onClick={onExportVtt}
+                className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[#38BDF8] transition-colors hover:border-[#38BDF8]/50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{tr('.VTT İndir', 'Export .VTT')}</span>
+              </button>
+            )}
 
             <button
               type="button"

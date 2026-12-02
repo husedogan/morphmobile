@@ -5,7 +5,6 @@ import {
   Gauge,
   Palette,
   Scissors,
-  SlidersHorizontal,
   Stamp,
   Trash2,
   Type,
@@ -56,7 +55,6 @@ export const StudioDock: React.FC<StudioDockProps> = ({
     {id: 'text', label: tr('Metin', 'Text'), icon: Type},
     {id: 'watermark', label: tr('Filigran', 'Mark'), icon: Stamp, badge: hasActiveWatermark},
     {id: 'fx', label: tr('Hız/FX', 'FX'), icon: Gauge},
-    {id: 'export', label: tr('Aktar', 'Export'), icon: SlidersHorizontal},
   ];
 
   const showContextStrip = Boolean(selectedContextLabel) && !isCompactLandscape && !isInspectorOpen;

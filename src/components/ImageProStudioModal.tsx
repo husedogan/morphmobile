@@ -24,8 +24,9 @@ import {
   renderLiveImagePreview,
   renderPaletteCardPng,
 } from '../engine/imageProOps';
+import {ImageDevelopPanel} from './ImageDevelopPanel';
 
-export type ImageProTab = 'compare' | 'target_kb' | 'bg_palette' | 'modern';
+export type ImageProTab = 'compare' | 'develop' | 'target_kb' | 'bg_palette' | 'modern';
 
 /**
  * Reusable Before/After interactive split comparison slider.
@@ -367,13 +368,14 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="grid grid-cols-4 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
+        <div className="grid grid-cols-5 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
           {(
             [
-              {id: 'compare' as const, icon: SlidersHorizontal, tr: 'Canlı Kıyasla', en: 'Compare'},
+              {id: 'compare' as const, icon: SlidersHorizontal, tr: 'Kıyasla', en: 'Compare'},
+              {id: 'develop' as const, icon: Sparkles, tr: 'Geliştir', en: 'Develop'},
               {id: 'target_kb' as const, icon: Gauge, tr: 'Hedef KB', en: 'Target KB'},
-              {id: 'bg_palette' as const, icon: Palette, tr: 'Arka Plan & Renk', en: 'BG & Palette'},
-              {id: 'modern' as const, icon: Sparkles, tr: 'ICO / AVIF', en: 'ICO / AVIF'},
+              {id: 'bg_palette' as const, icon: Palette, tr: 'Arka Plan', en: 'BG & Pal'},
+              {id: 'modern' as const, icon: ImageIcon, tr: 'ICO/AVIF', en: 'ICO/AVIF'},
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -691,6 +693,15 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                     )}
                   </div>
                 </div>
+              )}
+
+              {tab === 'develop' && file && (
+                <ImageDevelopPanel
+                  file={file}
+                  isTr={isTr}
+                  onExportBlob={onExportBlob}
+                  onShowToast={onShowToast}
+                />
               )}
 
               {/* TAB 4: MODERN FORMATS (ICO / AVIF / SVG->PNG) */}

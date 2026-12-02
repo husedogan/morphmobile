@@ -138,7 +138,7 @@ const FOLDER_ICON_SIZE_KEY = 'morph_lib_folder_icon_px_v1';
 const MIN_FOLDER_ICON_PX = 28;
 const MAX_FOLDER_ICON_PX = 52;
 const DEFAULT_FOLDER_ICON_PX = 36;
-const FOLDER_HOLD_MS = 3000;
+const FOLDER_HOLD_MS = 850;
 
 function clampFolderIconPx(raw: number): number {
   if (!Number.isFinite(raw)) return DEFAULT_FOLDER_ICON_PX;
@@ -431,7 +431,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const handleFolderHoldMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const origin = folderHoldOriginRef.current;
     if (!origin) return;
-    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 12) {
+    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 22) {
       clearFolderHoldTimers();
     }
   };
@@ -725,8 +725,13 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   onPointerMove={handleFolderHoldMove}
                   onPointerUp={clearFolderHoldTimers}
                   onPointerCancel={clearFolderHoldTimers}
-                  onPointerLeave={clearFolderHoldTimers}
-                  onContextMenu={(e) => e.preventDefault()}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType === 'mouse') clearFolderHoldTimers();
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
                   onClick={() => {
                     if (suppressFolderClickRef.current === 'all') {
                       suppressFolderClickRef.current = null;
@@ -736,8 +741,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   }}
                   title={
                     lang === 'tr'
-                      ? 'Tüm Klasörler (Simgeyi değiştirmek için 3 sn basılı tut)'
-                      : 'All Folders (Hold 3s to change icon)'
+                      ? 'Tüm Klasörler (Simgeyi değiştirmek için 1 sn basılı tut)'
+                      : 'All Folders (Hold 1s to change icon)'
                   }
                   aria-label={lang === 'tr' ? 'Tüm Klasörler' : 'All Folders'}
                   className={`relative flex shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
@@ -782,16 +787,21 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   type="button"
                   title={
                     lang === 'tr'
-                      ? `${f.name} (Simgeyi değiştirmek için 3 sn basılı tut)`
-                      : `${f.name} (Hold 3s to change icon)`
+                      ? `${f.name} (Simgeyi değiştirmek için 1 sn basılı tut)`
+                      : `${f.name} (Hold 1s to change icon)`
                   }
                   aria-label={f.name}
                   onPointerDown={(e) => startFolderHold(f.id, e)}
                   onPointerMove={handleFolderHoldMove}
                   onPointerUp={clearFolderHoldTimers}
                   onPointerCancel={clearFolderHoldTimers}
-                  onPointerLeave={clearFolderHoldTimers}
-                  onContextMenu={(e) => e.preventDefault()}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType === 'mouse') clearFolderHoldTimers();
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
                   onClick={() => {
                     if (suppressFolderClickRef.current === f.id) {
                       suppressFolderClickRef.current = null;

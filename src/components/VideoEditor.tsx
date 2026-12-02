@@ -177,6 +177,7 @@ import {
   CaptionStylePresetId,
   buildSubtitleTextClips,
   downloadSrtFile,
+  downloadVttFile,
   extractMonoWavForTranscription,
   getCaptionStylePatch,
   requestAutoCaptions,
@@ -3348,6 +3349,129 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
   };
 
+  const handleExportVttFile = () => {
+    const ok = downloadVttFile(project.textClips, file.file.name || 'morph-video');
+    if (ok) {
+      notifyStatus(tr('Altyazılar .VTT (WebVTT) olarak indirildi.', 'Exported subtitles as .VTT.'));
+    } else {
+      notifyStatus(tr('Dışa aktarılacak altyazı bulunamadı.', 'No subtitles to export.'));
+    }
+  };
+
+  const handleSlipSelectedClip = (deltaSec: number) => {
+    if (!selectedClip) return;
+    const span = selectedClip.sourceEnd - selectedClip.sourceStart;
+    const maxEnd = Math.max(selectedClip.sourceEnd, duration || selectedClip.sourceEnd);
+    const nextStart = Math.max(0, Math.min(maxEnd - span, selectedClip.sourceStart + deltaSec));
+    const nextEnd = nextStart + span;
+    if (Math.abs(nextStart - selectedClip.sourceStart) < 0.01) {
+      notifyStatus(tr('Klip kaynak sınırına ulaştı.', 'Clip reached source boundary.'));
+      return;
+    }
+    commitProject((prev) => ({
+      ...prev,
+      videoClips: prev.videoClips.map((c) =>
+        c.id === selectedClip.id ? {...c, sourceStart: nextStart, sourceEnd: nextEnd} : c
+      ),
+    }));
+    notifyStatus(
+      tr(
+        `Slip kaydırıldı (${deltaSec > 0 ? '+' : ''}${deltaSec.toFixed(2)}s)`,
+        `Slipped clip (${deltaSec > 0 ? '+' : ''}${deltaSec.toFixed(2)}s)`
+      )
+    );
+  };
+
+  const handleRollSelectedClipSeam = (deltaSec: number) => {
+    if (!selectedClip) return;
+    const v1 = project.videoClips
+      .filter((c) => getClipTrackIndex(c) === 0)
+      .sort((a, b) => a.timelineStart - b.timelineStart);
+    const idx = v1.findIndex((c) => c.id === selectedClip.id);
+    if (idx < 0 || idx >= v1.length - 1) {
+      notifyStatus(tr('Roll için sağda bitişik bir klip gerekli.', 'Roll requires an adjacent next clip.'));
+      return;
+    }
+    const cur = v1[idx];
+    const next = v1[idx + 1];
+    const curNewSourceEnd = cur.sourceEnd + deltaSec * (cur.speed || 1);
+    const nextNewSourceStart = next.sourceStart + deltaSec * (next.speed || 1);
+    if (curNewSourceEnd - cur.sourceStart < 0.25 || next.sourceEnd - nextNewSourceStart < 0.25 || nextNewSourceStart < 0) {
+      notifyStatus(tr('Ek yeri daha fazla kaydırılamıyor.', 'Cannot roll edit point further.'));
+      return;
+    }
+    commitProject((prev) => ({
+      ...prev,
+      videoClips: prev.videoClips.map((c) => {
+        if (c.id === cur.id) return {...c, sourceEnd: curNewSourceEnd};
+        if (c.id === next.id) {
+          return {
+            ...c,
+            sourceStart: nextNewSourceStart,
+            timelineStart: Math.max(0, c.timelineStart + deltaSec),
+          };
+        }
+        return c;
+      }),
+    }));
+    notifyStatus(
+      tr(
+        `Roll ek yeri kaydırıldı (${deltaSec > 0 ? '+' : ''}${deltaSec.toFixed(2)}s)`,
+        `Rolled seam (${deltaSec > 0 ? '+' : ''}${deltaSec.toFixed(2)}s)`
+      )
+    );
+  };
+
+  const handleExportPngSequenceZip = async () => {
+    const vid = videoRef.current;
+    if (!vid || !Number.isFinite(vid.duration) || vid.duration <= 0) {
+      notifyStatus(tr('Önce geçerli bir video yükleyin.', 'Load a valid video first.'));
+      return;
+    }
+    try {
+      notifyStatus(tr('PNG kare dizisi (ZIP) hazırlanıyor…', 'Building PNG frame sequence ZIP…'));
+      const {default: JSZip} = await import('jszip');
+      const zip = new JSZip();
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.min(1280, vid.videoWidth || 640);
+      canvas.height = Math.round(canvas.width * ((vid.videoHeight || 360) / Math.max(1, vid.videoWidth || 640)));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const frameCount = Math.min(24, Math.max(6, Math.round(Math.min(12, vid.duration) * 2)));
+      const savedTime = vid.currentTime;
+      for (let i = 0; i < frameCount; i++) {
+        const tSec = Math.min(vid.duration - 0.03, Math.max(0.02, (i / Math.max(1, frameCount - 1)) * vid.duration));
+        vid.currentTime = tSec;
+        await new Promise<void>((resolve) => {
+          const done = () => resolve();
+          vid.addEventListener('seeked', done, {once: true});
+          setTimeout(done, 320);
+        });
+        ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+        if (blob) {
+          zip.file(`frame_${String(i + 1).padStart(4, '0')}.png`, blob);
+        }
+      }
+      vid.currentTime = savedTime;
+      const zipBlob = await zip.generateAsync({type: 'blob'});
+      const base = (file.file.name || 'morph-video').replace(/\.[^/.]+$/, '');
+      const url = URL.createObjectURL(zipBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${base}_frames_png.zip`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      notifyStatus(
+        tr(`${frameCount} kare PNG ZIP olarak indirildi.`, `Exported ${frameCount} PNG frames as ZIP.`)
+      );
+    } catch {
+      notifyStatus(tr('PNG kare dizisi oluşturulamadı.', 'Failed to export PNG sequence.'));
+    }
+  };
+
   const handleClearAllTextClips = () => {
     if (project.textClips.length === 0) return;
     commitProject((prev) => ({
@@ -5655,6 +5779,88 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         {/* TAB 1: MULTI-SOURCE MEDIA BIN, V2 PIP, CLIP TRANSITIONS, OPACITY & SILENCE CUT */}
         {activeTab === 'trim' && (
           <div className="space-y-3">
+            {/* Pro Slip / Roll Trim + Visual History Stack Jump */}
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                  {tr('Slip / Roll & İşlem Geçmişi', 'Slip / Roll & History Stack')}
+                </span>
+                <span className="font-mono-num text-[10px] font-semibold text-white/50">
+                  {historyIdx + 1}/{Math.max(1, history.length)}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0E0E11] px-2 py-1.5">
+                  <span className="text-[10.5px] font-bold text-white/75">Slip</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={!selectedClip}
+                      onClick={() => handleSlipSelectedClip(-0.25)}
+                      className="font-mono-num rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                    >
+                      -0.25s
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!selectedClip}
+                      onClick={() => handleSlipSelectedClip(0.25)}
+                      className="font-mono-num rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                    >
+                      +0.25s
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0E0E11] px-2 py-1.5">
+                  <span className="text-[10.5px] font-bold text-white/75">Roll</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={!selectedClip}
+                      onClick={() => handleRollSelectedClipSeam(-0.25)}
+                      className="font-mono-num rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                    >
+                      -0.25s
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!selectedClip}
+                      onClick={() => handleRollSelectedClipSeam(0.25)}
+                      className="font-mono-num rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                    >
+                      +0.25s
+                    </button>
+                  </div>
+                </div>
+              </div>
+              {history.length > 1 && (
+                <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pt-0.5">
+                  {history.slice(-12).map((snap, relIdx) => {
+                    const realIdx = Math.max(0, history.length - 12) + relIdx;
+                    const active = realIdx === historyIdx;
+                    return (
+                      <button
+                        key={realIdx}
+                        type="button"
+                        onClick={() => {
+                          setHistoryIdx(realIdx);
+                          setProject(snap);
+                          notifyStatus(tr(`Geçmiş adım #${realIdx + 1} yüklendi.`, `Restored step #${realIdx + 1}.`));
+                        }}
+                        className={`font-mono-num shrink-0 rounded-md border px-2 py-1 text-[10px] font-bold transition-colors ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent)]'
+                            : 'border-white/[0.08] bg-[#0E0E11] text-white/60 hover:text-white'
+                        }`}
+                      >
+                        #{realIdx + 1}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             {/* Multi-Source Video Media Bin */}
             <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -6752,6 +6958,57 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         {/* TAB 3: FILTERS WITH LIVE PHOTO PREVIEWS & FINE COLOR GRADING */}
         {activeTab === 'color' && (
           <div className="space-y-3">
+            {/* 3-Way Color Balance (Lift / Gamma / Gain) */}
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                  {tr('3-Yönlü Ton Çarkı (Gölge / Orta / Parlak)', '3-Way Tone Balance (Lift / Gamma / Gain)')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitProject((p) => ({
+                      ...p,
+                      colorGrading: {...p.colorGrading, lift: 0, gamma: 0, gain: 0},
+                    }))
+                  }
+                  className="text-[10px] font-bold text-[var(--accent)] hover:underline"
+                >
+                  {tr('Sıfırla', 'Reset')}
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  {label: tr('Gölge (Lift)', 'Lift'), val: project.colorGrading.lift, key: 'lift' as const},
+                  {label: tr('Orta (Gamma)', 'Gamma'), val: project.colorGrading.gamma, key: 'gamma' as const},
+                  {label: tr('Parlak (Gain)', 'Gain'), val: project.colorGrading.gain, key: 'gain' as const},
+                ].map((wheel) => (
+                  <div key={wheel.key} className="rounded-lg border border-white/[0.08] bg-[#0E0E11] p-2">
+                    <div className="flex items-center justify-between text-[10px] font-bold text-white/75">
+                      <span className="truncate">{wheel.label}</span>
+                      <span className="font-mono-num text-[var(--accent)]">{wheel.val}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-100}
+                      max={100}
+                      step={2}
+                      value={wheel.val}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setProject((p) => ({
+                          ...p,
+                          colorGrading: {...p.colorGrading, [wheel.key]: v},
+                        }));
+                      }}
+                      onPointerUp={() => commitProject((p) => ({...p}))}
+                      className="mt-1.5 w-full accent-[var(--accent)]"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
@@ -7059,6 +7316,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               onTranslate={() => void handleTranslateCaptions()}
               onApplyStyleAll={handleApplyCaptionStyleToAll}
               onExportSrt={handleExportSrtFile}
+              onExportVtt={handleExportVttFile}
               onClearAll={handleClearAllTextClips}
             />
 
@@ -7989,6 +8247,55 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         {/* TAB 6: EXPORT SETTINGS (1-TAP PLATFORM PRESETS + NUMERIC SLIDERS + CODEC & FORMAT) */}
         {activeTab === 'export' && (
           <div className="space-y-3">
+            {/* Strict Export Preflight Check + PNG Sequence ZIP */}
+            {(() => {
+              const warnings: string[] = [];
+              if (project.videoClips.length === 0) {
+                warnings.push(tr('Zaman çizelgesinde video klibi yok.', 'No video clips on timeline.'));
+              }
+              if (project.masterVolume > 100 && !project.masterMuted) {
+                warnings.push(tr('Ana ses %100 üzerinde — kırpılma (clipping) oluşabilir.', 'Master volume > 100% — audio may clip.'));
+              }
+              if (project.exportSettings.resolution === '2160' && duration > 90) {
+                warnings.push(tr('4K + uzun video mobil belleği zorlayabilir.', '4K + long duration may use high mobile RAM.'));
+              }
+              return (
+                <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                      {tr('Dışa Aktarım Ön Denetimi', 'Export Preflight Check')}
+                    </span>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                        warnings.length === 0
+                          ? 'bg-[#34D399]/15 text-[#34D399]'
+                          : 'bg-amber-500/15 text-amber-300'
+                      }`}
+                    >
+                      {warnings.length === 0
+                        ? tr('Sorun Yok', 'All Clear')
+                        : tr(`${warnings.length} Uyarı`, `${warnings.length} Warning(s)`)}
+                    </span>
+                  </div>
+                  {warnings.length > 0 && (
+                    <ul className="space-y-1 text-[11px] text-amber-200/90">
+                      {warnings.map((w) => (
+                        <li key={w}>• {w}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleExportPngSequenceZip()}
+                    className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0E0E11] px-3 text-[11px] font-bold text-white/85 transition-colors hover:border-[var(--accent)]/50 hover:text-white"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    <span>{tr('PNG Kare Dizisi Olarak İndir (.ZIP)', 'Export PNG Frame Sequence (.ZIP)')}</span>
+                  </button>
+                </div>
+              );
+            })()}
+
             {/* 1-Tap Platform Export Presets */}
             <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">

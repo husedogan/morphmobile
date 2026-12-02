@@ -1,5 +1,21 @@
 import {PRIMARY_MEDIA_ID, ProjectMediaAssetMeta} from './mediaLibraryEngine';
 
+export const TIMELINE_TIMEBASE_TICKS = 90000;
+
+export function secToTimelineTicks(sec: number): number {
+  if (!Number.isFinite(sec)) return 0;
+  return Math.round(sec * TIMELINE_TIMEBASE_TICKS);
+}
+
+export function timelineTicksToSec(ticks: number): number {
+  if (!Number.isFinite(ticks)) return 0;
+  return ticks / TIMELINE_TIMEBASE_TICKS;
+}
+
+export function snapSecToTimelineTick(sec: number): number {
+  return timelineTicksToSec(secToTimelineTicks(sec));
+}
+
 export type ProjectFps = number;
 export type AspectRatioPreset = 'orig' | 'free' | '16:9' | '9:16' | '1:1' | '4:5' | '3:4';
 export type FitFillMode = 'crop' | 'blur' | 'pad';

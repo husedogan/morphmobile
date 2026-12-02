@@ -2981,9 +2981,9 @@ export default function App() {
                 onClick={() => setShowTerminal(true)}
                 aria-label={lang === 'tr' ? 'Morph Terminali Aç' : 'Open Morph Terminal'}
                 title={lang === 'tr' ? 'Morph Terminal (Ctrl+`)' : 'Morph Terminal (Ctrl+`)'}
-                className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] [@media(max-height:500px)]:h-8 [@media(max-height:500px)]:w-8"
               >
-                <Terminal className="h-4.5 w-4.5" />
+                <Terminal className="h-4 w-4" />
               </button>
             )}
             <div
@@ -3011,7 +3011,7 @@ export default function App() {
               }}
               onBlur={() => setShowGearCloud(false)}
               aria-label={t('Settings', lang)}
-              className={`group flex h-11 w-11 items-center justify-center rounded-full border transition-colors ${
+              className={`group flex h-10 w-10 items-center justify-center rounded-full border transition-colors [@media(max-height:500px)]:h-8 [@media(max-height:500px)]:w-8 ${
                 tab === 'settings' && !toolMode
                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
@@ -3020,8 +3020,8 @@ export default function App() {
               <Settings
                 className={
                   prefs.expSpinningGear
-                    ? 'morph-gear-spin h-5 w-5'
-                    : 'h-5 w-5 transition-transform duration-300 group-hover:rotate-45'
+                    ? 'morph-gear-spin h-4.5 w-4.5 [@media(max-height:500px)]:h-4 [@media(max-height:500px)]:w-4'
+                    : 'h-4.5 w-4.5 transition-transform duration-300 group-hover:rotate-45 [@media(max-height:500px)]:h-4 [@media(max-height:500px)]:w-4'
                 }
               />
             </button>

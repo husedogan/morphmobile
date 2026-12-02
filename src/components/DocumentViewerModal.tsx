@@ -3,6 +3,7 @@ import {
   Check,
   Code2,
   Copy,
+  Download,
   Edit3,
   ExternalLink,
   Eye,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import lutReferencePhotoUrl from '../assets/images/lut_reference_scene_1795636727554.jpg';
 import {Lang} from '../data/i18n';
+import {exportMarkdownToPdfBlob} from '../engine/pdfProExtras';
 import {PickedFile, formatBytes} from '../data/models';
 import {extractDocumentText, extractStructuredRows, parseCsvRows} from '../engine/officeOps';
 import {
@@ -650,6 +652,32 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 >
                   <Sun className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                   <span>{htmlLightPaper ? (isTr ? 'Tema' : 'Theme') : isTr ? 'Açık Sayfa' : 'Light Paper'}</span>
+                </button>
+              )}
+              {(ext === 'md' || ext === 'markdown' || ext === 'txt') && (draftText || rawText).trim().length > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const pdfBlob = await exportMarkdownToPdfBlob(draftText || rawText, fileName);
+                      const base = fileName.replace(/\.[^/.]+$/, '') || 'morph-doc';
+                      const url = URL.createObjectURL(pdfBlob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `${base}.pdf`;
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
+                      setTimeout(() => URL.revokeObjectURL(url), 1500);
+                      onShowToast?.(isTr ? 'Seçilebilir PDF olarak indirildi' : 'Exported as selectable PDF');
+                    } catch {
+                      onShowToast?.(isTr ? 'PDF dönüştürme başarısız' : 'PDF export failed');
+                    }
+                  }}
+                  className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-text)] hover:border-[var(--accent)]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{isTr ? 'PDF İndir' : 'Export PDF'}</span>
                 </button>
               )}
               {(ext === 'json' || ext === 'xml') && (
