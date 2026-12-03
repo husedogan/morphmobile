@@ -88,6 +88,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1042,6 +1043,10 @@ public class MorphEnginesPlugin extends Plugin {
             conn.setInstanceFollowRedirects(true);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("User-Agent", USER_AGENT);
+            if (streamUrl.contains("googlevideo.com")) {
+                conn.setRequestProperty("Origin", "https://www.youtube.com");
+                conn.setRequestProperty("Referer", "https://www.youtube.com/");
+            }
             conn.setRequestProperty("Range", "bytes=" + downloaded + "-" + rangeEnd);
 
             int status = conn.getResponseCode();
@@ -2655,7 +2660,7 @@ public class MorphEnginesPlugin extends Plugin {
         }
         if (pairs.isEmpty()) return false;
 
-        Set<String> hosts = new HashSet<>();
+        Set<String> hosts = new LinkedHashSet<>();
         boolean anyHttps = false;
         if (urls != null) {
             for (String uStr : urls) {
@@ -2663,7 +2668,15 @@ public class MorphEnginesPlugin extends Plugin {
                 try {
                     URL u = new URL(uStr.trim());
                     String h = u.getHost();
-                    if (h != null && !h.isEmpty()) hosts.add(h.toLowerCase(Locale.ROOT));
+                    if (h != null && !h.isEmpty()) {
+                        String lowerH = h.toLowerCase(Locale.ROOT);
+                        hosts.add(lowerH);
+                        // Also add wildcard parent domain (.instagram.com, .youtube.com, etc.) so yt-dlp sends cookies across www/i/graph subdomains
+                        String regDom = getRegistrableDomainOrHost(uStr.trim());
+                        if (regDom != null && !regDom.isEmpty() && regDom.contains(".")) {
+                            hosts.add("." + regDom.toLowerCase(Locale.ROOT));
+                        }
+                    }
                     if ("https".equalsIgnoreCase(u.getProtocol())) anyHttps = true;
                 } catch (Exception ignored) {
                 }
@@ -2807,9 +2820,20 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 } catch (Exception ignored) {
                 }
+                final String lowerTrimmedUrl = trimmedUrl.toLowerCase(Locale.ROOT);
+                final boolean isYouTubeUrl =
+                    lowerTrimmedUrl.contains("youtube.com") ||
+                    lowerTrimmedUrl.contains("youtu.be");
+                final boolean isInstagramUrl =
+                    lowerTrimmedUrl.contains("instagram.com") ||
+                    lowerTrimmedUrl.contains("instagr.am");
+                if (isYouTubeUrl) {
+                    req.addOption("--extractor-args", "youtube:player_client=android_vr,android,tv,web");
+                    req.addOption("-S", "lang:orig,+tbr");
+                }
                 if (customUa != null && !customUa.trim().isEmpty()) {
                     req.addOption("--user-agent", customUa.trim());
-                } else {
+                } else if (!isYouTubeUrl && !isInstagramUrl) {
                     req.addOption("--user-agent", USER_AGENT);
                 }
                 if (trimStart != null && !trimStart.trim().isEmpty() && trimEnd != null && !trimEnd.trim().isEmpty()) {
@@ -2841,10 +2865,7 @@ public class MorphEnginesPlugin extends Plugin {
                 req.addOption("-o", new File(stageDir, "%(title).80B.%(ext)s").getAbsolutePath());
 
                 if ("audio".equalsIgnoreCase(mode)) {
-                    req.addOption(
-                        "-f",
-                        "bestaudio[format_note*=original][ext=m4a]/bestaudio[format_note*=original]/bestaudio[format_note!*?=dubbed][ext=m4a]/bestaudio[format_note!*?=dubbed]/bestaudio[ext=m4a]/bestaudio/best"
-                    );
+                    req.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best");
                 } else if ("thumbnail".equalsIgnoreCase(mode)) {
                     req.addOption("--write-thumbnail");
                     req.addOption("--skip-download");
@@ -2853,12 +2874,12 @@ public class MorphEnginesPlugin extends Plugin {
                     if (h > 0) {
                         req.addOption(
                             "-f",
-                            "best[height<=" + h + "][vcodec!=none][acodec!=none][format_note*=original][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none][format_note!*?=dubbed][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none][format_note!*?=dubbed]/best[height<=" + h + "][vcodec!=none][acodec!=none][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[height<=" + h + "][ext=mp4]/best[ext=mp4]/best"
+                            "best[height<=" + h + "][vcodec!=none][acodec!=none][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[height<=" + h + "][ext=mp4]/best[ext=mp4]/best"
                         );
                     } else {
                         req.addOption(
                             "-f",
-                            "best[vcodec!=none][acodec!=none][format_note*=original][ext=mp4]/best[vcodec!=none][acodec!=none][format_note!*?=dubbed][ext=mp4]/best[vcodec!=none][acodec!=none][format_note!*?=dubbed]/best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[ext=mp4]/best"
+                            "best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[ext=mp4]/best"
                         );
                     }
                 }
@@ -3585,9 +3606,26 @@ public class MorphEnginesPlugin extends Plugin {
                     if (c2 != null && !c2.trim().isEmpty()) return c2.trim();
                 }
             }
+            String dom = getRegistrableDomainOrHost(urlStr);
+            if (dom != null && !dom.isEmpty() && dom.contains(".")) {
+                String cWww = cm.getCookie("https://www." + dom + "/");
+                if (cWww != null && !cWww.trim().isEmpty()) return cWww.trim();
+                String cRoot = cm.getCookie("https://" + dom + "/");
+                if (cRoot != null && !cRoot.trim().isEmpty()) return cRoot.trim();
+            }
         } catch (Exception ignored) {
         }
         return "";
+    }
+
+    @PluginMethod
+    public void getWebViewCookie(PluginCall call) {
+        String url = call.getString("url", "");
+        String referer = call.getString("referer", "");
+        String cookie = getMergedCookieForUrl(url, referer);
+        JSObject ret = new JSObject();
+        ret.put("cookie", cookie != null ? cookie : "");
+        call.resolve(ret);
     }
 
     @PluginMethod

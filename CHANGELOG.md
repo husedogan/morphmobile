@@ -1,5 +1,15 @@
 # Sürüm Geçmişi
 
+## [1.3.27] — Beta
+- **Instagram "Erişim Doğrulaması" Çözümü (`mediaUrlResolver.ts`, `linkDownloader.ts`, `MorphEnginesPlugin.java`):**
+  - Eski/kapatılan Instagram `query_hash` sorgusu yerine oturumsuz çalışan güncel **Polaris GraphQL POST (`doc_id`)** çözücüsü (`xdt_shortcode_media` + `video_versions` + karusel/sidecar desteği) ve masaüstü Chrome başlıklarıyla `/embed/captioned/` + `vxinstagram` yedeği eklendi.
+  - **Otomatik WebView Çerez Köprüsü (`getWebViewCookie`) & `.instagram.com` Alt Alan Adı Çerez Düzeltmesi:** Akış Avcısı (Tarayıcıda Aç) içinde Instagram oturumu açıldıysa, hem Morph Dahili motoru hem de `yt-dlp` artık çerezleri `www.instagram.com`, `i.instagram.com` ve `graph.instagram.com` dahil tüm alt alan adlarına otomatik olarak iletir; `yt-dlp` Instagram'da mobil oturum duvarına takılan generic mobil UA'yı göndermeyi bıraktı.
+- **Android APK YouTube İndirme Düzeltmesi (`MorphEnginesPlugin.java`):**
+  - `yt-dlp` motorunun YouTube bağlantılarında `player_client=android_vr,android,tv,web` istemcisini kullanması, generic `--user-agent` ile YouTube bot kontrolüne takılmaması ve `-S "lang:orig,+tbr"` ile hem hatasız hem orijinal dilde (dublajsız) indirme yapması sağlandı.
+  - `NewPipe` `googlevideo.com` akış indirmelerine `Origin` ve `Referer: https://www.youtube.com/` başlıkları eklendi.
+- **Web/PWA Doğrudan Medya (`.mp4`/`.mp3`) İndirme Düzeltmesi (`linkDownloader.ts`):**
+  - Statik Web/PWA ortamında CORS uyumlu doğrudan `.mp4`/`.webm`/`.mp3` linklerinin `/api/download-link` `404` rotasına takılmadan doğrudan tarayıcıdan indirilmesi sağlandı.
+
 ## [1.3.25] — Beta
 - **YouTube Otomatik Dublaj (İngilizceye Çevirme) Hatasının Giderilmesi (`MorphEnginesPlugin.java`):**
   - Hem `NewPipe` (`pickBestAudioStream` → `AudioTrackType.ORIGINAL` önceliği) hem `yt-dlp` (`format_note*=original` önceliği & `dubbed` dışlama) motorları artık YouTube'un yapay zeka dublajlı ses izlerini değil, videonun **orijinal dilindeki ses izini** seçiyor (Türkçe video/MP3 Türkçe, İngilizce video İngilizce iner).

@@ -1635,11 +1635,26 @@ async function runSingleEngineAttempt(
 
   if (isNativeApp()) {
     if (signal?.aborted) throw new Error('Cancelled');
+    let nativeSessionCookie = extraOptions?.cookie?.trim() || '';
+    if (!nativeSessionCookie && (isInstagramUrl(normalized) || prefs.dlDualCookies !== false)) {
+      try {
+        const ckRes = await MorphEnginesNative.getWebViewCookie({
+          url: normalized,
+          referer: extraOptions?.referer?.trim() || undefined,
+        });
+        if (ckRes?.cookie?.trim()) {
+          nativeSessionCookie = ckRes.cookie.trim();
+        }
+      } catch {
+        // Optional WebView cookie lookup
+      }
+    }
     let resolvedPlatform: ResolvedMediaTarget | null = extraOptions?.skipHtmlSniff
       ? null
       : await resolvePlatformMedia(normalized, mode, nativeHttpFetcher, quality, {
           enableExtraCloudResolvers,
           debrid: debridConfig,
+          cookie: nativeSessionCookie || undefined,
         });
     if (signal?.aborted) throw new Error('Cancelled');
 
@@ -2547,6 +2562,38 @@ export async function downloadBuiltInLink(
       }
     } catch {
       // Continue into engine chain if direct fetch fails
+    }
+  }
+
+  // Direct CORS-accessible media files on Web/PWA: download directly in browser before hitting /api/download-link
+  const isDirectMediaFileUrl = /\.(?:mp4|webm|m4v|mov|mp3|m4a|wav|ogg|flac)(?:[?#&]|$)/i.test(normalized);
+  if (!isNativeApp() && isDirectMediaFileUrl && mode !== 'thumbnail') {
+    try {
+      const directRes = await fetch(normalized, {signal});
+      if (directRes.ok) {
+        const directCt = directRes.headers.get('content-type') || '';
+        const directBlob = await directRes.blob();
+        if (directBlob.size > 512 && !directCt.toLowerCase().includes('text/html')) {
+          const urlName = decodeURIComponent(
+            normalized.split('?')[0].split('#')[0].split('/').pop() || 'morph-media.mp4'
+          );
+          diag.step('builtin', `Doğrudan tarayıcı indirmesi tamamlandı (${formatBytes(directBlob.size)})`);
+          diag.finish('success', {outputBytes: directBlob.size});
+          onProgress(0.98, urlName);
+          return {
+            id: createId(),
+            name: urlName,
+            mime: directBlob.type || directCt.split(';')[0] || 'video/mp4',
+            size: directBlob.size,
+            createdAt: Date.now(),
+            tool: title,
+            blob: directBlob,
+            previewUrl: URL.createObjectURL(directBlob),
+          };
+        }
+      }
+    } catch {
+      // Fall through to server/engine chain if CORS blocks direct browser fetch
     }
   }
 

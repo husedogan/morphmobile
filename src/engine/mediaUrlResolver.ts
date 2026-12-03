@@ -17,6 +17,7 @@ export interface DebridAccountStatus {
 export interface ResolvePlatformMediaOptions {
   enableExtraCloudResolvers?: boolean;
   debrid?: DebridConfig;
+  cookie?: string;
 }
 
 export interface ResolvedMediaTarget {
@@ -58,7 +59,7 @@ declare const __MORPH_VERSION__: string | undefined;
 const MORPH_AGENT_VERSION =
   typeof __MORPH_VERSION__ === 'string' && __MORPH_VERSION__.trim().length > 0
     ? __MORPH_VERSION__
-    : '1.3.25';
+    : '1.3.27';
 
 export const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
@@ -890,7 +891,123 @@ export async function resolvePlatformMedia(
         return null;
       };
 
-      // Strategy 4a: Instagram captioned embed pages (/p/ and /reel/)
+      const igDesktopUa =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      const igCookie = (options?.cookie || '').trim();
+      const igCookieHdr: Record<string, string> = igCookie ? {Cookie: igCookie} : {};
+
+      const extractMediaFromGraphNode = (media: Record<string, unknown> | undefined): ResolvedMediaTarget | null => {
+        if (!media || typeof media !== 'object') return null;
+        if (mode !== 'thumbnail') {
+          if (typeof media.video_url === 'string' && isValidIgMediaUrl(media.video_url)) {
+            return {url: media.video_url, suggestedName: `${base}.mp4`};
+          }
+          const vv = media.video_versions as Array<{url?: string}> | undefined;
+          if (Array.isArray(vv)) {
+            for (const item of vv) {
+              if (typeof item?.url === 'string' && isValidIgMediaUrl(item.url)) {
+                return {url: item.url, suggestedName: `${base}.mp4`};
+              }
+            }
+          }
+          const sidecar = (media.edge_sidecar_to_children as {edges?: Array<{node?: Record<string, unknown>}>} | undefined)?.edges;
+          if (Array.isArray(sidecar)) {
+            for (const edge of sidecar) {
+              const found = extractMediaFromGraphNode(edge?.node);
+              if (found) return found;
+            }
+          }
+        }
+        if (
+          typeof media.display_url === 'string' &&
+          isValidIgMediaUrl(media.display_url) &&
+          (mode === 'thumbnail' || !media.is_video)
+        ) {
+          return {url: media.display_url, suggestedName: `${base}.jpg`};
+        }
+        return null;
+      };
+
+      // Strategy 4a: Modern Instagram Polaris GraphQL POST (works anonymously on mobile/residential IPs + with WebView cookies)
+      if (http.postForm) {
+        const docIds = ['8845758582119845', '10015901848480474'];
+        const lsdToken = 'AVqbxe3J_YA';
+        for (const docId of docIds) {
+          try {
+            const gqlPost = await http.postForm(
+              'https://www.instagram.com/graphql/query',
+              {
+                av: '0',
+                __d: 'www',
+                __user: '0',
+                __a: '1',
+                __req: '3',
+                dpr: '2',
+                lsd: lsdToken,
+                fb_api_caller_class: 'RelayModern',
+                fb_api_req_friendly_name: 'PolarisPostActionLoadPostQueryQuery',
+                variables: JSON.stringify({
+                  shortcode: igCode,
+                  fetch_tagged_user_count: null,
+                  hoisted_comment_id: null,
+                  hoisted_reply_id: null,
+                }),
+                server_timestamps: 'true',
+                doc_id: docId,
+              },
+              {
+                'User-Agent': igDesktopUa,
+                Accept: '*/*',
+                'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+                'X-IG-App-ID': '936619743392459',
+                'X-FB-LSD': lsdToken,
+                'X-ASBD-ID': '129477',
+                'Sec-Fetch-Site': 'same-origin',
+                Origin: 'https://www.instagram.com',
+                Referer: `https://www.instagram.com/p/${igCode}/`,
+                ...igCookieHdr,
+              }
+            );
+            if (gqlPost.status >= 200 && gqlPost.status < 300 && gqlPost.text) {
+              try {
+                const parsed = JSON.parse(gqlPost.text) as {
+                  data?: {xdt_shortcode_media?: Record<string, unknown>; shortcode_media?: Record<string, unknown>};
+                };
+                const found =
+                  extractMediaFromGraphNode(parsed?.data?.xdt_shortcode_media) ||
+                  extractMediaFromGraphNode(parsed?.data?.shortcode_media);
+                if (found) return found;
+              } catch {
+                const fallbackFound = parseIgHtmlOrJson(gqlPost.text);
+                if (fallbackFound) return fallbackFound;
+              }
+            }
+          } catch {
+            // Try next doc_id / strategy
+          }
+        }
+      }
+
+      // Strategy 4b: Authenticated JSON endpoint when WebView / Profile cookies are present
+      if (igCookie) {
+        try {
+          const authJsonRes = await http.fetchText(`https://www.instagram.com/p/${igCode}/?__a=1&__d=dis`, {
+            'User-Agent': igDesktopUa,
+            Accept: 'application/json',
+            'X-IG-App-ID': '936619743392459',
+            Referer: `https://www.instagram.com/p/${igCode}/`,
+            ...igCookieHdr,
+          });
+          if (authJsonRes.status >= 200 && authJsonRes.status < 300 && authJsonRes.text) {
+            const found = parseIgHtmlOrJson(authJsonRes.text);
+            if (found) return found;
+          }
+        } catch {
+          // Try next strategy
+        }
+      }
+
+      // Strategy 4c: Instagram captioned embed pages (/p/ and /reel/) with desktop Chrome headers
       const embedTargets = [
         `https://www.instagram.com/p/${igCode}/embed/captioned/`,
         `https://www.instagram.com/reel/${igCode}/embed/captioned/`,
@@ -898,9 +1015,14 @@ export async function resolvePlatformMedia(
       for (const embedUrl of embedTargets) {
         try {
           const res = await http.fetchText(embedUrl, {
-            'User-Agent': BROWSER_USER_AGENT,
+            'User-Agent': igDesktopUa,
             Accept: 'text/html,application/xhtml+xml',
-            'Accept-Language': 'en-US,en;q=0.9',
+            'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8',
+            'Sec-Fetch-Dest': 'iframe',
+            'Sec-Fetch-Mode': 'navigate',
+            'Sec-Fetch-Site': 'cross-site',
+            Referer: 'https://www.google.com/',
+            ...igCookieHdr,
           });
           if (res.status >= 200 && res.status < 300 && res.text) {
             const found = parseIgHtmlOrJson(res.text);
@@ -911,41 +1033,32 @@ export async function resolvePlatformMedia(
         }
       }
 
-      // Strategy 4b: Instagram public GraphQL shortcode_media query
+      // Strategy 4d: Legacy Instagram GraphQL shortcode_media GET query
       try {
         const gqlUrl = `https://www.instagram.com/graphql/query/?query_hash=b3055c01b4b222b8a47dc12b090e4e64&variables=${encodeURIComponent(
           JSON.stringify({shortcode: igCode})
         )}`;
         const gql = await http.fetchText(gqlUrl, {
-          'User-Agent': BROWSER_USER_AGENT,
+          'User-Agent': igDesktopUa,
           Accept: 'application/json',
           'X-IG-App-ID': '936619743392459',
           Referer: `https://www.instagram.com/p/${igCode}/`,
+          ...igCookieHdr,
         });
         if (gql.status >= 200 && gql.status < 300 && gql.text) {
           const parsed = JSON.parse(gql.text) as {data?: {shortcode_media?: Record<string, unknown>}};
-          const media = parsed?.data?.shortcode_media;
-          if (media && typeof media === 'object') {
-            if (mode !== 'thumbnail' && typeof media.video_url === 'string' && isValidIgMediaUrl(media.video_url)) {
-              return {url: media.video_url, suggestedName: `${base}.mp4`};
-            }
-            if (
-              typeof media.display_url === 'string' &&
-              isValidIgMediaUrl(media.display_url) &&
-              (mode === 'thumbnail' || !media.is_video)
-            ) {
-              return {url: media.display_url, suggestedName: `${base}.jpg`};
-            }
-          }
+          const found = extractMediaFromGraphNode(parsed?.data?.shortcode_media);
+          if (found) return found;
         }
       } catch {
         // Try next strategy
       }
 
-      // Strategy 4c: Public embed meta mirrors (kkinstagram / ddinstagram) when Instagram blocks datacenter IPs
+      // Strategy 4e: Public embed meta mirrors (kkinstagram / ddinstagram / vxinstagram) when Instagram blocks anonymous IPs
       const mirrorUrls = [
         `https://www.kkinstagram.com/p/${igCode}`,
         `https://d.ddinstagram.com/p/${igCode}`,
+        `https://www.vxinstagram.com/p/${igCode}`,
       ];
       for (const mirrorUrl of mirrorUrls) {
         try {
