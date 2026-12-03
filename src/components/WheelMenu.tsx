@@ -856,32 +856,27 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
         </g>
       );
     } else if (menuStyle === 'eightgen') {
-      // 8gen: crisp opaque octagonal inner & outer frame with sharp flat edges and angled guides
+      // 8gen: true regular octagon silhouette — slices & dividers clip cleanly inside the exact octagonal ring
+      const outerOct = describeRegularPolygon(geo.cx, geo.cy, ringOut, 8, -90 + 22.5);
+      const outerBevel = describeRegularPolygon(geo.cx, geo.cy, ringOut - 4, 8, -90 + 22.5);
+      const innerOct = describeRegularPolygon(geo.cx, geo.cy, ringIn, 8, -90 + 22.5);
       ringBackdrop.push(
         <g key={`eightgen-frame-${indexOffset}`} pointerEvents="none">
           <path
-            d={describeRegularPolygon(geo.cx, geo.cy, ringOut, 8, -90 + 22.5)}
+            d={`${outerOct} ${innerOct}`}
             fill="var(--surface)"
+            fillRule="evenodd"
             fillOpacity={1}
             stroke="var(--line)"
             strokeWidth="1.6"
             strokeLinejoin="miter"
           />
           <path
-            d={describeRegularPolygon(geo.cx, geo.cy, ringOut - 4.5, 8, -90 + 22.5)}
+            d={outerBevel}
             fill="none"
             stroke="var(--accent)"
-            strokeOpacity={0.34}
+            strokeOpacity={0.32}
             strokeWidth="1"
-            strokeLinejoin="miter"
-          />
-          <path
-            d={describeRegularPolygon(geo.cx, geo.cy, ringIn, 8, -90 + 22.5)}
-            fill="var(--paper)"
-            fillOpacity={1}
-            stroke="var(--accent)"
-            strokeOpacity={0.62}
-            strokeWidth="1.35"
             strokeLinejoin="miter"
           />
         </g>
@@ -896,21 +891,35 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
 
       if (menuStyle === 'eightgen') {
         const divAngle = startBase + localIdx * step;
-        const innerV = polarToCartesian(geo.cx, geo.cy, ringIn + 1.5, divAngle);
-        const outerV = polarToCartesian(geo.cx, geo.cy, ringOut - 1.5, divAngle);
-        const wedgePath = describePolygonSlice(geo.cx, geo.cy, ringIn + 2.5, ringOut - 2.5, sAngle, eAngle);
+        const innerV = polarToCartesian(geo.cx, geo.cy, ringIn * 0.85, divAngle);
+        const outerV = polarToCartesian(geo.cx, geo.cy, ringOut * 1.15, divAngle);
+        const clippedWedge = describeRingSlice(
+          geo.cx,
+          geo.cy,
+          ringIn * 0.8,
+          ringOut * 1.15,
+          startBase + localIdx * step + 0.6,
+          startBase + (localIdx + 1) * step - 0.6
+        );
         return (
-          <g key={action.id}>
-            <path
-              d={wedgePath}
-              fill={isActive && !action.disabled ? 'url(#morph-active-slice-grad)' : 'var(--surface)'}
-              fillOpacity={1}
-              stroke={isActive && !action.disabled ? 'var(--accent)' : 'var(--line)'}
-              strokeOpacity={isActive && !action.disabled ? 0.95 : 0.45}
-              strokeWidth={isActive && !action.disabled ? 1.8 : 1}
-              strokeLinejoin="miter"
-              pointerEvents="none"
-            />
+          <g key={action.id} clipPath="url(#morph-eightgen-ring-clip)">
+            {isActive && !action.disabled && (
+              <path
+                d={clippedWedge}
+                fill="url(#morph-active-slice-grad)"
+                fillOpacity={0.96}
+                stroke="var(--accent)"
+                strokeWidth="1.4"
+                pointerEvents="none"
+              />
+            )}
+            {action.disabled && (
+              <path
+                d={clippedWedge}
+                fill="url(#morph-disabled-hatch)"
+                pointerEvents="none"
+              />
+            )}
             {rCount > 1 && (
               <line
                 x1={innerV.x}
@@ -918,15 +927,8 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
                 x2={outerV.x}
                 y2={outerV.y}
                 stroke="var(--line)"
-                strokeOpacity={0.75}
-                strokeWidth="1.1"
-                pointerEvents="none"
-              />
-            )}
-            {action.disabled && (
-              <path
-                d={wedgePath}
-                fill="url(#morph-disabled-hatch)"
+                strokeOpacity={0.78}
+                strokeWidth="1.25"
                 pointerEvents="none"
               />
             )}
@@ -1332,13 +1334,38 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
               <stop offset="0%" stopColor="var(--accent-btn-start, var(--accent))" />
               <stop offset="100%" stopColor="var(--accent-btn-end, var(--accent-end))" />
             </linearGradient>
+            <clipPath id="morph-eightgen-ring-clip">
+              <path
+                d={`${describeRegularPolygon(geo.cx, geo.cy, geo.outerRingOut - 1.2, 8, -90 + 22.5)} ${describeRegularPolygon(geo.cx, geo.cy, geo.outerRingIn + 1.2, 8, -90 + 22.5)}`}
+                clipRule="evenodd"
+              />
+            </clipPath>
           </defs>
 
           {outerSliceGroup.paths}
           {innerSliceGroup.paths}
 
           {/* Center Hub */}
-          {menuStyle === 'cyber_hex' ? (
+          {menuStyle === 'eightgen' ? (
+            <g>
+              <path
+                d={describeRegularPolygon(geo.cx, geo.cy, geo.centerR, 8, -90 + 22.5)}
+                fill="var(--paper)"
+                stroke={holdProgress > 0.01 ? 'var(--accent)' : 'var(--line)'}
+                strokeOpacity={1}
+                strokeWidth="1.6"
+                strokeLinejoin="miter"
+              />
+              <path
+                d={describeRegularPolygon(geo.cx, geo.cy, geo.centerR - 4.5, 8, -90 + 22.5)}
+                fill="none"
+                stroke="var(--accent)"
+                strokeOpacity={0.38}
+                strokeWidth="1"
+                strokeLinejoin="miter"
+              />
+            </g>
+          ) : menuStyle === 'cyber_hex' ? (
             (() => {
               const rawCount = geo.dualRing ? geo.innerCount : geo.outerCount;
               const hubSides = rawCount >= 6 ? rawCount : 6;
