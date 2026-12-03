@@ -470,10 +470,10 @@ export const WHEEL_MENU_STYLES: readonly WheelMenuStyleMeta[] = [
   },
   {
     id: 'floating_petals',
-    titleTr: 'Yörünge',
-    titleEn: 'Orbital',
-    descTr: 'Ayrık kapsül kanatlar ve iç yörünge halkası',
-    descEn: 'Sculpted floating arc blades with inner orbital ring',
+    titleTr: 'Aura',
+    titleEn: 'Aura',
+    descTr: 'Çift kenarlı zarif mat halka ve yumuşak iç ışıma',
+    descEn: 'Dual-rim matte halo with soft inner luminance',
   },
   {
     id: 'crystal_ring',

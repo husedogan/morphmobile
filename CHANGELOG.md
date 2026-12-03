@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.3.25] — Beta
+- **YouTube Otomatik Dublaj (İngilizceye Çevirme) Hatasının Giderilmesi (`MorphEnginesPlugin.java`):**
+  - Hem `NewPipe` (`pickBestAudioStream` → `AudioTrackType.ORIGINAL` önceliği) hem `yt-dlp` (`format_note*=original` önceliği & `dubbed` dışlama) motorları artık YouTube'un yapay zeka dublajlı ses izlerini değil, videonun **orijinal dilindeki ses izini** seçiyor (Türkçe video/MP3 Türkçe, İngilizce video İngilizce iner).
+- **Açılır Çark — "Yörünge" Yerine Yeni Estetik "Aura" Tasarımı (`WheelMenu.tsx`, `models.ts`):**
+  - Kesik çizgili ayrık `Yörünge` tasarımı kaldırılarak yerine çift kenarlı mat cam zeminli, yumuşak iç ışımalı ve zarif kısa radyal çentikli **`Aura`** çark tasarımı eklendi.
+
 ## [1.3.23] — Beta
 - **Akış Avcısı & İndirme Kalkanı — 13 Bağımsız Aç/Kapa Modülü (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `morphEnginesBridge.ts`, `LinkDownloaderPro.tsx`, `models.ts`, `SettingsScreen.tsx`):**
   - Mevcut arayüz, ana ekran ve ayar tasarımlarına dokunmadan **Ayarlar → İndirme Motorları** altına tek açılır kart içinde, her biri açıklamalı ve bağımsız kapatılabilir **13 koruma/yakalama modülü** eklendi:

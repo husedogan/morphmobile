@@ -275,35 +275,18 @@ export function renderWheelMenuStylePreviewSvg(style: WheelMenuStylePref): React
   const cy = 14;
   switch (style) {
     case 'floating_petals':
-      // Yörünge (Orbital): crisp separated arc blades floating over a subtle inner orbital ring
+      // Aura: dual-rim matte halo with delicate inner accent ring and soft active arc
       return (
         <>
-          <circle
-            cx={cx}
-            cy={cy}
-            r="6.2"
-            fill="none"
-            stroke="currentColor"
-            strokeOpacity="0.45"
-            strokeWidth="0.95"
-            strokeDasharray="2.2 1.8"
+          <circle cx={cx} cy={cy} r="12.6" fill="currentColor" fillOpacity="0.1" stroke="currentColor" strokeWidth="1.2" />
+          <circle cx={cx} cy={cy} r="6.0" fill="none" stroke="currentColor" strokeOpacity="0.55" strokeWidth="1.05" />
+          <path
+            d={describeRingSlice(cx, cy, 6.6, 11.8, -118, -62)}
+            fill="currentColor"
+            fillOpacity="0.45"
+            stroke="none"
           />
-          {[0, 1, 2, 3, 4, 5].map((i) => {
-            const s = -90 - 30 + i * 60 + 6.5;
-            const e = -90 - 30 + (i + 1) * 60 - 6.5;
-            return (
-              <path
-                key={i}
-                d={describeRingSlice(cx, cy, 7.2, 12.6, s, e)}
-                fill="currentColor"
-                fillOpacity={i === 0 ? 0.42 : 0.14}
-                stroke="currentColor"
-                strokeWidth="1.15"
-                strokeLinejoin="round"
-              />
-            );
-          })}
-          <circle cx={cx} cy={cy} r="3.4" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeWidth="1.25" />
+          <circle cx={cx} cy={cy} r="3.4" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeWidth="1.2" />
         </>
       );
     case 'cyber_hex':
@@ -832,27 +815,33 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
         </g>
       );
     } else if (menuStyle === 'floating_petals') {
-      // Yörünge (Orbital): crisp floating inner guide ring connecting separated arc blades
+      // Aura: refined continuous dual-rim matte halo with delicate inner accent glow
       ringBackdrop.push(
-        <g key={`orbital-track-${indexOffset}`} pointerEvents="none">
-          <circle
-            cx={geo.cx}
-            cy={geo.cy}
-            r={ringIn + 3.2}
-            fill="none"
-            stroke="var(--accent)"
-            strokeOpacity={0.42}
-            strokeWidth="1.2"
-            strokeDasharray="4 4"
+        <g key={`aura-halo-${indexOffset}`} pointerEvents="none">
+          <path
+            d={describeRingSlice(geo.cx, geo.cy, ringIn + 1.5, ringOut - 1.5, 0, 359.9)}
+            fill="var(--surface)"
+            fillOpacity={0.96}
+            stroke="var(--line)"
+            strokeWidth="1.25"
           />
           <circle
             cx={geo.cx}
             cy={geo.cy}
-            r={ringOut + 1.5}
+            r={ringIn + 4}
+            fill="none"
+            stroke="var(--accent)"
+            strokeOpacity={0.42}
+            strokeWidth="1.2"
+          />
+          <circle
+            cx={geo.cx}
+            cy={geo.cy}
+            r={ringOut - 4}
             fill="none"
             stroke="var(--line)"
-            strokeOpacity={0.45}
-            strokeWidth="1"
+            strokeOpacity={0.5}
+            strokeWidth="0.9"
           />
         </g>
       );
@@ -863,6 +852,68 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
       const sAngle = startBase + localIdx * step + gapDeg;
       const eAngle = startBase + (localIdx + 1) * step - gapDeg;
       const isActive = globalIdx === activeIndex;
+
+      if (menuStyle === 'floating_petals') {
+        const divAngle = startBase + localIdx * step;
+        const innerTickA = polarToCartesian(geo.cx, geo.cy, ringIn + 5, divAngle);
+        const innerTickB = polarToCartesian(geo.cx, geo.cy, ringIn + 12, divAngle);
+        const outerTickA = polarToCartesian(geo.cx, geo.cy, ringOut - 12, divAngle);
+        const outerTickB = polarToCartesian(geo.cx, geo.cy, ringOut - 5, divAngle);
+        return (
+          <g key={action.id}>
+            {rCount > 1 && (
+              <>
+                <line
+                  x1={innerTickA.x}
+                  y1={innerTickA.y}
+                  x2={innerTickB.x}
+                  y2={innerTickB.y}
+                  stroke="var(--line)"
+                  strokeOpacity={0.65}
+                  strokeWidth="1"
+                  strokeLinecap="round"
+                  pointerEvents="none"
+                />
+                <line
+                  x1={outerTickA.x}
+                  y1={outerTickA.y}
+                  x2={outerTickB.x}
+                  y2={outerTickB.y}
+                  stroke="var(--line)"
+                  strokeOpacity={0.55}
+                  strokeWidth="1"
+                  strokeLinecap="round"
+                  pointerEvents="none"
+                />
+              </>
+            )}
+            {action.disabled ? (
+              <path
+                d={describeRingSlice(geo.cx, geo.cy, ringIn + 5, ringOut - 5, sAngle + 1, eAngle - 1)}
+                fill="url(#morph-disabled-hatch)"
+                pointerEvents="none"
+              />
+            ) : isActive ? (
+              <>
+                <path
+                  d={describeRingSlice(geo.cx, geo.cy, ringIn + 5, ringOut - 5, sAngle + 1.2, eAngle - 1.2)}
+                  fill="url(#morph-active-slice-grad)"
+                  fillOpacity={0.96}
+                  stroke="var(--accent)"
+                  strokeWidth="1.2"
+                  className="transition-colors duration-100"
+                />
+                <path
+                  d={describeRingSlice(geo.cx, geo.cy, ringIn + 2.5, ringIn + 5.2, sAngle + 2, eAngle - 2)}
+                  fill="var(--accent-ink)"
+                  fillOpacity={0.85}
+                  pointerEvents="none"
+                />
+              </>
+            ) : null}
+          </g>
+        );
+      }
 
       if (menuStyle === 'crystal_ring') {
         const divAngle = startBase + localIdx * step;
@@ -934,31 +985,12 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
         );
       }
 
-      const effIn =
-        menuStyle === 'cinema_dial'
-          ? ringIn + 2.5
-          : menuStyle === 'floating_petals'
-            ? ringIn + 7
-            : ringIn;
-      const effOut =
-        menuStyle === 'cinema_dial'
-          ? ringOut - 5
-          : menuStyle === 'floating_petals'
-            ? ringOut - 1.5
-            : ringOut;
+      const effIn = menuStyle === 'cinema_dial' ? ringIn + 2.5 : ringIn;
+      const effOut = menuStyle === 'cinema_dial' ? ringOut - 5 : ringOut;
       const d =
         menuStyle === 'cyber_hex'
           ? describePolygonSlice(geo.cx, geo.cy, effIn + 1.5, effOut - 1.5, sAngle, eAngle)
-          : menuStyle === 'floating_petals'
-            ? describeRingSlice(
-                geo.cx,
-                geo.cy,
-                effIn,
-                effOut,
-                sAngle + (rCount > 1 ? 1.1 : 0),
-                eAngle - (rCount > 1 ? 1.1 : 0)
-              )
-            : describeRingSlice(geo.cx, geo.cy, effIn, effOut, sAngle, eAngle);
+          : describeRingSlice(geo.cx, geo.cy, effIn, effOut, sAngle, eAngle);
 
       if (action.disabled) {
         return (
@@ -985,25 +1017,10 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
             fillOpacity={isActive ? 0.98 : 0.96}
             stroke={isActive ? 'var(--accent)' : 'var(--line)'}
             strokeOpacity={isActive ? 0.95 : 0.85}
-            strokeWidth={menuStyle === 'floating_petals' ? '1.3' : '1.2'}
+            strokeWidth="1.2"
             strokeLinejoin="round"
             className="transition-colors duration-100"
           />
-          {menuStyle === 'floating_petals' && (
-            <path
-              d={describeRingSlice(
-                geo.cx,
-                geo.cy,
-                effOut - 3.6,
-                effOut - 1.3,
-                sAngle + (rCount > 1 ? 2.4 : 0),
-                eAngle - (rCount > 1 ? 2.4 : 0)
-              )}
-              fill={isActive ? 'var(--accent-ink)' : 'var(--accent)'}
-              fillOpacity={isActive ? 0.85 : 0.35}
-              pointerEvents="none"
-            />
-          )}
           {menuStyle === 'cyber_hex' && !isActive && (
             <path
               d={describePolygonSlice(

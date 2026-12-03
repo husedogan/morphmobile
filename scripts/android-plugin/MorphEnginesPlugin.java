@@ -619,13 +619,47 @@ public class MorphEnginesPlugin extends Plugin {
         });
     }
 
+    private static int scoreAudioTrackOriginality(AudioStream a) {
+        if (a == null) return 0;
+        try {
+            org.schabi.newpipe.extractor.stream.AudioTrackType tt = a.getAudioTrackType();
+            if (tt == org.schabi.newpipe.extractor.stream.AudioTrackType.ORIGINAL) return 3;
+            if (tt == org.schabi.newpipe.extractor.stream.AudioTrackType.DUBBED
+                || tt == org.schabi.newpipe.extractor.stream.AudioTrackType.DESCRIPTIVE) {
+                return 1;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            String tn = a.getAudioTrackName();
+            if (tn != null) {
+                String low = tn.toLowerCase(Locale.ROOT);
+                if (low.contains("original") || low.contains("orijinal")) return 3;
+                if (low.contains("dubbed") || low.contains("auto-dub") || low.contains("descriptive")) return 1;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 2;
+    }
+
     private static AudioStream pickBestAudioStream(List<AudioStream> audios) {
         if (audios == null || audios.isEmpty()) return null;
         AudioStream bestAudio = null;
+        int bestOrigScore = -1;
         for (AudioStream a : audios) {
             if (!a.isUrl() || a.getContent() == null || a.getContent().isEmpty()) continue;
+            int aOrig = scoreAudioTrackOriginality(a);
             if (bestAudio == null) {
                 bestAudio = a;
+                bestOrigScore = aOrig;
+                continue;
+            }
+            if (aOrig > bestOrigScore) {
+                bestAudio = a;
+                bestOrigScore = aOrig;
+                continue;
+            }
+            if (aOrig < bestOrigScore) {
                 continue;
             }
             boolean aM4a = a.getFormat() == MediaFormat.M4A;
@@ -2807,7 +2841,10 @@ public class MorphEnginesPlugin extends Plugin {
                 req.addOption("-o", new File(stageDir, "%(title).80B.%(ext)s").getAbsolutePath());
 
                 if ("audio".equalsIgnoreCase(mode)) {
-                    req.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best");
+                    req.addOption(
+                        "-f",
+                        "bestaudio[format_note*=original][ext=m4a]/bestaudio[format_note*=original]/bestaudio[format_note!*?=dubbed][ext=m4a]/bestaudio[format_note!*?=dubbed]/bestaudio[ext=m4a]/bestaudio/best"
+                    );
                 } else if ("thumbnail".equalsIgnoreCase(mode)) {
                     req.addOption("--write-thumbnail");
                     req.addOption("--skip-download");
@@ -2816,12 +2853,12 @@ public class MorphEnginesPlugin extends Plugin {
                     if (h > 0) {
                         req.addOption(
                             "-f",
-                            "best[height<=" + h + "][vcodec!=none][acodec!=none][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[height<=" + h + "][ext=mp4]/best[ext=mp4]/best"
+                            "best[height<=" + h + "][vcodec!=none][acodec!=none][format_note*=original][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none][format_note!*?=dubbed][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none][format_note!*?=dubbed]/best[height<=" + h + "][vcodec!=none][acodec!=none][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[height<=" + h + "][ext=mp4]/best[ext=mp4]/best"
                         );
                     } else {
                         req.addOption(
                             "-f",
-                            "best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[ext=mp4]/best"
+                            "best[vcodec!=none][acodec!=none][format_note*=original][ext=mp4]/best[vcodec!=none][acodec!=none][format_note!*?=dubbed][ext=mp4]/best[vcodec!=none][acodec!=none][format_note!*?=dubbed]/best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[ext=mp4]/best"
                         );
                     }
                 }
