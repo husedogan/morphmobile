@@ -1961,6 +1961,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             ariaLabel={isTr ? 'İndirici modları' : 'Downloader modes'}
             activeId={activeTab}
             onChange={setActiveTab}
+            alwaysShowLabels
+            equalWidth
             className="mt-3.5"
             items={modeTabs.map((tab) => ({
               id: tab.id,
@@ -2237,8 +2239,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             )}
 
-            {/* Expanding Format Selector Rail — Active expands with full label, inactive collapses to crisp icon (zero ellipsis) */}
-            <div className="mt-3 flex w-full items-stretch gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1">
+            {/* Fixed Format Selector Grid — Uniform button sizes with always-visible labels */}
+            <div className="mt-3 grid w-full grid-cols-2 gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1 sm:grid-cols-4">
               {(
                 [
                   {id: 'video' as const, icon: Film, fullTr: 'Video', fullEn: 'Video'},
@@ -2258,18 +2260,16 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     aria-label={fullLabel}
                     title={fullLabel}
                     onClick={() => setFormat(f.id)}
-                    className={`flex min-h-[42px] min-w-[46px] basis-0 items-center justify-center overflow-hidden rounded-xl border text-xs font-bold transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] active:scale-[0.98] ${
+                    className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-2.5 text-xs font-bold transition-colors active:scale-[0.98] ${
                       active
-                        ? 'grow-[3.8] gap-2 border-[var(--accent)]/70 bg-[var(--accent-soft)] px-3 text-[var(--ink)] shadow-sm'
-                        : 'grow-[0.85] border-transparent bg-transparent px-1.5 text-[var(--muted)] hover:bg-[var(--surface)]/50 hover:text-[var(--ink)]'
+                        ? 'border-[var(--accent)]/70 bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                        : 'border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--surface)]/50 hover:text-[var(--ink)]'
                     }`}
                   >
                     <Icon
                       className={`h-4 w-4 shrink-0 ${active ? 'text-[var(--accent)]' : ''}`}
                     />
-                    {active && (
-                      <span className="whitespace-nowrap break-normal">{fullLabel}</span>
-                    )}
+                    <span className="whitespace-nowrap break-normal">{fullLabel}</span>
                   </button>
                 );
               })}
@@ -2747,7 +2747,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   </div>
                 )}
 
-                {/* 3. Modular Expanding / Shrinking Pro Tools Strip */}
+                {/* 3. Fixed Modular Pro Tools Grid — Equal fixed buttons with always-visible labels */}
                 {enabledProTools.length > 0 && (
                   <div className={showTopEngineOrSpeed ? 'border-t border-[var(--line)]/70 pt-3' : ''}>
                     <div className="mb-2 flex items-center justify-between gap-2">
@@ -2759,7 +2759,15 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex w-full items-stretch gap-1.5">
+                    <div
+                      className={`grid w-full gap-1.5 ${
+                        enabledProTools.length === 1
+                          ? 'grid-cols-1'
+                          : enabledProTools.length === 2
+                            ? 'grid-cols-1 min-[380px]:grid-cols-2'
+                            : 'grid-cols-1 sm:grid-cols-3'
+                      }`}
+                    >
                       {enabledProTools.map((tool) => {
                         const isExpanded = effectiveFocusedTool === tool.id;
                         const ToolIcon = tool.Icon;
@@ -2779,54 +2787,39 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 tool.toggle();
                               }
                             }}
-                            className={`relative flex min-h-[46px] min-w-[44px] basis-0 items-center overflow-hidden rounded-xl border transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] active:scale-[0.98] ${
-                              isExpanded
-                                ? 'grow-[3.8] justify-between gap-2 px-3 py-1.5 text-left'
-                                : 'grow-[0.8] justify-center p-1.5'
-                            } ${
+                            className={`relative flex min-h-[46px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left transition-colors active:scale-[0.98] ${
                               tool.isOn
                                 ? isExpanded
-                                  ? 'border-[var(--accent)]/65 bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                                  : 'border-[var(--accent)]/45 bg-[var(--inset)] text-[var(--accent-text)]'
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                                  : 'border-[var(--accent)]/55 bg-[var(--inset)] text-[var(--ink)]'
                                 : isExpanded
-                                  ? 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] shadow-sm'
+                                  ? 'border-[var(--accent)]/60 bg-[var(--inset)] text-[var(--ink)] shadow-sm'
                                   : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                             }`}
                           >
-                            {isExpanded ? (
-                              <>
-                                <div className="flex min-w-0 flex-1 items-center gap-2">
-                                  <ToolIcon
-                                    className={`h-4 w-4 shrink-0 ${
-                                      tool.isOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                                    }`}
-                                  />
-                                  <span className="whitespace-nowrap break-normal text-[11px] font-bold text-[var(--ink)]">
-                                    {label}
-                                  </span>
-                                </div>
-                                {tool.isSwitch ? (
-                                  <span className="inline-flex w-[36px] shrink-0 items-center justify-end">
-                                    <span
-                                      className="morph-switch origin-right scale-[0.76]"
-                                      data-checked={tool.isOn ? 'true' : 'false'}
-                                    >
-                                      <span className="morph-switch-thumb" />
-                                    </span>
-                                  </span>
-                                ) : showProOptions ? (
-                                  <ChevronUp className="h-4 w-4 shrink-0 text-[var(--muted)]" />
-                                ) : (
-                                  <ChevronDown className="h-4 w-4 shrink-0 text-[var(--muted)]" />
-                                )}
-                              </>
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <ToolIcon
+                                className={`h-4 w-4 shrink-0 ${
+                                  tool.isOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                                }`}
+                              />
+                              <span className="truncate break-normal text-[11px] font-bold text-[var(--ink)]">
+                                {label}
+                              </span>
+                            </div>
+                            {tool.isSwitch ? (
+                              <span className="inline-flex w-[36px] shrink-0 items-center justify-end">
+                                <span
+                                  className="morph-switch origin-right scale-[0.76]"
+                                  data-checked={tool.isOn ? 'true' : 'false'}
+                                >
+                                  <span className="morph-switch-thumb" />
+                                </span>
+                              </span>
+                            ) : showProOptions && isExpanded ? (
+                              <ChevronUp className="h-4 w-4 shrink-0 text-[var(--muted)]" />
                             ) : (
-                              <>
-                                <ToolIcon className="h-4 w-4 shrink-0" />
-                                {tool.isOn && (
-                                  <Check className="absolute right-1 top-1 h-2.5 w-2.5 text-[var(--accent)]" />
-                                )}
-                              </>
+                              <ChevronDown className="h-4 w-4 shrink-0 text-[var(--muted)]" />
                             )}
                           </button>
                         );

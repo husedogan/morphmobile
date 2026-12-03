@@ -757,11 +757,29 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const modalSpinnerRef = useRef<SVGGElement | null>(null);
   const modalIconRef = useRef<HTMLSpanElement | null>(null);
   const suppressClickRef = useRef(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
+  const openedAtRef = useRef<number>(0);
   const cleanupDragRef = useRef<(() => void) | null>(null);
   const smoothedEtaRef = useRef<{stageKey: string; val: number | null}>({
     stageKey: '',
     val: null,
   });
+
+  const scheduleSuppressClick = useCallback((ms = 420) => {
+    suppressClickRef.current = true;
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+    }
+    suppressClickTimerRef.current = window.setTimeout(() => {
+      suppressClickRef.current = false;
+      suppressClickTimerRef.current = null;
+    }, ms);
+  }, []);
+
+  const openExpanded = useCallback(() => {
+    openedAtRef.current = Date.now();
+    setExpanded(true);
+  }, []);
   const stageTrackerRef = useRef<{
     kind: JobStageKind;
     pipelineKey: PipelineStepKey;
@@ -926,6 +944,10 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       window.removeEventListener('orientationchange', syncBounds);
       window.visualViewport?.removeEventListener('resize', syncBounds);
       cleanupDragRef.current?.();
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -991,11 +1013,14 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       e.stopPropagation();
 
       const pointerId = e.pointerId;
+      const pointerType = e.pointerType;
       const target = e.currentTarget;
       const startX = e.clientX;
       const startY = e.clientY;
+      const downAt = Date.now();
       const originX = capsulePos.x;
       const originY = capsulePos.y;
+      const baseThreshold = pointerType === 'touch' ? 26 : DRAG_THRESHOLD_PX;
       let dragged = false;
       let latestPos = {x: originX, y: originY};
 
@@ -1003,7 +1028,10 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         if (ev.pointerId !== pointerId) return;
         const dx = ev.clientX - startX;
         const dy = ev.clientY - startY;
-        if (!dragged && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
+        const dist = Math.hypot(dx, dy);
+        const elapsed = Date.now() - downAt;
+        const threshold = pointerType === 'touch' && elapsed < 160 ? 28 : baseThreshold;
+        if (!dragged && dist > threshold) {
           dragged = true;
           setIsDragging(true);
           try {
@@ -1030,10 +1058,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         setIsDragging(false);
 
         if (dragged) {
-          suppressClickRef.current = true;
-          window.setTimeout(() => {
-            suppressClickRef.current = false;
-          }, 220);
+          scheduleSuppressClick(280);
           try {
             window.sessionStorage.setItem(CAPSULE_POS_STORAGE_KEY, JSON.stringify(latestPos));
           } catch {
@@ -1043,11 +1068,10 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         }
 
         if (!cancelled) {
-          suppressClickRef.current = true;
-          window.setTimeout(() => {
-            suppressClickRef.current = false;
-          }, 220);
-          setExpanded(true);
+          scheduleSuppressClick(420);
+          openExpanded();
+        } else {
+          suppressClickRef.current = false;
         }
       };
 
@@ -1070,7 +1094,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onCancel);
     },
-    [capsulePos.x, capsulePos.y]
+    [capsulePos.x, capsulePos.y, openExpanded, scheduleSuppressClick]
   );
 
   // Terminal views (Done while expanded / Failed / Cancelled)
@@ -1094,7 +1118,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={lang === 'tr' ? 'İndirme Tamamlandı' : 'Download Complete'}
-          onClick={() => onDismissTerminal?.()}
+          onClick={(e) => {
+            if (e.target !== e.currentTarget) return;
+            if (Date.now() - openedAtRef.current < 450) return;
+            onDismissTerminal?.();
+          }}
           className="fixed inset-0 z-[98] flex items-start justify-center bg-black/60 px-3 pt-[calc(var(--morph-safe-top)+0.75rem)] backdrop-blur-sm sm:pt-6"
         >
           <div
@@ -1151,7 +1179,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             onPointerDown={handleCapsulePointerDown}
             onClick={() => {
               if (suppressClickRef.current) return;
-              setExpanded(true);
+              openExpanded();
             }}
             onContextMenu={(e) => e.preventDefault()}
             aria-label={lang === 'tr' ? 'İndirme başarısız — ayrıntıları aç' : 'Download failed — open details'}
@@ -1184,7 +1212,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={linkFailedNotice.title}
-          onClick={() => onDismissTerminal?.()}
+          onClick={(e) => {
+            if (e.target !== e.currentTarget) return;
+            if (Date.now() - openedAtRef.current < 450) return;
+            onDismissTerminal?.();
+          }}
           className="fixed inset-0 z-[98] flex items-start justify-center bg-black/60 px-3 pt-[calc(var(--morph-safe-top)+0.75rem)] backdrop-blur-sm sm:pt-6"
         >
           <div
@@ -1404,12 +1436,12 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           const hitTarget = e.target as HTMLElement | null;
           if (hitTarget?.closest('[data-capsule-cancel="true"]')) return;
           if (suppressClickRef.current) return;
-          setExpanded(true);
+          openExpanded();
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            setExpanded(true);
+            openExpanded();
           }
         }}
         onContextMenu={(e) => e.preventDefault()}
@@ -1648,7 +1680,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={primaryTitle}
-      onClick={() => setExpanded(false)}
+      onClick={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (Date.now() - openedAtRef.current < 450) return;
+        setExpanded(false);
+      }}
       className="fixed inset-0 z-[98] flex items-start justify-center bg-black/62 px-3 pt-[calc(var(--morph-safe-top)+0.75rem)] backdrop-blur-sm sm:pt-6"
     >
       <div
@@ -1722,7 +1758,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               {onChangeDetailLevel && (
                 <button
                   type="button"
-                  onClick={() => onChangeDetailLevel(nextDetailLevel)}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onChangeDetailLevel(nextDetailLevel);
+                  }}
                   aria-label={
                     lang === 'tr'
                       ? `Görünüm düzeyi: ${detailLevelLabel}`

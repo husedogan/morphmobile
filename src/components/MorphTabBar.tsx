@@ -109,6 +109,10 @@ interface MorphTabBarProps<T extends string> {
   navMode?: boolean;
   /** Expand all tab labels on landscape/wide viewports >= 640px (default true) */
   expandAllOnWide?: boolean;
+  /** Always keep all tab labels visible on every viewport including portrait mobile (default false) */
+  alwaysShowLabels?: boolean;
+  /** Keep every tab at an equal fixed width with zero grow/shrink on selection (default false) */
+  equalWidth?: boolean;
   /** Independent theme override (used by Admin Panel) */
   customTheme?: MorphTabBarCustomTheme;
 }
@@ -124,11 +128,13 @@ export function MorphTabBar<T extends string>({
   dense = false,
   navMode = false,
   expandAllOnWide = true,
+  alwaysShowLabels = false,
+  equalWidth = false,
   customTheme,
 }: MorphTabBarProps<T>) {
   const mode = useGlobalTabTransition(transitionMode);
   const isWide = useIsWideViewport();
-  const showAllLabels = expandAllOnWide && isWide;
+  const showAllLabels = alwaysShowLabels || (expandAllOnWide && isWide);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const pillRef = useRef<HTMLSpanElement | null>(null);
   const btnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -358,27 +364,39 @@ export function MorphTabBar<T extends string>({
         const active = activeId === item.id;
         const labelExpanded = active || showAllLabels;
         const Icon = item.Icon;
-        const activePad = showAllLabels
-          ? dense
-            ? 'px-2.5'
-            : 'px-3.5'
-          : dense
-            ? 'px-2.5 sm:px-3.5'
-            : compact
+        const activePad = equalWidth
+          ? 'px-2 py-1.5 sm:px-3'
+          : showAllLabels
+            ? dense
+              ? 'px-2.5'
+              : 'px-3.5'
+            : dense
               ? 'px-2.5 sm:px-3.5'
-              : 'px-3.5 sm:px-4';
-        const inactivePad = showAllLabels
-          ? dense
-            ? 'px-2'
-            : 'px-3'
-          : compact
-            ? 'px-0.5'
-            : 'px-1.5';
+              : compact
+                ? 'px-2.5 sm:px-3.5'
+                : 'px-3.5 sm:px-4';
+        const inactivePad = equalWidth
+          ? 'px-2 py-1.5 sm:px-3'
+          : showAllLabels
+            ? dense
+              ? 'px-2'
+              : 'px-3'
+            : compact
+              ? 'px-0.5'
+              : 'px-1.5';
         const showSolidOnButton = active && !useSlidingPill;
 
         const btnStyle: React.CSSProperties = {
-          flex: showAllLabels ? (dense ? '1 1 auto' : '0 1 auto') : active ? '0 0 auto' : '1 1 auto',
-          transition: buttonTransition,
+          flex: equalWidth
+            ? '1 1 0%'
+            : showAllLabels
+              ? dense
+                ? '1 1 auto'
+                : '0 1 auto'
+              : active
+                ? '0 0 auto'
+                : '1 1 auto',
+          transition: equalWidth ? 'background-color 240ms ease-out, color 200ms ease-out' : buttonTransition,
           ...(customTheme
             ? {
                 backgroundColor: showSolidOnButton ? customTheme.accent : 'transparent',
@@ -406,8 +424,18 @@ export function MorphTabBar<T extends string>({
             title={item.label}
             onClick={() => onChange(item.id)}
             style={btnStyle}
-            className={`relative z-10 flex min-h-[42px] sm:min-h-[44px] min-w-0 items-center justify-center rounded-xl font-semibold whitespace-nowrap focus:outline-none active:scale-[0.97] ${
-              dense ? 'text-[11px] sm:text-[11.5px]' : compact ? 'text-[11.5px] sm:text-xs' : 'text-xs'
+            className={`relative z-10 flex ${
+              alwaysShowLabels
+                ? 'min-h-[46px] flex-col gap-1 sm:min-h-[44px] sm:flex-row sm:gap-1.5'
+                : 'min-h-[42px] sm:min-h-[44px]'
+            } min-w-0 items-center justify-center rounded-xl font-semibold whitespace-nowrap focus:outline-none active:scale-[0.97] ${
+              alwaysShowLabels
+                ? 'text-[11px] sm:text-xs'
+                : dense
+                  ? 'text-[11px] sm:text-[11.5px]'
+                  : compact
+                    ? 'text-[11.5px] sm:text-xs'
+                    : 'text-xs'
             } ${
               active
                 ? `${
@@ -428,37 +456,46 @@ export function MorphTabBar<T extends string>({
           >
             <Icon className="h-4 w-4 shrink-0" />
 
-            {/* Smooth Intrinsic Expanding Label Wrapper (0fr -> 1fr on portrait mobile; always 1fr on landscape/wide) */}
-            <span
-              className="grid overflow-hidden"
-              style={{
-                gridTemplateColumns: labelExpanded ? '1fr' : '0fr',
-                opacity: labelExpanded ? 1 : 0,
-                marginLeft: labelExpanded ? (compact ? '5px' : '6px') : '0px',
-                transform:
-                  !showAllLabels && mode === 'spring'
-                    ? active
-                      ? 'translateX(0)'
-                      : 'translateX(-4px)'
-                    : 'none',
-                transition: showAllLabels ? 'none' : labelTransition,
-              }}
-            >
-              <span className="min-w-0 overflow-hidden whitespace-nowrap break-normal">
+            {alwaysShowLabels ? (
+              <span className="max-w-full truncate leading-tight break-normal">
                 {item.label}
                 {item.count && item.count > 0 ? ` · ${item.count}` : ''}
               </span>
-            </span>
+            ) : (
+              <>
+                {/* Smooth Intrinsic Expanding Label Wrapper (0fr -> 1fr on portrait mobile; always 1fr on landscape/wide) */}
+                <span
+                  className="grid overflow-hidden"
+                  style={{
+                    gridTemplateColumns: labelExpanded ? '1fr' : '0fr',
+                    opacity: labelExpanded ? 1 : 0,
+                    marginLeft: labelExpanded ? (compact ? '5px' : '6px') : '0px',
+                    transform:
+                      !showAllLabels && mode === 'spring'
+                        ? active
+                          ? 'translateX(0)'
+                          : 'translateX(-4px)'
+                        : 'none',
+                    transition: showAllLabels ? 'none' : labelTransition,
+                  }}
+                >
+                  <span className="min-w-0 overflow-hidden whitespace-nowrap break-normal">
+                    {item.label}
+                    {item.count && item.count > 0 ? ` · ${item.count}` : ''}
+                  </span>
+                </span>
 
-            {!labelExpanded && item.count && item.count > 0 ? (
-              <span
-                className={`font-mono-num ml-1 text-[10.5px] font-bold ${
-                  customTheme ? '' : 'text-[var(--accent-text)]'
-                }`}
-              >
-                {item.count}
-              </span>
-            ) : null}
+                {!labelExpanded && item.count && item.count > 0 ? (
+                  <span
+                    className={`font-mono-num ml-1 text-[10.5px] font-bold ${
+                      customTheme ? '' : 'text-[var(--accent-text)]'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                ) : null}
+              </>
+            )}
           </button>
         );
       })}
