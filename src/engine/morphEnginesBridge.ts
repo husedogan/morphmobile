@@ -237,6 +237,7 @@ export interface MorphEnginesPlugin {
   getWebViewCookie(options: {url: string; referer?: string}): Promise<{cookie: string}>;
   listPartialDownloads(): Promise<{items: PartialDownloadEntry[]}>;
   deletePartialDownload(options: {hashKey: string}): Promise<{deleted: boolean}>;
+  cleanupOrphanPartialDownloads(): Promise<{removed: number}>;
   checkDownloadedApk(options: {
     fileName: string;
     expectedSize?: number;

@@ -2953,7 +2953,22 @@ async function runLocalFfmpegToolInternal(
         const crf = options.quality || '24';
         outName = `${curFile.baseName}.${targetFmt}`;
         if (targetFmt === 'gif') {
-          args = ['-i', curInName, '-vf', 'fps=12,scale=480:-2:flags=lanczos', '-y', outName];
+          // E·Y12: Cap default Video->GIF to first 5s, 10fps, 400px width (configurable via options) to avoid 40MB bloat
+          const gifDur = Math.max(1, Math.min(15, Number(options.duration || '5') || 5));
+          const gifFps = Math.max(5, Math.min(20, Number(options.fps || '10') || 10));
+          const gifWidth = Math.max(240, Math.min(640, Number(options.width || '400') || 400));
+          args = [
+            '-i',
+            curInName,
+            '-t',
+            String(gifDur),
+            '-vf',
+            `fps=${gifFps},scale=${gifWidth}:-2:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer`,
+            '-loop',
+            '0',
+            '-y',
+            outName,
+          ];
         } else if (['mp3', 'm4a', 'wav', 'flac', 'ogg', 'opus'].includes(targetFmt)) {
           args = buildAudioEncodeArgs(curInName, targetFmt, outName);
         } else if (targetFmt === 'webm') {
@@ -3014,6 +3029,7 @@ async function runLocalFfmpegToolInternal(
             crf,
             '-c:a',
             'aac',
+            ...(targetFmt === 'mov' || targetFmt === 'mp4' ? ['-movflags', '+faststart'] : []),
             '-y',
             outName,
           ];

@@ -1,5 +1,20 @@
 # Sürüm Geçmişi
 
+## [1.3.31] — Beta
+- **Aşama A — Akıllı Bağlantı Türü, Post/Shorts Metadata & `.morphpart` Temizliği (`Y15`, `Y2`, `Y16`, `Y1`, `Y7`):**
+  - `resolveLinkKind(url)` + `LinkKind` eklendi; bilinen sosyal/video platformları doğrudan dosya uzantısı kontrolünden önce tanınır (`Y2`), `youtube.com/post/*` bağlantıları **"Gönderi"** olarak algılanıp yalnız **Kapak Görseli** moduna kilitlenir (`Y15`), URL değişince eski metadata anında sıfırlanır.
+  - Shorts için `youtube.com/oembed` + `noembed` + `NewPipe`, Post için `og:title`/`og:image` ayrıştırma eklendi; metadata alınamazsa ham URL başlık yerine yazılmaz ve `"süre bekleniyor"` asılı kalmaz (`Y16`).
+  - Başarılı indirme/mux tamamlanınca ve uygulama açılışında öksüz `.morphpart` / `morphpart-*.json` dosyaları otomatik temizlenir (`Y1`, `Y7`).
+- **Aşama B & C — Çark Özelleştirme İzolasyonu, Halka Taşması & Aura → 8gen (`C1`, `C2`, `C3`, `C4`, `C5`, `C9`, `C10`):**
+  - Görünüm modu (`modeConvert`/`modeTools`/`modeActions`) ve çark tasarımı (`styleConvert`/`styleTools`/`styleActions`/`styleMain`) her çark için izole edildi + **"Tümüne Uygula"** kısayolu eklendi (`C2`, `C3`); `Araçlar` sekmesine Hızlı Araçlar çarkı öğeleri eklendi (`C1`).
+  - **"Öne Çıkardıklarım"** modunda işaretli öğeler artık yalnız parlak çizilir, pasif/çizgili çizim kaldırıldı (`C4`); **"Tümünü Çarka Ekle"** modunda gereksiz seçim listesi gizlendi (`C5`).
+  - `Tümü` modunda ve tüm stillerde halka başına üst sınır (altıgen 6, sekizgen/daire 8) + sayfalama (`1 / 2 ▸`), opak dilimler ve alt gezinme çubuğu üstünde güvenli yarıçap eklendi (`C9`, `B5`, `B12`, `B13`).
+  - **Aura kaldırıldı → 8gen eklendi (`C10`):** Sekizgen iç halka, düz kenarlar, açılı kılavuzlar ve sekizgen kontur ikonu; mevcut Aura kullanıcıları tek seferlik bildirimle otomatik `8gen`'e geçirilir.
+- **Aşama D & E — Arayüz Ölçüleri, Gezinme & Dönüştürme Düzeltmeleri (`B1`, `B2`, `B4`, `B6`, `B7`, `B8`, `B9`, `B10`, `B11`, `C6`, `C7`, `C17`, `C18`, `Y4`, `Y5`, `Y6`, `Y8`, `Y12`, `Y13`):**
+  - `Dışa Aktar` düğmesine 24dp yatay boşluk (`px-6`), 50dp yükseklik ve işlem sırasında `disabled + spinner` eklendi (`B1`, `B10`); `Özelleştir` düğmesi 48dp, özelleştirme listesi alt boşluğu genişletildi (`B2`, `B4`).
+  - Basit Mod alt dock'u eşit `weight=1` ve 52dp yapıldı (`B6`), Basit Mod tema kartına aktif tema rozeti eklendi (`C17`); Kitaplık eylem ikonları 44dp'ye çıkarıldı (`B7`); Ayarlar tema şeridi 3 kart/sayfa + `snap-mandatory` oldu (`B8`) ve hedefler 48dp'ye yükseltildi (`B9`, `C18`).
+  - `MorphTabBar` sekmeleri 2–4 sekmede kalıcı etiketli ve eşit genişlikli (`C6`, `C7`); geçmişte görsel formatı `GÖRSEL` (`Y5`), kalite tercihi URL değişiminde hatırlanıyor (`Y6`); export sonrası Geri tuşu ana listeye döner (`Y4`, `Y8`, `B11`); Video→GIF varsayılan ilk 5 sn + `10fps/400px` (`Y12`); `.mov` için `-movflags +faststart` ve kaydetme hata tostu eklendi (`Y13`).
+
 ## [1.3.29] — Beta
 - **YouTube Çözücü & Hata Arayüzü İyileştirmeleri (`mediaUrlResolver.ts`, `server.ts`, `linkDownloader.ts`, `LinkDownloaderPro.tsx`, `JobOverlay.tsx`, `App.tsx`):**
   - YouTube Innertube istemcilerine (`ANDROID_VR`, `IOS`, `ANDROID`) doğru `X-YouTube-Client-Name/Version` başlıkları eklendi, hatalı `Origin` başlığı kaldırıldı; `720p/1080p` adaptif MP4 + M4A (`ffmpeg` mux) ve `hlsManifestUrl` desteği ile `isBotBlocked` algılaması eklendi.

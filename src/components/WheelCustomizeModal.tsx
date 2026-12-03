@@ -17,6 +17,7 @@ import {MorphTabBar} from './MorphTabBar';
 import {Lang, t} from '../data/i18n';
 import {
   ALL_CONVERT_FORMATS_CATALOG,
+  ALL_MAIN_WHEEL_CATALOG,
   ALL_TOOLS,
   ALL_WHEEL_ACTIONS_CATALOG,
   DEFAULT_WHEEL_CONFIG,
@@ -28,6 +29,7 @@ import {
   WheelDisplayMode,
   WheelMenuStylePref,
   WheelToolCategory,
+  getWheelModeForKind,
   getWheelToolCategory,
   shortWheelToolLabel,
 } from '../data/models';
@@ -40,9 +42,11 @@ interface WheelCustomizeModalProps {
   initialTab?: CustomizeWheelTab;
   config: WheelConfigPrefs;
   menuStyle?: WheelMenuStylePref;
+  mainWheelItems?: string[];
   lang: Lang;
   onChangeConfig: (updater: (prev: WheelConfigPrefs) => WheelConfigPrefs) => void;
   onChangeMenuStyle?: (nextStyle: WheelMenuStylePref) => void;
+  onChangeMainWheelItems?: (nextItems: string[]) => void;
   onClose: () => void;
   onShowToast?: (msg: string) => void;
 }
@@ -52,9 +56,11 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
   initialTab = 'tools',
   config,
   menuStyle = 'classic',
+  mainWheelItems,
   lang,
   onChangeConfig,
   onChangeMenuStyle,
+  onChangeMainWheelItems,
   onClose,
   onShowToast,
 }) => {
@@ -119,8 +125,43 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
 
   if (!open) return null;
 
+  // B1 · C2: Isolated per-wheel viewMode
+  const activeTabMode: WheelDisplayMode = getWheelModeForKind(config, activeTab);
+  const modeKeyForTab = (tab: CustomizeWheelTab): 'modeConvert' | 'modeTools' | 'modeActions' =>
+    tab === 'convert' ? 'modeConvert' : tab === 'tools' ? 'modeTools' : 'modeActions';
+  const styleKeyForTab = (tab: CustomizeWheelTab): 'styleConvert' | 'styleTools' | 'styleActions' =>
+    tab === 'convert' ? 'styleConvert' : tab === 'tools' ? 'styleTools' : 'styleActions';
+
+  // B2 · C3: Isolated per-wheel style with fallback to global menuStyle
+  const activeTabStyle: WheelMenuStylePref =
+    (activeTab === 'convert'
+      ? config.styleConvert
+      : activeTab === 'tools'
+        ? config.styleTools
+        : config.styleActions) ?? menuStyle;
+
   const setMode = (mode: WheelDisplayMode) => {
-    onChangeConfig((prev) => ({...prev, mode}));
+    const mk = modeKeyForTab(activeTab);
+    onChangeConfig((prev) => ({...prev, [mk]: mode}));
+  };
+
+  const setStyleForActiveTab = (nextStyle: WheelMenuStylePref) => {
+    const sk = styleKeyForTab(activeTab);
+    onChangeConfig((prev) => ({...prev, [sk]: nextStyle}));
+  };
+
+  const applyStyleToAllWheels = (nextStyle: WheelMenuStylePref) => {
+    onChangeMenuStyle?.(nextStyle);
+    onChangeConfig((prev) => ({
+      ...prev,
+      styleConvert: nextStyle,
+      styleTools: nextStyle,
+      styleActions: nextStyle,
+      styleMain: nextStyle,
+    }));
+    onShowToast?.(
+      lang === 'tr' ? 'Çark tasarımı tüm çarklara uygulandı.' : 'Wheel design applied to all wheels.'
+    );
   };
 
   const togglePinnedItem = (
@@ -137,6 +178,12 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
     }
 
     setLimitAlert(null);
+    const mk =
+      listKey === 'pinnedConvert'
+        ? 'modeConvert'
+        : listKey === 'pinnedTools'
+          ? 'modeTools'
+          : 'modeActions';
     onChangeConfig((prev) => {
       const current = (prev[listKey] ?? []).slice(0, MAX_WHEEL_SLICES);
       const exists = current.includes(itemId);
@@ -145,7 +192,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
         : [...current, itemId].slice(0, MAX_WHEEL_SLICES);
       return {
         ...prev,
-        mode: 'pinned',
+        [mk]: 'pinned',
         [listKey]: nextList,
       };
     });
@@ -157,6 +204,12 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
     e: React.MouseEvent
   ) => {
     e.stopPropagation();
+    const mk =
+      listKey === 'pinnedConvert'
+        ? 'modeConvert'
+        : listKey === 'pinnedTools'
+          ? 'modeTools'
+          : 'modeActions';
     onChangeConfig((prev) => {
       const current = [...(prev[listKey] ?? []).slice(0, MAX_WHEEL_SLICES)];
       const idx = current.indexOf(itemId);
@@ -165,7 +218,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
       current.splice(idx - 1, 0, picked);
       return {
         ...prev,
-        mode: 'pinned',
+        [mk]: 'pinned',
         [listKey]: current,
       };
     });
@@ -285,33 +338,58 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
           </button>
         </div>
 
-        {/* Scrollable Content */}
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4">
-          {/* Opened Radial Wheel Design Selector (6 styles in a 3x2 grid) */}
+        {/* Scrollable Content — D·B4: generous bottom padding above fixed footer */}
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 pt-4 pb-24">
+          {/* Top 3 Wheel Selector Tabs so Style & View Mode clearly apply per-wheel (B1·C2 & B2·C3) */}
+          <MorphTabBar
+            ariaLabel={t('CustomizeWheel', lang)}
+            tone="inset"
+            activeId={activeTab}
+            onChange={(next) => {
+              setActiveTab(next);
+              setLimitAlert(null);
+            }}
+            items={[
+              {id: 'convert', label: t('TabConvertWheel', lang), Icon: ArrowLeftRight},
+              {id: 'tools', label: t('TabToolsWheel', lang), Icon: SlidersHorizontal},
+              {id: 'actions', label: t('TabActionsWheel', lang), Icon: MoreHorizontal},
+            ]}
+          />
+
+          {/* Opened Radial Wheel Design Selector — isolated per wheel + "Tümüne Uygula" shortcut (B2·C3) */}
           {onChangeMenuStyle && (
             <div>
-              <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-semibold text-[var(--muted)]">
                   {lang === 'tr' ? 'Açılır Çark Tasarımı' : 'Opened Wheel Design'}
                 </p>
-                <span className="text-xs font-bold text-[var(--accent-text)]">
-                  {(() => {
-                    const meta =
-                      WHEEL_MENU_STYLES.find((m) => m.id === menuStyle) ?? WHEEL_MENU_STYLES[0];
-                    return lang === 'tr' ? meta.titleTr : meta.titleEn;
-                  })()}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-[var(--accent-text)]">
+                    {(() => {
+                      const meta =
+                        WHEEL_MENU_STYLES.find((m) => m.id === activeTabStyle) ?? WHEEL_MENU_STYLES[0];
+                      return lang === 'tr' ? meta.titleTr : meta.titleEn;
+                    })()}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => applyStyleToAllWheels(activeTabStyle)}
+                    className="min-h-[32px] rounded-full border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                  >
+                    {lang === 'tr' ? 'Tümüne Uygula' : 'Apply to All'}
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {WHEEL_MENU_STYLES.map((styleItem) => {
-                  const selected = menuStyle === styleItem.id;
+                  const selected = activeTabStyle === styleItem.id;
                   const styleTitle = lang === 'tr' ? styleItem.titleTr : styleItem.titleEn;
                   return (
                     <button
                       key={styleItem.id}
                       type="button"
                       aria-pressed={selected}
-                      onClick={() => onChangeMenuStyle(styleItem.id)}
+                      onClick={() => setStyleForActiveTab(styleItem.id)}
                       className={`flex min-h-[58px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.97] ${
                         selected
                           ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
@@ -335,14 +413,14 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
             </div>
           )}
 
-          {/* 3 Display Modes */}
+          {/* 3 Display Modes — isolated per wheel (B1·C2) */}
           <div>
             <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
               {t('WheelModeLabel', lang)}
             </p>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {modeCards.map(({id, title, desc, Icon}) => {
-                const active = config.mode === id;
+                const active = activeTabMode === id;
                 return (
                   <button
                     key={id}
@@ -368,7 +446,8 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
             </div>
           </div>
 
-          {/* 3 Wheel Section Tabs + Pinned Favorites Selector (Max 15 per wheel) */}
+          {/* E·C5: Hide pinned selection list & count when mode is 'all' */}
+          {activeTabMode !== 'all' && (
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold text-[var(--muted)]">
@@ -383,21 +462,40 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
               <p className="mt-1.5 text-xs font-medium text-[var(--accent)]">{limitAlert}</p>
             )}
 
-            <MorphTabBar
-              ariaLabel={t('CustomizeWheel', lang)}
-              tone="inset"
-              className="mt-2"
-              activeId={activeTab}
-              onChange={(next) => {
-                setActiveTab(next);
-                setLimitAlert(null);
-              }}
-              items={[
-                {id: 'convert', label: t('TabConvertWheel', lang), Icon: ArrowLeftRight},
-                {id: 'tools', label: t('TabToolsWheel', lang), Icon: SlidersHorizontal},
-                {id: 'actions', label: t('TabActionsWheel', lang), Icon: MoreHorizontal},
-              ]}
-            />
+            {/* B3 · C1: Quick-access Araçlar çarkı öğeleri (Stüdyo, Fotoğraf, Kitaplık, Dosya Seç, Sunucu, Link İndir) */}
+            {activeTab === 'tools' && mainWheelItems && onChangeMainWheelItems && (
+              <div className="mt-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/60 p-3">
+                <p className="mb-2 text-[11px] font-bold text-[var(--muted)]">
+                  {lang === 'tr' ? 'Hızlı Araçlar Çarkı Öğeleri' : 'Quick Tools Wheel Items'}
+                </p>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {ALL_MAIN_WHEEL_CATALOG.slice(0, 7).map((item) => {
+                    const active = mainWheelItems.includes(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          const exists = mainWheelItems.includes(item.id);
+                          const next = exists
+                            ? mainWheelItems.filter((x) => x !== item.id)
+                            : [...mainWheelItems, item.id].slice(0, MAX_WHEEL_SLICES);
+                          if (next.length > 0) onChangeMainWheelItems(next);
+                        }}
+                        className={`flex min-h-[40px] items-center justify-between gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--ink)]'
+                            : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
+                        <span className="truncate">{t(item.labelKey, lang)}</span>
+                        {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Tab Body: Convert Formats — uniform h-12 cards & pixel-aligned arrows */}
             {activeTab === 'convert' && (
@@ -545,6 +643,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
               </div>
             )}
           </div>
+          )}
 
           <p className="text-[11px] leading-relaxed text-[var(--muted)]">{t('WheelHoldHint', lang)}</p>
         </div>

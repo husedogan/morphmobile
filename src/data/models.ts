@@ -165,6 +165,13 @@ export const MAX_WHEEL_SLICES = 15;
 
 export interface WheelConfigPrefs {
   mode: WheelDisplayMode;
+  modeConvert?: WheelDisplayMode;
+  modeTools?: WheelDisplayMode;
+  modeActions?: WheelDisplayMode;
+  styleConvert?: WheelMenuStylePref;
+  styleTools?: WheelMenuStylePref;
+  styleActions?: WheelMenuStylePref;
+  styleMain?: WheelMenuStylePref;
   pinnedConvert: string[];
   pinnedTools: string[];
   pinnedActions: string[];
@@ -172,6 +179,9 @@ export interface WheelConfigPrefs {
 
 export const DEFAULT_WHEEL_CONFIG: WheelConfigPrefs = {
   mode: 'smart',
+  modeConvert: 'smart',
+  modeTools: 'smart',
+  modeActions: 'smart',
   pinnedConvert: ['pdf', 'jpg', 'png', 'webp', 'mp3', 'mp4', 'docx', 'gif'],
   pinnedTools: [
     'local:COMPRESS',
@@ -196,6 +206,54 @@ export const DEFAULT_WHEEL_CONFIG: WheelConfigPrefs = {
     'local:ZIP_CREATE',
   ],
 };
+
+export function getWheelModeForKind(
+  cfg: WheelConfigPrefs | undefined,
+  kind: 'convert' | 'tools' | 'actions'
+): WheelDisplayMode {
+  const c = cfg ?? DEFAULT_WHEEL_CONFIG;
+  if (kind === 'convert') return c.modeConvert ?? c.mode ?? 'smart';
+  if (kind === 'tools') return c.modeTools ?? c.mode ?? 'smart';
+  return c.modeActions ?? c.mode ?? 'smart';
+}
+
+export function normalizeWheelMenuStyle(raw: unknown): {
+  style: WheelMenuStylePref;
+  migratedFromAura: boolean;
+} {
+  if (raw === 'floating_petals' || raw === 'aura' || raw === 'AURA') {
+    return {style: 'eightgen', migratedFromAura: true};
+  }
+  if (
+    raw === 'classic' ||
+    raw === 'eightgen' ||
+    raw === 'crystal_ring' ||
+    raw === 'neon_orbit' ||
+    raw === 'cyber_hex' ||
+    raw === 'cinema_dial'
+  ) {
+    return {style: raw, migratedFromAura: false};
+  }
+  return {style: 'classic', migratedFromAura: false};
+}
+
+export function getWheelStyleForKind(
+  prefs: Prefs | undefined,
+  kind: 'convert' | 'tools' | 'actions' | 'main' | null
+): WheelMenuStylePref {
+  const fallback = normalizeWheelMenuStyle(prefs?.wheelMenuStyle).style;
+  const cfg = prefs?.wheelConfig;
+  if (!cfg || !kind) return fallback;
+  const raw =
+    kind === 'convert'
+      ? cfg.styleConvert
+      : kind === 'tools'
+        ? cfg.styleTools
+        : kind === 'actions'
+          ? cfg.styleActions
+          : cfg.styleMain;
+  return raw ? normalizeWheelMenuStyle(raw).style : fallback;
+}
 
 export type MainWheelCategory = 'all' | 'nav' | 'media' | 'tools';
 
@@ -312,7 +370,7 @@ export interface WheelShapeMeta {
 
 export type WheelMenuStylePref =
   | 'classic'
-  | 'floating_petals'
+  | 'eightgen'
   | 'cyber_hex'
   | 'neon_orbit'
   | 'cinema_dial'
@@ -470,11 +528,11 @@ export const WHEEL_MENU_STYLES: readonly WheelMenuStyleMeta[] = [
     descEn: 'Clean radial slices with gradient focus',
   },
   {
-    id: 'floating_petals',
-    titleTr: 'Aura',
-    titleEn: 'Aura',
-    descTr: 'Çift kenarlı zarif mat halka ve yumuşak iç ışıma',
-    descEn: 'Dual-rim matte halo with soft inner luminance',
+    id: 'eightgen',
+    titleTr: '8gen',
+    titleEn: '8gen',
+    descTr: 'Sekizgen iç halka, düz kenar ve keskin açılı kılavuzlar',
+    descEn: 'Octagonal inner ring with flat edges and crisp angled guides',
   },
   {
     id: 'crystal_ring',

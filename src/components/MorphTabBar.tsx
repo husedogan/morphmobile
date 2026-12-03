@@ -128,13 +128,16 @@ export function MorphTabBar<T extends string>({
   dense = false,
   navMode = false,
   expandAllOnWide = true,
-  alwaysShowLabels = false,
-  equalWidth = false,
+  alwaysShowLabels,
+  equalWidth,
   customTheme,
 }: MorphTabBarProps<T>) {
   const mode = useGlobalTabTransition(transitionMode);
   const isWide = useIsWideViewport();
-  const showAllLabels = alwaysShowLabels || (expandAllOnWide && isWide);
+  // C6 & C7: Persistent tab labels and equal weight=1 widths by default for 2–4 tabs
+  const effectiveAlwaysShowLabels = alwaysShowLabels ?? items.length <= 4;
+  const effectiveEqualWidth = equalWidth ?? items.length <= 4;
+  const showAllLabels = effectiveAlwaysShowLabels || (expandAllOnWide && isWide);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const pillRef = useRef<HTMLSpanElement | null>(null);
   const btnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -364,7 +367,7 @@ export function MorphTabBar<T extends string>({
         const active = activeId === item.id;
         const labelExpanded = active || showAllLabels;
         const Icon = item.Icon;
-        const activePad = equalWidth
+        const activePad = effectiveEqualWidth
           ? 'px-2 py-1.5 sm:px-3'
           : showAllLabels
             ? dense
@@ -375,7 +378,7 @@ export function MorphTabBar<T extends string>({
               : compact
                 ? 'px-2.5 sm:px-3.5'
                 : 'px-3.5 sm:px-4';
-        const inactivePad = equalWidth
+        const inactivePad = effectiveEqualWidth
           ? 'px-2 py-1.5 sm:px-3'
           : showAllLabels
             ? dense
@@ -387,7 +390,7 @@ export function MorphTabBar<T extends string>({
         const showSolidOnButton = active && !useSlidingPill;
 
         const btnStyle: React.CSSProperties = {
-          flex: equalWidth
+          flex: effectiveEqualWidth
             ? '1 1 0%'
             : showAllLabels
               ? dense
@@ -396,7 +399,7 @@ export function MorphTabBar<T extends string>({
               : active
                 ? '0 0 auto'
                 : '1 1 auto',
-          transition: equalWidth ? 'background-color 240ms ease-out, color 200ms ease-out' : buttonTransition,
+          transition: effectiveEqualWidth ? 'background-color 240ms ease-out, color 200ms ease-out' : buttonTransition,
           ...(customTheme
             ? {
                 backgroundColor: showSolidOnButton ? customTheme.accent : 'transparent',

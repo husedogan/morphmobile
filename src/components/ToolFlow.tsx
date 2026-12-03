@@ -33,6 +33,7 @@ import {
   Layers,
   LayoutGrid,
   Link2,
+  Loader2,
   Maximize2,
   Minimize2,
   Minus,
@@ -1379,6 +1380,7 @@ const ConfigShell: React.FC<{
   children,
 }) => {
   const [pdfReaderOpen, setPdfReaderOpen] = useState(false);
+  const [exportPending, setExportPending] = useState(false);
 
   return (
     <div className="mx-auto w-full max-w-2xl px-4 pb-28 pt-4 sm:px-6">
@@ -1439,14 +1441,28 @@ const ConfigShell: React.FC<{
         }
       />
       <div className="mt-5 space-y-5">{children}</div>
-      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/95 px-4 px-safe py-3 pb-safe backdrop-blur-md lg:static lg:mt-6 lg:border-0 lg:bg-transparent lg:p-0 [@media(max-height:500px)]:static [@media(max-height:500px)]:mt-4 [@media(max-height:500px)]:border-0 [@media(max-height:500px)]:bg-transparent [@media(max-height:500px)]:p-0">
+      {/* D·B1: Horizontal margin 24dp (px-6), 50dp height, rounded-2xl (never 0px glued to screen edge) */}
+      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/95 px-6 px-safe py-3 pb-safe backdrop-blur-md lg:static lg:mt-6 lg:border-0 lg:bg-transparent lg:p-0 [@media(max-height:500px)]:static [@media(max-height:500px)]:mt-4 [@media(max-height:500px)]:border-0 [@media(max-height:500px)]:bg-transparent [@media(max-height:500px)]:p-0">
         <div className="mx-auto max-w-2xl">
           <button
             type="button"
-            onClick={onExport}
-            className="morph-accent-btn flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl text-sm font-semibold shadow-lg transition-transform active:scale-[0.98]"
+            disabled={exportPending}
+            onClick={() => {
+              if (exportPending) return;
+              setExportPending(true);
+              try {
+                onExport();
+              } finally {
+                window.setTimeout(() => setExportPending(false), 1200);
+              }
+            }}
+            className="morph-accent-btn flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl px-5 text-sm font-semibold shadow-lg transition-transform active:scale-[0.98] disabled:pointer-events-none disabled:opacity-60"
           >
-            <Check className="h-4 w-4" />
+            {exportPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Check className="h-4 w-4" />
+            )}
             <span>{exportLabel ?? t('Export', lang)}</span>
           </button>
         </div>

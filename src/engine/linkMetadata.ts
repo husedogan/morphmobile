@@ -1,5 +1,5 @@
 import {CapacitorHttp} from '@capacitor/core';
-import {BROWSER_USER_AGENT} from './mediaUrlResolver';
+import {BROWSER_USER_AGENT, extractMetaTag} from './mediaUrlResolver';
 import {
   MorphEnginesNative,
   NativeProbedAudioFormat,
@@ -19,6 +19,7 @@ export interface LinkMediaMeta {
   videoId?: string;
   videoFormats?: NativeProbedVideoFormat[];
   audioFormats?: NativeProbedAudioFormat[];
+  metaUnavailable?: boolean;
 }
 
 export interface SponsorBlockSegment {
@@ -179,16 +180,30 @@ export type SmartContentKind =
   | 'post'
   | 'file';
 
+export type LinkKind =
+  | 'POST'
+  | 'SHORTS'
+  | 'VIDEO'
+  | 'PLAYLIST'
+  | 'DIRECT_FILE'
+  | 'SOCIAL'
+  | 'AUDIO'
+  | 'WEB';
+
+export type DownloadFormatOption = 'video' | 'audio' | 'thumbnail' | 'file';
+
 export interface SmartLinkAnalysis {
   valid: boolean;
   normalizedUrl: string;
   platformId: SmartPlatformId;
   platformName: string;
+  linkKind?: LinkKind;
   contentKind: SmartContentKind;
   contentTypeTr: string;
   contentTypeEn: string;
   accentHex: string;
-  suggestedFormat: 'video' | 'audio' | 'thumbnail' | 'file';
+  suggestedFormat: DownloadFormatOption;
+  allowedFormats?: DownloadFormatOption[];
   badgeText?: string;
   videoId?: string;
   host: string;
@@ -196,6 +211,26 @@ export interface SmartLinkAnalysis {
   hintEn?: string;
   verifiedMedia?: boolean;
   fixedSourceQuality?: boolean;
+}
+
+export function resolveLinkKind(rawUrl: string): LinkKind {
+  const analysis = analyzeSmartLink(rawUrl);
+  if (!analysis) return 'WEB';
+  if (analysis.linkKind) return analysis.linkKind;
+  if (
+    analysis.platformId === 'direct_video' ||
+    analysis.platformId === 'direct_audio' ||
+    analysis.platformId === 'direct_image' ||
+    analysis.platformId === 'direct_file'
+  ) {
+    return 'DIRECT_FILE';
+  }
+  if (analysis.contentKind === 'playlist') return 'PLAYLIST';
+  if (analysis.contentKind === 'short') return 'SHORTS';
+  if (analysis.contentKind === 'post') return 'POST';
+  if (analysis.contentKind === 'audio') return 'AUDIO';
+  if (analysis.contentKind === 'video' || analysis.contentKind === 'live') return 'VIDEO';
+  return 'WEB';
 }
 
 export interface LinkInputValidationResult {
@@ -251,105 +286,31 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
   // Preserve signed/expiring query tokens verbatim instead of letting URL.toString() re-encode parameters
   const normalizedUrl = candidate;
 
-  // 1. Direct media / file extensions
-  const extMatch = path.match(/\.([a-z0-9]{2,5})$/i);
-  const ext = extMatch?.[1]?.toLowerCase() || '';
-  if (['mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi', 'm3u8', 'mpd'].includes(ext)) {
-    const isAdaptive = ext === 'm3u8' || ext === 'mpd';
-    return {
-      valid: true,
-      normalizedUrl,
-      platformId: 'direct_video',
-      platformName: host,
-      contentKind: 'video',
-      contentTypeTr: isAdaptive ? 'Canlı / HLS Akışı' : `Doğrudan Video (${ext.toUpperCase()})`,
-      contentTypeEn: isAdaptive ? 'HLS / DASH Stream' : `Direct Video (${ext.toUpperCase()})`,
-      accentHex: '#38BDF8',
-      suggestedFormat: 'video',
-      badgeText: ext.toUpperCase(),
-      host,
-      verifiedMedia: true,
-      fixedSourceQuality: !isAdaptive,
-    };
-  }
-  if (['mp3', 'm4a', 'wav', 'ogg', 'flac', 'aac', 'opus'].includes(ext)) {
-    return {
-      valid: true,
-      normalizedUrl,
-      platformId: 'direct_audio',
-      platformName: host,
-      contentKind: 'audio',
-      contentTypeTr: `Doğrudan Ses (${ext.toUpperCase()})`,
-      contentTypeEn: `Direct Audio (${ext.toUpperCase()})`,
-      accentHex: '#34D399',
-      suggestedFormat: 'audio',
-      badgeText: ext.toUpperCase(),
-      host,
-      verifiedMedia: true,
-      fixedSourceQuality: true,
-    };
-  }
-  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'svg'].includes(ext)) {
-    return {
-      valid: true,
-      normalizedUrl,
-      platformId: 'direct_image',
-      platformName: host,
-      contentKind: 'image',
-      contentTypeTr: `Doğrudan Görsel (${ext.toUpperCase()})`,
-      contentTypeEn: `Direct Image (${ext.toUpperCase()})`,
-      accentHex: '#F472B6',
-      suggestedFormat: 'thumbnail',
-      badgeText: ext.toUpperCase(),
-      host,
-      verifiedMedia: true,
-      fixedSourceQuality: true,
-    };
-  }
-  if (
-    [
-      'pdf',
-      'zip',
-      'rar',
-      '7z',
-      'tar',
-      'gz',
-      'bz2',
-      'xz',
-      'docx',
-      'xlsx',
-      'pptx',
-      'txt',
-      'csv',
-      'json',
-      'epub',
-      'apk',
-      'exe',
-      'msi',
-      'dmg',
-      'iso',
-    ].includes(ext)
-  ) {
-    return {
-      valid: true,
-      normalizedUrl,
-      platformId: 'direct_file',
-      platformName: host,
-      contentKind: 'file',
-      contentTypeTr: `Doğrudan Dosya (${ext.toUpperCase()})`,
-      contentTypeEn: `Direct File (${ext.toUpperCase()})`,
-      accentHex: '#A78BFA',
-      suggestedFormat: 'file',
-      badgeText: ext.toUpperCase(),
-      host,
-      verifiedMedia: true,
-      fixedSourceQuality: true,
-    };
-  }
-
-  // 2. YouTube & YouTube Music
+  // 1. YouTube & YouTube Music (checked BEFORE direct-file extensions so recognized platforms never hit direct-file)
   if (host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtube-nocookie.com') {
     const isMusic = host === 'music.youtube.com';
+    const isPost = path.includes('/post/') || path.includes('/community');
+    if (isPost) {
+      return {
+        valid: true,
+        normalizedUrl,
+        platformId: 'youtube',
+        platformName: 'YouTube',
+        linkKind: 'POST',
+        contentKind: 'post',
+        contentTypeTr: 'Gönderi',
+        contentTypeEn: 'Post',
+        accentHex: '#FF0033',
+        suggestedFormat: 'thumbnail',
+        allowedFormats: ['thumbnail'],
+        badgeText: 'POST',
+        host,
+        verifiedMedia: true,
+        fixedSourceQuality: true,
+        hintTr: 'Bu bağlantı bir gönderi; yalnızca kapak görseli indirilebilir.',
+        hintEn: 'This link is a post; only the cover image can be downloaded.',
+      };
+    }
     const videoId =
       host === 'youtu.be'
         ? u.pathname.replace(/^\//, '').split('/')[0] || undefined
@@ -362,11 +323,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
         normalizedUrl,
         platformId: 'youtube_music',
         platformName: 'YouTube Music',
+        linkKind: u.searchParams.has('list') && !videoId ? 'PLAYLIST' : 'AUDIO',
         contentKind: 'audio',
         contentTypeTr: u.searchParams.has('list') && !videoId ? 'Müzik Listesi' : 'Müzik Parçası',
         contentTypeEn: u.searchParams.has('list') && !videoId ? 'Music Playlist' : 'Music Track',
         accentHex: '#FF0033',
         suggestedFormat: 'audio',
+        allowedFormats: ['audio', 'video', 'thumbnail'],
         badgeText: 'MUSIC',
         videoId,
         host,
@@ -378,11 +341,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
         normalizedUrl,
         platformId: 'youtube',
         platformName: 'YouTube',
+        linkKind: 'SHORTS',
         contentKind: 'short',
         contentTypeTr: 'Shorts Videosu',
         contentTypeEn: 'YouTube Shorts',
         accentHex: '#FF0033',
         suggestedFormat: 'video',
+        allowedFormats: ['video', 'audio', 'thumbnail'],
         badgeText: 'SHORTS',
         videoId,
         host,
@@ -394,11 +359,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
         normalizedUrl,
         platformId: 'youtube',
         platformName: 'YouTube',
+        linkKind: 'VIDEO',
         contentKind: 'live',
         contentTypeTr: 'Canlı Yayın / Kayıt',
         contentTypeEn: 'Live Stream / VOD',
         accentHex: '#FF0033',
         suggestedFormat: 'video',
+        allowedFormats: ['video', 'audio', 'thumbnail'],
         badgeText: 'LIVE',
         videoId,
         host,
@@ -410,11 +377,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
         normalizedUrl,
         platformId: 'youtube',
         platformName: 'YouTube',
+        linkKind: 'PLAYLIST',
         contentKind: 'playlist',
         contentTypeTr: 'Oynatma Listesi',
         contentTypeEn: 'Playlist',
         accentHex: '#FF0033',
         suggestedFormat: 'video',
+        allowedFormats: ['video', 'audio', 'thumbnail'],
         badgeText: 'LIST',
         videoId,
         host,
@@ -428,11 +397,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       normalizedUrl,
       platformId: 'youtube',
       platformName: 'YouTube',
+      linkKind: 'VIDEO',
       contentKind: 'video',
       contentTypeTr: 'Video',
       contentTypeEn: 'Video',
       accentHex: '#FF0033',
       suggestedFormat: 'video',
+      allowedFormats: ['video', 'audio', 'thumbnail'],
       badgeText: 'HD',
       videoId,
       host,
@@ -448,11 +419,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
         normalizedUrl,
         platformId: 'instagram',
         platformName: 'Instagram',
+        linkKind: 'SOCIAL',
         contentKind: 'short',
         contentTypeTr: 'Reels Videosu',
         contentTypeEn: 'Instagram Reels',
         accentHex: '#E1306C',
         suggestedFormat: 'video',
+        allowedFormats: ['video', 'audio', 'thumbnail'],
         badgeText: 'REELS',
         host,
       };
@@ -463,11 +436,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
         normalizedUrl,
         platformId: 'instagram',
         platformName: 'Instagram',
+        linkKind: 'SOCIAL',
         contentKind: 'story',
         contentTypeTr: 'Hikaye (Story)',
         contentTypeEn: 'Story',
         accentHex: '#E1306C',
         suggestedFormat: 'video',
+        allowedFormats: ['video', 'audio', 'thumbnail'],
         badgeText: 'STORY',
         host,
         hintTr: 'Hikayeler hesap girişi veya yedek indirici (Cobalt/çerez) gerektirebilir.',
@@ -480,11 +455,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
         normalizedUrl,
         platformId: 'instagram',
         platformName: 'Instagram',
+        linkKind: 'SOCIAL',
         contentKind: 'video',
         contentTypeTr: 'IGTV Videosu',
         contentTypeEn: 'IGTV Video',
         accentHex: '#E1306C',
         suggestedFormat: 'video',
+        allowedFormats: ['video', 'audio', 'thumbnail'],
         badgeText: 'IGTV',
         host,
       };
@@ -494,11 +471,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       normalizedUrl,
       platformId: 'instagram',
       platformName: 'Instagram',
+      linkKind: 'SOCIAL',
       contentKind: 'post',
       contentTypeTr: path.includes('/p/') || path.includes('/share/') ? 'Gönderi (Video / Fotoğraf)' : 'Instagram İçeriği',
       contentTypeEn: path.includes('/p/') || path.includes('/share/') ? 'Post (Video / Photo)' : 'Instagram Content',
       accentHex: '#E1306C',
       suggestedFormat: 'video',
+      allowedFormats: ['video', 'audio', 'thumbnail'],
       badgeText: 'POST',
       host,
     };
@@ -512,11 +491,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       normalizedUrl,
       platformId: 'tiktok',
       platformName: 'TikTok',
+      linkKind: 'SOCIAL',
       contentKind: isPhoto ? 'image' : 'short',
       contentTypeTr: isPhoto ? 'Fotoğraf Slaytı' : 'Kısa Video (Filigransız)',
       contentTypeEn: isPhoto ? 'Photo Slideshow' : 'Short Video (No Watermark)',
       accentHex: '#25F4EE',
       suggestedFormat: isPhoto ? 'thumbnail' : 'video',
+      allowedFormats: ['video', 'audio', 'thumbnail'],
       badgeText: isPhoto ? 'SLIDE' : 'VIDEO',
       host,
     };
@@ -530,11 +511,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       normalizedUrl,
       platformId: 'twitter',
       platformName: 'X (Twitter)',
+      linkKind: 'SOCIAL',
       contentKind: isSpace ? 'audio' : 'post',
       contentTypeTr: isSpace ? 'Sesli Alan (Space)' : 'Gönderi / Video',
       contentTypeEn: isSpace ? 'Audio Space' : 'Post / Video',
       accentHex: '#94A3B8',
       suggestedFormat: isSpace ? 'audio' : 'video',
+      allowedFormats: ['video', 'audio', 'thumbnail'],
       badgeText: isSpace ? 'SPACE' : 'MEDIA',
       host,
     };
@@ -587,11 +570,13 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
       normalizedUrl,
       platformId: 'reddit',
       platformName: 'Reddit',
+      linkKind: 'SOCIAL',
       contentKind: host === 'v.redd.it' ? 'video' : 'post',
       contentTypeTr: host === 'v.redd.it' ? 'Reddit Videosu' : 'Gönderi / Medya',
       contentTypeEn: host === 'v.redd.it' ? 'Reddit Video' : 'Post / Media',
       accentHex: '#FF4500',
       suggestedFormat: 'video',
+      allowedFormats: ['video', 'audio', 'thumbnail'],
       badgeText: 'POST',
       host,
     };
@@ -786,12 +771,113 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
     };
   }
 
+  // 14.5 Direct media / file extensions (only when URL is NOT a recognized social/video/cloud platform — Y2)
+  const extMatch = path.match(/\.([a-z0-9]{2,5})$/i);
+  const ext = extMatch?.[1]?.toLowerCase() || '';
+  if (['mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi', 'm3u8', 'mpd'].includes(ext)) {
+    const isAdaptive = ext === 'm3u8' || ext === 'mpd';
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'direct_video',
+      platformName: host,
+      linkKind: 'DIRECT_FILE',
+      contentKind: 'video',
+      contentTypeTr: isAdaptive ? 'Canlı / HLS Akışı' : `Doğrudan Video (${ext.toUpperCase()})`,
+      contentTypeEn: isAdaptive ? 'HLS / DASH Stream' : `Direct Video (${ext.toUpperCase()})`,
+      accentHex: '#38BDF8',
+      suggestedFormat: 'video',
+      badgeText: ext.toUpperCase(),
+      host,
+      verifiedMedia: true,
+      fixedSourceQuality: !isAdaptive,
+    };
+  }
+  if (['mp3', 'm4a', 'wav', 'ogg', 'flac', 'aac', 'opus'].includes(ext)) {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'direct_audio',
+      platformName: host,
+      linkKind: 'DIRECT_FILE',
+      contentKind: 'audio',
+      contentTypeTr: `Doğrudan Ses (${ext.toUpperCase()})`,
+      contentTypeEn: `Direct Audio (${ext.toUpperCase()})`,
+      accentHex: '#34D399',
+      suggestedFormat: 'audio',
+      badgeText: ext.toUpperCase(),
+      host,
+      verifiedMedia: true,
+      fixedSourceQuality: true,
+    };
+  }
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'svg'].includes(ext)) {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'direct_image',
+      platformName: host,
+      linkKind: 'DIRECT_FILE',
+      contentKind: 'image',
+      contentTypeTr: `Doğrudan Görsel (${ext.toUpperCase()})`,
+      contentTypeEn: `Direct Image (${ext.toUpperCase()})`,
+      accentHex: '#F472B6',
+      suggestedFormat: 'thumbnail',
+      badgeText: ext.toUpperCase(),
+      host,
+      verifiedMedia: true,
+      fixedSourceQuality: true,
+    };
+  }
+  if (
+    [
+      'pdf',
+      'zip',
+      'rar',
+      '7z',
+      'tar',
+      'gz',
+      'bz2',
+      'xz',
+      'docx',
+      'xlsx',
+      'pptx',
+      'txt',
+      'csv',
+      'json',
+      'epub',
+      'apk',
+      'exe',
+      'msi',
+      'dmg',
+      'iso',
+    ].includes(ext)
+  ) {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'direct_file',
+      platformName: host,
+      linkKind: 'DIRECT_FILE',
+      contentKind: 'file',
+      contentTypeTr: `Doğrudan Dosya (${ext.toUpperCase()})`,
+      contentTypeEn: `Direct File (${ext.toUpperCase()})`,
+      accentHex: '#A78BFA',
+      suggestedFormat: 'file',
+      badgeText: ext.toUpperCase(),
+      host,
+      verifiedMedia: true,
+      fixedSourceQuality: true,
+    };
+  }
+
   // 15. Generic web link — domain/URL parsed cleanly, but playable/direct media NOT yet verified
   return {
     valid: true,
     normalizedUrl,
     platformId: 'web',
     platformName: host,
+    linkKind: 'WEB',
     contentKind: 'video',
     contentTypeTr: 'Web Sayfası (Doğrulanmadı)',
     contentTypeEn: 'Webpage (Unverified)',
@@ -891,7 +977,74 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
     };
   }
 
+  const analysis = analyzeSmartLink(url);
+  const isPostLink = analysis?.linkKind === 'POST';
+
+  // YouTube Community / Post links: fetch og:title & og:image directly (skip NewPipe/noembed which fail on posts)
+  if (isPostLink) {
+    try {
+      let html = '';
+      if (isNativeApp()) {
+        const res = await CapacitorHttp.get({
+          url,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8',
+          },
+          connectTimeout: 10_000,
+          readTimeout: 12_000,
+          responseType: 'text',
+        });
+        if (res.status >= 200 && res.status < 400 && typeof res.data === 'string') {
+          html = res.data;
+        }
+      } else {
+        const res = await fetch(url, {signal});
+        if (res.ok) {
+          html = await res.text();
+        }
+      }
+      if (html) {
+        const rawOgTitle =
+          extractMetaTag(html, ['og:title', 'twitter:title']) ||
+          html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim() ||
+          '';
+        const rawOgDesc = extractMetaTag(html, ['og:description', 'twitter:description']) || '';
+        const rawOgImage = extractMetaTag(html, ['og:image', 'twitter:image']) || undefined;
+        const cleanTitle = rawOgTitle
+          .replace(/\s*-\s*YouTube\s*$/i, '')
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/&amp;/g, '&')
+          .trim();
+        const bestTitle = cleanTitle || rawOgDesc.trim().slice(0, 110);
+        if (bestTitle || rawOgImage) {
+          return {
+            url,
+            title: bestTitle,
+            author: cleanTitle && rawOgDesc && bestTitle !== cleanTitle ? cleanTitle : platform,
+            platform,
+            thumbnailUrl: rawOgImage,
+            metaUnavailable: !bestTitle && !rawOgImage,
+          };
+        }
+      }
+    } catch {
+      // Fall through to honest unavailable state
+    }
+    return {
+      url,
+      title: '',
+      author: '',
+      platform,
+      metaUnavailable: true,
+    };
+  }
+
   const supportsNewPipeProbe =
+    !isPostLink &&
     /(youtube\.com|youtu\.be|music\.youtube\.com|soundcloud\.com|bandcamp\.com|media\.ccc\.de)/i.test(url);
 
   const probeNewPipeSafe = async () => {
@@ -917,36 +1070,79 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
     }
   };
 
-  // Run noembed and native NewPipe format probe in parallel on Android so duration & real formats load fast
+  // Run oEmbed/noembed and native NewPipe format probe in parallel on Android so Shorts & Video metadata + duration load fast
   const nativeProbeTask = probeNewPipeSafe();
+  const oembedTargetUrl =
+    videoId && (platform === 'YouTube' || platform === 'YouTube Music')
+      ? `https://www.youtube.com/watch?v=${videoId}`
+      : url;
 
   let baseMeta: LinkMediaMeta | null = null;
-  // Try noembed (CORS-friendly aggregator for YouTube, Vimeo, SoundCloud, TikTok, Reddit, Flickr)
-  try {
-    const res = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(url)}`, {signal});
-    if (res.ok) {
-      const data = (await res.json()) as {
-        title?: string;
-        author_name?: string;
-        thumbnail_url?: string;
-        provider_name?: string;
-        error?: string;
-      };
-      if (!data.error && (data.title || data.thumbnail_url)) {
+  // 1) Try official YouTube oEmbed first for YouTube/Shorts (handles /shorts/ reliably via watch?v= normalization)
+  if (videoId && (platform === 'YouTube' || platform === 'YouTube Music')) {
+    try {
+      const ytOembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(oembedTargetUrl)}&format=json`;
+      let data: {title?: string; author_name?: string; thumbnail_url?: string; provider_name?: string} | null = null;
+      if (isNativeApp()) {
+        const res = await CapacitorHttp.get({
+          url: ytOembedUrl,
+          headers: {Accept: 'application/json', 'User-Agent': BROWSER_USER_AGENT},
+          connectTimeout: 8_000,
+          readTimeout: 8_000,
+          responseType: 'json',
+        });
+        if (res.status >= 200 && res.status < 300 && res.data) {
+          data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+        }
+      } else {
+        const res = await fetch(ytOembedUrl, {signal});
+        if (res.ok) data = (await res.json()) as typeof data;
+      }
+      if (data && (data.title || data.thumbnail_url)) {
         baseMeta = {
           url,
-          title: data.title || url,
-          author: data.author_name || data.provider_name || platform,
+          title: data.title?.trim() || '',
+          author: data.author_name?.trim() || platform,
           platform: data.provider_name || platform,
           thumbnailUrl:
             data.thumbnail_url ||
-            (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : undefined),
+            `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
           videoId,
         };
       }
+    } catch {
+      // Fallback to noembed below
     }
-  } catch {
-    // fallback below
+  }
+
+  // 2) Try noembed (CORS-friendly aggregator for YouTube, Vimeo, SoundCloud, TikTok, Reddit, Flickr)
+  if (!baseMeta) {
+    try {
+      const res = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(oembedTargetUrl)}`, {signal});
+      if (res.ok) {
+        const data = (await res.json()) as {
+          title?: string;
+          author_name?: string;
+          thumbnail_url?: string;
+          provider_name?: string;
+          error?: string;
+        };
+        if (!data.error && (data.title || data.thumbnail_url)) {
+          baseMeta = {
+            url,
+            title: data.title?.trim() || '',
+            author: data.author_name || data.provider_name || platform,
+            platform: data.provider_name || platform,
+            thumbnailUrl:
+              data.thumbnail_url ||
+              (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : undefined),
+            videoId,
+          };
+        }
+      }
+    } catch {
+      // fallback below
+    }
   }
 
   const nativeProbe = await nativeProbeTask;
@@ -957,9 +1153,10 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
         : undefined;
     const videoFormats = Array.isArray(nativeProbe.videoFormats) ? nativeProbe.videoFormats : undefined;
     const audioFormats = Array.isArray(nativeProbe.audioFormats) ? nativeProbe.audioFormats : undefined;
+    const resolvedTitle = nativeProbe.title?.trim() || baseMeta?.title || '';
     return {
       url,
-      title: nativeProbe.title?.trim() || baseMeta?.title || (videoId ? `YouTube Video (${videoId})` : url),
+      title: resolvedTitle,
       author: nativeProbe.uploader?.trim() || baseMeta?.author || platform,
       platform: baseMeta?.platform || platform,
       thumbnailUrl:
@@ -970,6 +1167,7 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
       videoId,
       videoFormats: videoFormats && videoFormats.length > 0 ? videoFormats : undefined,
       audioFormats: audioFormats && audioFormats.length > 0 ? audioFormats : undefined,
+      metaUnavailable: !resolvedTitle,
     };
   }
 
@@ -978,19 +1176,21 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
   if (videoId) {
     return {
       url,
-      title: `YouTube Video (${videoId})`,
+      title: '',
       author: 'YouTube',
       platform,
       thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
       videoId,
+      metaUnavailable: true,
     };
   }
 
   return {
     url,
-    title: url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 72),
-    author: platform,
+    title: '',
+    author: '',
     platform,
+    metaUnavailable: true,
   };
 }
 

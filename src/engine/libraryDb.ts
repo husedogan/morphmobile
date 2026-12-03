@@ -1,5 +1,12 @@
 import {Directory} from '@capacitor/filesystem';
-import {DEFAULT_MAIN_WHEEL_ITEMS, DEFAULT_WHEEL_CONFIG, ExportItem, Prefs} from '../data/models';
+import {
+  DEFAULT_MAIN_WHEEL_ITEMS,
+  DEFAULT_WHEEL_CONFIG,
+  ExportItem,
+  Prefs,
+  WheelConfigPrefs,
+  normalizeWheelMenuStyle,
+} from '../data/models';
 import {MorphEnginesNative} from './morphEnginesBridge';
 import {isNativeApp} from './nativeBridge';
 
@@ -140,9 +147,32 @@ export function loadPrefs(): Prefs {
       Array.isArray(parsed.mainWheelItems) && parsed.mainWheelItems.length > 0 && !isAccidental8
         ? parsed.mainWheelItems
         : DEFAULT_MAIN_WHEEL_ITEMS;
+    const rawWc: Partial<WheelConfigPrefs> = parsed.wheelConfig ?? {};
+    const legacyMode = rawWc.mode ?? DEFAULT_WHEEL_CONFIG.mode;
+    const normGlobalStyle = normalizeWheelMenuStyle(parsed.wheelMenuStyle);
+    const normStyleConvert = rawWc.styleConvert ? normalizeWheelMenuStyle(rawWc.styleConvert) : null;
+    const normStyleTools = rawWc.styleTools ? normalizeWheelMenuStyle(rawWc.styleTools) : null;
+    const normStyleActions = rawWc.styleActions ? normalizeWheelMenuStyle(rawWc.styleActions) : null;
+    const normStyleMain = rawWc.styleMain ? normalizeWheelMenuStyle(rawWc.styleMain) : null;
+    const anyAuraMigrated =
+      normGlobalStyle.migratedFromAura ||
+      Boolean(normStyleConvert?.migratedFromAura) ||
+      Boolean(normStyleTools?.migratedFromAura) ||
+      Boolean(normStyleActions?.migratedFromAura) ||
+      Boolean(normStyleMain?.migratedFromAura);
+    if (anyAuraMigrated) {
+      try {
+        if (!localStorage.getItem('morph_aura_migrated_shown_v1331')) {
+          localStorage.setItem('morph_aura_migrated_pending_v1331', '1');
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
     return {
       ...DEFAULT_PREFS,
       ...parsed,
+      wheelMenuStyle: normGlobalStyle.style,
       showQuickWheel: parsed.showQuickWheel !== false,
       devCloudEasterEggEnabled: parsed.devCloudEasterEggEnabled !== false,
       mainWheelItems,
@@ -153,7 +183,15 @@ export function loadPrefs(): Prefs {
       proShowClipboardBanner,
       wheelConfig: {
         ...DEFAULT_WHEEL_CONFIG,
-        ...(parsed.wheelConfig ?? {}),
+        ...rawWc,
+        mode: legacyMode,
+        modeConvert: rawWc.modeConvert ?? legacyMode,
+        modeTools: rawWc.modeTools ?? legacyMode,
+        modeActions: rawWc.modeActions ?? legacyMode,
+        styleConvert: normStyleConvert?.style,
+        styleTools: normStyleTools?.style,
+        styleActions: normStyleActions?.style,
+        styleMain: normStyleMain?.style,
       },
     };
   } catch {

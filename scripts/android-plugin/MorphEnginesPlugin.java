@@ -155,6 +155,11 @@ public class MorphEnginesPlugin extends Plugin {
     public void load() {
         super.load();
         activePluginRef = new WeakReference<>(this);
+        Context ctx = getContext();
+        if (ctx != null) {
+            final Context appCtx = ctx.getApplicationContext();
+            executor.execute(() -> cleanupOrphanMorphParts(appCtx));
+        }
     }
 
     @PluginMethod
@@ -1542,8 +1547,68 @@ public class MorphEnginesPlugin extends Plugin {
         }
     }
 
-    private static void notifyDownloadCompleteSafe(Context appCtx, String fileName) {
+    private int cleanupOrphanMorphParts(Context appCtx) {
+        if (appCtx == null || !diskJobs.isEmpty()) return 0;
+        int removed = 0;
+        try {
+            List<File> dirsToScan = new ArrayList<>();
+            dirsToScan.add(getPublicMorphDir(appCtx));
+            try {
+                File dlMorph = new File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "Morph"
+                );
+                dirsToScan.add(dlMorph);
+            } catch (Throwable ignored) {
+            }
+            for (File dir : dirsToScan) {
+                if (dir == null || !dir.exists() || !dir.isDirectory()) continue;
+                File[] parts = dir.listFiles((d, name) -> name != null && name.toLowerCase(Locale.ROOT).endsWith(".morphpart"));
+                if (parts != null) {
+                    for (File p : parts) {
+                        if (p != null && p.isFile() && p.delete()) {
+                            removed++;
+                        }
+                    }
+                }
+            }
+            File cacheDir = appCtx.getCacheDir();
+            if (cacheDir != null && cacheDir.exists()) {
+                File[] metas = cacheDir.listFiles((d, name) -> name != null && name.matches("^morphpart-[a-f0-9]{8,32}\\.json$"));
+                if (metas != null) {
+                    for (File mf : metas) {
+                        if (mf != null && mf.isFile() && mf.delete()) {
+                            removed++;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return removed;
+    }
+
+    @PluginMethod
+    public void cleanupOrphanPartialDownloads(PluginCall call) {
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx == null) {
+            JSObject ret = new JSObject();
+            ret.put("removed", 0);
+            call.resolve(ret);
+            return;
+        }
+        executor.execute(() -> {
+            int removed = cleanupOrphanMorphParts(appCtx);
+            JSObject ret = new JSObject();
+            ret.put("removed", removed);
+            call.resolve(ret);
+        });
+    }
+
+    private void notifyDownloadCompleteSafe(Context appCtx, String fileName) {
         if (appCtx == null) return;
+        // Y1: Clean up any temporary .morphpart / morphpart-*.json files left after successful download/mux
+        cleanupOrphanMorphParts(appCtx);
         try {
             Class<?> svcClass = resolveDownloadServiceClass(appCtx);
             Intent intent = new Intent(appCtx, svcClass);
@@ -3019,6 +3084,10 @@ public class MorphEnginesPlugin extends Plugin {
 
                 File finalDest = uniqueDestinationFile(docsMorph, resolvedName);
                 moveOrCopyFile(partFile, finalDest);
+                if (partFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    partFile.delete();
+                }
                 if (metaFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored
                     metaFile.delete();

@@ -1203,9 +1203,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {/* 2. Theme & Language — Unified Hairline Card with Segmented Tracks */}
           <section className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
             <div className="p-4">
-              <p className="mb-2 text-xs font-bold text-[var(--ink)]">
-                {lang === 'tr' ? 'Tema' : 'Theme'}
-              </p>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[var(--ink)]">
+                  {lang === 'tr' ? 'Tema' : 'Theme'}
+                </p>
+                <span className="rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--accent-text)]">
+                  {(() => {
+                    const p = THEME_PRESETS.find((x) => x.id === prefs.preset) ?? THEME_PRESETS[0];
+                    return lang === 'tr' ? p.nameTr : p.nameEn;
+                  })()}
+                </span>
+              </div>
               <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
                 {(
                   [
@@ -1221,7 +1229,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onChangePrefs((p) => ({...p, theme: opt.id}))}
-                      className={`min-h-[40px] rounded-lg border px-2 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                      className={`min-h-[48px] rounded-lg border px-2 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                           : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1250,7 +1258,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onChangePrefs((p) => ({...p, lang: code}))}
-                      className={`min-h-[40px] rounded-lg border px-2 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                      className={`min-h-[48px] rounded-lg border px-2 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                           : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1539,7 +1547,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               className={
                 showAllThemes
                   ? 'mt-3.5 grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-6'
-                  : 'no-scrollbar mt-3.5 flex snap-x gap-2.5 overflow-x-auto pb-1'
+                  : 'no-scrollbar mt-3.5 flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1'
               }
             >
               {THEME_PRESETS.map((preset) => {
@@ -1555,7 +1563,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     title={presetLabel}
                     onClick={() => onChangePrefs((p) => ({...p, preset: preset.id}))}
                     className={`group flex flex-col items-stretch text-left ${
-                      showAllThemes ? '' : 'w-[96px] shrink-0 snap-start'
+                      showAllThemes ? '' : 'w-[calc((100%-20px)/3)] shrink-0 snap-start'
                     }`}
                   >
                     <div
@@ -2007,7 +2015,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               wheelMenuStyle: styleItem.id,
                             }));
                           }}
-                          className={`no-touch-callout flex min-h-[60px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center select-none transition-all active:scale-[0.96] ${
+                          className={`no-touch-callout touch-none flex min-h-[60px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center select-none transition-all active:scale-[0.96] ${
                             selected
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                               : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
@@ -2037,7 +2045,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         <button
                           type="button"
                           onClick={onOpenMainWheelCustomize}
-                          className="morph-tonal-btn flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98]"
+                          className="morph-tonal-btn flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98]"
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                           <span>{t('MainWheelCustomizeBtn', lang)}</span>
@@ -2047,7 +2055,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         <button
                           type="button"
                           onClick={onOpenWheelCustomize}
-                          className="morph-tonal-btn flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98]"
+                          className="morph-tonal-btn flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98]"
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                           <span>{t('WheelCustomizeOpenBtn', lang)}</span>

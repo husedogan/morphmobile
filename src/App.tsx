@@ -98,6 +98,8 @@ import {
   ALL_WHEEL_ACTIONS_CATALOG,
   DEFAULT_MAIN_WHEEL_ITEMS,
   DEFAULT_WHEEL_CONFIG,
+  getWheelModeForKind,
+  getWheelStyleForKind,
   ExportItem,
   ExportResult,
   JobState,
@@ -404,7 +406,24 @@ export default function App() {
     };
     refreshLibrary();
     reconcileInterruptedDownloads(loadPrefs().lang);
+    try {
+      if (localStorage.getItem('morph_aura_migrated_pending_v1331')) {
+        localStorage.removeItem('morph_aura_migrated_pending_v1331');
+        localStorage.setItem('morph_aura_migrated_shown_v1331', '1');
+        const curLang = loadPrefs().lang;
+        window.setTimeout(() => {
+          showToast(
+            curLang === 'tr'
+              ? 'Aura kaldırıldı, yeni tasarım: 8gen'
+              : 'Aura was removed, new design: 8gen'
+          );
+        }, 600);
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
     if (isNativeApp()) {
+      MorphEnginesNative.cleanupOrphanPartialDownloads().catch(() => {});
       reconcileLibraryWithDisk().then(replaceLibrarySafely).catch(() => {});
     }
     const unsub = subscribeLibraryChanges(refreshLibrary);
@@ -768,11 +787,15 @@ export default function App() {
         return;
       }
       if (job.status === 'done' || job.status === 'failed') {
+        // E·Y8: After export, Back returns cleanly to the main list instead of a stale tool screen
         setJob({status: 'idle'});
+        resetNavigationFlow();
+        window.scrollTo({top: 0});
         return;
       }
       if (toolMode) {
         resetNavigationFlow();
+        window.scrollTo({top: 0});
         return;
       }
       if (tab === 'library' && libraryOverlayCount > 0) {
@@ -780,7 +803,9 @@ export default function App() {
         return;
       }
       if (tab !== 'studio') {
+        // E·Y4: Single Back press from Library/Settings returns to Studio cleanly (never exits app from sub-screens)
         setTab('studio');
+        window.scrollTo({top: 0});
         return;
       }
       if (fromNative && isNativeApp()) {
@@ -1147,7 +1172,17 @@ export default function App() {
           },
           ctrl.signal
         );
-        await saveExportItems(result.items);
+        try {
+          await saveExportItems(result.items);
+        } catch (saveErr) {
+          showToast(
+            saveErr instanceof Error
+              ? saveErr.message
+              : lang === 'tr'
+                ? 'Çıktı kitaplığa kaydedilemedi.'
+                : 'Could not save output to library.'
+          );
+        }
         prependLibraryItems(result.items);
         setJob({status: 'done', result});
       } catch (err) {
@@ -1279,7 +1314,17 @@ export default function App() {
           },
           ctrl.signal
         );
-        await saveExportItems(result.items);
+        try {
+          await saveExportItems(result.items);
+        } catch (saveErr) {
+          showToast(
+            saveErr instanceof Error
+              ? saveErr.message
+              : lang === 'tr'
+                ? 'Çıktı kitaplığa kaydedilemedi.'
+                : 'Could not save output to library.'
+          );
+        }
         prependLibraryItems(result.items);
         setJob({status: 'done', result});
       } catch (err) {
@@ -1934,9 +1979,8 @@ export default function App() {
     wheelTitle: string | undefined;
     wheelActions: WheelActionItem[];
   }>(() => {
-    const mode = wheelConfig.mode;
-
     if (wheelKind === 'convert') {
+      const mode = getWheelModeForKind(wheelConfig, 'convert');
       const compatible = convertTargetsForSelection(files);
       const compatibleSet = new Set(compatible);
       const smartTargets = smartConvertTargetsForSelection(files);
@@ -1976,9 +2020,8 @@ export default function App() {
 
       if (mode === 'pinned' && wheelConfig.pinnedConvert.length > 0) {
         const cappedPinned = wheelConfig.pinnedConvert.slice(0, MAX_WHEEL_SLICES);
-        const pinnedSlices = cappedPinned.map((fmt) =>
-          toFormatSlice(fmt, compatibleSet.has(fmt))
-        );
+        // B4 · C4: In "Öne Çıkardıklarım" mode, pinned items always render brightly (no passive/hatched drawing)
+        const pinnedSlices = cappedPinned.map((fmt) => toFormatSlice(fmt, true));
         const hasMoreCompatible = compatible.some((fmt) => !cappedPinned.includes(fmt));
         const finalSlices = hasMoreCompatible
           ? [
@@ -2019,6 +2062,7 @@ export default function App() {
     }
 
     if (wheelKind === 'tools') {
+      const mode = getWheelModeForKind(wheelConfig, 'tools');
       const compatibleLocals = new Set(toolsForSelection(files).map((d) => `local:${d.id}`));
       const compatibleServers = new Set(serverToolsForSelection(files).map((d) => `server:${d.id}`));
       const compatibleSet = new Set<string>([...compatibleLocals, ...compatibleServers]);
@@ -2078,7 +2122,8 @@ export default function App() {
         const cappedPinned = wheelConfig.pinnedTools
           .filter((id) => allCatalogMap.has(id))
           .slice(0, MAX_WHEEL_SLICES);
-        const pinnedSlices = cappedPinned.map((id) => allCatalogMap.get(id)!);
+        // B4 · C4: Pinned items always render brightly (no passive/hatched rendering)
+        const pinnedSlices = cappedPinned.map((id) => ({...allCatalogMap.get(id)!, disabled: false}));
         const hasMoreCompatible = Array.from(compatibleSet).some(
           (id) => !cappedPinned.includes(id)
         );
@@ -2111,6 +2156,7 @@ export default function App() {
     }
 
     if (wheelKind === 'actions') {
+      const mode = getWheelModeForKind(wheelConfig, 'actions');
       const iconForAction = (actId: string) => {
         switch (actId) {
           case 'action:sheet':
@@ -2172,7 +2218,7 @@ export default function App() {
         const chosen = wheelConfig.pinnedActions
           .filter((id) => fullActionMap.has(id))
           .slice(0, MAX_WHEEL_SLICES)
-          .map((id) => fullActionMap.get(id)!);
+          .map((id) => ({...fullActionMap.get(id)!, disabled: false}));
         const hasSheet = chosen.some((c) => c.id === 'action:sheet');
         const compatibleCount = Array.from(fullActionMap.values()).filter((a) => !a.disabled).length;
         const activeChosenCount = chosen.filter((a) => !a.disabled).length;
@@ -3507,7 +3553,7 @@ export default function App() {
                   aria-label={lang === 'tr' ? 'Alt gezinme' : 'Bottom navigation'}
                   className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 px-safe pb-[calc(var(--morph-safe-bottom)+0.65rem)] pt-2 md:hidden [@media(max-height:500px)]:hidden"
                 >
-                  <div className="pointer-events-auto inline-flex items-center gap-1 rounded-2xl border border-[var(--line)] bg-[var(--surface)]/95 p-1.5 shadow-xl backdrop-blur-md">
+                  <div className="pointer-events-auto grid w-full max-w-sm auto-cols-fr grid-flow-col items-center gap-1 rounded-2xl border border-[var(--line)] bg-[var(--surface)]/95 p-1.5 shadow-xl backdrop-blur-md">
                     {(
                       [
                         {id: 'studio' as const, label: t('Studio', lang), Icon: LayoutGrid, count: 0},
@@ -3539,10 +3585,10 @@ export default function App() {
                             }
                             setTab(navItem.id);
                           }}
-                          className={`flex min-h-[44px] items-center justify-center rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 focus:outline-none active:scale-[0.97] ${
+                          className={`flex min-h-[52px] w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-colors duration-150 focus:outline-none active:scale-[0.97] ${
                             active
-                              ? 'morph-accent-solid gap-1.5 px-4 shadow-sm'
-                              : 'min-w-[52px] px-3 text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]'
+                              ? 'morph-accent-solid shadow-sm'
+                              : 'text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]'
                           }`}
                         >
                           <NavIcon className="h-[17px] w-[17px] shrink-0" />
@@ -3602,7 +3648,7 @@ export default function App() {
               title={wheelTitle}
               actions={wheelActions}
               lang={lang}
-              menuStyle={prefs.wheelMenuStyle ?? 'classic'}
+              menuStyle={getWheelStyleForKind(prefs, wheelKind)}
               expWheelCenterHoldCustomize={Boolean(prefs.expWheelCenterHoldCustomize)}
               onDismiss={() => setWheelKind(null)}
               onSelect={handleWheelSelect}
@@ -3637,7 +3683,7 @@ export default function App() {
         open={showMainWheelCustomize}
         enabled={prefs.showQuickWheel !== false}
         items={prefs.mainWheelItems ?? DEFAULT_MAIN_WHEEL_ITEMS}
-        menuStyle={prefs.wheelMenuStyle ?? 'classic'}
+        menuStyle={getWheelStyleForKind(prefs, 'main')}
         lang={lang}
         onToggleEnabled={(nextEnabled) => {
           setPrefs((prev) => ({...prev, showQuickWheel: nextEnabled}));
@@ -3648,19 +3694,31 @@ export default function App() {
         onChangeItems={(nextItems) => {
           setPrefs((prev) => ({...prev, mainWheelItems: nextItems}));
         }}
-        onChangeMenuStyle={(wheelMenuStyle) => {
-          setPrefs((prev) => ({...prev, wheelMenuStyle}));
+        onChangeMenuStyle={(nextStyle) => {
+          setPrefs((prev) => ({
+            ...prev,
+            wheelConfig: {
+              ...(prev.wheelConfig ?? DEFAULT_WHEEL_CONFIG),
+              styleMain: nextStyle,
+            },
+          }));
         }}
         onResetDefaults={() => {
           setPrefs((prev) => ({
             ...prev,
             showQuickWheel: true,
             mainWheelItems: DEFAULT_MAIN_WHEEL_ITEMS,
-            wheelMenuStyle: 'classic',
+            wheelConfig: {
+              ...(prev.wheelConfig ?? DEFAULT_WHEEL_CONFIG),
+              styleMain: 'classic',
+            },
           }));
           showToast(t('WheelSettingsSavedToast', lang));
         }}
-        onClose={() => setShowMainWheelCustomize(false)}
+        onClose={() => {
+          setShowMainWheelCustomize(false);
+          window.scrollTo({top: 0});
+        }}
         onShowToast={showToast}
       />
 
@@ -3669,6 +3727,7 @@ export default function App() {
         initialTab={customizeModal.tab}
         config={wheelConfig}
         menuStyle={prefs.wheelMenuStyle ?? 'classic'}
+        mainWheelItems={prefs.mainWheelItems ?? DEFAULT_MAIN_WHEEL_ITEMS}
         lang={lang}
         onChangeConfig={(updater) =>
           setPrefs((prev) => ({
@@ -3679,7 +3738,13 @@ export default function App() {
         onChangeMenuStyle={(wheelMenuStyle) => {
           setPrefs((prev) => ({...prev, wheelMenuStyle}));
         }}
-        onClose={() => setCustomizeModal((s) => ({...s, open: false}))}
+        onChangeMainWheelItems={(mainWheelItems) => {
+          setPrefs((prev) => ({...prev, mainWheelItems}));
+        }}
+        onClose={() => {
+          setCustomizeModal((s) => ({...s, open: false}));
+          window.scrollTo({top: 0});
+        }}
         onShowToast={showToast}
       />
 

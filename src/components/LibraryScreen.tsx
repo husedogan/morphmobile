@@ -1250,9 +1250,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                             setItemTags(setLibraryItemFolder(item.id, nextFolder ? nextFolder.id : null));
                           }}
                           title={lang === 'tr' ? 'Klasör / Etiket Değiştir' : 'Assign Folder Tag'}
-                          className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--accent-text)]"
+                          className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--accent-text)]"
                         >
-                          <Tag className="h-3.5 w-3.5" />
+                          <Tag className="h-4 w-4" />
                         </button>
                       )}
                       {canPreview && (
@@ -1260,7 +1260,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                           type="button"
                           onClick={() => openPreview(item)}
                           aria-label={t('Preview', lang)}
-                          className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                          className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
                         >
                           <Eye className="h-4 w-4" />
                         </button>
@@ -1276,7 +1276,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                           }
                           aria-label={lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
                           title={lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
-                          className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                          className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
                         >
                           <FolderOpen className="h-4 w-4" />
                         </button>
@@ -1287,7 +1287,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                             type="button"
                             onClick={() => onShare(item)}
                             aria-label={t('Share', lang)}
-                            className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                            className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
                           >
                             <Share2 className="h-4 w-4" />
                           </button>
@@ -1295,7 +1295,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                             type="button"
                             onClick={() => onDownload(item)}
                             aria-label={t('Download', lang)}
-                            className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--accent-text)] transition-colors hover:bg-[var(--inset)]"
+                            className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--accent-text)] transition-colors hover:bg-[var(--inset)]"
                           >
                             <Download className="h-4 w-4" />
                           </button>
@@ -1305,7 +1305,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                         type="button"
                         onClick={() => onDelete(item.id)}
                         aria-label={t('Remove', lang)}
-                        className="ml-0.5 flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
+                        className="ml-0.5 flex h-11 w-11 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>

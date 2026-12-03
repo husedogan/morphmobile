@@ -401,13 +401,26 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   // Single Download State
   const [url, setUrl] = useState(initialUrl);
   const [format, setFormat] = useState<'video' | 'audio' | 'thumbnail' | 'file'>('video');
-  const [quality, setQuality] = useState<string>(
-    prefs?.proDlDefaultQuality
+  const [quality, setQuality] = useState<string>(() => {
+    try {
+      const remembered = window.sessionStorage.getItem('morph_dl_last_quality_v1');
+      if (remembered && remembered.trim()) return remembered.trim();
+    } catch {
+      // ignore
+    }
+    return prefs?.proDlDefaultQuality
       ? prefs.proDlDefaultQuality
       : prefs?.preferredVideoQuality && prefs.preferredVideoQuality !== 'best'
         ? prefs.preferredVideoQuality
-        : '1080p'
-  );
+        : '1080p';
+  });
+  useEffect(() => {
+    try {
+      if (quality) window.sessionStorage.setItem('morph_dl_last_quality_v1', quality);
+    } catch {
+      // ignore
+    }
+  }, [quality]);
   const [meta, setMeta] = useState<LinkMediaMeta | null>(null);
   const [metaLoading, setMetaLoading] = useState(false);
   const [partialDownloads, setPartialDownloads] = useState<PartialDownloadEntry[]>([]);
@@ -656,16 +669,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   }, [format, quality, qualityChoices, prefs?.proDlDefaultAudioQuality, prefs?.proDlDefaultQuality]);
 
   // Live Metadata + SponsorBlock preview debounce
+  // Y2: Always clear stale meta/direct-file detection synchronously whenever URL changes
   useEffect(() => {
+    setMeta(null);
+    setSbSegments([]);
     if (prefs?.proDlLivePreview === false) {
-      setMeta(null);
-      setSbSegments([]);
+      setMetaLoading(false);
       return;
     }
     const trimmed = url.trim();
     if (!/^https?:\/\/\S+\.\S+/i.test(trimmed)) {
-      setMeta(null);
-      setSbSegments([]);
+      setMetaLoading(false);
       return;
     }
     const ctrl = new AbortController();
@@ -700,15 +714,23 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   );
   const lastAutoFormatUrlRef = useRef<string>('');
 
-  // Auto-select suggested format once per distinct URL (never fights manual user selection)
+  // Auto-select suggested format once per distinct URL & enforce allowedFormats (e.g. YouTube Post -> thumbnail only)
   useEffect(() => {
-    if (!smartDetectEnabled || !smartAnalysis) return;
+    if (!smartDetectEnabled || !smartAnalysis) {
+      lastAutoFormatUrlRef.current = '';
+      return;
+    }
+    if (smartAnalysis.allowedFormats && !smartAnalysis.allowedFormats.includes(format)) {
+      setFormat(smartAnalysis.suggestedFormat);
+      lastAutoFormatUrlRef.current = smartAnalysis.normalizedUrl;
+      return;
+    }
     if (lastAutoFormatUrlRef.current === smartAnalysis.normalizedUrl) return;
     lastAutoFormatUrlRef.current = smartAnalysis.normalizedUrl;
     if (smartAnalysis.suggestedFormat !== format) {
       setFormat(smartAnalysis.suggestedFormat);
     }
-  }, [smartDetectEnabled, smartAnalysis]);
+  }, [smartDetectEnabled, smartAnalysis, format]);
 
   const selectedQualityInfo = useMemo(
     () => qualityChoices.find((q) => q.id === quality) ?? qualityChoices[0],
@@ -2037,7 +2059,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       )}
                     </div>
                     <p className="truncate text-[10px] text-[var(--muted)]">
-                      {h.platform} · {h.format.toUpperCase()} {h.quality ? `(${h.quality})` : ''}
+                      {h.platform} ·{' '}
+                      {h.format === 'thumbnail'
+                        ? isTr
+                          ? 'GÖRSEL'
+                          : 'IMAGE'
+                        : h.format === 'file'
+                          ? isTr
+                            ? 'DOSYA'
+                            : 'FILE'
+                          : h.format.toUpperCase()}
+                      {h.format !== 'thumbnail' && h.format !== 'file' && h.quality ? ` (${h.quality})` : ''}
                     </p>
                   </div>
                   <button
@@ -2216,7 +2248,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           ? isTr
                             ? 'İçerik bilgisi kontrol ediliyor…'
                             : 'Inspecting link metadata…'
-                          : smartAnalysis.host}
+                          : isTr
+                            ? 'İçerik bilgisi alınamadı'
+                            : 'Metadata unavailable'}
                     </p>
 
                     {(meta?.author || meta?.durationSec) && (
@@ -2250,20 +2284,27 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 ] as const
               ).map((f) => {
                 const Icon = f.icon;
-                const active = format === f.id;
+                const isAllowed = !smartAnalysis?.allowedFormats || smartAnalysis.allowedFormats.includes(f.id);
+                const active = isAllowed && format === f.id;
                 const fullLabel = isTr ? f.fullTr : f.fullEn;
                 return (
                   <button
                     key={f.id}
                     type="button"
+                    disabled={!isAllowed}
                     aria-pressed={active}
+                    aria-disabled={!isAllowed}
                     aria-label={fullLabel}
                     title={fullLabel}
-                    onClick={() => setFormat(f.id)}
-                    className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-2.5 text-xs font-bold transition-colors active:scale-[0.98] ${
-                      active
-                        ? 'border-[var(--accent)]/70 bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                        : 'border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--surface)]/50 hover:text-[var(--ink)]'
+                    onClick={() => {
+                      if (isAllowed) setFormat(f.id);
+                    }}
+                    className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-2.5 text-xs font-bold transition-colors ${
+                      !isAllowed
+                        ? 'cursor-not-allowed border-transparent bg-transparent text-[var(--muted)]/40 opacity-45'
+                        : active
+                          ? 'border-[var(--accent)]/70 bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm active:scale-[0.98]'
+                          : 'border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--surface)]/50 hover:text-[var(--ink)] active:scale-[0.98]'
                     }`}
                   >
                     <Icon
@@ -2314,9 +2355,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           ? isTr
                             ? 'Kalite ve tahmini boyut'
                             : 'Quality & estimated size'
-                          : isTr
-                            ? 'Kalite seçimi (süre bekleniyor)'
-                            : 'Quality (duration unknown)'}
+                          : metaLoading
+                            ? isTr
+                              ? 'Kalite seçimi (süre bekleniyor)'
+                              : 'Quality (checking duration…)'
+                            : isTr
+                              ? 'Kalite seçimi'
+                              : 'Quality selection'}
                     </p>
                     <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
                       {selectedQualityInfo.label}

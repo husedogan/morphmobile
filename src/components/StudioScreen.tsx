@@ -273,7 +273,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                   <button
                     type="button"
                     onClick={onOpenConvert}
-                    className="morph-accent-btn flex min-h-[50px] items-center justify-center gap-2 rounded-2xl px-4 text-sm font-bold shadow-sm transition-transform active:scale-[0.98]"
+                    className="morph-accent-btn flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-sm font-bold shadow-sm transition-transform active:scale-[0.98]"
                   >
                     <ArrowLeftRight className="h-4.5 w-4.5" />
                     <span>{t('Convert', lang)}</span>
@@ -281,7 +281,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                   <button
                     type="button"
                     onClick={onOpenTools}
-                    className="flex min-h-[50px] items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 text-sm font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                    className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 text-sm font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
                   >
                     <SlidersHorizontal className="h-4.5 w-4.5 text-[var(--accent-text)]" />
                     <span>{t('Tools', lang)}</span>
