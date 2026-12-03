@@ -553,7 +553,20 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
   const cappedActions = actions.slice(0, MAX_WHEEL_SLICES);
   const totalPages = Math.max(1, Math.ceil(cappedActions.length / maxPerRing));
   const safePage = Math.min(pageIndex, totalPages - 1);
-  const pageActions = cappedActions.slice(safePage * maxPerRing, (safePage + 1) * maxPerRing);
+  const rawPageActions = cappedActions.slice(safePage * maxPerRing, (safePage + 1) * maxPerRing);
+  // 8gen special case: always render 8 exact 45° octagonal slices aligned 1:1 to the 8 flat sides of the octagon
+  const pageActions: WheelActionItem[] =
+    menuStyle === 'eightgen' && rawPageActions.length > 0 && rawPageActions.length < 8
+      ? [
+          ...rawPageActions,
+          ...Array.from({length: 8 - rawPageActions.length}, (_, emptyIdx) => ({
+            id: `__eightgen_empty_${emptyIdx}`,
+            label: '',
+            icon: SlidersHorizontal,
+            disabled: true,
+          })),
+        ]
+      : rawPageActions;
 
   useEffect(() => {
     if (open) {
@@ -890,6 +903,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
       const isActive = globalIdx === activeIndex;
 
       if (menuStyle === 'eightgen') {
+        const isEmptyFiller = action.id.startsWith('__eightgen_empty_');
         const divAngle = startBase + localIdx * step;
         const innerV = polarToCartesian(geo.cx, geo.cy, ringIn * 0.85, divAngle);
         const outerV = polarToCartesian(geo.cx, geo.cy, ringOut * 1.15, divAngle);
@@ -903,7 +917,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
         );
         return (
           <g key={action.id} clipPath="url(#morph-eightgen-ring-clip)">
-            {isActive && !action.disabled && (
+            {isActive && !action.disabled && !isEmptyFiller && (
               <path
                 d={clippedWedge}
                 fill="url(#morph-active-slice-grad)"
@@ -913,10 +927,18 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
                 pointerEvents="none"
               />
             )}
-            {action.disabled && (
+            {action.disabled && !isEmptyFiller && (
               <path
                 d={clippedWedge}
                 fill="url(#morph-disabled-hatch)"
+                pointerEvents="none"
+              />
+            )}
+            {isEmptyFiller && (
+              <path
+                d={clippedWedge}
+                fill="var(--paper)"
+                fillOpacity={0.35}
                 pointerEvents="none"
               />
             )}
@@ -1069,6 +1091,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
     );
 
     const labels = ringItems.map((action, localIdx) => {
+      if (action.id.startsWith('__eightgen_empty_')) return null;
       const globalIdx = indexOffset + localIdx;
       const midAngle = -90 + localIdx * step;
       const pos = polarToCartesian(geo.cx, geo.cy, effectiveLabelR, midAngle);
@@ -1279,6 +1302,9 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
 
           if (hit.zone === 'slice' && hit.sliceIndex >= 0 && hit.sliceIndex < count) {
             const chosen = pageActions[hit.sliceIndex];
+            if (chosen.id.startsWith('__eightgen_empty_')) {
+              return;
+            }
             if (chosen.disabled) {
               vibrateIfAllowed([10, 24, 10]);
               onDisabledSelect?.(chosen);
