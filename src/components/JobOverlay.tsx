@@ -49,6 +49,7 @@ interface JobOverlayProps {
   bottomRaised?: boolean;
   downloadReadyNotice?: JobDownloadReadyNotice | null;
   linkFailedNotice?: JobLinkFailedNotice | null;
+  hideLinkFailNotice?: boolean;
   onChangeDetailLevel?: (level: ExpJobDetailLevel) => void;
   onExpandedChange?: (expanded: boolean) => void;
   onCancel: () => void;
@@ -57,14 +58,14 @@ interface JobOverlayProps {
   onDismissTerminal?: () => void;
 }
 
-const CAPSULE_FALLBACK_W = 212;
+const CAPSULE_FALLBACK_W = 248;
 const CAPSULE_FALLBACK_H = 56;
 const MODAL_RING_RADIUS = 17;
 const MODAL_RING_CIRCUMFERENCE = 2 * Math.PI * MODAL_RING_RADIUS;
 const CAPSULE_RING_RADIUS = 12.5;
 const CAPSULE_RING_CIRCUMFERENCE = 2 * Math.PI * CAPSULE_RING_RADIUS;
 const CAPSULE_POS_STORAGE_KEY = 'morph_job_capsule_pos_v2';
-const DRAG_THRESHOLD_PX = 6;
+const DRAG_THRESHOLD_PX = 14;
 
 interface StageIconProps {
   className?: string;
@@ -713,6 +714,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   bottomRaised = false,
   downloadReadyNotice = null,
   linkFailedNotice = null,
+  hideLinkFailNotice = false,
   onChangeDetailLevel,
   onExpandedChange,
   onCancel,
@@ -723,7 +725,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const isRunning = job.status === 'running';
   const isCancelled = job.status === 'cancelled';
   const hasTerminalDone = !isRunning && Boolean(downloadReadyNotice?.wasExpanded);
-  const hasTerminalFail = !isRunning && Boolean(linkFailedNotice);
+  const hasTerminalFail = !isRunning && Boolean(linkFailedNotice) && !hideLinkFailNotice;
   const hasVisibleTerminal = isCancelled || hasTerminalDone || hasTerminalFail;
 
   const jobStep = job.status === 'running' ? job.step : undefined;
@@ -750,7 +752,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const [isDragging, setIsDragging] = useState(false);
 
   const wasRunningRef = useRef(false);
-  const capsuleRef = useRef<HTMLButtonElement | null>(null);
+  const capsuleRef = useRef<HTMLElement | null>(null);
   const capsuleSpinnerRef = useRef<SVGGElement | null>(null);
   const modalSpinnerRef = useRef<SVGGElement | null>(null);
   const modalIconRef = useRef<HTMLSpanElement | null>(null);
@@ -980,10 +982,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   }, [isRunning, expanded, activeStageVisual.spinIcon, reducedMotion]);
 
   const handleCapsulePointerDown = useCallback(
-    (e: React.PointerEvent<HTMLButtonElement>) => {
+    (e: React.PointerEvent<HTMLElement>) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      if (e.pointerType === 'touch') {
-        e.preventDefault();
+      const hitTarget = e.target as HTMLElement | null;
+      if (hitTarget?.closest('[data-capsule-cancel="true"]')) {
+        return;
       }
       e.stopPropagation();
 
@@ -1141,7 +1144,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       if (!expanded) {
         return (
           <button
-            ref={capsuleRef}
+            ref={(el) => {
+              capsuleRef.current = el;
+            }}
             type="button"
             onPointerDown={handleCapsulePointerDown}
             onClick={() => {
@@ -1386,14 +1391,26 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           (elapsedSec >= 1 ? formatDurationShort(elapsedSec, lang) : activeStageVisual.label));
 
   if (!expanded) {
+    const showDirectCancel = Boolean(job?.canCancel !== false && onCancel);
     return (
-      <button
-        ref={capsuleRef}
-        type="button"
+      <div
+        ref={(el) => {
+          capsuleRef.current = el;
+        }}
+        role="button"
+        tabIndex={0}
         onPointerDown={handleCapsulePointerDown}
-        onClick={() => {
+        onClick={(e) => {
+          const hitTarget = e.target as HTMLElement | null;
+          if (hitTarget?.closest('[data-capsule-cancel="true"]')) return;
           if (suppressClickRef.current) return;
           setExpanded(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setExpanded(true);
+          }
         }}
         onContextMenu={(e) => e.preventDefault()}
         aria-label={`${primaryTitle} ${isIndeterminate ? '' : `(%${pct}) `}· ${capsuleAction} — ${
@@ -1404,10 +1421,10 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           left: `${capsulePos.x}px`,
           top: `${capsulePos.y}px`,
         }}
-        className={`fixed z-[75] flex min-h-[56px] w-[212px] max-w-[calc(100vw-20px)] touch-none select-none items-center gap-2 overflow-hidden rounded-full border bg-[var(--surface)]/95 px-2.5 py-1.5 backdrop-blur-2xl transition-transform duration-150 ${
+        className={`fixed z-[75] flex min-h-[56px] w-[248px] max-w-[calc(100vw-20px)] cursor-pointer touch-none select-none items-center gap-2 overflow-hidden rounded-full border bg-[var(--surface)]/95 px-2.5 py-1.5 backdrop-blur-2xl transition-transform duration-150 ${
           isDragging
             ? `scale-[1.03] ${activeStageVisual.borderClass} shadow-[0_16px_34px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.14)]`
-            : `${activeStageVisual.borderClass} shadow-[0_12px_28px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.08)] active:scale-95`
+            : `${activeStageVisual.borderClass} shadow-[0_12px_28px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.08)] active:scale-[0.98]`
         }`}
       >
         <span
@@ -1489,16 +1506,32 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           </div>
         </div>
 
-        {/* Right percentage / probe mark & expand cue */}
+        {/* Right percentage, expand cue & direct Cancel button */}
         <div className="relative z-10 flex shrink-0 items-center gap-1 pl-0.5">
-          <span className="font-mono-num text-[12.5px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
+          <span className="font-mono-num text-[12px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
             {isIndeterminate ? '—' : `%${pct}`}
           </span>
-          <span className="flex h-[20px] w-[20px] items-center justify-center rounded-full border border-[var(--line)]/85 bg-[var(--inset)]/90 text-[var(--muted)]">
+          <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full border border-[var(--line)]/85 bg-[var(--inset)]/90 text-[var(--muted)]">
             <ChevronUp className="h-3 w-3" aria-hidden="true" />
           </span>
+          {showDirectCancel && (
+            <button
+              type="button"
+              data-capsule-cancel="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onCancel?.();
+              }}
+              aria-label={lang === 'tr' ? 'İptal' : 'Cancel'}
+              title={lang === 'tr' ? 'İptal' : 'Cancel'}
+              className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border border-rose-500/45 bg-rose-500/15 text-rose-400 transition-colors hover:bg-rose-500/25 active:scale-90"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
-      </button>
+      </div>
     );
   }
 

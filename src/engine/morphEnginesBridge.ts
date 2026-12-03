@@ -33,6 +33,55 @@ export interface NativeYtDlpDownloadResult {
   size: number;
   uri: string;
   ytdlpVersion: string;
+  actualWidth?: number;
+  actualHeight?: number;
+  requestedHeight?: number;
+  resolution?: string;
+  durationSec?: number;
+}
+
+export interface NativeProbedVideoFormat {
+  id: string;
+  height: number;
+  fps: number;
+  codec: string;
+  container: 'mp4' | 'webm' | string;
+  bitrate: number;
+  estimatedBytes: number;
+  isAdaptive: boolean;
+  itag?: number;
+}
+
+export interface NativeProbedAudioFormat {
+  id: string;
+  codec: string;
+  container: string;
+  bitrate: number;
+  estimatedBytes: number;
+}
+
+export interface NativeNewPipeProbeResult {
+  title: string;
+  uploader?: string;
+  durationSec: number;
+  thumbnailUrl?: string;
+  videoFormats: NativeProbedVideoFormat[];
+  audioFormats: NativeProbedAudioFormat[];
+}
+
+export interface NativeMorphDiskFile {
+  name: string;
+  filePath: string;
+  uri: string;
+  size: number;
+  lastModified: number;
+  mimeType: string;
+}
+
+export interface NativeMorphDiskListResult {
+  directoryPath: string;
+  totalBytes: number;
+  files: NativeMorphDiskFile[];
 }
 
 export interface NativeNewPipeExtractResult {
@@ -54,6 +103,11 @@ export interface NativeNewPipeDownloadResult {
   size: number;
   uri: string;
   title: string;
+  actualWidth?: number;
+  actualHeight?: number;
+  requestedHeight?: number;
+  resolution?: string;
+  durationSec?: number;
 }
 
 export interface PartialDownloadEntry {
@@ -80,6 +134,9 @@ export interface MorphEnginesPlugin {
     ready: boolean;
     version: string;
   }>;
+  probeNewPipeFormats(options: {url: string}): Promise<NativeNewPipeProbeResult>;
+  listPublicMorphFiles(): Promise<NativeMorphDiskListResult>;
+  minimizeApp(): Promise<{minimized: boolean}>;
   extractWithNewPipe(options: {
     url: string;
     mode: string;
@@ -503,6 +560,53 @@ export function checkNetworkPolicyAgainstStatus(
         : `Mobile data size limit (${limitMb} MB) exceeded: Target file is ~${formatBytes(expectedBytes)}. Connect to Wi-Fi or raise the limit in Settings.`
     );
   }
+}
+
+export function getCachedEnginesStatusSync(prefs: Prefs): Record<DownloadEngineId, EngineCardInfo> {
+  const native = isNativeApp();
+  const stored = loadStoredEngineState();
+  const ytdlpInstalled = Boolean(stored.ytdlpReady);
+  const ytdlpVersion = stored.ytdlpVersion || '0.18.1';
+  const newpipeReady = stored.newpipeReady !== false;
+  const cobaltConfigured = Boolean((prefs.cobaltUrl || '').trim());
+  return {
+    builtin: {
+      id: 'builtin',
+      installed: true,
+      canInstallOrUpdate: false,
+      supportedOnCurrentPlatform: true,
+      version: 'Morph Core',
+      ready: true,
+      needsUpdate: false,
+    },
+    newpipe: {
+      id: 'newpipe',
+      installed: native ? newpipeReady : false,
+      canInstallOrUpdate: true,
+      supportedOnCurrentPlatform: native,
+      version: 'v0.27.1',
+      ready: native ? newpipeReady : false,
+      needsUpdate: native ? !newpipeReady : false,
+    },
+    ytdlp_native: {
+      id: 'ytdlp_native',
+      installed: native ? ytdlpInstalled : false,
+      canInstallOrUpdate: true,
+      supportedOnCurrentPlatform: native,
+      version: ytdlpVersion,
+      ready: native ? ytdlpInstalled : false,
+      needsUpdate: false,
+    },
+    cobalt: {
+      id: 'cobalt',
+      installed: cobaltConfigured,
+      canInstallOrUpdate: false,
+      supportedOnCurrentPlatform: true,
+      version: cobaltConfigured ? 'API v10/v7' : 'Sunucu Gerekli',
+      ready: cobaltConfigured,
+      needsUpdate: false,
+    },
+  };
 }
 
 export async function getAllEnginesStatus(prefs: Prefs): Promise<Record<DownloadEngineId, EngineCardInfo>> {

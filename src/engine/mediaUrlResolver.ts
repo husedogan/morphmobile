@@ -22,12 +22,14 @@ export interface ResolvePlatformMediaOptions {
 
 export interface ResolvedMediaTarget {
   url: string;
+  audioUrl?: string;
   suggestedName?: string;
   headers?: Record<string, string>;
   expectedBytes?: number;
   durationSec?: number;
   frameUrl?: string;
   isCloudflareBlocked?: boolean;
+  isBotBlocked?: boolean;
   debridError?: string;
 }
 
@@ -59,7 +61,7 @@ declare const __MORPH_VERSION__: string | undefined;
 const MORPH_AGENT_VERSION =
   typeof __MORPH_VERSION__ === 'string' && __MORPH_VERSION__.trim().length > 0
     ? __MORPH_VERSION__
-    : '1.3.27';
+    : '1.3.29';
 
 export const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
@@ -1109,8 +1111,10 @@ export async function resolvePlatformMedia(
         // Proceed without visitorData if embed fetch fails
       }
 
-      const clients: Array<{ua: string; ctx: Record<string, unknown>}> = [
+      const clients: Array<{clientId: string; clientVer: string; ua: string; ctx: Record<string, unknown>}> = [
         {
+          clientId: '28',
+          clientVer: '1.62.27',
           ua: 'com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
           ctx: {
             clientName: 'ANDROID_VR',
@@ -1126,6 +1130,8 @@ export async function resolvePlatformMedia(
           },
         },
         {
+          clientId: '5',
+          clientVer: '20.10.4',
           ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
           ctx: {
             clientName: 'IOS',
@@ -1140,6 +1146,8 @@ export async function resolvePlatformMedia(
           },
         },
         {
+          clientId: '3',
+          clientVer: '20.10.38',
           ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
           ctx: {
             clientName: 'ANDROID',
@@ -1154,12 +1162,16 @@ export async function resolvePlatformMedia(
         },
       ];
 
+      let sawBotLoginRequired = false;
+      let lastTitle = '';
+
       for (const c of clients) {
         try {
           const reqHeaders: Record<string, string> = {
             'Content-Type': 'application/json',
             'User-Agent': c.ua,
-            Origin: 'https://www.youtube.com',
+            'X-YouTube-Client-Name': c.clientId,
+            'X-YouTube-Client-Version': c.clientVer,
           };
           if (visitorData) reqHeaders['X-Goog-Visitor-Id'] = visitorData;
 
@@ -1175,10 +1187,15 @@ export async function resolvePlatformMedia(
           );
           if (playerRes.status >= 200 && playerRes.status < 300) {
             const pJson = JSON.parse(playerRes.text);
+            const playStatus = String(pJson?.playabilityStatus?.status || '');
+            if (playStatus === 'LOGIN_REQUIRED') {
+              sawBotLoginRequired = true;
+            }
             const title = sanitizeSuggestedBase(
               pJson?.videoDetails?.title || `youtube-${ytId}`,
               `youtube-${ytId}`
             );
+            lastTitle = title;
             const durationSec = Number(pJson?.videoDetails?.lengthSeconds) || undefined;
 
             interface YtFormat {
@@ -1191,18 +1208,23 @@ export async function resolvePlatformMedia(
 
             const formats: YtFormat[] = pJson?.streamingData?.formats || [];
             const adaptive: YtFormat[] = pJson?.streamingData?.adaptiveFormats || [];
+            const hlsManifestUrl =
+              typeof pJson?.streamingData?.hlsManifestUrl === 'string'
+                ? pJson.streamingData.hlsManifestUrl
+                : '';
+
+            const audioCandidates = adaptive
+              .filter((f) => Boolean(f.url) && String(f.mimeType || '').startsWith('audio/'))
+              .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+            const bestM4aAudio =
+              audioCandidates.find((f) => String(f.mimeType || '').includes('mp4')) || audioCandidates[0];
 
             if (mode === 'audio') {
-              const audioCandidates = adaptive
-                .filter((f) => Boolean(f.url) && String(f.mimeType || '').startsWith('audio/'))
-                .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
-              const bestAudio =
-                audioCandidates.find((f) => String(f.mimeType || '').includes('mp4')) || audioCandidates[0];
-              if (bestAudio?.url) {
-                const ext = String(bestAudio.mimeType || '').includes('mp4') ? 'm4a' : 'webm';
-                const expectedBytes = Number(bestAudio.contentLength) || undefined;
+              if (bestM4aAudio?.url) {
+                const ext = String(bestM4aAudio.mimeType || '').includes('mp4') ? 'm4a' : 'webm';
+                const expectedBytes = Number(bestM4aAudio.contentLength) || undefined;
                 return {
-                  url: bestAudio.url,
+                  url: bestM4aAudio.url,
                   suggestedName: `${title}.${ext}`,
                   headers: {'User-Agent': c.ua},
                   expectedBytes,
@@ -1211,15 +1233,61 @@ export async function resolvePlatformMedia(
               }
             }
 
+            const targetH =
+              preferredQuality && preferredQuality !== 'best'
+                ? parseInt(preferredQuality.replace(/\D+/g, ''), 10) || 0
+                : 0;
+            const MAX_COMFORT_BYTES = 1_200_000_000;
+
+            // High-quality adaptive H.264/MP4 video + M4A audio (used when >360p requested or no muxed stream exists)
+            const adaptiveMp4Videos = adaptive
+              .filter(
+                (f) =>
+                  Boolean(f.url) &&
+                  String(f.mimeType || '').includes('video/mp4') &&
+                  (Number(f.height) || 0) > 0
+              )
+              .sort((a, b) => {
+                const hDiff = (Number(b.height) || 0) - (Number(a.height) || 0);
+                if (hDiff !== 0) return hDiff;
+                const aAvc = String(a.mimeType || '').includes('avc1') ? 1 : 0;
+                const bAvc = String(b.mimeType || '').includes('avc1') ? 1 : 0;
+                return bAvc - aAvc;
+              });
+
             const muxed = formats
               .filter((f) => Boolean(f.url) && String(f.mimeType || '').includes('mp4'))
               .sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0));
+            const maxMuxedH = Number(muxed[0]?.height) || 0;
+
+            if ((targetH === 0 || targetH > maxMuxedH) && adaptiveMp4Videos.length > 0 && bestM4aAudio?.url) {
+              const effectiveCap = targetH > 0 ? targetH : 1080;
+              let vPool = adaptiveMp4Videos.filter((f) => (Number(f.height) || 0) <= effectiveCap);
+              if (vPool.length === 0) vPool = [adaptiveMp4Videos[adaptiveMp4Videos.length - 1]];
+              const avcPreferred = vPool.filter((f) => String(f.mimeType || '').includes('avc1'));
+              if (avcPreferred.length > 0) vPool = avcPreferred;
+              const chosenVid =
+                durationSec && durationSec >= 2700
+                  ? vPool.find((f) => {
+                      const len = Number(f.contentLength) || 0;
+                      return len === 0 || len <= MAX_COMFORT_BYTES;
+                    }) || vPool[vPool.length - 1]
+                  : vPool[0];
+              if (chosenVid?.url && (Number(chosenVid.height) || 0) > maxMuxedH) {
+                const vBytes = Number(chosenVid.contentLength) || 0;
+                const aBytes = Number(bestM4aAudio.contentLength) || 0;
+                return {
+                  url: chosenVid.url,
+                  audioUrl: bestM4aAudio.url,
+                  suggestedName: `${title}.mp4`,
+                  headers: {'User-Agent': c.ua},
+                  expectedBytes: vBytes > 0 && aBytes > 0 ? vBytes + aBytes : undefined,
+                  durationSec,
+                };
+              }
+            }
+
             if (muxed.length > 0) {
-              const targetH =
-                preferredQuality && preferredQuality !== 'best'
-                  ? parseInt(preferredQuality.replace(/\D+/g, ''), 10) || 0
-                  : 0;
-              const MAX_COMFORT_BYTES = 1_200_000_000;
               let pool = targetH > 0 ? muxed.filter((f) => (Number(f.height) || 0) <= targetH) : muxed;
               if (pool.length === 0) pool = [muxed[muxed.length - 1]];
               const chosen =
@@ -1240,10 +1308,27 @@ export async function resolvePlatformMedia(
                 };
               }
             }
+
+            if (hlsManifestUrl && /^https?:\/\//i.test(hlsManifestUrl)) {
+              return {
+                url: hlsManifestUrl,
+                suggestedName: `${title}.mp4`,
+                headers: {'User-Agent': c.ua},
+                durationSec,
+              };
+            }
           }
         } catch {
           // Try next client profile
         }
+      }
+
+      if (sawBotLoginRequired) {
+        return {
+          url: normalizedUrl,
+          isBotBlocked: true,
+          suggestedName: lastTitle ? `${lastTitle}.mp4` : undefined,
+        };
       }
     }
   }

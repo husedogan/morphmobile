@@ -1,4 +1,7 @@
+import {Directory} from '@capacitor/filesystem';
 import {DEFAULT_MAIN_WHEEL_ITEMS, DEFAULT_WHEEL_CONFIG, ExportItem, Prefs} from '../data/models';
+import {MorphEnginesNative} from './morphEnginesBridge';
+import {isNativeApp} from './nativeBridge';
 
 const PREFS_KEY = 'morph_studio_prefs_v1';
 const DB_NAME = 'morph_studio_db';
@@ -226,6 +229,122 @@ export async function loadLibraryItems(): Promise<ExportItem[]> {
   } catch {
     return [];
   }
+}
+
+function stableDiskId(name: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) {
+    h ^= name.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `disk-${(h >>> 0).toString(36)}-${name.length}`;
+}
+
+function isMorphDiskBackedRecord(r: StoredExportRecord): boolean {
+  const uri = (r.nativeUri || '').toLowerCase();
+  const np = (r.nativePath || '').toLowerCase();
+  if (uri.includes('/download/morph/') || np.startsWith('download/morph/')) return true;
+  // Legacy records written by MorphEnginesPlugin previously saved nativePath='Morph/...' with a file://.../Download/Morph/... URI
+  if (r.blob.size === 0 && uri.includes('/morph/') && (np.startsWith('morph/') || r.nativeDirectory === Directory.Documents)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Reconciles IndexedDB export records with actual files on disk in /sdcard/Download/Morph (Android).
+ * - Adds files found on disk that are missing from IndexedDB (fixes library showing fewer items than disk).
+ * - Updates drifted size/URI/path on matching records.
+ * - Removes stale disk-backed records whose files were deleted outside the app.
+ */
+export async function reconcileLibraryWithDisk(): Promise<ExportItem[]> {
+  const current = await loadLibraryItems();
+  if (!isNativeApp()) return current;
+
+  let diskRes;
+  try {
+    diskRes = await MorphEnginesNative.listPublicMorphFiles();
+  } catch {
+    return current;
+  }
+  if (!diskRes || !Array.isArray(diskRes.files)) return current;
+
+  const diskByName = new Map(diskRes.files.map((f) => [f.name, f]));
+  const diskByUri = new Map(diskRes.files.map((f) => [f.uri, f]));
+
+  const db = await openDb();
+  const rawRows = await new Promise<StoredExportRecord[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_EXPORTS, 'readonly');
+    const req = tx.objectStore(STORE_EXPORTS).getAll();
+    req.onsuccess = () => resolve((req.result as StoredExportRecord[]) || []);
+    req.onerror = () => reject(req.error);
+  }).catch(() => [] as StoredExportRecord[]);
+
+  const toPut: StoredExportRecord[] = [];
+  const toDeleteIds: string[] = [];
+  const matchedDiskNames = new Set<string>();
+
+  for (const row of rawRows) {
+    const diskMatch =
+      (row.nativeUri ? diskByUri.get(row.nativeUri) : undefined) || diskByName.get(row.name);
+    if (diskMatch) {
+      matchedDiskNames.add(diskMatch.name);
+      const expectedPath = `Download/Morph/${diskMatch.name}`;
+      const needsUpdate =
+        row.size !== diskMatch.size ||
+        row.nativeUri !== diskMatch.uri ||
+        row.nativePath !== expectedPath ||
+        row.nativeDirectory !== Directory.ExternalStorage;
+      if (needsUpdate) {
+        toPut.push({
+          ...row,
+          size: diskMatch.size,
+          mime: row.mime || diskMatch.mimeType,
+          nativeUri: diskMatch.uri,
+          nativePath: expectedPath,
+          nativeDirectory: Directory.ExternalStorage,
+        });
+      }
+    } else if (isMorphDiskBackedRecord(row) && row.blob.size === 0) {
+      toDeleteIds.push(row.id);
+    }
+  }
+
+  for (const f of diskRes.files) {
+    if (matchedDiskNames.has(f.name)) continue;
+    toPut.push({
+      id: stableDiskId(f.name),
+      name: f.name,
+      mime: f.mimeType || 'application/octet-stream',
+      size: f.size,
+      createdAt: f.lastModified > 0 ? f.lastModified : Date.now(),
+      tool: 'Download/Morph',
+      blob: new Blob([], {type: f.mimeType || 'application/octet-stream'}),
+      nativeUri: f.uri,
+      nativePath: `Download/Morph/${f.name}`,
+      nativeDirectory: Directory.ExternalStorage,
+    });
+  }
+
+  if (toPut.length === 0 && toDeleteIds.length === 0) {
+    return current;
+  }
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+      const store = tx.objectStore(STORE_EXPORTS);
+      for (const id of toDeleteIds) store.delete(id);
+      for (const rec of toPut) store.put(rec);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    notifyLibraryChanged();
+  } catch {
+    // Ignore IDB write error
+  }
+
+  return loadLibraryItems();
 }
 
 export async function saveExportItems(items: ExportItem[]): Promise<void> {

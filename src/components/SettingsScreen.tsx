@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Activity,
   Archive,
+  ArrowLeft,
   ArrowUp,
   BarChart3,
   Bell,
@@ -124,6 +125,7 @@ import {
   MorphNetworkStatus,
   applyScreenOrientationPref,
   getAllEnginesStatus,
+  getCachedEnginesStatusSync,
   getLiveNetworkStatus,
   installOrUpdateEngineModule,
   runEngineSelfTest,
@@ -199,6 +201,7 @@ interface SettingsScreenProps {
   onOpenMainWheelCustomize?: () => void;
   onPinnedChanged?: () => void;
   onShowToast?: (msg: string) => void;
+  onBack?: () => void;
 }
 
 const OrientationLockIcon: React.FC<{mode: ScreenOrientationPref; className?: string}> = ({
@@ -322,6 +325,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onOpenMainWheelCustomize,
   onPinnedChanged,
   onShowToast,
+  onBack,
 }) => {
   const lang: Lang = prefs.lang;
   const [category, setCategory] = useState<SettingsCategory>(() => {
@@ -396,7 +400,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     connectionType: 'unknown',
     metered: false,
   });
-  const [engineCards, setEngineCards] = useState<Record<DownloadEngineId, EngineCardInfo> | null>(null);
+  const [engineCards, setEngineCards] = useState<Record<DownloadEngineId, EngineCardInfo> | null>(() =>
+    getCachedEnginesStatusSync(prefs)
+  );
+  const [enginesCheckedOnce, setEnginesCheckedOnce] = useState(false);
   const [installingEngineId, setInstallingEngineId] = useState<DownloadEngineId | null>(null);
   const [testingEngine, setTestingEngine] = useState(false);
   const [testBanner, setTestBanner] = useState<{ok: boolean; text: string} | null>(null);
@@ -732,6 +739,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     const [net, eng] = await Promise.all([getLiveNetworkStatus(), getAllEnginesStatus(prefs)]);
     setNetStatus(net);
     setEngineCards(eng);
+    setEnginesCheckedOnce(true);
   }, [prefs]);
 
   useEffect(() => {
@@ -1123,11 +1131,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   if (simpleMode) {
     return (
-      <div className="mx-auto w-full max-w-lg px-4 pb-28 pt-5 sm:px-6 lg:pb-12 lg:pt-8">
+      <div className="mx-auto w-full max-w-lg px-4 pb-36 pt-5 sm:px-6 lg:pb-12 lg:pt-8">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)] sm:text-3xl">
-            {t('Settings', lang)}
-          </h1>
+          <div className="flex min-w-0 items-center gap-2.5">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label={t('Back', lang)}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </button>
+            )}
+            <h1 className="truncate text-2xl font-extrabold tracking-tight text-[var(--ink)] sm:text-3xl">
+              {t('Settings', lang)}
+            </h1>
+          </div>
           <button
             type="button"
             onClick={handleCycleScreenOrientation}
@@ -1298,12 +1318,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   return (
     <div
-      className="mx-auto w-full max-w-4xl px-4 pb-28 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-10 [@media(max-height:500px)]:pt-3"
+      className="mx-auto w-full max-w-4xl px-4 pb-36 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-10 [@media(max-height:500px)]:pt-3"
     >
       <div className="flex items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold tracking-tight text-[var(--ink)] sm:text-3xl">
-          {t('Settings', lang)}
-        </h1>
+        <div className="flex min-w-0 items-center gap-2.5">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label={t('Back', lang)}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+          )}
+          <h1 className="truncate text-2xl font-bold tracking-tight text-[var(--ink)] sm:text-3xl">
+            {t('Settings', lang)}
+          </h1>
+        </div>
         <button
           type="button"
           onClick={handleCycleScreenOrientation}
@@ -2454,6 +2486,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   statusText = `${t('EngineBadgeReady', lang)}${info.version ? ` · ${info.version}` : ''}`;
                 } else if (!nativeApp) {
                   statusText = t('EngineBadgeApkOnly', lang);
+                } else if (!enginesCheckedOnce) {
+                  statusText = t('EngineChecking', lang);
                 } else {
                   statusText = t('EngineBadgeNeedInstall', lang);
                 }

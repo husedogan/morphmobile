@@ -1,5 +1,10 @@
 import {CapacitorHttp} from '@capacitor/core';
 import {BROWSER_USER_AGENT} from './mediaUrlResolver';
+import {
+  MorphEnginesNative,
+  NativeProbedAudioFormat,
+  NativeProbedVideoFormat,
+} from './morphEnginesBridge';
 import {isNativeApp} from './nativeBridge';
 
 export interface LinkMediaMeta {
@@ -12,6 +17,8 @@ export interface LinkMediaMeta {
   directMime?: string;
   directBytes?: number;
   videoId?: string;
+  videoFormats?: NativeProbedVideoFormat[];
+  audioFormats?: NativeProbedAudioFormat[];
 }
 
 export interface SponsorBlockSegment {
@@ -69,7 +76,7 @@ export interface DownloadHistoryEntry {
   quality?: string;
   thumbnailUrl?: string;
   createdAt: number;
-  status?: 'completed' | 'failed' | 'cancelled';
+  status?: 'downloading' | 'completed' | 'failed' | 'cancelled';
   errorMsg?: string;
 }
 
@@ -884,6 +891,36 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
     };
   }
 
+  const supportsNewPipeProbe =
+    /(youtube\.com|youtu\.be|music\.youtube\.com|soundcloud\.com|bandcamp\.com|media\.ccc\.de)/i.test(url);
+
+  const probeNewPipeSafe = async () => {
+    if (!isNativeApp() || !supportsNewPipeProbe || signal?.aborted) return null;
+    try {
+      const probePromise = MorphEnginesNative.probeNewPipeFormats({url});
+      const timeoutPromise = new Promise<null>((resolve) => {
+        const t = setTimeout(() => resolve(null), 9500);
+        signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(t);
+            resolve(null);
+          },
+          {once: true}
+        );
+      });
+      const res = await Promise.race([probePromise, timeoutPromise]);
+      if (!res || signal?.aborted) return null;
+      return res;
+    } catch {
+      return null;
+    }
+  };
+
+  // Run noembed and native NewPipe format probe in parallel on Android so duration & real formats load fast
+  const nativeProbeTask = probeNewPipeSafe();
+
+  let baseMeta: LinkMediaMeta | null = null;
   // Try noembed (CORS-friendly aggregator for YouTube, Vimeo, SoundCloud, TikTok, Reddit, Flickr)
   try {
     const res = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(url)}`, {signal});
@@ -896,7 +933,7 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
         error?: string;
       };
       if (!data.error && (data.title || data.thumbnail_url)) {
-        return {
+        baseMeta = {
           url,
           title: data.title || url,
           author: data.author_name || data.provider_name || platform,
@@ -911,6 +948,32 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
   } catch {
     // fallback below
   }
+
+  const nativeProbe = await nativeProbeTask;
+  if (nativeProbe) {
+    const durationSec =
+      typeof nativeProbe.durationSec === 'number' && nativeProbe.durationSec > 0
+        ? nativeProbe.durationSec
+        : undefined;
+    const videoFormats = Array.isArray(nativeProbe.videoFormats) ? nativeProbe.videoFormats : undefined;
+    const audioFormats = Array.isArray(nativeProbe.audioFormats) ? nativeProbe.audioFormats : undefined;
+    return {
+      url,
+      title: nativeProbe.title?.trim() || baseMeta?.title || (videoId ? `YouTube Video (${videoId})` : url),
+      author: nativeProbe.uploader?.trim() || baseMeta?.author || platform,
+      platform: baseMeta?.platform || platform,
+      thumbnailUrl:
+        nativeProbe.thumbnailUrl ||
+        baseMeta?.thumbnailUrl ||
+        (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : undefined),
+      durationSec,
+      videoId,
+      videoFormats: videoFormats && videoFormats.length > 0 ? videoFormats : undefined,
+      audioFormats: audioFormats && audioFormats.length > 0 ? audioFormats : undefined,
+    };
+  }
+
+  if (baseMeta) return baseMeta;
 
   if (videoId) {
     return {
@@ -1979,7 +2042,7 @@ export function saveDownloadHistoryEntry(
       ...entry,
       url: cleanUrl,
       thumbnailUrl: safeThumb,
-      status: entry.status ?? 'completed',
+      status: entry.status ?? 'downloading',
       id: `dlh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       createdAt: Date.now(),
     },
@@ -1998,7 +2061,7 @@ export function saveDownloadHistoryEntry(
 
 export function updateDownloadHistoryStatus(
   url: string,
-  status: 'completed' | 'failed' | 'cancelled',
+  status: 'downloading' | 'completed' | 'failed' | 'cancelled',
   opts?: {title?: string; errorMsg?: string}
 ): DownloadHistoryEntry[] {
   const cleanUrl = url.trim();
@@ -2010,7 +2073,7 @@ export function updateDownloadHistoryStatus(
     ...current[idx],
     status,
     title: opts?.title?.trim() || current[idx].title,
-    errorMsg: status === 'completed' ? undefined : opts?.errorMsg?.slice(0, 140),
+    errorMsg: status === 'completed' || status === 'downloading' ? undefined : opts?.errorMsg?.slice(0, 140),
   };
   const next = [...current];
   next[idx] = updated;
@@ -2021,6 +2084,33 @@ export function updateDownloadHistoryStatus(
   }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event(DL_HISTORY_UPDATED_EVENT));
+  }
+  return next;
+}
+
+export function reconcileInterruptedDownloads(lang: 'tr' | 'en' = 'tr'): DownloadHistoryEntry[] {
+  const current = loadDownloadHistory();
+  let changed = false;
+  const next = current.map((entry) => {
+    if (entry.status === 'downloading') {
+      changed = true;
+      return {
+        ...entry,
+        status: 'failed' as const,
+        errorMsg: lang === 'tr' ? 'İndirme yarıda kesildi' : 'Download interrupted',
+      };
+    }
+    return entry;
+  });
+  if (changed) {
+    try {
+      localStorage.setItem(DL_HISTORY_KEY, JSON.stringify(next));
+    } catch {
+      // ignore quota error
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(DL_HISTORY_UPDATED_EVENT));
+    }
   }
   return next;
 }

@@ -306,13 +306,19 @@ export async function saveOrDownloadExportItem(
     const srcDir = item.nativeDirectory as Directory;
     const safeName = sanitizeFileName(item.name);
 
-    // Already streamed directly into Documents/Morph — verify on disk with zero RAM usage
-    if (srcDir === Directory.Documents) {
+    // Already streamed directly into Download/Morph or Documents/Morph — verify on disk with zero RAM usage
+    const isAlreadyInPublicMorph =
+      (srcDir === Directory.ExternalStorage && item.nativePath.startsWith('Download/Morph/')) ||
+      srcDir === Directory.Documents;
+    if (isAlreadyInPublicMorph) {
       try {
-        await Filesystem.stat({path: item.nativePath, directory: Directory.Documents});
+        await Filesystem.stat({path: item.nativePath, directory: srcDir});
         return 'saved';
       } catch {
-        // Fall through if user moved/deleted file manually
+        // File may still exist via nativeUri on Android 13+ scoped storage; fall through cleanly
+        if (item.nativeUri && item.blob.size === 0) {
+          return 'saved';
+        }
       }
     } else {
       try {
@@ -388,19 +394,21 @@ export async function shareNativeOrWebBlob(
 export async function shareExportItem(
   item: ExportItem
 ): Promise<'shared' | 'saved' | 'downloaded'> {
-  if (isNativeApp() && item.nativeUri && item.nativePath && item.nativeDirectory) {
+  if (isNativeApp() && item.nativeUri) {
     try {
-      await Filesystem.stat({
-        path: item.nativePath,
-        directory: item.nativeDirectory as Directory,
-      });
+      if (item.nativePath && item.nativeDirectory) {
+        await Filesystem.stat({
+          path: item.nativePath,
+          directory: item.nativeDirectory as Directory,
+        }).catch(() => {});
+      }
       await Share.share({
         title: sanitizeFileName(item.name),
         files: [item.nativeUri],
       });
       return 'shared';
     } catch {
-      // Fall through to blob share if native file was removed
+      // Fall through to blob share if native file was removed or unreadable
     }
   }
   if (item.blob.size === 0) {

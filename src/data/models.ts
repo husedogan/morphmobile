@@ -90,6 +90,7 @@ export interface ExportItem {
   nativeUri?: string;
   nativePath?: string;
   nativeDirectory?: string;
+  qualityNotice?: string;
 }
 
 export interface ExportResult {

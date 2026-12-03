@@ -492,8 +492,22 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       format: entry.format,
       quality: entry.quality,
       thumbnailUrl: entry.thumbnailUrl,
+      status: 'downloading',
     });
     setHistory(updated);
+  };
+
+  const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
+  const pasteFeedbackTimerRef = useRef<number | null>(null);
+  const flashPasteFeedback = (msg: string) => {
+    setPasteFeedback(msg);
+    if (pasteFeedbackTimerRef.current !== null) {
+      window.clearTimeout(pasteFeedbackTimerRef.current);
+    }
+    pasteFeedbackTimerRef.current = window.setTimeout(() => {
+      setPasteFeedback(null);
+      pasteFeedbackTimerRef.current = null;
+    }, 2400);
   };
 
   // Queue State
@@ -577,13 +591,69 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     }
   }, [initialUrl]);
 
+  const qualityChoices = useMemo<
+    Array<{id: string; label: string; shortLabel: string; codec: string; estimatedBytes?: number; height?: number}>
+  >(() => {
+    if (format === 'audio') return AUDIO_QUALITIES;
+    const probed = meta?.videoFormats;
+    if (probed && probed.length > 0) {
+      const formatCodecTag = (rawCodec: string, container: string) => {
+        const c = (rawCodec || '').toLowerCase();
+        const cont = (container || 'mp4').toUpperCase();
+        if (c.startsWith('avc1') || c.includes('h264')) return `H.264 · ${cont}`;
+        if (c.startsWith('hvc1') || c.startsWith('hev1') || c.includes('hevc')) return `HEVC · ${cont}`;
+        if (c.startsWith('vp9') || c.startsWith('vp09')) return `VP9 · ${cont}`;
+        if (c.startsWith('av01') || c.includes('av1')) return `AV1 · ${cont}`;
+        return cont;
+      };
+      return probed.map((vf) => {
+        const h = vf.height;
+        const is60 = vf.fps >= 50;
+        const prefix = h >= 2160 ? '4K · ' : h >= 1440 ? '2K · ' : '';
+        const fpsSuffix = is60 ? ' 60fps' : h === 1080 ? ' HD' : '';
+        const shortLabel = h >= 2160 ? (is60 ? '4K60' : '4K') : h >= 1440 ? (is60 ? '2K60' : '2K') : vf.id;
+        return {
+          id: vf.id,
+          label: `${prefix}${h}p${fpsSuffix}`,
+          shortLabel,
+          codec: formatCodecTag(vf.codec, vf.container),
+          estimatedBytes: vf.estimatedBytes > 0 ? vf.estimatedBytes : undefined,
+          height: h,
+        };
+      });
+    }
+    // Platform-aware fallback quality list (D-7: don't show 4K on TikTok/Instagram/X/Reddit/Facebook)
+    const platLower = url.trim() ? detectPlatformFromUrl(url.trim()).platform.toLowerCase() : '';
+    if (
+      platLower.includes('tiktok') ||
+      platLower.includes('instagram') ||
+      platLower === 'x' ||
+      platLower.includes('twitter') ||
+      platLower.includes('reddit') ||
+      platLower.includes('facebook') ||
+      platLower.includes('pinterest')
+    ) {
+      return VIDEO_QUALITIES.filter((q) => q.id !== '2160p' && q.id !== '1080p60');
+    }
+    return VIDEO_QUALITIES;
+  }, [format, meta?.videoFormats, url]);
+
   useEffect(() => {
     if (format === 'audio' && !AUDIO_QUALITIES.some((q) => q.id === quality)) {
       setQuality(prefs?.proDlDefaultAudioQuality ?? 'mp3_320');
-    } else if (format === 'video' && !VIDEO_QUALITIES.some((q) => q.id === quality)) {
-      setQuality(prefs?.proDlDefaultQuality ?? '1080p');
+    } else if (format === 'video' && !qualityChoices.some((q) => q.id === quality)) {
+      // Match closest available resolution <= requested height (prevents fake 4K selection on 480p videos)
+      const requestedMatch = quality.match(/(\d{3,4})/);
+      const requestedH = requestedMatch ? Number(requestedMatch[1]) : 1080;
+      const withHeights = qualityChoices.filter((q) => typeof q.height === 'number' && q.height > 0);
+      if (withHeights.length > 0) {
+        const bestFit = withHeights.find((q) => (q.height ?? 0) <= requestedH) ?? withHeights[0];
+        setQuality(bestFit.id);
+      } else {
+        setQuality(prefs?.proDlDefaultQuality ?? '1080p');
+      }
     }
-  }, [format, prefs?.proDlDefaultAudioQuality, prefs?.proDlDefaultQuality]);
+  }, [format, quality, qualityChoices, prefs?.proDlDefaultAudioQuality, prefs?.proDlDefaultQuality]);
 
   // Live Metadata + SponsorBlock preview debounce
   useEffect(() => {
@@ -640,27 +710,30 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     }
   }, [smartDetectEnabled, smartAnalysis]);
 
-  const qualityChoices = useMemo(
-    () => (format === 'audio' ? AUDIO_QUALITIES : VIDEO_QUALITIES),
-    [format]
-  );
-
   const selectedQualityInfo = useMemo(
     () => qualityChoices.find((q) => q.id === quality) ?? qualityChoices[0],
     [qualityChoices, quality]
   );
 
   const hasExactSize = Boolean(meta?.directBytes && meta.directBytes > 0);
-  const hasDurationEstimate = !hasExactSize && Boolean(meta?.durationSec && meta.durationSec > 0);
+  const hasDurationEstimate =
+    !hasExactSize &&
+    Boolean(
+      (selectedQualityInfo?.estimatedBytes && selectedQualityInfo.estimatedBytes > 0) ||
+        (meta?.durationSec && meta.durationSec > 0)
+    );
 
   const estimatedBytes = useMemo(() => {
     if (meta?.directBytes && meta.directBytes > 0) return meta.directBytes;
     if (format === 'thumbnail') return 180 * 1024;
+    if (selectedQualityInfo?.estimatedBytes && selectedQualityInfo.estimatedBytes > 0) {
+      return selectedQualityInfo.estimatedBytes;
+    }
     if (meta?.durationSec && meta.durationSec > 0) {
       return estimateSizeByQuality(quality, meta.durationSec);
     }
     return 0;
-  }, [meta, format, quality]);
+  }, [meta, format, quality, selectedQualityInfo]);
 
   const predictedCategory = useMemo(() => {
     if (prefs?.proDlAutoCategorize === false) return null;
@@ -679,13 +752,21 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
   const handlePasteSingle = async () => {
     try {
+      if (!navigator.clipboard?.readText) {
+        flashPasteFeedback(isTr ? 'Pano erişimi bu tarayıcıda desteklenmiyor.' : 'Clipboard access not supported.');
+        return;
+      }
       const text = await navigator.clipboard.readText();
-      if (text) {
-        setUrl(text.trim());
+      const cleaned = (text || '').trim();
+      if (cleaned) {
+        setUrl(cleaned);
         onClearLinkError?.();
+        setPasteFeedback(null);
+      } else {
+        flashPasteFeedback(isTr ? 'Pano boş — önce bir bağlantı kopyalayın.' : 'Clipboard is empty — copy a link first.');
       }
     } catch {
-      // clipboard permission denied
+      flashPasteFeedback(isTr ? 'Pano izni reddedildi — alana uzun basıp yapıştırın.' : 'Clipboard permission denied — long-press to paste.');
     }
   };
 
@@ -920,7 +1001,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         ? forceHlsOverride
         : Boolean(s.isHls || s.ext === 'M3U8' || /\.m3u8(?:[?#&]|$)/i.test(targetUrl));
     const sniffFormat: 'video' | 'audio' | 'thumbnail' | 'file' =
-      s.kind === 'audio' ? 'audio' : s.kind === 'file' ? 'file' : s.kind === 'image' ? 'thumbnail' : 'video';
+      s.kind === 'audio' ? 'audio' : s.kind === 'file' || s.kind === 'image' ? 'file' : 'video';
     const explicitAudioUrl =
       sniffFormat === 'video' ? (variantAudioUrl ?? s.audioUrl ?? '').trim() : '';
     const pairedAudioUrl =
@@ -1371,30 +1452,32 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 </span>
               </button>
             )}
-            <button
-              type="button"
-              disabled={!snifferTargetUrl}
-              title={
-                !snifferTargetUrl
-                  ? isTr
-                    ? 'Önce geçerli bir bağlantı girin'
-                    : 'Enter a valid URL first'
-                  : undefined
-              }
-              onClick={() => openSnifferFromError(snifferTargetUrl, linkError.referer)}
-              className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
-            >
-              <Radar className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                {activeTab === 'sniffer'
-                  ? isTr
-                    ? 'Tarayıcıyı Tekrar Aç & Yakala'
-                    : 'Re-open Browser & Capture'
-                  : isTr
-                    ? 'Akış Avcısı (Tarayıcıda Aç & Yakala)'
-                    : 'Stream Sniffer (Open & Capture)'}
-              </span>
-            </button>
+            {(isNativeApp() || !isYouTubeErr) && (
+              <button
+                type="button"
+                disabled={!snifferTargetUrl}
+                title={
+                  !snifferTargetUrl
+                    ? isTr
+                      ? 'Önce geçerli bir bağlantı girin'
+                      : 'Enter a valid URL first'
+                    : undefined
+                }
+                onClick={() => openSnifferFromError(snifferTargetUrl, linkError.referer)}
+                className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:opacity-45"
+              >
+                <Radar className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {activeTab === 'sniffer'
+                    ? isTr
+                      ? 'Tarayıcıyı Tekrar Aç & Yakala'
+                      : 'Re-open Browser & Capture'
+                    : isTr
+                      ? 'Akış Avcısı (Tarayıcıda Aç & Yakala)'
+                      : 'Stream Sniffer (Open & Capture)'}
+                </span>
+              </button>
+            )}
             {candidateEngines.slice(0, 2).map((eng) => (
               <button
                 key={eng.id}
@@ -1406,32 +1489,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <span>{isTr ? eng.tr : eng.en}</span>
               </button>
             ))}
-            {!isNativeApp() && candidateEngines.length === 0 && (
-              <button
-                type="button"
-                disabled
-                title={
-                  isTr
-                    ? 'yt-dlp Yerel Motor yalnızca Android APK içinde çalışır'
-                    : 'yt-dlp Local Engine requires the Android APK'
-                }
-                className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-left text-xs font-bold leading-snug break-normal text-[var(--muted)] opacity-60"
-              >
-                <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-                <span>
-                  {isTr
-                    ? 'yt-dlp Yerel Motor (Android APK gerektirir)'
-                    : 'yt-dlp Local Engine (Android APK required)'}
-                </span>
-              </button>
-            )}
-            {candidateEngines.length === 0 && isNativeApp() && !isRateLimitErr && (
+            {candidateEngines.length === 0 && !isRateLimitErr && (
               <button
                 type="button"
                 onClick={() => retryFailedLink(undefined, false)}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/14 px-3.5 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
+                <RefreshCw className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                 <span>{isTr ? 'Tekrar Dene' : 'Try Again'}</span>
               </button>
             )}
@@ -1488,12 +1552,16 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 : 'The streaming host temporarily rate-limited requests (429). Wait 5-10 seconds and tap "Retry in 1× Slow Mode", or re-capture a fresh stream token in the browser.'
               : linkError.isInstagram
                 ? isTr
-                  ? 'Instagram bağlantıları bazen giriş doğrulaması ister. Ayarlar → İndirme Motorları üzerinden Cobalt veya yt-dlp sunucusu tanımlayabilir ya da çerez profiliyle tekrar deneyebilirsin.'
-                  : 'Instagram often enforces login checks. Configure Cobalt or a yt-dlp server in Settings → Download Engines, or retry with a cookie profile.'
+                  ? 'Instagram bağlantıları bazen giriş doğrulaması ister. Ayarlar → İndirme Motorları üzerinden Cobalt sunucusu tanımlayabilir ya da çerez profiliyle tekrar deneyebilirsin.'
+                  : 'Instagram often enforces login checks. Configure a Cobalt server in Settings → Download Engines, or retry with a cookie profile.'
                 : isYouTubeErr
-                  ? isTr
-                    ? 'YouTube bot doğrulamalarında Android üzerinde NewPipe/yt-dlp, web üzerinde Cobalt sunucusu en yüksek başarı oranını verir.'
-                    : 'For YouTube bot checks, NewPipe/yt-dlp on Android or a Cobalt server on web offers the highest reliability.'
+                  ? isNativeApp()
+                    ? isTr
+                      ? 'YouTube doğrulamalarında Android üzerinde NewPipe veya yt-dlp motorları en yüksek başarı oranını verir.'
+                      : 'For YouTube bot checks on Android, NewPipe or yt-dlp provides the highest reliability.'
+                    : isTr
+                      ? 'Web önizlemesinde YouTube sunucu IP’sine bot doğrulaması uygulayabilir. Ayarlar → İndirme Motorları’ndan Cobalt sunucusu ekleyebilir, Kapak Görseli indirebilir ya da telefon ağından çalışan Android APK’yı (NewPipe / yt-dlp) kullanabilirsin.'
+                      : 'In web preview, YouTube may challenge cloud server IPs. Add a Cobalt server in Settings → Download Engines, download Cover art, or use the Android APK (NewPipe / yt-dlp) on your phone network.'
                   : isTr
                     ? 'Ayarlar → İndirme Motorları bölümünden Cobalt, NewPipe veya yt-dlp ekleyerek engelli bağlantılarda otomatik yedekleme kullanabilirsin.'
                     : 'Configure Cobalt, NewPipe, or yt-dlp in Settings → Download Engines for automatic backup downloads.'}
@@ -1507,7 +1575,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     const simpleFmt: 'video' | 'audio' | 'file' =
       format === 'file' ? 'file' : format === 'audio' ? 'audio' : 'video';
     return (
-      <div className="mx-auto w-full max-w-lg overflow-x-hidden px-4 pb-28 pt-5 sm:px-6 lg:pb-12">
+      <div className="mx-auto w-full max-w-lg overflow-x-hidden px-4 pb-36 pt-5 sm:px-6 lg:pb-12">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -1548,6 +1616,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <span>{isTr ? 'Yapıştır' : 'Paste'}</span>
               </button>
             </div>
+
+            {pasteFeedback && (
+              <p className="mt-2 px-1 text-[11px] font-medium text-amber-400">
+                {pasteFeedback}
+              </p>
+            )}
 
             {url.trim().length > 0 && !inputValidation.valid && (
               <div className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs">
@@ -1772,9 +1846,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   }
 
   return (
-    <div className="mx-auto w-full max-w-2xl overflow-x-hidden px-4 pb-28 pt-4 sm:px-6 lg:pb-12">
+    <div className="mx-auto w-full max-w-2xl overflow-x-hidden px-4 pb-36 pt-4 sm:px-6 lg:pb-12">
       {/* Compact Header */}
-      <div className="flex items-center justify-between gap-2.5">
+      <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
@@ -1784,7 +1858,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           <ArrowLeft className="h-4 w-4" />
         </button>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[17px] font-extrabold tracking-tight text-[var(--ink)]">
+          <h2 className="break-normal text-[15px] font-extrabold leading-tight tracking-tight text-[var(--ink)] sm:text-[17px]">
             {isTr ? 'Bağlantı İndirici' : 'Link Downloader'}
           </h2>
           <p className="truncate text-[11px] font-medium text-[var(--muted)]">
@@ -1801,7 +1875,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   : 'Video, audio & cover'}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {!simpleMode && showHistoryBtn && (
             <button
               type="button"
@@ -1809,7 +1883,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 setHistory(loadDownloadHistory());
                 setShowHistory((v) => !v);
               }}
-              className={`flex h-[42px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+              className={`flex h-[42px] items-center gap-1 rounded-xl border px-2.5 text-xs font-bold transition-colors sm:gap-1.5 sm:px-3 ${
                 showHistory
                   ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
                   : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]'
@@ -1944,7 +2018,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <p className="truncate text-xs font-semibold text-[var(--ink)]">{h.title}</p>
-                      {h.status === 'failed' ? (
+                      {h.status === 'downloading' ? (
+                        <span className="shrink-0 text-[10px] font-bold text-[var(--accent-text)]">
+                          {isTr ? '· İndiriliyor…' : '· Downloading…'}
+                        </span>
+                      ) : h.status === 'failed' ? (
                         <span className="shrink-0 text-[10px] font-bold text-amber-400">
                           {isTr ? '· Başarısız' : '· Failed'}
                         </span>
@@ -2023,6 +2101,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <span>{isTr ? 'Yapıştır' : 'Paste'}</span>
               </button>
             </div>
+
+            {pasteFeedback && (
+              <p className="mt-2 px-1 text-[11px] font-medium text-amber-400">
+                {pasteFeedback}
+              </p>
+            )}
 
             {/* Inline Single-URL Validation & Multi-URL Queue Redirect */}
             {url.trim().length > 0 && !inputValidation.valid && (
@@ -3896,7 +3980,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       : 'Video quality & size'}
                 </h3>
                 <p className="text-xs text-[var(--muted)]">
-                  {isTr ? 'Çözünürlük ve tahmini dosya boyutunu seç' : 'Pick target quality and estimated file size'}
+                  {meta?.durationSec && meta.durationSec > 0
+                    ? isTr
+                      ? `Kaynak süre ${Math.floor(meta.durationSec / 60)}:${String(Math.floor(meta.durationSec % 60)).padStart(2, '0')} · Çözünürlük ve tahmini boyut`
+                      : `Duration ${Math.floor(meta.durationSec / 60)}:${String(Math.floor(meta.durationSec % 60)).padStart(2, '0')} · Resolution & estimated size`
+                    : metaLoading
+                      ? isTr
+                        ? 'Kaynak akışları taranıyor…'
+                        : 'Probing available streams…'
+                      : isTr
+                        ? 'Çözünürlük ve tahmini dosya boyutunu seç'
+                        : 'Pick target quality and estimated file size'}
                 </p>
               </div>
               <button
@@ -3909,13 +4003,15 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </button>
             </div>
 
-            <div className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+            <div className="max-h-[60vh] divide-y divide-[var(--line)]/60 overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
               {qualityChoices.map((q) => {
                 const active = quality === q.id;
                 const est =
-                  meta?.durationSec && meta.durationSec > 0
-                    ? estimateSizeByQuality(q.id, meta.durationSec)
-                    : 0;
+                  q.estimatedBytes && q.estimatedBytes > 0
+                    ? q.estimatedBytes
+                    : meta?.durationSec && meta.durationSec > 0
+                      ? estimateSizeByQuality(q.id, meta.durationSec)
+                      : 0;
                 return (
                   <button
                     key={q.id}
@@ -3942,9 +4038,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       >
                         {est > 0
                           ? `~${formatBytes(est)}`
-                          : isTr
-                            ? 'Süre yok'
-                            : 'No duration'}
+                          : metaLoading
+                            ? isTr
+                              ? 'Ölçülüyor…'
+                              : 'Probing…'
+                            : isTr
+                              ? 'Süre yok'
+                              : 'No duration'}
                       </span>
                       <span
                         className={`flex h-5 w-5 items-center justify-center rounded-full border ${

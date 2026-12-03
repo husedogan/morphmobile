@@ -420,6 +420,7 @@ if (mainActivityPath && fs.existsSync(pluginTemplatePath)) {
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
@@ -428,9 +429,18 @@ import android.os.IBinder;
 
 public class MorphDownloadService extends Service {
     public static final String ACTION_START = "com.morphstudio.app.START_DOWNLOAD";
+    public static final String ACTION_PROGRESS = "com.morphstudio.app.PROGRESS_DOWNLOAD";
+    public static final String ACTION_COMPLETE = "com.morphstudio.app.COMPLETE_DOWNLOAD";
+    public static final String ACTION_CANCEL = "com.morphstudio.app.CANCEL_DOWNLOAD";
     public static final String ACTION_STOP = "com.morphstudio.app.STOP_DOWNLOAD";
     private static final String CHANNEL_ID = "morph_downloads";
+    private static final String COMPLETE_CHANNEL_ID = "morph_downloads_done";
     private static final int NOTIF_ID = 7401;
+    private static final int COMPLETE_NOTIF_ID = 7402;
+    private static final int REQ_OPEN_APP = 7410;
+    private static final int REQ_CANCEL_DL = 7411;
+
+    private boolean isForegroundRunning = false;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -439,34 +449,24 @@ public class MorphDownloadService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent != null ? intent.getAction() : ACTION_START;
-        String rawLabel = intent != null ? intent.getStringExtra("label") : null;
-        String label = (rawLabel != null && !rawLabel.trim().isEmpty())
-            ? rawLabel.trim()
-            : "Medya indiriliyor…";
+        String action = intent != null && intent.getAction() != null ? intent.getAction() : ACTION_START;
 
-        try {
-            ensureChannel();
-            Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, CHANNEL_ID)
-                : new Notification.Builder(this);
-            builder
-                .setContentTitle("Morph")
-                .setContentText(label)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true);
-            Notification notif = builder.build();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-            } else {
-                startForeground(NOTIF_ID, notif);
+        if (ACTION_CANCEL.equals(action)) {
+            try {
+                MorphEnginesPlugin.cancelAllActiveDownloads();
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
+            stopForegroundCompat();
             try {
                 stopSelf();
-            } catch (Throwable ignored2) {
+            } catch (Throwable ignored) {
             }
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_COMPLETE.equals(action)) {
+            String doneName = intent != null ? intent.getStringExtra("label") : null;
+            postCompletionNotification(doneName);
             return START_NOT_STICKY;
         }
 
@@ -476,11 +476,125 @@ public class MorphDownloadService extends Service {
                 stopSelf();
             } catch (Throwable ignored) {
             }
+            return START_NOT_STICKY;
         }
+
+        String rawLabel = intent != null ? intent.getStringExtra("label") : null;
+        String label = (rawLabel != null && !rawLabel.trim().isEmpty())
+            ? rawLabel.trim()
+            : "Medya indiriliyor…";
+        int progress = intent != null ? intent.getIntExtra("progress", -1) : -1;
+
+        try {
+            ensureChannels();
+            Notification notif = buildOngoingNotification(label, progress);
+            if (!isForegroundRunning || ACTION_START.equals(action)) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                } else {
+                    startForeground(NOTIF_ID, notif);
+                }
+                isForegroundRunning = true;
+            } else {
+                NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    nm.notify(NOTIF_ID, notif);
+                }
+            }
+        } catch (Throwable ignored) {
+            if (ACTION_START.equals(action)) {
+                try {
+                    stopSelf();
+                } catch (Throwable ignored2) {
+                }
+            }
+            return START_NOT_STICKY;
+        }
+
         return START_NOT_STICKY;
     }
 
+    private PendingIntent buildOpenAppIntent() {
+        Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getActivity(this, REQ_OPEN_APP, openIntent, piFlags);
+    }
+
+    private PendingIntent buildCancelIntent() {
+        Intent cancelIntent = new Intent(this, MorphDownloadService.class);
+        cancelIntent.setAction(ACTION_CANCEL);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getService(this, REQ_CANCEL_DL, cancelIntent, piFlags);
+    }
+
+    private Notification buildOngoingNotification(String label, int progress) {
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ? new Notification.Builder(this, CHANNEL_ID)
+            : new Notification.Builder(this);
+        String subText = progress >= 0 && progress <= 100
+            ? ("%" + progress + " · " + label)
+            : label;
+        builder
+            .setContentTitle("Morph İndiriliyor")
+            .setContentText(subText)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentIntent(buildOpenAppIntent())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true);
+        if (progress >= 0 && progress <= 100) {
+            builder.setProgress(100, progress, false);
+        } else {
+            builder.setProgress(100, 0, true);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Notification.Action cancelAction = new Notification.Action.Builder(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "İptal",
+                buildCancelIntent()
+            ).build();
+            builder.addAction(cancelAction);
+        } else {
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "İptal",
+                buildCancelIntent()
+            );
+        }
+        return builder.build();
+    }
+
+    private void postCompletionNotification(String fileName) {
+        try {
+            ensureChannels();
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String text = (fileName != null && !fileName.trim().isEmpty())
+                ? fileName.trim()
+                : "Dosya Download/Morph klasörüne kaydedildi";
+            Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, COMPLETE_CHANNEL_ID)
+                : new Notification.Builder(this);
+            builder
+                .setContentTitle("İndirme tamamlandı")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentIntent(buildOpenAppIntent())
+                .setAutoCancel(true)
+                .setOngoing(false);
+            nm.notify(COMPLETE_NOTIF_ID, builder.build());
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void stopForegroundCompat() {
+        isForegroundRunning = false;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE);
@@ -491,17 +605,28 @@ public class MorphDownloadService extends Service {
         }
     }
 
-    private void ensureChannel() {
+    private void ensureChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager nm = getSystemService(NotificationManager.class);
-            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
-                NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID,
-                    "Morph İndirmeleri",
-                    NotificationManager.IMPORTANCE_LOW
-                );
-                ch.setDescription("Arka plan medya ve video indirme bildirimleri");
-                nm.createNotificationChannel(ch);
+            if (nm != null) {
+                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                    NotificationChannel ch = new NotificationChannel(
+                        CHANNEL_ID,
+                        "Morph İndirmeleri",
+                        NotificationManager.IMPORTANCE_LOW
+                    );
+                    ch.setDescription("Arka plan medya ve video indirme durumu");
+                    nm.createNotificationChannel(ch);
+                }
+                if (nm.getNotificationChannel(COMPLETE_CHANNEL_ID) == null) {
+                    NotificationChannel doneCh = new NotificationChannel(
+                        COMPLETE_CHANNEL_ID,
+                        "Tamamlanan İndirmeler",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    );
+                    doneCh.setDescription("Tamamlanan medya indirme bildirimleri");
+                    nm.createNotificationChannel(doneCh);
+                }
             }
         }
     }
@@ -530,16 +655,18 @@ public class MorphDownloadService extends Service {
 `;
   fs.writeFileSync(proguardRulesPath, proguardContent, 'utf8');
 
-  // Patch MainActivity.java to register MorphEnginesPlugin and disable native Android WebView scrollbars
+  // Patch MainActivity.java to register MorphEnginesPlugin, disable native scrollbars, and forward hardware Back to SPA
   if (
     !mainActivityContent.includes('MorphEnginesPlugin') ||
-    !mainActivityContent.includes('setVerticalScrollBarEnabled')
+    !mainActivityContent.includes('setVerticalScrollBarEnabled') ||
+    !mainActivityContent.includes('morphNativeBack')
   ) {
     const updatedMain = `package ${appPkg};
 
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -553,6 +680,19 @@ public class MainActivity extends BridgeActivity {
             wv.setHorizontalScrollBarEnabled(false);
             wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         }
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('morphNativeBack'))",
+                        null
+                    );
+                } else {
+                    moveTaskToBack(true);
+                }
+            }
+        });
     }
 }
 `;

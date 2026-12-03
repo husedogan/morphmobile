@@ -613,10 +613,15 @@ async function startServer() {
 
       const buildBlockedSocialDetail = () =>
         isIg
-          ? 'Instagram bu bağlantı için doğrudan medya akışını engelledi (giriş veya doğrulama gerekiyor). Yedek indirici olarak Ayarlar > İndirme Motorları bölümünden Cobalt veya yt-dlp kullanabilir ya da çerez profili ekleyebilirsin.'
+          ? 'Instagram bu bağlantı için doğrudan medya akışını engelledi (giriş veya doğrulama gerekiyor). Yedek indirici olarak Ayarlar > İndirme Motorları bölümünden Cobalt tanımlayabilir ya da çerez profili ekleyebilirsin.'
           : ytId
-            ? 'YouTube bu sunucu ağında doğrulama istedi. Yedek indirici (Cobalt / NewPipe / yt-dlp) kullanabilir veya Kapak Görseli modunu seçebilirsin.'
+            ? 'YouTube bu sunucu IP’sinde bot doğrulaması istedi. Web sürümünde Ayarlar → İndirme Motorları bölümünden kendi Cobalt sunucunu ekleyebilir, Kapak Görseli indirebilir ya da Android APK’da NewPipe / yt-dlp motorlarını kullanabilirsin.'
             : 'Bu bağlantıdan doğrudan medya akışı çıkarılamadı. Herkese açık bir video/dosya bağlantısı yapıştır veya yedek indiricileri dene.';
+
+      if (resolvedPlatform?.isBotBlocked) {
+        res.status(422).json({detail: buildBlockedSocialDetail()});
+        return;
+      }
 
       const initialFetchUrl = resolvedPlatform?.url || normalizedUrl;
       const initialUrlObj = new URL(initialFetchUrl);
@@ -643,7 +648,7 @@ async function startServer() {
         return (
           forceHls ||
           lowerCt.includes('mpegurl') ||
-          /\.m3u8(?:[?#]|$)|\/hls2?\//i.test(targetUrlStr)
+          /\.m3u8(?:[?#]|$)|\/hls2?\/|\/hls_playlist\//i.test(targetUrlStr)
         );
       };
 
@@ -752,21 +757,23 @@ async function startServer() {
         return true;
       };
 
+      const effectiveSplitAudioUrl = reqAudioUrl || resolvedPlatform?.audioUrl || '';
+
       if (forceHls) {
         const baseName =
           resolvedPlatform?.suggestedName ||
           path.basename(initialUrlObj.pathname) ||
           'morph-hls';
-        await tryServerHlsMux(initialUrlObj.toString(), baseName, undefined, reqAudioUrl || undefined, true);
+        await tryServerHlsMux(initialUrlObj.toString(), baseName, undefined, effectiveSplitAudioUrl || undefined, true);
         return;
       }
 
-      if (reqAudioUrl && mode !== 'audio' && mode !== 'thumbnail' && mode !== 'file' && (await hasSystemFfmpeg())) {
+      if (effectiveSplitAudioUrl && mode !== 'audio' && mode !== 'thumbnail' && mode !== 'file' && (await hasSystemFfmpeg())) {
         const baseName =
           resolvedPlatform?.suggestedName ||
           path.basename(initialUrlObj.pathname) ||
           'morph-video';
-        await tryServerHlsMux(initialUrlObj.toString(), baseName, undefined, reqAudioUrl, false);
+        await tryServerHlsMux(initialUrlObj.toString(), baseName, undefined, effectiveSplitAudioUrl, false);
         return;
       }
 

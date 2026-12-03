@@ -788,6 +788,7 @@ export interface LinkDownloadExtraOptions {
   forceHls?: boolean;
   skipHtmlSniff?: boolean;
   rateLimited?: boolean;
+  requestedQuality?: string;
   trimStart?: string;
   trimEnd?: string;
   sponsorBlock?: boolean;
@@ -877,8 +878,8 @@ async function downloadNativeHlsStream(
       tool: title,
       blob: new Blob([], {type: finalMime}),
       nativeUri: res.uri,
-      nativePath: `Morph/${res.fileName}`,
-      nativeDirectory: Directory.Documents,
+      nativePath: `Download/Morph/${res.fileName}`,
+      nativeDirectory: Directory.ExternalStorage,
     };
   } finally {
     signal?.removeEventListener('abort', onAbort);
@@ -955,8 +956,8 @@ async function downloadNativeMuxedStreams(
       tool: title,
       blob: new Blob([], {type: finalMime}),
       nativeUri: res.uri,
-      nativePath: `Morph/${res.fileName}`,
-      nativeDirectory: Directory.Documents,
+      nativePath: `Download/Morph/${res.fileName}`,
+      nativeDirectory: Directory.ExternalStorage,
     };
   } finally {
     signal?.removeEventListener('abort', onAbort);
@@ -1129,8 +1130,8 @@ async function finalizeNativeDiskDownload(
         tool: title,
         blob: new Blob([], {type: finalMime}),
         nativeUri: res.uri,
-        nativePath: `Morph/${res.fileName}`,
-        nativeDirectory: Directory.Documents,
+        nativePath: `Download/Morph/${res.fileName}`,
+        nativeDirectory: Directory.ExternalStorage,
       };
     } finally {
       signal?.removeEventListener('abort', onAbort);
@@ -1360,6 +1361,7 @@ async function runSingleEngineAttempt(
     });
   };
   const quality: VideoQualityPref = prefs.preferredVideoQuality || '720p';
+  const effectiveQuality = extraOptions?.requestedQuality?.trim() || quality;
   const lang = prefs.lang || 'tr';
   const ytId = extractYouTubeId(normalized);
 
@@ -1376,7 +1378,7 @@ async function runSingleEngineAttempt(
     const procId = `morph-ytdlp-${Date.now().toString(36)}`;
     const isRateLimited = Boolean(extraOptions?.rateLimited);
     const effectiveFragments = isRateLimited ? 1 : (prefs.concurrentFragments ?? 4);
-    diag.step('ytdlp_native', `Yerel Python/yt-dlp işlemi başlatılıyor (${quality}, ${effectiveFragments}× parça${isRateLimited ? ', yavaş mod' : ''})`);
+    diag.step('ytdlp_native', `Yerel Python/yt-dlp işlemi başlatılıyor (${effectiveQuality}, ${effectiveFragments}× parça${isRateLimited ? ', yavaş mod' : ''})`);
     onProgress(0.18, 'yt-dlp hazırlanıyor…', {
       phase: 'resolving',
       concurrency: effectiveFragments,
@@ -1409,7 +1411,7 @@ async function runSingleEngineAttempt(
       const res = await MorphEnginesNative.downloadWithYtDlp({
         url: normalized,
         mode,
-        quality,
+        quality: effectiveQuality,
         concurrentFragments: effectiveFragments,
         processId: procId,
         referer: extraOptions?.referer?.trim() || undefined,
@@ -1428,7 +1430,25 @@ async function runSingleEngineAttempt(
       });
 
       diag.setEffectiveEngine('ytdlp_native', res.ytdlpVersion || '0.18.1');
-      diag.step('ytdlp_native', `İndirildi: ${res.fileName} (${formatBytes(res.size)})`);
+      const resTag =
+        res.actualWidth && res.actualHeight ? ` · ${res.actualWidth}×${res.actualHeight}` : '';
+      diag.step('ytdlp_native', `İndirildi: ${res.fileName} (${formatBytes(res.size)}${resTag})`);
+
+      let qualityNotice: string | undefined;
+      if (
+        mode === 'video' &&
+        res.requestedHeight &&
+        res.requestedHeight > 0 &&
+        res.actualHeight &&
+        res.actualHeight > 0 &&
+        res.actualHeight < res.requestedHeight
+      ) {
+        qualityNotice =
+          lang === 'tr'
+            ? `İstenen ${res.requestedHeight}p bu kaynakta yok; ${res.actualHeight}p olarak indirildi.`
+            : `Requested ${res.requestedHeight}p unavailable; downloaded as ${res.actualHeight}p.`;
+        diag.step('ytdlp_native', qualityNotice);
+      }
 
       const finalMime = res.mimeType || mimeFromExt(res.fileName.split('.').pop() || 'mp4');
       onProgress(0.98, res.fileName, {
@@ -1446,8 +1466,9 @@ async function runSingleEngineAttempt(
         tool: title,
         blob: new Blob([], {type: finalMime}),
         nativeUri: res.uri,
-        nativePath: `Morph/${res.fileName}`,
-        nativeDirectory: Directory.Documents,
+        nativePath: `Download/Morph/${res.fileName}`,
+        nativeDirectory: Directory.ExternalStorage,
+        qualityNotice,
       };
     } finally {
       signal?.removeEventListener('abort', onAbort);
@@ -1466,7 +1487,7 @@ async function runSingleEngineAttempt(
     }
     await ensureStoragePermission(true);
     const procId = `morph-np-${Date.now().toString(36)}`;
-    diag.step('newpipe', `NewPipe Extractor başlatılıyor (${quality})`);
+    diag.step('newpipe', `NewPipe Extractor başlatılıyor (${effectiveQuality})`);
     onProgress(0.14, 'NewPipe akış çözümlüyor…', {
       phase: 'resolving',
       platform: 'android',
@@ -1496,12 +1517,30 @@ async function runSingleEngineAttempt(
       const res = await MorphEnginesNative.downloadWithNewPipe({
         url: normalized,
         mode,
-        quality,
+        quality: effectiveQuality,
         processId: procId,
       });
 
       diag.setEffectiveEngine('newpipe', 'v0.27.1');
-      diag.step('newpipe', `İndirildi: ${res.fileName} (${formatBytes(res.size)})`);
+      const resTag =
+        res.actualWidth && res.actualHeight ? ` · ${res.actualWidth}×${res.actualHeight}` : '';
+      diag.step('newpipe', `İndirildi: ${res.fileName} (${formatBytes(res.size)}${resTag})`);
+
+      let qualityNotice: string | undefined;
+      if (
+        mode === 'video' &&
+        res.requestedHeight &&
+        res.requestedHeight > 0 &&
+        res.actualHeight &&
+        res.actualHeight > 0 &&
+        res.actualHeight < res.requestedHeight
+      ) {
+        qualityNotice =
+          lang === 'tr'
+            ? `İstenen ${res.requestedHeight}p bu kaynakta yok; ${res.actualHeight}p olarak indirildi.`
+            : `Requested ${res.requestedHeight}p unavailable; downloaded as ${res.actualHeight}p.`;
+        diag.step('newpipe', qualityNotice);
+      }
 
       const finalMime = res.mimeType || mimeFromExt(res.fileName.split('.').pop() || 'mp4');
       onProgress(0.98, res.fileName, {
@@ -1519,8 +1558,9 @@ async function runSingleEngineAttempt(
         tool: title,
         blob: new Blob([], {type: finalMime}),
         nativeUri: res.uri,
-        nativePath: `Morph/${res.fileName}`,
-        nativeDirectory: Directory.Documents,
+        nativePath: `Download/Morph/${res.fileName}`,
+        nativeDirectory: Directory.ExternalStorage,
+        qualityNotice,
       };
     } finally {
       signal?.removeEventListener('abort', onAbort);
@@ -1670,10 +1710,42 @@ async function runSingleEngineAttempt(
       );
     }
 
-    if (ytId && !resolvedPlatform) {
+    if (ytId && (!resolvedPlatform || resolvedPlatform.isBotBlocked)) {
       throw new Error(
         'Dahili motor bu YouTube videosunda doğrulama engeline takıldı. Ayarlar veya üst çubuktan NewPipe ya da yt-dlp Yerel Motoru seçip tekrar deneyebilirsin.'
       );
+    }
+
+    if (
+      resolvedPlatform?.audioUrl &&
+      mode !== 'audio' &&
+      mode !== 'thumbnail' &&
+      mode !== 'file'
+    ) {
+      try {
+        const muxedItem = await downloadNativeMuxedStreams(
+          resolvedPlatform.url,
+          resolvedPlatform.audioUrl,
+          resolvedPlatform.suggestedName || title,
+          {
+            ...extraOptions,
+            userAgent: extraOptions?.userAgent || resolvedPlatform.headers?.['User-Agent'],
+            strictAudio: true,
+          },
+          onProgress,
+          signal
+        );
+        diag.step('builtin', `YouTube video + ses birleştirildi (${formatBytes(muxedItem.size)})`);
+        return muxedItem;
+      } catch (ytMuxErr) {
+        if (signal?.aborted || (ytMuxErr instanceof Error && ytMuxErr.message === 'Cancelled')) {
+          throw ytMuxErr;
+        }
+        diag.step(
+          'builtin',
+          `YouTube adaptif mux yedeğe düştü: ${ytMuxErr instanceof Error ? ytMuxErr.message : 'Hata'}`
+        );
+      }
     }
 
     const looksDirectBinary =
@@ -2562,6 +2634,69 @@ export async function downloadBuiltInLink(
       }
     } catch {
       // Continue into engine chain if direct fetch fails
+    }
+  }
+
+  // Direct static files (images, PDFs, archives, documents) or explicit 'file' mode:
+  // Always bypass NewPipe/yt-dlp (which only support video portals and would fail or dump cookies.txt).
+  const DIRECT_STATIC_FILE_RE =
+    /\.(?:jpe?g|png|gif|webp|avif|svg|heic|bmp|ico|pdf|zip|rar|7z|tar|gz|txt|csv|json|xml|epub|docx?|xlsx?|pptx?|apk)(?:[?#&]|$)/i;
+  const isDirectStaticFileUrl = DIRECT_STATIC_FILE_RE.test(normalized);
+  if (isDirectStaticFileUrl || mode === 'file') {
+    const rawPathPart = normalized.split('?')[0].split('#')[0];
+    const urlTail = decodeURIComponent(rawPathPart.split('/').pop() || '');
+    const guessedExt = (urlTail.match(/\.([a-z0-9]{2,5})$/i)?.[1] || '').toLowerCase();
+    const rawBase = (urlTail.replace(/\.[^.]+$/, '') || title || 'morph-file')
+      .replace(/[\\/:*?"<>|]+/g, '_')
+      .trim()
+      .slice(0, 80) || 'morph-file';
+    const safeFileName = rawBase + (guessedExt ? `.${guessedExt}` : '');
+    if (isNativeApp()) {
+      diag.step('builtin', `Doğrudan dosya URL algılandı (${guessedExt ? guessedExt.toUpperCase() : 'FILE'}), yerel HTTP disk motoruna yönlendiriliyor`);
+      onProgress(0.14, lang === 'tr' ? 'Dosya doğrudan indiriliyor…' : 'Downloading file directly…', {
+        isDownload: true,
+        phase: 'downloading',
+        activeEngine: 'builtin',
+        platform: 'android',
+        filename: safeFileName,
+      });
+      const directDiskItem = await finalizeNativeDiskDownload(
+        null,
+        normalized,
+        mode === 'thumbnail' ? 'thumbnail' : 'file',
+        safeFileName,
+        net,
+        effectivePrefs,
+        onProgress,
+        signal,
+        extraOptions
+      );
+      diag.finish('success', {outputBytes: directDiskItem.size});
+      return directDiskItem;
+    }
+    try {
+      const directRes = await fetch(normalized, {signal});
+      if (directRes.ok) {
+        const directCt = (directRes.headers.get('content-type') || '').toLowerCase();
+        const directBlob = await directRes.blob();
+        if (directBlob.size > 0 && !directCt.includes('text/html')) {
+          diag.step('builtin', `Doğrudan dosya indirmesi tamamlandı (${formatBytes(directBlob.size)})`);
+          diag.finish('success', {outputBytes: directBlob.size});
+          onProgress(0.98, safeFileName);
+          return {
+            id: createId(),
+            name: safeFileName,
+            mime: directBlob.type || directCt.split(';')[0] || (guessedExt ? mimeFromExt(guessedExt) : 'application/octet-stream'),
+            size: directBlob.size,
+            createdAt: Date.now(),
+            tool: title,
+            blob: directBlob,
+            previewUrl: URL.createObjectURL(directBlob),
+          };
+        }
+      }
+    } catch {
+      // Fall through to /api/download-link proxy if CORS blocks direct browser fetch
     }
   }
 

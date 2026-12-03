@@ -1,5 +1,12 @@
 # Sürüm Geçmişi
 
+## [1.3.29] — Beta
+- **YouTube Çözücü & Hata Arayüzü İyileştirmeleri (`mediaUrlResolver.ts`, `server.ts`, `linkDownloader.ts`, `LinkDownloaderPro.tsx`, `JobOverlay.tsx`, `App.tsx`):**
+  - YouTube Innertube istemcilerine (`ANDROID_VR`, `IOS`, `ANDROID`) doğru `X-YouTube-Client-Name/Version` başlıkları eklendi, hatalı `Origin` başlığı kaldırıldı; `720p/1080p` adaptif MP4 + M4A (`ffmpeg` mux) ve `hlsManifestUrl` desteği ile `isBotBlocked` algılaması eklendi.
+  - Bağlantı İndirici açıkken hata danışman kartının (`#morph-link-error-card`) üzerine binen çakışan **"İndirme Başarısız"** kapsülü ve Web/PWA'da gösterilen devre dışı `yt-dlp` düğmesi kaldırıldı; Web/PWA hata metni Cobalt / Kapak Görseli / Android APK yönlendirmesiyle netleştirildi.
+- **Android ADB Kararlılık, Bildirim İlerlemesi & Motor Düzeltmeleri (`MorphEnginesPlugin.java`, `prepare-android.mjs`, `JobOverlay.tsx`, `LinkDownloaderPro.tsx`, `SettingsScreen.tsx`, `StudioScreen.tsx`):**
+  - `NewPipe`, disk indirme, HLS, Muxed ve DASH akışlarında ön plan bildirim çubuğu canlı yüzde ilerlemesi senkronize edildi; ADB hata raporunda tespit edilen tüm indirme/oturum kararlılık düzeltmeleri tamamlandı.
+
 ## [1.3.27] — Beta
 - **Instagram "Erişim Doğrulaması" Çözümü (`mediaUrlResolver.ts`, `linkDownloader.ts`, `MorphEnginesPlugin.java`):**
   - Eski/kapatılan Instagram `query_hash` sorgusu yerine oturumsuz çalışan güncel **Polaris GraphQL POST (`doc_id`)** çözücüsü (`xdt_shortcode_media` + `video_versions` + karusel/sidecar desteği) ve masaüstü Chrome başlıklarıyla `/embed/captioned/` + `vxinstagram` yedeği eklendi.

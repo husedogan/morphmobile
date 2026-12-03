@@ -65,6 +65,7 @@ import {
   detectPlatformFromUrl,
   isSupportedMediaUrl,
   loadDownloadHistory,
+  reconcileInterruptedDownloads,
   saveDownloadHistoryEntry,
   updateDownloadHistoryStatus,
 } from './engine/linkMetadata';
@@ -133,6 +134,7 @@ import {
   deleteExportItem,
   loadLibraryItems,
   loadPrefs,
+  reconcileLibraryWithDisk,
   saveExportItems,
   savePrefs,
   subscribeLibraryChanges,
@@ -146,7 +148,7 @@ import {
   sanitizeTelemetryStep,
 } from './engine/linkDownloader';
 import type {LinkDownloadFailureState} from './components/LinkDownloaderPro';
-import {applyScreenOrientationPref} from './engine/morphEnginesBridge';
+import {MorphEnginesNative, applyScreenOrientationPref} from './engine/morphEnginesBridge';
 import {
   acquireJobWakeLock,
   ensureStoragePermission,
@@ -401,6 +403,10 @@ export default function App() {
       loadLibraryItems().then(replaceLibrarySafely).catch(() => {});
     };
     refreshLibrary();
+    reconcileInterruptedDownloads(loadPrefs().lang);
+    if (isNativeApp()) {
+      reconcileLibraryWithDisk().then(replaceLibrarySafely).catch(() => {});
+    }
     const unsub = subscribeLibraryChanges(refreshLibrary);
     checkGithubUpdates()
       .then((info) => {
@@ -448,9 +454,20 @@ export default function App() {
   }, [updateInfo]);
 
   useEffect(() => {
-    if (tab === 'library') {
-      loadLibraryItems().then(replaceLibrarySafely).catch(() => {});
-    }
+    if (tab !== 'library') return;
+    const syncNow = () => {
+      reconcileLibraryWithDisk().then(replaceLibrarySafely).catch(() => {});
+    };
+    syncNow();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') syncNow();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', syncNow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', syncNow);
+    };
   }, [tab, replaceLibrarySafely]);
 
   const resetNavigationFlow = useCallback(() => {
@@ -692,8 +709,10 @@ export default function App() {
   }, [overlayDepth]);
 
   useEffect(() => {
-    const onPopState = () => {
-      pushedHistoryDepthRef.current = Math.max(0, pushedHistoryDepthRef.current - 1);
+    const handleStepBack = (fromNative: boolean) => {
+      if (!fromNative) {
+        pushedHistoryDepthRef.current = Math.max(0, pushedHistoryDepthRef.current - 1);
+      }
       if (showTerminal) {
         setShowTerminal(false);
         return;
@@ -762,10 +781,20 @@ export default function App() {
       }
       if (tab !== 'studio') {
         setTab('studio');
+        return;
+      }
+      if (fromNative && isNativeApp()) {
+        MorphEnginesNative.minimizeApp().catch(() => {});
       }
     };
+    const onPopState = () => handleStepBack(false);
+    const onNativeBack = () => handleStepBack(true);
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('morphNativeBack', onNativeBack);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('morphNativeBack', onNativeBack);
+    };
   }, [
     showTerminal,
     audioStudioModal.open,
@@ -1296,6 +1325,7 @@ export default function App() {
             platform: platformInfo.platform,
             format: fmt,
             quality: options.quality || '',
+            status: 'downloading',
           });
         }
       }
@@ -1349,11 +1379,11 @@ export default function App() {
         }
 
         const mappedQuality: Prefs['preferredVideoQuality'] =
-          options.quality === '2160p'
+          options.quality === '2160p' || options.quality === '2160p60' || options.quality === '1440p' || options.quality === '1440p60' || options.quality === 'best'
             ? 'best'
             : options.quality === '1080p60' || options.quality === '1080p'
               ? '1080p'
-              : options.quality === '720p'
+              : options.quality === '720p' || options.quality === '720p60'
                 ? '720p'
                 : options.quality === '480p'
                   ? '480p'
@@ -1439,6 +1469,7 @@ export default function App() {
             forceHls: options.forceHls === '1',
             skipHtmlSniff: options.skipHtmlSniff === '1',
             rateLimited: rateLimitedOverride,
+            requestedQuality: options.quality || undefined,
             trimStart: options.trimStart,
             trimEnd: options.trimEnd,
             sponsorBlock: Boolean(options.sponsorBlock),
@@ -1455,7 +1486,12 @@ export default function App() {
         const autoCat = applyAutoCategorization([item], prefs.proDlAutoCategorize !== false);
 
         if (isQueueItem) {
-          showToast(autoCat.folderName ? `✓ ${item.name} → ${autoCat.folderName}` : `✓ ${item.name}`);
+          const queueMsg = item.qualityNotice
+            ? `✓ ${item.name} · ${item.qualityNotice}`
+            : autoCat.folderName
+              ? `✓ ${item.name} → ${autoCat.folderName}`
+              : `✓ ${item.name}`;
+          showToast(queueMsg);
           return;
         }
 
@@ -1478,11 +1514,12 @@ export default function App() {
           return;
         }
 
+        const combinedSubtitle = [item.qualityNotice, fallbackNotice].filter(Boolean).join(' · ') || undefined;
         notifyLinkDownloadComplete(
-          {items: [item], tool: title, sourceBytes: item.size},
+          {items: [item], tool: title, sourceBytes: item.size, note: item.qualityNotice},
           {
             folderName: autoCat.folderName,
-            subtitle: fallbackNotice || undefined,
+            subtitle: combinedSubtitle,
           }
         );
       } catch (err) {
@@ -1558,18 +1595,11 @@ export default function App() {
             : message;
         if (toolModeRef.current === 'web') {
           setJob({status: 'idle'});
-          setWebLinkFailedNotice({
-            id: `wl-fail-${Date.now().toString(36)}`,
-            title,
-            message,
-            reportCode,
-            nextStep,
-            meta: {
-              ...(lastLinkMetaRef.current ?? initMeta),
-              reportCode,
-            },
-          });
-          showToast(failToastMsg);
+          setWebLinkFailedNotice(null);
+          window.setTimeout(() => {
+            const el = document.getElementById('morph-link-error-card');
+            if (el) el.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+          }, 80);
         } else {
           setJob({
             status: 'failed',
@@ -3268,6 +3298,7 @@ export default function App() {
             onOpenMainWheelCustomize={() => setShowMainWheelCustomize(true)}
             onPinnedChanged={() => setPinnedTools(loadPinnedTools())}
             onShowToast={showToast}
+            onBack={() => setTab('studio')}
           />
         ) : (
           <>
@@ -3679,6 +3710,7 @@ export default function App() {
         collapseSignal={collapseJobSignal}
         downloadReadyNotice={downloadReadyNotice}
         linkFailedNotice={webLinkFailedNotice}
+        hideLinkFailNotice={toolMode === 'web' && Boolean(linkDownloadError)}
         bottomRaised={
           !toolMode &&
           !isLandscapeFixedWheel &&
@@ -3922,23 +3954,23 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className="fixed top-[calc(var(--morph-safe-top)+0.75rem)] left-1/2 z-[94] flex w-[min(94vw,26rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border border-emerald-500/45 bg-[var(--surface)]/95 p-2 text-[var(--ink)] shadow-2xl backdrop-blur-xl"
+            className="fixed top-[calc(var(--morph-safe-top)+0.75rem)] left-1/2 z-[94] flex w-[min(94vw,26rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border border-emerald-500/45 bg-[var(--surface)]/95 p-2.5 text-[var(--ink)] shadow-2xl backdrop-blur-xl"
           >
             <button
               type="button"
               onClick={openDownloadNoticeResult}
-              className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-[var(--inset)]/80 active:scale-[0.99]"
+              className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1 py-1 text-left transition-colors hover:bg-[var(--inset)]/80 active:scale-[0.99]"
             >
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="h-4.5 w-4.5" />
               </span>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-extrabold text-[var(--ink)]">
+                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                  <span className="whitespace-nowrap text-xs font-extrabold text-[var(--ink)]">
                     {lang === 'tr' ? 'İndirme bitti' : 'Download complete'}
                   </span>
                   {sizeLabel && (
-                    <span className="font-mono-num text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
+                    <span className="font-mono-num whitespace-nowrap text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
                       · {sizeLabel}
                     </span>
                   )}
@@ -3947,8 +3979,8 @@ export default function App() {
                   {detailText}
                 </p>
               </div>
-              <span className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                <span>{lang === 'tr' ? 'Sonuç' : 'View'}</span>
+              <span className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold whitespace-nowrap text-emerald-700 dark:text-emerald-300">
+                <span>{lang === 'tr' ? 'Aç' : 'View'}</span>
                 <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
               </span>
             </button>

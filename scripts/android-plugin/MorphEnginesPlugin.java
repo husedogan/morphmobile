@@ -12,6 +12,7 @@ import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
 import android.media.MediaScannerConnection;
 import android.net.ConnectivityManager;
@@ -139,12 +140,79 @@ public class MorphEnginesPlugin extends Plugin {
     private final ConcurrentHashMap<String, ExecutorService> newPipePools = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Set<HttpURLConnection>> activeProcessConns = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AtomicBoolean> diskJobs = new ConcurrentHashMap<>();
+    private final Set<String> activeYtDlpIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final ConcurrentHashMap<String, CachedHlsManifest> cachedHlsManifests = new ConcurrentHashMap<>();
     private final List<WeakReference<Dialog>> activeDialogs = Collections.synchronizedList(new ArrayList<>());
     private final List<WeakReference<WebView>> activeWebViews = Collections.synchronizedList(new ArrayList<>());
     private static final AtomicInteger activeFgDownloads = new AtomicInteger(0);
+    private static final AtomicLong lastNotifProgressMs = new AtomicLong(0L);
+    private static volatile WeakReference<MorphEnginesPlugin> activePluginRef = new WeakReference<>(null);
+    private static final AtomicBoolean notifPermissionRequested = new AtomicBoolean(false);
     private volatile boolean newPipeInitialized = false;
     private volatile boolean ytDlpInitialized = false;
+
+    @Override
+    public void load() {
+        super.load();
+        activePluginRef = new WeakReference<>(this);
+    }
+
+    @PluginMethod
+    public void minimizeApp(PluginCall call) {
+        Activity act = getActivity();
+        if (act != null) {
+            act.runOnUiThread(() -> {
+                try {
+                    act.moveTaskToBack(true);
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+        JSObject ret = new JSObject();
+        ret.put("minimized", true);
+        call.resolve(ret);
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        activePluginRef = new WeakReference<>(this);
+        if (Build.VERSION.SDK_INT < 33) return;
+        Activity act = getActivity();
+        if (act == null) return;
+        try {
+            if (act.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+            if (notifPermissionRequested.compareAndSet(false, true)) {
+                act.runOnUiThread(() -> {
+                    try {
+                        act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7409);
+                    } catch (Throwable ignored) {
+                    }
+                });
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void cancelAllActiveDownloads() {
+        MorphEnginesPlugin inst = activePluginRef != null ? activePluginRef.get() : null;
+        if (inst == null) return;
+        for (Map.Entry<String, AtomicBoolean> entry : inst.newPipeJobs.entrySet()) {
+            entry.getValue().set(true);
+            inst.abortProcessResources(entry.getKey());
+        }
+        for (Map.Entry<String, AtomicBoolean> entry : inst.diskJobs.entrySet()) {
+            entry.getValue().set(true);
+            inst.abortProcessResources(entry.getKey());
+        }
+        for (String procId : new ArrayList<>(inst.activeYtDlpIds)) {
+            try {
+                YoutubeDL.getInstance().destroyProcessById(procId);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
 
     private static final class CachedHlsManifest {
         final String body;
@@ -692,33 +760,248 @@ public class MorphEnginesPlugin extends Plugin {
         return muxed.get(muxed.size() - 1);
     }
 
-    private static VideoStream pickAdaptiveMp4VideoStream(List<VideoStream> videoOnlyList, int targetHeight) {
+    private static boolean isWebmMediaFormat(MediaFormat fmt) {
+        if (fmt == null) return false;
+        if (fmt == MediaFormat.WEBM) return true;
+        String suffix = fmt.getSuffix() != null ? fmt.getSuffix().toLowerCase(Locale.ROOT) : "";
+        String mime = fmt.getMimeType() != null ? fmt.getMimeType().toLowerCase(Locale.ROOT) : "";
+        return suffix.contains("webm") || mime.contains("webm") || mime.contains("opus");
+    }
+
+    private static AudioStream pickBestAudioForContainer(List<AudioStream> audios, boolean preferWebm) {
+        if (audios == null || audios.isEmpty()) return null;
+        AudioStream bestAudio = null;
+        int bestOrigScore = -1;
+        for (AudioStream a : audios) {
+            if (!a.isUrl() || a.getContent() == null || a.getContent().isEmpty()) continue;
+            boolean matchesContainer = preferWebm
+                ? isWebmMediaFormat(a.getFormat())
+                : (a.getFormat() == MediaFormat.M4A);
+            if (!matchesContainer) continue;
+            int aOrig = scoreAudioTrackOriginality(a);
+            if (bestAudio == null || aOrig > bestOrigScore) {
+                bestAudio = a;
+                bestOrigScore = aOrig;
+            } else if (aOrig == bestOrigScore && a.getAverageBitrate() > bestAudio.getAverageBitrate()) {
+                bestAudio = a;
+            }
+        }
+        return bestAudio;
+    }
+
+    private static boolean isCodecSupportedForMux(String codecLower, boolean isWebm) {
+        if (codecLower == null || codecLower.isEmpty()) return true;
+        if (codecLower.startsWith("av01")) {
+            // Android 10 (API 29) added MediaMuxer AV1 support for MP4/WebM
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+        }
+        if (isWebm) {
+            return codecLower.startsWith("vp9") || codecLower.startsWith("vp09") || codecLower.startsWith("vp8") || codecLower.isEmpty();
+        }
+        return true;
+    }
+
+    private static int scoreVideoCodecCompatibility(VideoStream v) {
+        String codec = v.getCodec() != null ? v.getCodec().toLowerCase(Locale.ROOT) : "";
+        boolean isMp4 = v.getFormat() == MediaFormat.MPEG_4;
+        if (isMp4 && codec.startsWith("avc1")) return 5; // Universal H.264 MP4
+        if (isMp4 && (codec.startsWith("hvc1") || codec.startsWith("hev1"))) return 4; // HEVC MP4
+        if (isWebmMediaFormat(v.getFormat()) && (codec.startsWith("vp9") || codec.startsWith("vp09"))) return 3; // VP9 WebM (1440p/4K)
+        if (isMp4 && codec.startsWith("av01")) return 2; // AV1 MP4 (API 29+)
+        if (isWebmMediaFormat(v.getFormat())) return 1;
+        return 2;
+    }
+
+    private static VideoStream pickAdaptiveVideoStream(
+        List<VideoStream> videoOnlyList,
+        int targetHeight,
+        boolean prefer60fps,
+        boolean allowWebm
+    ) {
         if (videoOnlyList == null || videoOnlyList.isEmpty()) return null;
-        List<VideoStream> mp4Candidates = new ArrayList<>();
+        List<VideoStream> candidates = new ArrayList<>();
         for (VideoStream v : videoOnlyList) {
             if (!v.isUrl() || v.getContent() == null || v.getContent().isEmpty()) continue;
-            if (v.getFormat() != MediaFormat.MPEG_4) continue;
+            boolean isMp4 = v.getFormat() == MediaFormat.MPEG_4;
+            boolean isWebm = isWebmMediaFormat(v.getFormat());
+            if (!isMp4 && !(allowWebm && isWebm)) continue;
             String codec = v.getCodec() != null ? v.getCodec().toLowerCase(Locale.ROOT) : "";
-            // Exclude AV1 so Android hardware MediaMuxer accepts H.264/HEVC tracks universally
-            if (codec.startsWith("av01")) continue;
-            mp4Candidates.add(v);
+            if (!isCodecSupportedForMux(codec, isWebm)) continue;
+            candidates.add(v);
         }
-        if (mp4Candidates.isEmpty()) return null;
+        if (candidates.isEmpty()) return null;
 
-        Collections.sort(mp4Candidates, (a, b) -> {
+        Collections.sort(candidates, (a, b) -> {
             int cmp = Integer.compare(b.getHeight(), a.getHeight());
             if (cmp != 0) return cmp;
-            boolean aAvc = a.getCodec() != null && a.getCodec().startsWith("avc1");
-            boolean bAvc = b.getCodec() != null && b.getCodec().startsWith("avc1");
-            return Boolean.compare(bAvc, aAvc);
+            if (prefer60fps) {
+                boolean a60 = a.getFps() >= 50;
+                boolean b60 = b.getFps() >= 50;
+                if (a60 != b60) return Boolean.compare(b60, a60);
+            }
+            int codecCmp = Integer.compare(scoreVideoCodecCompatibility(b), scoreVideoCodecCompatibility(a));
+            if (codecCmp != 0) return codecCmp;
+            int fpsCmp = Integer.compare(b.getFps(), a.getFps());
+            if (fpsCmp != 0) return fpsCmp;
+            return Integer.compare(b.getBitrate(), a.getBitrate());
         });
 
-        for (VideoStream v : mp4Candidates) {
+        for (VideoStream v : candidates) {
             if (targetHeight <= 0 || v.getHeight() <= targetHeight) {
                 return v;
             }
         }
-        return mp4Candidates.get(mp4Candidates.size() - 1);
+        return candidates.get(candidates.size() - 1);
+    }
+
+    private static VideoStream pickAdaptiveMp4VideoStream(List<VideoStream> videoOnlyList, int targetHeight) {
+        return pickAdaptiveVideoStream(videoOnlyList, targetHeight, false, false);
+    }
+
+    private static long estimateStreamBytes(int videoBitrate, int audioBitrate, long durationSec) {
+        if (durationSec <= 0L) return 0L;
+        long totalBps = Math.max(0L, (long) videoBitrate) + Math.max(0L, (long) audioBitrate);
+        if (totalBps <= 0L) return 0L;
+        return (totalBps * durationSec) / 8L;
+    }
+
+    @PluginMethod
+    public void probeNewPipeFormats(PluginCall call) {
+        final String url = call.getString("url", "");
+        if (url == null || url.trim().isEmpty()) {
+            call.reject("Bağlantı adresi boş.");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                ensureNewPipeReady();
+                StreamInfo info = StreamInfo.getInfo(url.trim());
+                String rawTitle = info.getName() != null ? info.getName().trim() : "";
+                String uploader = info.getUploaderName() != null ? info.getUploaderName().trim() : "";
+                long durationSec = Math.max(0L, info.getDuration());
+
+                String thumbUrl = null;
+                List<Image> thumbs = info.getThumbnails();
+                if (thumbs != null && !thumbs.isEmpty()) {
+                    thumbUrl = thumbs.get(thumbs.size() - 1).getUrl();
+                }
+
+                AudioStream bestM4a = pickBestAudioForContainer(info.getAudioStreams(), false);
+                AudioStream bestWebmAudio = pickBestAudioForContainer(info.getAudioStreams(), true);
+                int m4aBps = bestM4a != null ? Math.max(0, bestM4a.getAverageBitrate()) : 128000;
+                int webmAudioBps = bestWebmAudio != null ? Math.max(0, bestWebmAudio.getAverageBitrate()) : 160000;
+
+                // Collect best playable video candidate per (height, highFps) slot
+                Map<String, VideoStream> bestBySlot = new LinkedHashMap<>();
+                List<VideoStream> combined = new ArrayList<>();
+                if (info.getVideoOnlyStreams() != null) combined.addAll(info.getVideoOnlyStreams());
+                if (info.getVideoStreams() != null) combined.addAll(info.getVideoStreams());
+
+                for (VideoStream v : combined) {
+                    if (v == null || !v.isUrl() || v.getContent() == null || v.getContent().isEmpty()) continue;
+                    int h = v.getHeight();
+                    if (h <= 0) continue;
+                    boolean isWebm = isWebmMediaFormat(v.getFormat());
+                    boolean isMp4 = v.getFormat() == MediaFormat.MPEG_4;
+                    if (!isMp4 && !isWebm) continue;
+                    String codec = v.getCodec() != null ? v.getCodec().toLowerCase(Locale.ROOT) : "";
+                    if (!isCodecSupportedForMux(codec, isWebm)) continue;
+                    // Require matching audio stream if video-only
+                    if (v.isVideoOnly()) {
+                        if (isWebm && bestWebmAudio == null) continue;
+                        if (isMp4 && bestM4a == null) continue;
+                    }
+                    int fps = v.getFps() > 0 ? v.getFps() : 30;
+                    boolean is60 = fps >= 50;
+                    String slotKey = h + (is60 ? "p60" : "p");
+                    VideoStream prev = bestBySlot.get(slotKey);
+                    if (prev == null) {
+                        bestBySlot.put(slotKey, v);
+                    } else {
+                        int prevScore = scoreVideoCodecCompatibility(prev) * 10 + (prev.isVideoOnly() ? 0 : 1);
+                        int curScore = scoreVideoCodecCompatibility(v) * 10 + (v.isVideoOnly() ? 0 : 1);
+                        if (curScore > prevScore || (curScore == prevScore && v.getBitrate() > prev.getBitrate())) {
+                            bestBySlot.put(slotKey, v);
+                        }
+                    }
+                }
+
+                List<VideoStream> sortedVideos = new ArrayList<>(bestBySlot.values());
+                Collections.sort(sortedVideos, (a, b) -> {
+                    int hCmp = Integer.compare(b.getHeight(), a.getHeight());
+                    if (hCmp != 0) return hCmp;
+                    return Integer.compare(b.getFps(), a.getFps());
+                });
+
+                JSArray videoFormats = new JSArray();
+                for (VideoStream v : sortedVideos) {
+                    int h = v.getHeight();
+                    int fps = v.getFps() > 0 ? v.getFps() : 30;
+                    boolean is60 = fps >= 50;
+                    boolean isWebm = isWebmMediaFormat(v.getFormat());
+                    String id = is60 ? (h + "p60") : (h + "p");
+                    int vBps = v.getBitrate() > 0 ? v.getBitrate() : 0;
+                    int aBps = v.isVideoOnly() ? (isWebm ? webmAudioBps : m4aBps) : 0;
+                    long estBytes = estimateStreamBytes(vBps, aBps, durationSec);
+
+                    JSObject vf = new JSObject();
+                    vf.put("id", id);
+                    vf.put("height", h);
+                    vf.put("fps", fps);
+                    vf.put("codec", v.getCodec() != null ? v.getCodec() : (isWebm ? "vp9" : "avc1"));
+                    vf.put("container", isWebm ? "webm" : "mp4");
+                    vf.put("bitrate", vBps);
+                    vf.put("estimatedBytes", estBytes);
+                    vf.put("isAdaptive", v.isVideoOnly());
+                    vf.put("itag", v.getItag());
+                    videoFormats.put(vf);
+                }
+
+                JSArray audioFormats = new JSArray();
+                if (info.getAudioStreams() != null) {
+                    List<AudioStream> audios = new ArrayList<>();
+                    for (AudioStream a : info.getAudioStreams()) {
+                        if (a != null && a.isUrl() && a.getContent() != null && !a.getContent().isEmpty()) {
+                            audios.add(a);
+                        }
+                    }
+                    Collections.sort(audios, (a, b) -> {
+                        int origCmp = Integer.compare(scoreAudioTrackOriginality(b), scoreAudioTrackOriginality(a));
+                        if (origCmp != 0) return origCmp;
+                        return Integer.compare(b.getAverageBitrate(), a.getAverageBitrate());
+                    });
+                    Set<String> seenAudio = new HashSet<>();
+                    for (AudioStream a : audios) {
+                        MediaFormat fmt = a.getFormat();
+                        String container = fmt != null && fmt.getSuffix() != null ? fmt.getSuffix() : "m4a";
+                        int kbps = Math.max(0, a.getAverageBitrate());
+                        String key = container + "_" + kbps;
+                        if (seenAudio.contains(key)) continue;
+                        seenAudio.add(key);
+                        long estBytes = estimateStreamBytes(0, kbps * 1000, durationSec);
+                        JSObject af = new JSObject();
+                        af.put("id", key);
+                        af.put("codec", a.getCodec() != null ? a.getCodec() : container);
+                        af.put("container", container);
+                        af.put("bitrate", kbps * 1000);
+                        af.put("estimatedBytes", estBytes);
+                        audioFormats.put(af);
+                        if (audioFormats.length() >= 6) break;
+                    }
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("title", rawTitle);
+                ret.put("uploader", uploader);
+                ret.put("durationSec", durationSec);
+                if (thumbUrl != null) ret.put("thumbnailUrl", thumbUrl);
+                ret.put("videoFormats", videoFormats);
+                ret.put("audioFormats", audioFormats);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("NewPipe format tarama hatası: " + e.getMessage(), e);
+            }
+        });
     }
 
     @PluginMethod
@@ -786,7 +1069,47 @@ public class MorphEnginesPlugin extends Plugin {
                 }
 
                 int targetHeight = parseQualityHeight(quality);
+                boolean prefer60 = wantsHighFps(quality);
                 VideoStream muxedChosen = pickMuxedVideoStream(info.getVideoStreams(), targetHeight);
+                VideoStream adaptiveMp4 = pickAdaptiveVideoStream(info.getVideoOnlyStreams(), targetHeight, prefer60, false);
+                VideoStream adaptiveAny = pickAdaptiveVideoStream(info.getVideoOnlyStreams(), targetHeight, prefer60, true);
+                AudioStream bestM4a = pickBestAudioForContainer(info.getAudioStreams(), false);
+                AudioStream bestWebmAudio = pickBestAudioForContainer(info.getAudioStreams(), true);
+
+                // Pick adaptive stream (WebM VP9 for 1440p/4K when MP4 cannot reach targetHeight, or MP4 H.264/HEVC/AV1)
+                VideoStream chosenAdaptive = null;
+                AudioStream chosenAdaptiveAudio = null;
+                boolean chosenAdaptiveIsWebm = false;
+                if (adaptiveAny != null && isWebmMediaFormat(adaptiveAny.getFormat()) && bestWebmAudio != null) {
+                    if (adaptiveMp4 == null || adaptiveAny.getHeight() > adaptiveMp4.getHeight()) {
+                        chosenAdaptive = adaptiveAny;
+                        chosenAdaptiveAudio = bestWebmAudio;
+                        chosenAdaptiveIsWebm = true;
+                    }
+                }
+                if (chosenAdaptive == null && adaptiveMp4 != null && bestM4a != null) {
+                    chosenAdaptive = adaptiveMp4;
+                    chosenAdaptiveAudio = bestM4a;
+                    chosenAdaptiveIsWebm = false;
+                }
+
+                // Prefer adaptive DASH over progressive 360p/720p whenever adaptive achieves higher quality (or muxed is absent)
+                if (chosenAdaptive != null && chosenAdaptiveAudio != null &&
+                    (muxedChosen == null || chosenAdaptive.getHeight() > muxedChosen.getHeight() ||
+                     (prefer60 && chosenAdaptive.getHeight() == muxedChosen.getHeight() && chosenAdaptive.getFps() >= 50 && muxedChosen.getFps() < 50))) {
+                    JSObject ret = new JSObject();
+                    ret.put("url", chosenAdaptive.getContent());
+                    ret.put("audioUrl", chosenAdaptiveAudio.getContent());
+                    ret.put("title", rawTitle);
+                    ret.put("suggestedName", safeBase + (chosenAdaptiveIsWebm ? ".webm" : ".mp4"));
+                    ret.put("mimeType", chosenAdaptiveIsWebm ? "video/webm" : "video/mp4");
+                    ret.put("durationSec", durationSec);
+                    ret.put("adaptiveMuxRequired", true);
+                    ret.put("resolution", chosenAdaptive.getHeight() + "p");
+                    if (thumbUrl != null) ret.put("thumbnailUrl", thumbUrl);
+                    call.resolve(ret);
+                    return;
+                }
 
                 if (muxedChosen != null) {
                     MediaFormat fmt = muxedChosen.getFormat();
@@ -805,32 +1128,15 @@ public class MorphEnginesPlugin extends Plugin {
                     return;
                 }
 
-                // Modern YouTube DASH fallback: pair adaptive H.264/MP4 video stream + M4A audio stream
-                VideoStream adaptiveVideo = pickAdaptiveMp4VideoStream(info.getVideoOnlyStreams(), targetHeight);
-                if (adaptiveVideo != null && bestAudio != null && bestAudio.getFormat() == MediaFormat.M4A) {
+                if (adaptiveMp4 != null) {
                     JSObject ret = new JSObject();
-                    ret.put("url", adaptiveVideo.getContent());
-                    ret.put("audioUrl", bestAudio.getContent());
-                    ret.put("title", rawTitle);
-                    ret.put("suggestedName", safeBase + ".mp4");
-                    ret.put("mimeType", "video/mp4");
-                    ret.put("durationSec", durationSec);
-                    ret.put("adaptiveMuxRequired", true);
-                    ret.put("resolution", adaptiveVideo.getHeight() + "p");
-                    if (thumbUrl != null) ret.put("thumbnailUrl", thumbUrl);
-                    call.resolve(ret);
-                    return;
-                }
-
-                if (adaptiveVideo != null) {
-                    JSObject ret = new JSObject();
-                    ret.put("url", adaptiveVideo.getContent());
+                    ret.put("url", adaptiveMp4.getContent());
                     ret.put("title", rawTitle);
                     ret.put("suggestedName", safeBase + ".mp4");
                     ret.put("mimeType", "video/mp4");
                     ret.put("durationSec", durationSec);
                     ret.put("adaptiveMuxRequired", false);
-                    ret.put("resolution", adaptiveVideo.getHeight() + "p");
+                    ret.put("resolution", adaptiveMp4.getHeight() + "p");
                     if (thumbUrl != null) ret.put("thumbnailUrl", thumbUrl);
                     call.resolve(ret);
                     return;
@@ -871,21 +1177,28 @@ public class MorphEnginesPlugin extends Plugin {
 
         final AtomicBoolean cancelFlag = new AtomicBoolean(false);
         newPipeJobs.put(processId, cancelFlag);
+        requestNotificationPermissionIfNeeded();
 
         executor.execute(() -> {
             Context appCtx = getContext().getApplicationContext();
             File stageDir = new File(appCtx.getCacheDir(), "newpipe-" + processId.replaceAll("[^a-zA-Z0-9_-]", ""));
             if (!stageDir.exists()) stageDir.mkdirs();
+            PowerManager.WakeLock wakeLock = acquireWakeLockSafe(appCtx, "newpipe");
+            startDownloadServiceSafe(appCtx, "Medya hazırlanıyor…");
 
             try {
                 ensureNewPipeReady();
                 emitNewPipeProgress(processId, 6f, "Akış çözümleniyor…");
+                updateDownloadServiceProgressSafe(appCtx, "Akış çözümleniyor…", 6);
 
                 StreamInfo info = StreamInfo.getInfo(url.trim());
                 if (cancelFlag.get()) throw new InterruptedException("Cancelled");
 
                 String rawTitle = info.getName() != null ? info.getName().trim() : "morph-media";
                 String safeBase = sanitizeBaseName(rawTitle);
+                final String notifTitle = rawTitle.length() > 48 ? rawTitle.substring(0, 48) + "…" : rawTitle;
+                long streamDurationSec = Math.max(0L, info.getDuration());
+                int requestedHeight = "video".equalsIgnoreCase(mode) ? parseQualityHeight(quality) : 0;
 
                 File docsMorph = getPublicMorphDir(appCtx);
                 File producedFile;
@@ -901,6 +1214,7 @@ public class MorphEnginesPlugin extends Plugin {
                     downloadStreamRangeChunked(thumbUrl, producedFile, cancelFlag, (dl, tot) -> {
                         float pct = tot > 0 ? (10f + (dl * 86f / tot)) : 55f;
                         emitNewPipeProgress(processId, pct, "Kapak indiriliyor…");
+                        updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                     });
                     finalMime = "image/jpeg";
                 } else if ("audio".equalsIgnoreCase(mode)) {
@@ -915,37 +1229,68 @@ public class MorphEnginesPlugin extends Plugin {
                     downloadStreamRangeChunked(bestAudio.getContent(), producedFile, cancelFlag, (dl, tot) -> {
                         float pct = tot > 0 ? (12f + (dl * 84f / tot)) : 50f;
                         emitNewPipeProgress(processId, pct, "Ses indiriliyor…");
+                        updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                     });
                 } else {
                     int targetHeight = parseQualityHeight(quality);
+                    boolean prefer60 = wantsHighFps(quality);
                     VideoStream muxed = pickMuxedVideoStream(info.getVideoStreams(), targetHeight);
 
-                    // Prefer adaptive DASH when targetHeight > muxed height (e.g. 720p/1080p) or when muxed is absent
-                    VideoStream adaptiveVideo = pickAdaptiveMp4VideoStream(info.getVideoOnlyStreams(), targetHeight);
-                    AudioStream bestAudio = pickBestAudioStream(info.getAudioStreams());
-                    boolean canMuxAdaptive =
-                        adaptiveVideo != null && bestAudio != null && bestAudio.getFormat() == MediaFormat.M4A;
+                    // Evaluate both MP4 (H.264/HEVC/AV1) and WebM (VP9 for 1440p/4K) adaptive DASH streams
+                    VideoStream adaptiveMp4 = pickAdaptiveVideoStream(info.getVideoOnlyStreams(), targetHeight, prefer60, false);
+                    VideoStream adaptiveAny = pickAdaptiveVideoStream(info.getVideoOnlyStreams(), targetHeight, prefer60, true);
+                    AudioStream bestM4a = pickBestAudioForContainer(info.getAudioStreams(), false);
+                    AudioStream bestWebmAudio = pickBestAudioForContainer(info.getAudioStreams(), true);
 
-                    if (canMuxAdaptive && (muxed == null || adaptiveVideo.getHeight() > muxed.getHeight())) {
-                        File videoPart = new File(stageDir, "video_track.mp4");
-                        File audioPart = new File(stageDir, "audio_track.m4a");
-                        producedFile = new File(stageDir, safeBase + ".mp4");
+                    VideoStream adaptiveVideo = null;
+                    AudioStream adaptiveAudio = null;
+                    boolean useWebmMux = false;
+
+                    if (adaptiveAny != null && isWebmMediaFormat(adaptiveAny.getFormat()) && bestWebmAudio != null) {
+                        if (adaptiveMp4 == null || adaptiveAny.getHeight() > adaptiveMp4.getHeight()) {
+                            adaptiveVideo = adaptiveAny;
+                            adaptiveAudio = bestWebmAudio;
+                            useWebmMux = true;
+                        }
+                    }
+                    if (adaptiveVideo == null && adaptiveMp4 != null && bestM4a != null) {
+                        adaptiveVideo = adaptiveMp4;
+                        adaptiveAudio = bestM4a;
+                        useWebmMux = false;
+                    }
+
+                    boolean preferAdaptiveOverMuxed =
+                        adaptiveVideo != null && adaptiveAudio != null &&
+                        (muxed == null ||
+                         adaptiveVideo.getHeight() > muxed.getHeight() ||
+                         (prefer60 && adaptiveVideo.getHeight() == muxed.getHeight() && adaptiveVideo.getFps() >= 50 && muxed.getFps() < 50));
+
+                    if (preferAdaptiveOverMuxed) {
+                        File videoPart = new File(stageDir, useWebmMux ? "video_track.webm" : "video_track.mp4");
+                        File audioPart = new File(stageDir, useWebmMux ? "audio_track.webm" : "audio_track.m4a");
+                        producedFile = new File(stageDir, safeBase + (useWebmMux ? ".webm" : ".mp4"));
+                        final String resLabel = adaptiveVideo.getHeight() + "p" + (adaptiveVideo.getFps() >= 50 ? "60" : "");
 
                         downloadStreamRangeChunked(adaptiveVideo.getContent(), videoPart, cancelFlag, (dl, tot) -> {
                             float pct = tot > 0 ? (10f + (dl * 54f / tot)) : 38f;
-                            emitNewPipeProgress(processId, pct, "Video akışı indiriliyor (" + adaptiveVideo.getHeight() + "p)…");
+                            emitNewPipeProgress(processId, pct, "Video akışı indiriliyor (" + resLabel + ")…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", Math.round(pct));
                         });
 
-                        downloadStreamRangeChunked(bestAudio.getContent(), audioPart, cancelFlag, (dl, tot) -> {
+                        downloadStreamRangeChunked(adaptiveAudio.getContent(), audioPart, cancelFlag, (dl, tot) -> {
                             float pct = tot > 0 ? (64f + (dl * 16f / tot)) : 74f;
                             emitNewPipeProgress(processId, pct, "Ses kanalı indiriliyor…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                         });
 
-                        emitNewPipeProgress(processId, 80f, "MP4 birleştiriliyor…");
-                        muxMp4VideoAndAudio(videoPart, audioPart, producedFile, cancelFlag, (frac, stage) -> {
-                            emitNewPipeProgress(processId, 80f + frac * 19f, stage);
-                        });
-                        finalMime = "video/mp4";
+                        emitNewPipeProgress(processId, 80f, useWebmMux ? "WebM birleştiriliyor…" : "MP4 birleştiriliyor…");
+                        updateDownloadServiceProgressSafe(appCtx, notifTitle, 82);
+                        muxMediaVideoAndAudio(videoPart, audioPart, producedFile, cancelFlag, (frac, stage) -> {
+                            float pct = 80f + frac * 19f;
+                            emitNewPipeProgress(processId, pct, stage);
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                        }, useWebmMux);
+                        finalMime = useWebmMux ? "video/webm" : "video/mp4";
                     } else if (muxed != null) {
                         MediaFormat fmt = muxed.getFormat();
                         String ext = fmt != null && fmt.getSuffix() != null ? fmt.getSuffix() : "mp4";
@@ -953,10 +1298,11 @@ public class MorphEnginesPlugin extends Plugin {
                         producedFile = new File(stageDir, safeBase + "." + ext);
                         downloadStreamRangeChunked(muxed.getContent(), producedFile, cancelFlag, (dl, tot) -> {
                             float pct = tot > 0 ? (10f + (dl * 86f / tot)) : 50f;
-                            emitNewPipeProgress(processId, pct, "Video indiriliyor…");
+                            emitNewPipeProgress(processId, pct, "Video indiriliyor (" + muxed.getHeight() + "p)…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                         });
                     } else {
-                        throw new IOException("NewPipe bu video için uyumlu MP4 akışı bulamadı.");
+                        throw new IOException("NewPipe bu video için uyumlu akış bulamadı.");
                     }
                 }
 
@@ -968,6 +1314,13 @@ public class MorphEnginesPlugin extends Plugin {
                 String cleanName = sanitizeFileName(producedFile.getName());
                 File finalDest = uniqueDestinationFile(docsMorph, cleanName);
                 moveOrCopyFile(producedFile, finalDest);
+                scanFileInMediaStore(appCtx, finalDest, finalMime);
+                notifyDownloadCompleteSafe(appCtx, finalDest.getName());
+
+                int[] probedMeta = probeMediaFileMeta(finalDest);
+                int actualW = probedMeta[0];
+                int actualH = probedMeta[1];
+                int probedDurSec = probedMeta[2];
 
                 JSObject ret = new JSObject();
                 ret.put("filePath", finalDest.getAbsolutePath());
@@ -976,6 +1329,14 @@ public class MorphEnginesPlugin extends Plugin {
                 ret.put("size", finalDest.length());
                 ret.put("uri", Uri.fromFile(finalDest).toString());
                 ret.put("title", rawTitle);
+                if (actualW > 0) ret.put("actualWidth", actualW);
+                if (actualH > 0) {
+                    ret.put("actualHeight", actualH);
+                    ret.put("resolution", actualH + "p");
+                }
+                if (requestedHeight > 0) ret.put("requestedHeight", requestedHeight);
+                long finalDur = probedDurSec > 0 ? probedDurSec : streamDurationSec;
+                if (finalDur > 0) ret.put("durationSec", finalDur);
                 call.resolve(ret);
             } catch (InterruptedException ie) {
                 call.reject("Cancelled", ie);
@@ -987,6 +1348,8 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             } finally {
                 newPipeJobs.remove(processId);
+                releaseWakeLockSafe(wakeLock);
+                stopDownloadServiceSafe(appCtx);
                 deleteDirRecursive(stageDir);
             }
         });
@@ -1013,11 +1376,20 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private void emitNewPipeProgress(String processId, float progress, String line) {
+        float clamped = Math.max(0f, Math.min(100f, progress));
         JSObject ev = new JSObject();
         ev.put("processId", processId);
-        ev.put("progress", Math.max(0f, Math.min(100f, progress)));
+        ev.put("progress", clamped);
         ev.put("line", line != null ? line : "");
         notifyListeners("newpipeProgress", ev);
+        Context ctx = getContext();
+        if (ctx != null) {
+            updateDownloadServiceProgressSafe(
+                ctx.getApplicationContext(),
+                (line != null && !line.trim().isEmpty()) ? line.trim() : "Medya indiriliyor…",
+                Math.round(clamped)
+            );
+        }
     }
 
     private static void downloadStreamRangeChunked(
@@ -1136,17 +1508,48 @@ public class MorphEnginesPlugin extends Plugin {
 
     private static void startDownloadServiceSafe(Context appCtx, String label) {
         activeFgDownloads.incrementAndGet();
+        lastNotifProgressMs.set(0L);
         if (appCtx == null) return;
         try {
             Class<?> svcClass = resolveDownloadServiceClass(appCtx);
             Intent intent = new Intent(appCtx, svcClass);
             intent.setAction("com.morphstudio.app.START_DOWNLOAD");
             intent.putExtra("label", (label != null && !label.trim().isEmpty()) ? label.trim() : "İndirme sürüyor");
+            intent.putExtra("progress", -1);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 appCtx.startForegroundService(intent);
             } else {
                 appCtx.startService(intent);
             }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void updateDownloadServiceProgressSafe(Context appCtx, String label, int progressPct) {
+        if (appCtx == null || activeFgDownloads.get() <= 0) return;
+        long now = System.currentTimeMillis();
+        long prev = lastNotifProgressMs.get();
+        if (progressPct < 100 && (now - prev) < 550L) return;
+        if (!lastNotifProgressMs.compareAndSet(prev, now)) return;
+        try {
+            Class<?> svcClass = resolveDownloadServiceClass(appCtx);
+            Intent intent = new Intent(appCtx, svcClass);
+            intent.setAction("com.morphstudio.app.PROGRESS_DOWNLOAD");
+            intent.putExtra("label", (label != null && !label.trim().isEmpty()) ? label.trim() : "Medya indiriliyor…");
+            intent.putExtra("progress", Math.max(0, Math.min(100, progressPct)));
+            appCtx.startService(intent);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void notifyDownloadCompleteSafe(Context appCtx, String fileName) {
+        if (appCtx == null) return;
+        try {
+            Class<?> svcClass = resolveDownloadServiceClass(appCtx);
+            Intent intent = new Intent(appCtx, svcClass);
+            intent.setAction("com.morphstudio.app.COMPLETE_DOWNLOAD");
+            intent.putExtra("label", fileName != null ? fileName : "");
+            appCtx.startService(intent);
         } catch (Throwable ignored) {
         }
     }
@@ -1554,6 +1957,18 @@ public class MorphEnginesPlugin extends Plugin {
         AtomicBoolean cancelFlag,
         MuxProgressListener progressCb
     ) throws IOException, InterruptedException {
+        muxMediaVideoAndAudio(videoFile, audioFile, outputFile, cancelFlag, progressCb, false);
+    }
+
+    private static void muxMediaVideoAndAudio(
+        File videoFile,
+        File audioFile,
+        File outputFile,
+        AtomicBoolean cancelFlag,
+        MuxProgressListener progressCb,
+        boolean useWebm
+    ) throws IOException, InterruptedException {
+        final String containerLabel = useWebm ? "WebM" : "MP4";
         MediaExtractor videoExtractor = new MediaExtractor();
         MediaExtractor audioExtractor = new MediaExtractor();
         MediaMuxer muxer = null;
@@ -1615,7 +2030,7 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             } catch (Exception ignored) {}
 
-            if (progressCb != null) progressCb.onProgress(0.02f, "MP4 izleri analiz ediliyor (%2)…");
+            if (progressCb != null) progressCb.onProgress(0.02f, containerLabel + " izleri analiz ediliyor (%2)…");
             long[] rawVideoTimes = scanTrackSampleTimes(
                 videoFile,
                 srcVideoTrack,
@@ -1626,11 +2041,14 @@ public class MorphEnginesPlugin extends Plugin {
             );
             vSchedule = computeVideoDtsSchedule(rawVideoTimes, videoBasePtsUs, videoStepUs);
 
-            muxer = new MediaMuxer(outputFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            muxer = new MediaMuxer(
+                outputFile.getAbsolutePath(),
+                useWebm ? MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM : MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            );
             int dstVideoTrack = muxer.addTrack(videoFormat);
             int dstAudioTrack = muxer.addTrack(audioFormat);
             muxer.start();
-            if (progressCb != null) progressCb.onProgress(0.18f, "MP4 birleştiriliyor…");
+            if (progressCb != null) progressCb.onProgress(0.18f, containerLabel + " birleştiriliyor…");
 
             ByteBuffer buffer = ByteBuffer.allocate(2 * 1024 * 1024);
             MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
@@ -1696,7 +2114,7 @@ public class MorphEnginesPlugin extends Plugin {
                             lastEmitMs = nowMs;
                             float muxFrac = 0.18f + 0.76f * Math.min(1f, (float) vIdx / (float) totalV);
                             int subPct = Math.min(99, Math.max(1, Math.round((vIdx * 100f) / totalV)));
-                            progressCb.onProgress(muxFrac, "MP4 birleştiriliyor (%" + subPct + ")…");
+                            progressCb.onProgress(muxFrac, containerLabel + " birleştiriliyor (%" + subPct + ")…");
                         }
                     }
                     hasV = videoExtractor.advance() && videoExtractor.getSampleTime() >= 0L;
@@ -1726,7 +2144,7 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             }
 
-            if (progressCb != null) progressCb.onProgress(0.95f, "MP4 sonlandırılıyor (%95)…");
+            if (progressCb != null) progressCb.onProgress(0.95f, containerLabel + " sonlandırılıyor (%95)…");
             muxer.stop();
         } finally {
             if (muxer != null) {
@@ -1742,11 +2160,11 @@ public class MorphEnginesPlugin extends Plugin {
             } catch (Exception ignored) {}
         }
 
-        if (vSchedule != null && vSchedule.hasBFrames && vSchedule.ctsOffsetUs != null) {
+        if (!useWebm && vSchedule != null && vSchedule.hasBFrames && vSchedule.ctsOffsetUs != null) {
             if (progressCb != null) progressCb.onProgress(0.98f, "MP4 kare zamanlaması kaydediliyor (%98)…");
             injectVideoCttsBox(outputFile, vSchedule.ctsOffsetUs);
         }
-        if (progressCb != null) progressCb.onProgress(1.0f, "MP4 hazır (%100)");
+        if (progressCb != null) progressCb.onProgress(1.0f, containerLabel + " hazır (%100)");
     }
 
     private static boolean mediaHasAudioTrack(File file) {
@@ -1929,7 +2347,12 @@ public class MorphEnginesPlugin extends Plugin {
 
     private static String sanitizeHeaderValue(String val, int maxLen) {
         if (val == null) return "";
-        String cleaned = val.replaceAll("[\\r\\n\\0]+", " ").trim();
+        String cleaned;
+        try {
+            cleaned = val.replaceAll("[\\r\\n\\x00]+", " ").trim();
+        } catch (RuntimeException e) {
+            cleaned = val.replaceAll("[\\r\\n]+", " ").trim();
+        }
         return cleaned.length() > maxLen ? cleaned.substring(0, maxLen) : cleaned;
     }
 
@@ -1940,7 +2363,12 @@ public class MorphEnginesPlugin extends Plugin {
         while (keys != null && keys.hasNext()) {
             String key = keys.next();
             if (key == null) continue;
-            String cleanKey = key.replaceAll("[\\r\\n\\0:\\s]+", "").trim();
+            String cleanKey;
+            try {
+                cleanKey = key.replaceAll("[\\r\\n\\x00:\\s]+", "").trim();
+            } catch (RuntimeException e) {
+                cleanKey = key.replaceAll("[\\r\\n:\\s]+", "").trim();
+            }
             if (cleanKey.isEmpty() || cleanKey.length() > 64) continue;
             String lower = cleanKey.toLowerCase(Locale.ROOT);
             if (
@@ -2036,6 +2464,15 @@ public class MorphEnginesPlugin extends Plugin {
         if (retryAfterSec > 0) ev.put("retryAfterSec", retryAfterSec);
         if (attempt > 0) ev.put("attempt", attempt);
         notifyListeners("diskProgress", ev);
+        Context ctx = getContext();
+        if (ctx != null && "downloading".equals(state) && total > 0L) {
+            int pct = Math.max(0, Math.min(100, Math.round((bytes * 100f) / total)));
+            updateDownloadServiceProgressSafe(
+                ctx.getApplicationContext(),
+                formatBytesReadable(bytes) + " / " + formatBytesReadable(total),
+                pct
+            );
+        }
     }
 
     @PluginMethod
@@ -2219,6 +2656,7 @@ public class MorphEnginesPlugin extends Plugin {
 
         final AtomicBoolean cancelFlag = new AtomicBoolean(false);
         diskJobs.put(processId, cancelFlag);
+        requestNotificationPermissionIfNeeded();
 
         executor.execute(() -> {
             PowerManager.WakeLock wakeLock = acquireWakeLockSafe(appCtx, "disk");
@@ -2614,6 +3052,7 @@ public class MorphEnginesPlugin extends Plugin {
                     fileUriStr = Uri.fromFile(finalDest).toString();
                 }
 
+                notifyDownloadCompleteSafe(appCtx, finalDest.getName());
                 JSObject ret = new JSObject();
                 ret.put("filePath", finalDest.getAbsolutePath());
                 ret.put("fileName", finalDest.getName());
@@ -2766,8 +3205,13 @@ public class MorphEnginesPlugin extends Plugin {
             return;
         }
 
+        requestNotificationPermissionIfNeeded();
+        activeYtDlpIds.add(processId);
+        final String safeProcId = processId.replaceAll("[^a-zA-Z0-9_-]", "");
+
         executor.execute(() -> {
-            File stageDir = new File(appCtx.getCacheDir(), "ytdlp-" + processId.replaceAll("[^a-zA-Z0-9_-]", ""));
+            File stageDir = new File(appCtx.getCacheDir(), "ytdlp-" + safeProcId);
+            File cookieFile = new File(appCtx.getCacheDir(), "ytdlp-cookie-" + safeProcId + ".txt");
             if (!stageDir.exists()) stageDir.mkdirs();
             PowerManager.WakeLock wakeLock = acquireWakeLockSafe(appCtx, "ytdlp");
             startDownloadServiceSafe(appCtx, "yt-dlp indiriliyor");
@@ -2813,7 +3257,6 @@ public class MorphEnginesPlugin extends Plugin {
                         ? explicitCookie.trim()
                         : getMergedCookieForUrl(trimmedUrl, effRef);
                     if (ck != null && !ck.isEmpty()) {
-                        File cookieFile = new File(stageDir, "cookies.txt");
                         if (writeNetscapeCookiesFile(cookieFile, ck, trimmedUrl, effRef)) {
                             req.addOption("--cookies", cookieFile.getAbsolutePath());
                         }
@@ -2864,22 +3307,33 @@ public class MorphEnginesPlugin extends Plugin {
                 }
                 req.addOption("-o", new File(stageDir, "%(title).80B.%(ext)s").getAbsolutePath());
 
+                final int requestedHeight = (!"audio".equalsIgnoreCase(mode) && !"thumbnail".equalsIgnoreCase(mode))
+                    ? parseQualityHeight(quality)
+                    : 0;
                 if ("audio".equalsIgnoreCase(mode)) {
                     req.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best");
                 } else if ("thumbnail".equalsIgnoreCase(mode)) {
                     req.addOption("--write-thumbnail");
                     req.addOption("--skip-download");
                 } else {
-                    int h = parseQualityHeight(quality);
-                    if (h > 0) {
-                        req.addOption(
-                            "-f",
-                            "best[height<=" + h + "][vcodec!=none][acodec!=none][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[height<=" + h + "][ext=mp4]/best[ext=mp4]/best"
-                        );
+                    int h = requestedHeight;
+                    boolean allowAv1 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+                    if (h == 0) {
+                        // Highest available ("best"/"max"/"auto"): prefer adaptive high-res video (paired & muxed natively below)
+                        String fmtSelector = allowAv1
+                            ? "bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[ext=webm]/bestvideo[ext=mp4]/bestvideo/best[ext=mp4]/best"
+                            : "bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[ext=webm][vcodec!^=av01]/best[ext=mp4]/best";
+                        req.addOption("-f", fmtSelector);
+                    } else if (h > 720) {
+                        // 1080p / 1440p / 2160p (4K): request adaptive video track so YouTube isn't capped at 720p progressive
+                        String fmtSelector = allowAv1
+                            ? "bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "][ext=webm]/bestvideo[height<=" + h + "][ext=mp4]/bestvideo[height<=" + h + "]/best[height<=" + h + "][ext=mp4]/best[height<=" + h + "]/best"
+                            : "bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "][ext=webm][vcodec!^=av01]/best[height<=" + h + "][ext=mp4]/best[height<=" + h + "]/best";
+                        req.addOption("-f", fmtSelector);
                     } else {
                         req.addOption(
                             "-f",
-                            "best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[ext=mp4]/best"
+                            "best[height<=" + h + "][vcodec!=none][acodec!=none][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none]/bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/best[height<=" + h + "][ext=mp4]/best[ext=mp4]/best"
                         );
                     }
                 }
@@ -2895,6 +3349,9 @@ public class MorphEnginesPlugin extends Plugin {
                         ev.put("etaSec", etaInSeconds != null ? etaInSeconds : 0L);
                         ev.put("line", line != null ? line : "");
                         notifyListeners("ytdlpProgress", ev);
+                        if (progress != null && progress >= 0f) {
+                            updateDownloadServiceProgressSafe(appCtx, "yt-dlp indiriliyor", Math.round(progress));
+                        }
                         return Unit.INSTANCE;
                     }
                 );
@@ -2905,15 +3362,21 @@ public class MorphEnginesPlugin extends Plugin {
                         "yt-dlp çıktı dosyası oluşturmadı (kod " + response.getExitCode() + ")."
                     );
                 }
+                String lowerOutName = produced.getName().toLowerCase(Locale.ROOT);
+                if (!"file".equalsIgnoreCase(mode) &&
+                    (lowerOutName.endsWith(".txt") || lowerOutName.endsWith(".html") || lowerOutName.endsWith(".htm") || lowerOutName.endsWith(".part"))) {
+                    throw new IOException("yt-dlp geçerli bir medya dosyası üretmedi (" + produced.getName() + ").");
+                }
 
-                // If video mode yielded a video-only or audio-only file (e.g. DASH site without pre-muxed format),
-                // resolve companion track via yt-dlp --get-url and mux natively with Android MediaMuxer!
+                // If video mode yielded a video-only or audio-only file (e.g. DASH 1080p/1440p/4K),
+                // resolve matching companion track via yt-dlp --get-url and mux natively with Android MediaMuxer!
                 if (!"audio".equalsIgnoreCase(mode) && !"thumbnail".equalsIgnoreCase(mode)) {
                     boolean hasV = mediaHasVideoTrack(produced);
                     boolean hasA = mediaHasAudioTrack(produced);
                     if ((hasV && !hasA) || (!hasV && hasA)) {
                         try {
-                            int h = parseQualityHeight(quality);
+                            int h = requestedHeight;
+                            boolean isWebmProduced = produced.getName().toLowerCase(Locale.ROOT).endsWith(".webm");
                             YoutubeDLRequest pairReq = new YoutubeDLRequest(trimmedUrl);
                             pairReq.addOption("--no-playlist");
                             pairReq.addOption("--get-url");
@@ -2926,7 +3389,12 @@ public class MorphEnginesPlugin extends Plugin {
                                 pairReq.addOption("--user-agent", USER_AGENT);
                             }
                             if (hasV && !hasA) {
-                                pairReq.addOption("-f", "bestaudio[ext=m4a]/bestaudio");
+                                pairReq.addOption(
+                                    "-f",
+                                    isWebmProduced
+                                        ? "bestaudio[ext=webm]/bestaudio[acodec*=opus]/bestaudio"
+                                        : "bestaudio[ext=m4a]/bestaudio"
+                                );
                             } else {
                                 String vf = h > 0
                                     ? "bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "]"
@@ -2946,14 +3414,22 @@ public class MorphEnginesPlugin extends Plugin {
                             }
                             if (!companionUrl.isEmpty()) {
                                 AtomicBoolean cancelMux = new AtomicBoolean(false);
-                                File companionFile = new File(stageDir, hasV ? "ytdlp_companion.m4a" : "ytdlp_companion.mp4");
+                                File companionFile = new File(
+                                    stageDir,
+                                    hasV
+                                        ? (isWebmProduced ? "ytdlp_companion.webm" : "ytdlp_companion.m4a")
+                                        : "ytdlp_companion.mp4"
+                                );
                                 downloadStreamRangeChunked(companionUrl, companionFile, cancelMux, null);
                                 if (companionFile.exists() && companionFile.length() > 0) {
                                     String muxBase = produced.getName().replaceAll("\\.[a-zA-Z0-9]{2,5}$", "");
-                                    File muxOut = new File(stageDir, muxBase + "-muxed.mp4");
+                                    File muxOut = new File(
+                                        stageDir,
+                                        muxBase + (isWebmProduced ? "-muxed.webm" : "-muxed.mp4")
+                                    );
                                     File vSrc = hasV ? produced : companionFile;
                                     File aSrc = hasV ? companionFile : produced;
-                                    muxMp4VideoAndAudio(vSrc, aSrc, muxOut, cancelMux);
+                                    muxMediaVideoAndAudio(vSrc, aSrc, muxOut, cancelMux, null, isWebmProduced);
                                     if (muxOut.exists() && muxOut.length() > 0) {
                                         produced = muxOut;
                                     }
@@ -2971,7 +3447,14 @@ public class MorphEnginesPlugin extends Plugin {
 
                 moveOrCopyFile(produced, finalDest);
                 String mime = guessMimeFromFile(finalDest.getName());
+                scanFileInMediaStore(appCtx, finalDest, mime);
+                notifyDownloadCompleteSafe(appCtx, finalDest.getName());
                 String ver = YoutubeDL.getInstance().version(appCtx);
+
+                int[] probedMeta = probeMediaFileMeta(finalDest);
+                int actualW = probedMeta[0];
+                int actualH = probedMeta[1];
+                int probedDurSec = probedMeta[2];
 
                 JSObject ret = new JSObject();
                 ret.put("filePath", finalDest.getAbsolutePath());
@@ -2980,14 +3463,28 @@ public class MorphEnginesPlugin extends Plugin {
                 ret.put("size", finalDest.length());
                 ret.put("uri", Uri.fromFile(finalDest).toString());
                 ret.put("ytdlpVersion", ver != null && !ver.isEmpty() ? ver : "bundled-0.18.1");
+                if (actualW > 0) ret.put("actualWidth", actualW);
+                if (actualH > 0) {
+                    ret.put("actualHeight", actualH);
+                    ret.put("resolution", actualH + "p");
+                }
+                if (requestedHeight > 0) ret.put("requestedHeight", requestedHeight);
+                if (probedDurSec > 0) ret.put("durationSec", probedDurSec);
                 call.resolve(ret);
             } catch (YoutubeDL.CanceledException ce) {
                 call.reject("Cancelled", ce);
             } catch (Exception e) {
                 call.reject("yt-dlp indirme hatası: " + cleanYtDlpErrorMessage(e.getMessage()), e);
             } finally {
+                activeYtDlpIds.remove(processId);
                 releaseWakeLockSafe(wakeLock);
                 stopDownloadServiceSafe(appCtx);
+                if (cookieFile.exists()) {
+                    try {
+                        cookieFile.delete();
+                    } catch (Throwable ignored) {
+                    }
+                }
                 deleteDirRecursive(stageDir);
             }
         });
@@ -3427,14 +3924,122 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private static int parseQualityHeight(String q) {
-        if (q == null || q.equalsIgnoreCase("best")) return 0;
-        String digits = q.replaceAll("\\D+", "");
-        if (digits.isEmpty()) return 720;
-        try {
-            return Integer.parseInt(digits);
-        } catch (NumberFormatException e) {
-            return 720;
+        if (q == null) return 0;
+        String s = q.trim().toLowerCase(Locale.ROOT);
+        if (
+            s.isEmpty() ||
+            s.equals("best") ||
+            s.equals("max") ||
+            s.equals("auto") ||
+            s.equals("highest") ||
+            s.equals("original")
+        ) {
+            return 0;
         }
+        if (s.contains("4k") || s.contains("uhd") || s.contains("2160")) return 2160;
+        if (s.contains("2k") || s.contains("qhd") || s.contains("1440")) return 1440;
+        Matcher m = Pattern.compile("(\\d{3,4})\\s*p?").matcher(s);
+        if (m.find()) {
+            try {
+                int parsed = Integer.parseInt(m.group(1));
+                if (parsed >= 144 && parsed <= 4320) return parsed;
+            } catch (NumberFormatException ignored) {}
+        }
+        return 0;
+    }
+
+    private static boolean wantsHighFps(String q) {
+        if (q == null) return false;
+        String s = q.trim().toLowerCase(Locale.ROOT);
+        return s.contains("p60") || s.contains("60fps") || s.contains("highfps");
+    }
+
+    private static int[] probeMediaFileMeta(File file) {
+        int[] out = new int[] {0, 0, 0}; // [width, height, durationSec]
+        if (file == null || !file.exists() || file.length() <= 0) return out;
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(file.getAbsolutePath());
+            String wStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String hStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            String dStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (wStr != null) out[0] = Integer.parseInt(wStr.trim());
+            if (hStr != null) out[1] = Integer.parseInt(hStr.trim());
+            if (dStr != null) out[2] = (int) Math.max(0L, Long.parseLong(dStr.trim()) / 1000L);
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                retriever.release();
+            } catch (Throwable ignored) {}
+        }
+        return out;
+    }
+
+    private static void scanFileInMediaStore(Context appCtx, File file, String mimeType) {
+        if (appCtx == null || file == null || !file.exists()) return;
+        try {
+            MediaScannerConnection.scanFile(
+                appCtx,
+                new String[] {file.getAbsolutePath()},
+                mimeType != null && !mimeType.isEmpty() ? new String[] {mimeType} : null,
+                null
+            );
+        } catch (Throwable ignored) {}
+    }
+
+    @PluginMethod
+    public void listPublicMorphFiles(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                Context appCtx = getContext().getApplicationContext();
+                File morphDir = getPublicMorphDir(appCtx);
+                JSArray arr = new JSArray();
+                long totalBytes = 0L;
+                File[] rawFiles = morphDir != null && morphDir.exists() ? morphDir.listFiles() : null;
+                if (rawFiles != null && rawFiles.length > 0) {
+                    List<File> valid = new ArrayList<>();
+                    for (File f : rawFiles) {
+                        if (f == null || !f.isFile() || f.isHidden()) continue;
+                        String n = f.getName();
+                        if (n == null || n.isEmpty() || n.startsWith(".")) continue;
+                        String low = n.toLowerCase(Locale.ROOT);
+                        if (
+                            low.endsWith(".morphpart") ||
+                            low.endsWith(".part") ||
+                            low.endsWith(".tmp") ||
+                            low.endsWith(".temp") ||
+                            low.endsWith(".ytdl") ||
+                            "cookies.txt".equals(low) ||
+                            low.startsWith("cookies-")
+                        ) {
+                            continue;
+                        }
+                        if (f.length() <= 0L) continue;
+                        valid.add(f);
+                    }
+                    Collections.sort(valid, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                    for (File f : valid) {
+                        long sz = f.length();
+                        totalBytes += sz;
+                        JSObject item = new JSObject();
+                        item.put("name", f.getName());
+                        item.put("filePath", f.getAbsolutePath());
+                        item.put("uri", Uri.fromFile(f).toString());
+                        item.put("size", sz);
+                        item.put("lastModified", f.lastModified());
+                        item.put("mimeType", guessMimeFromFile(f.getName()));
+                        arr.put(item);
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("directoryPath", morphDir != null ? morphDir.getAbsolutePath() : "");
+                ret.put("totalBytes", totalBytes);
+                ret.put("files", arr);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Klasör listeleme hatası: " + e.getMessage(), e);
+            }
+        });
     }
 
     private static String sanitizeBaseName(String raw) {
@@ -3459,7 +4064,16 @@ public class MorphEnginesPlugin extends Plugin {
         for (File f : files) {
             if (f.isDirectory()) continue;
             String n = f.getName().toLowerCase(Locale.ROOT);
-            if (n.endsWith(".part") || n.endsWith(".ytdl") || n.endsWith(".temp")) continue;
+            if (
+                n.endsWith(".part") ||
+                n.endsWith(".morphpart") ||
+                n.endsWith(".ytdl") ||
+                n.endsWith(".temp") ||
+                n.endsWith(".tmp") ||
+                "cookies.txt".equals(n)
+            ) {
+                continue;
+            }
             if (best == null || f.length() > best.length()) {
                 best = f;
             }
@@ -6179,6 +6793,7 @@ public class MorphEnginesPlugin extends Plugin {
 
         final AtomicBoolean cancelFlag = new AtomicBoolean(false);
         newPipeJobs.put(processId, cancelFlag);
+        requestNotificationPermissionIfNeeded();
 
         executor.execute(() -> {
             PowerManager.WakeLock wakeLock = acquireWakeLockSafe(appCtx, "hls");
@@ -6397,6 +7012,7 @@ public class MorphEnginesPlugin extends Plugin {
                 } catch (Exception ignored) {
                 }
 
+                notifyDownloadCompleteSafe(appCtx, outFile.getName());
                 JSObject ret = new JSObject();
                 ret.put("filePath", outFile.getAbsolutePath());
                 ret.put("fileName", outFile.getName());
@@ -6520,6 +7136,7 @@ public class MorphEnginesPlugin extends Plugin {
                     MediaScannerConnection.scanFile(appCtx, new String[]{outFile.getAbsolutePath()}, new String[]{outMime}, null);
                 } catch (Exception ignored) {}
 
+                notifyDownloadCompleteSafe(appCtx, outFile.getName());
                 JSObject ret = new JSObject();
                 ret.put("filePath", outFile.getAbsolutePath());
                 ret.put("fileName", outFile.getName());
@@ -6707,6 +7324,7 @@ public class MorphEnginesPlugin extends Plugin {
         }
         final AtomicBoolean cancelFlag = new AtomicBoolean(false);
         newPipeJobs.put(processId, cancelFlag);
+        requestNotificationPermissionIfNeeded();
 
         executor.execute(() -> {
             PowerManager.WakeLock wakeLock = acquireWakeLockSafe(appCtx, "dash");
@@ -6802,6 +7420,7 @@ public class MorphEnginesPlugin extends Plugin {
                     MediaScannerConnection.scanFile(appCtx, new String[]{outFile.getAbsolutePath()}, new String[]{outMime}, null);
                 } catch (Exception ignored) {}
 
+                notifyDownloadCompleteSafe(appCtx, outFile.getName());
                 JSObject ret = new JSObject();
                 ret.put("filePath", outFile.getAbsolutePath());
                 ret.put("fileName", outFile.getName());
