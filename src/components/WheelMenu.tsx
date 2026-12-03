@@ -761,18 +761,18 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
       menuStyle === 'cyber_hex' || menuStyle === 'eightgen'
         ? ((ringIn + ringOut) * 0.5) * polyApothemFactor
         : labelR;
-    const halfAngleRad = Math.min(Math.PI / 3.4, (Math.PI * 0.78) / Math.max(2, rCount));
-    const safeChordPx = Math.max(38, 2 * (effectiveLabelR - 10) * Math.sin(halfAngleRad) * 0.84);
-    const safeRadialPx = Math.max(34, (ringOut - ringIn) * 0.82 * polyApothemFactor);
-    const labelWidthPct = Math.min(24, (safeChordPx / geo.size) * 100);
+    const halfAngleRad = Math.min(Math.PI / 3.4, (Math.PI * 0.86) / Math.max(2, rCount));
+    const safeChordPx = Math.max(52, 2 * effectiveLabelR * Math.sin(halfAngleRad) * 0.96);
+    const safeRadialPx = Math.max(40, (ringOut - ringIn) * 0.88 * polyApothemFactor);
+    const labelWidthPct = Math.min(28, (safeChordPx / geo.size) * 100);
     const labelMaxHeightPct = (safeRadialPx / geo.size) * 100;
 
-    const iconSizeClass = geo.dualRing ? 'h-[13px] w-[13px]' : rCount >= 7 ? 'h-[15px] w-[15px]' : 'h-[17px] w-[17px]';
+    const iconSizeClass = geo.dualRing ? 'h-[13px] w-[13px]' : rCount >= 7 ? 'h-[14px] w-[14px]' : 'h-[17px] w-[17px]';
     const labelTextClass =
       geo.dualRing
-        ? 'text-[8.5px] leading-[1.12] py-[0.5px]'
+        ? 'text-[8px] leading-[1.1] py-[0.5px]'
         : rCount >= 7
-          ? 'text-[9.5px] leading-[1.15] py-[1px]'
+          ? 'text-[8.5px] leading-[1.12] tracking-tighter py-[0.5px]'
           : 'text-[10px] leading-[1.16] py-[1px]';
 
     const ringBackdrop: React.ReactNode[] = [];
@@ -1126,7 +1126,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
             }}
           />
           <span
-            className={`mt-1 line-clamp-2 w-full overflow-hidden text-ellipsis break-normal font-semibold tracking-tight [hyphens:none] [overflow-wrap:normal] [word-break:normal] ${labelTextClass}`}
+            className={`mt-1 w-full whitespace-normal break-words font-semibold [hyphens:none] ${labelTextClass}`}
             style={{color: isDisabled ? 'var(--muted)' : isActive ? 'var(--accent-ink)' : 'var(--ink)'}}
           >
             {action.label}

@@ -1979,6 +1979,10 @@ export default function App() {
     wheelTitle: string | undefined;
     wheelActions: WheelActionItem[];
   }>(() => {
+    const activeWheelStyle = getWheelStyleForKind(prefs, wheelKind);
+    const isEightGen = activeWheelStyle === 'eightgen';
+    const smartCap = isEightGen ? 8 : 6;
+
     if (wheelKind === 'convert') {
       const mode = getWheelModeForKind(wheelConfig, 'convert');
       const compatible = convertTargetsForSelection(files);
@@ -2035,22 +2039,25 @@ export default function App() {
         };
       }
 
-      // Smart mode: rank formats by exact file extension and count
+      // Smart mode: rank formats by exact file extension and count (8gen auto-fills 8 slices)
       if (compatible.length === 0) {
+        const emptyFmts = isEightGen
+          ? ['pdf', 'jpg', 'mp4', 'mp3', 'png', 'webp']
+          : ['pdf', 'jpg', 'mp4', 'mp3'];
         return {
           wheelTitle: t('Convert', lang),
           wheelActions: [
             {id: 'local:ZIP_CREATE', label: t('WheelZip', lang), icon: FileArchive},
             {id: 'open:tools', label: t('AllToolsShort', lang), icon: SlidersHorizontal},
-            ...['pdf', 'jpg', 'mp4', 'mp3'].map((fmt) => toFormatSlice(fmt, false)),
+            ...emptyFmts.map((fmt) => toFormatSlice(fmt, false)),
           ],
         };
       }
-      if (smartTargets.length > 6) {
+      if (smartTargets.length > smartCap) {
         return {
           wheelTitle: t('Convert', lang),
           wheelActions: [
-            ...smartTargets.slice(0, 5).map((fmt) => toFormatSlice(fmt, true)),
+            ...smartTargets.slice(0, smartCap - 1).map((fmt) => toFormatSlice(fmt, true)),
             {id: 'open:convert', label: t('AllFormatsShort', lang), icon: ArrowLeftRight},
           ],
         };
@@ -2139,12 +2146,12 @@ export default function App() {
         };
       }
 
-      // Smart mode: prioritize context-aware tools by file kind, count, size, and name
-      if (smartIds.length > 6) {
+      // Smart mode: prioritize context-aware tools by file kind, count, size, and name (8gen auto-fills 8 slices)
+      if (smartIds.length > smartCap) {
         return {
           wheelTitle: t('Tools', lang),
           wheelActions: [
-            ...smartIds.slice(0, 5).map((id) => allCatalogMap.get(id)!),
+            ...smartIds.slice(0, smartCap - 1).map((id) => allCatalogMap.get(id)!),
             {id: 'open:tools', label: t('AllToolsShort', lang), icon: SlidersHorizontal},
           ],
         };
@@ -2209,7 +2216,7 @@ export default function App() {
 
       if (mode === 'all') {
         return {
-          wheelTitle: t('FileActions', lang),
+          wheelTitle: t('TabActionsWheel', lang),
           wheelActions: Array.from(fullActionMap.values()).slice(0, MAX_WHEEL_SLICES),
         };
       }
@@ -2223,7 +2230,7 @@ export default function App() {
         const compatibleCount = Array.from(fullActionMap.values()).filter((a) => !a.disabled).length;
         const activeChosenCount = chosen.filter((a) => !a.disabled).length;
         return {
-          wheelTitle: t('FileActions', lang),
+          wheelTitle: t('TabActionsWheel', lang),
           wheelActions:
             compatibleCount > activeChosenCount && !hasSheet && fullActionMap.has('action:sheet')
               ? [...chosen.slice(0, MAX_WHEEL_SLICES - 1), fullActionMap.get('action:sheet')!]
@@ -2231,8 +2238,8 @@ export default function App() {
         };
       }
 
-      // Smart mode: multi-file queue promotes sorting; single-file shows disabled Reverse slice alongside active single-file tools
-      const smartActionIds =
+      // Smart mode: multi-file queue promotes sorting; 8gen auto-fills 8 real actions
+      const baseSmartActionIds =
         files.length > 1
           ? [
               'action:sheet',
@@ -2250,9 +2257,16 @@ export default function App() {
               'local:BATCH_RENAME',
               'action:reverse',
             ];
+      const smartActionIds = [...baseSmartActionIds];
+      if (isEightGen) {
+        for (const extraId of Array.from(fullActionMap.keys())) {
+          if (smartActionIds.length >= 8) break;
+          if (!smartActionIds.includes(extraId)) smartActionIds.push(extraId);
+        }
+      }
 
       return {
-        wheelTitle: t('FileActions', lang),
+        wheelTitle: t('TabActionsWheel', lang),
         wheelActions: smartActionIds
           .filter((id) => fullActionMap.has(id))
           .map((id) => fullActionMap.get(id)!),
@@ -2311,8 +2325,15 @@ export default function App() {
       Array.isArray(prefs.mainWheelItems) && prefs.mainWheelItems.length > 0
         ? prefs.mainWheelItems.filter((id) => mainCatalogMap.has(id)).slice(0, MAX_WHEEL_SLICES)
         : DEFAULT_MAIN_WHEEL_ITEMS;
-    const finalMainIds =
-      configuredMainIds.length > 0 ? configuredMainIds : DEFAULT_MAIN_WHEEL_ITEMS;
+    const baseMainIds =
+      configuredMainIds.length > 0 ? [...configuredMainIds] : [...DEFAULT_MAIN_WHEEL_ITEMS];
+    if (isEightGen && baseMainIds.length < 8) {
+      for (const item of ALL_MAIN_WHEEL_CATALOG) {
+        if (baseMainIds.length >= 8) break;
+        if (!baseMainIds.includes(item.id)) baseMainIds.push(item.id);
+      }
+    }
+    const finalMainIds = baseMainIds;
 
     const compatibleLocalIds = new Set(toolsForSelection(files).map((d) => `local:${d.id}`));
     const mainActions: WheelActionItem[] = finalMainIds.map((itemId) => {
@@ -2341,7 +2362,7 @@ export default function App() {
       wheelTitle: undefined,
       wheelActions: mainActions,
     };
-  }, [wheelKind, files, lang, wheelConfig, prefs.mainWheelItems]);
+  }, [wheelKind, files, lang, wheelConfig, prefs.mainWheelItems, prefs.wheelMenuStyle]);
 
   // Nested cascading categories for Experimental Tool Launcher (active ONLY when prefs.expAltLauncher is ON)
   const experimentalLauncherModel = useMemo<{
