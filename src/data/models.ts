@@ -325,6 +325,141 @@ export interface WheelMenuStyleMeta {
   descEn: string;
 }
 
+export type DownloadShieldKey =
+  | 'dlFullHeaders'
+  | 'dlDualCookies'
+  | 'dlAdBlockShield'
+  | 'dlDomGrabber'
+  | 'dlSmartRanker'
+  | 'dlHlsFmp4Aes'
+  | 'dlManifestCache'
+  | 'dlHlsResume'
+  | 'dlNativeDash'
+  | 'dlTokenRefresh'
+  | 'dlAutoNetworkResume'
+  | 'dlIntegrityGuard'
+  | 'dlAutoFallbackChain';
+
+export interface DownloadShieldModuleMeta {
+  key: DownloadShieldKey;
+  phase: 1 | 2 | 3 | 4;
+  titleTr: string;
+  titleEn: string;
+  descTr: string;
+  descEn: string;
+}
+
+export const DOWNLOAD_SHIELD_MODULES: readonly DownloadShieldModuleMeta[] = [
+  {
+    key: 'dlFullHeaders',
+    phase: 1,
+    titleTr: '1. Tam Başlık Klonlayıcı',
+    titleEn: '1. Full Header Cloner',
+    descTr: 'Tarayıcıdaki Authorization ve özel güvenlik başlıklarını indirme motoruna aktararak 403 hatalarını azaltır.',
+    descEn: 'Forwards Authorization and custom player headers from WebView to prevent 403 Forbidden errors.',
+  },
+  {
+    key: 'dlDualCookies',
+    phase: 1,
+    titleTr: '2. Çift Alan Adı Çerez Köprüsü',
+    titleEn: '2. Dual-Domain Cookie Bridge',
+    descTr: 'Hem açık sayfanın hem de video CDN sunucusunun çerezlerini birleştirip oturum isteyen siteleri sorunsuz indirir.',
+    descEn: 'Merges cookies from both the webpage domain and media CDN domain for authenticated streams.',
+  },
+  {
+    key: 'dlAdBlockShield',
+    phase: 1,
+    titleTr: '3. Reklam & Pop-up WebView Kalkanı',
+    titleEn: '3. Ad-Block & Pop-up Shield',
+    descTr: 'Tarayıcıda Aç içinde oynat tuşuna basınca açılan sahte reklam sekmelerini ve reklam ağlarını engeller.',
+    descEn: 'Blocks ad/tracker hosts and unwanted pop-up redirects inside the capture browser.',
+  },
+  {
+    key: 'dlDomGrabber',
+    phase: 1,
+    titleTr: '4. Oynatmadan Yakalama (DOM/Meta)',
+    titleEn: '4. Instant DOM & Meta Grabber',
+    descTr: 'Sayfa kodundaki <video>, <source>, og:video ve JSON-LD video adreslerini oynatmadan anında yakalar.',
+    descEn: 'Detects <video>, <source>, og:video, and JSON-LD media URLs before pressing Play.',
+  },
+  {
+    key: 'dlSmartRanker',
+    phase: 1,
+    titleTr: '5. Akıllı Reklam & Sessiz Akış Filtresi',
+    titleEn: '5. Smart Ad & Audio Stream Ranker',
+    descTr: 'Küçük reklam videolarını alta iter ve ayrı ses akışlarını (EXT-X-MEDIA) ana video ile otomatik eşleştirir.',
+    descEn: 'Demotes tiny ad clips and automatically pairs separate EXT-X-MEDIA audio tracks with video.',
+  },
+  {
+    key: 'dlHlsFmp4Aes',
+    phase: 2,
+    titleTr: '6. fMP4 (EXT-X-MAP) & AES-128 HLS Çözücü',
+    titleEn: '6. fMP4 (EXT-X-MAP) & AES-128 HLS',
+    descTr: 'Yeni nesil .m4s başlatma parçalarını ve AES-128 şifreli HLS akışlarını yerel olarak çözüp oynatılabilir MP4 yapar.',
+    descEn: 'Prepends #EXT-X-MAP init segments and locally decrypts AES-128 HLS streams into playable MP4.',
+  },
+  {
+    key: 'dlManifestCache',
+    phase: 2,
+    titleTr: '7. Tek Kullanımlık Manifest Önbelleği',
+    titleEn: '7. Ephemeral Manifest Cache',
+    descTr: 'Oynatıcının okuduğu tek kullanımlık .m3u8 ve .mpd gövdelerini bellekte saklayıp ikinci istekte 403/410 yemeyi önler.',
+    descEn: 'Caches single-use .m3u8 and .mpd bodies (up to 256 KB) to avoid 403/410 errors on re-fetch.',
+  },
+  {
+    key: 'dlHlsResume',
+    phase: 2,
+    titleTr: '8. HLS Kaldığı Yerden Devam Kasası',
+    titleEn: '8. HLS Segment Checkpoint Resume',
+    descTr: 'İnen HLS parçalarını geçici klasörde korur; kopma veya 429 sonrası 0 yerine kaldığı parçadan devam eder.',
+    descEn: 'Retains finished HLS segments on disk so retries resume from the last completed chunk.',
+  },
+  {
+    key: 'dlNativeDash',
+    phase: 3,
+    titleTr: '9. Yerel DASH (.mpd) Akış Motoru',
+    titleEn: '9. Native DASH (.mpd) Engine',
+    descTr: 'MPEG-DASH (.mpd) akışlarını yt-dlp olmadan da doğrudan yerel motorla ayrıştırıp video + ses indirir.',
+    descEn: 'Parses and downloads MPEG-DASH (.mpd) video + audio streams natively without requiring yt-dlp.',
+  },
+  {
+    key: 'dlTokenRefresh',
+    phase: 3,
+    titleTr: '10. Link Yenileyici & Çerezli yt-dlp Devri',
+    titleEn: '10. Token Refresh & Cookie yt-dlp Handoff',
+    descTr: 'Süresi dolan linklerde inen parçayı korur ve desteklenen sitelerde tarayıcı çerezleriyle yt-dlp motoruna devreder.',
+    descEn: 'Preserves partial downloads on 403/410 expiry and hands off supported sites to yt-dlp with cookies.',
+  },
+  {
+    key: 'dlAutoNetworkResume',
+    phase: 4,
+    titleTr: '11. Ağ Geçişinde Otomatik Devam',
+    titleEn: '11. Auto-Resume on Network Switch',
+    descTr: 'Wi-Fi / mobil veri geçişi veya kısa internet kopmalarında indirmeyi düşürmeden bekleyip otomatik devam ettirir.',
+    descEn: 'Automatically retries and resumes active transfers after brief network drops or Wi-Fi switches.',
+  },
+  {
+    key: 'dlIntegrityGuard',
+    phase: 4,
+    titleTr: '12. Bozuk / Sahte HTML Dosya Kontrolü',
+    titleEn: '12. Output Integrity Guard',
+    descTr: 'İnen dosyanın 0 byte veya video uzantılı sahte bir 403 HTML sayfası olmadığını kontrol edip sahte başarıyı engeller.',
+    descEn: 'Verifies downloaded files are non-empty and not HTML error pages disguised with a video extension.',
+  },
+  {
+    key: 'dlAutoFallbackChain',
+    phase: 4,
+    titleTr: '13. Akıllı Yedek Motor Zinciri',
+    titleEn: '13. Smart Auto-Fallback Chain',
+    descTr: 'Seçili motor 403/429 veya çözülemedi hatası verirse aynı çerez ve başlıklarla otomatik yedek motora geçer.',
+    descEn: 'Automatically falls back to the next best engine with preserved cookies/headers on 403/429 failures.',
+  },
+];
+
+export function isDownloadShieldOn(prefs: Prefs | undefined, key: DownloadShieldKey): boolean {
+  return prefs?.[key] !== false;
+}
+
 export const WHEEL_MENU_STYLES: readonly WheelMenuStyleMeta[] = [
   {
     id: 'classic',
@@ -839,6 +974,33 @@ export interface Prefs {
   expSnifferShowStatusBar?: boolean;
   /** Experimental (default 'mobile'): Default User-Agent mode for the in-app capture browser */
   expSnifferBrowserMode?: 'mobile' | 'desktop';
+  // 13 Individually Toggleable Browser Sniffer & Download Reliability Modules (all default true)
+  /** #1 Clone Authorization & custom request headers from WebView sniffer into downloaders */
+  dlFullHeaders?: boolean;
+  /** #2 Merge cookies from both the active page domain and media CDN domain */
+  dlDualCookies?: boolean;
+  /** #3 Block ad/tracker domains and unwanted pop-up redirects inside the capture WebView */
+  dlAdBlockShield?: boolean;
+  /** #4 Scan DOM (<video>, <source>, og:video, JSON-LD) without waiting for Play click */
+  dlDomGrabber?: boolean;
+  /** #5 Demote small ad clips (<500 KB / <10s) and auto-pair EXT-X-MEDIA audio streams */
+  dlSmartRanker?: boolean;
+  /** #6 Support fMP4 (#EXT-X-MAP) init segments and AES-128 (#EXT-X-KEY) HLS decryption */
+  dlHlsFmp4Aes?: boolean;
+  /** #7 Cache single-use .m3u8/.mpd manifest bodies (up to 256 KB) to avoid 403/410 re-fetch */
+  dlManifestCache?: boolean;
+  /** #8 Keep downloaded HLS segments on disk so retries resume from last finished segment */
+  dlHlsResume?: boolean;
+  /** #9 Native DASH (.mpd) manifest parser & video+audio downloader without requiring yt-dlp */
+  dlNativeDash?: boolean;
+  /** #10 Keep .part file on 403/410 expired token and allow refreshing URL + cookie yt-dlp handoff */
+  dlTokenRefresh?: boolean;
+  /** #11 Auto-retry / resume downloads cleanly when Wi-Fi / mobile network reconnects */
+  dlAutoNetworkResume?: boolean;
+  /** #12 Verify finished files are non-empty and not an HTML 403 error page disguised as media */
+  dlIntegrityGuard?: boolean;
+  /** #13 Automatically fall back to next engine (Native -> Cookie yt-dlp -> NewPipe) on 403/429 */
+  dlAutoFallbackChain?: boolean;
   /** Experimental (default true): Mix non-muted V2–V5 PiP clip audio into Video Editor exports using adelay + amix */
   expExportPipAudio?: boolean;
   /** Experimental (default true): Composite overlapping normal V2–V5 clips over V1 during overlap windows when allowVideoLayerOverlap is enabled */

@@ -63,6 +63,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.yausername.youtubedl_android.YoutubeDL;
 import com.yausername.youtubedl_android.YoutubeDLRequest;
 import com.yausername.youtubedl_android.YoutubeDLResponse;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.File;
@@ -85,11 +86,14 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -2685,6 +2689,9 @@ public class MorphEnginesPlugin extends Plugin {
         final String mode = call.getString("mode", "video");
         final String quality = call.getString("quality", "720p");
         final boolean rateLimited = Boolean.TRUE.equals(call.getBoolean("rateLimited", false));
+        final boolean hlsResume = !Boolean.FALSE.equals(call.getBoolean("hlsResume", true));
+        final boolean integrityGuard = !Boolean.FALSE.equals(call.getBoolean("integrityGuard", true));
+        final JSObject callExtraHeaders = call.getObject("extraHeaders");
         final Integer fragsObj = call.getInt("concurrentFragments", 4);
         final int concurrentFragments = rateLimited
             ? 1
@@ -2742,6 +2749,17 @@ public class MorphEnginesPlugin extends Plugin {
                     : deriveCrossOriginHeader(trimmedUrl, effRef);
                 if (!effOrigin.isEmpty()) {
                     req.addOption("--add-header", "Origin:" + effOrigin);
+                }
+                JSObject ytdlpExtraHdr = call.getObject("extraHeaders");
+                if (ytdlpExtraHdr != null) {
+                    Iterator<String> hk = ytdlpExtraHdr.keys();
+                    while (hk.hasNext()) {
+                        String key = hk.next();
+                        String val = ytdlpExtraHdr.getString(key, "");
+                        if (key != null && !key.trim().isEmpty() && val != null && !val.trim().isEmpty()) {
+                            req.addOption("--add-header", sanitizeHeaderValue(key, 128) + ":" + sanitizeHeaderValue(val, 2048));
+                        }
+                    }
                 }
                 try {
                     String ck = (explicitCookie != null && !explicitCookie.trim().isEmpty())
@@ -3556,6 +3574,10 @@ public class MorphEnginesPlugin extends Plugin {
         final boolean showUaToggle = Boolean.TRUE.equals(call.getBoolean("showUaToggle", false));
         final boolean showStatusBar = !Boolean.FALSE.equals(call.getBoolean("showStatusBar", true));
         final boolean startDesktop = Boolean.TRUE.equals(call.getBoolean("defaultDesktop", false));
+        final boolean optFullHeaders = !Boolean.FALSE.equals(call.getBoolean("fullHeaders", true));
+        final boolean optAdBlockShield = !Boolean.FALSE.equals(call.getBoolean("adBlockShield", true));
+        final boolean optDomGrabber = !Boolean.FALSE.equals(call.getBoolean("domGrabber", true));
+        final boolean optManifestCache = !Boolean.FALSE.equals(call.getBoolean("manifestCache", true));
         final Activity activity = getActivity();
         if (activity == null) {
             call.reject("Activity unavailable");
@@ -4696,7 +4718,10 @@ public class MorphEnginesPlugin extends Plugin {
                         "return origFetch.apply(this,arguments).then(function(r){try{var ct=(r.headers&&r.headers.get('content-type'))||'';" +
                         "var ru=r.url||u||'';" +
                         "if(ct.indexOf('mpegurl')!==-1){if(r.clone){r.clone().text().then(function(t){rep(ru,'stream','M3U8',(t&&t.trim().indexOf('#EXTM3U')===0&&t.length<=1500000)?t:null);}).catch(function(){rep(ru,'stream','M3U8');});}else{rep(ru,'stream','M3U8');}}" +
-                        "else if(ct.indexOf('dash+xml')!==-1){rep(ru,'stream','MPD');}" +
+                        "else if(ct.indexOf('dash+xml')!==-1){" +
+                        (optManifestCache
+                            ? "if(r.clone){r.clone().text().then(function(t){rep(ru,'stream','MPD',(t&&t.length<=262144)?t:null);}).catch(function(){rep(ru,'stream','MPD');});}else{rep(ru,'stream','MPD');}}"
+                            : "rep(ru,'stream','MPD');}") +
                         "else if(ct.indexOf('video/')===0){rep(ru,'video','MP4');}" +
                         "else if(ct.indexOf('audio/')===0){rep(ru,'audio','MP3');}" +
                         "else if(ru&&ru.indexOf('.ts')===-1&&ru.indexOf('.m4s')===-1&&(ct.indexOf('text')!==-1||ct.indexOf('octet-stream')!==-1||ru.indexOf('master')!==-1||ru.indexOf('playlist')!==-1)){" +
@@ -4707,9 +4732,16 @@ public class MorphEnginesPlugin extends Plugin {
                         "var ct=(this.getResponseHeader&&this.getResponseHeader('content-type'))||'';" +
                         "var rt=(typeof this.responseText==='string')?this.responseText:'';" +
                         "var hasM3u=rt&&rt.trim().indexOf('#EXTM3U')===0;" +
+                        "var hasMpd=ct.indexOf('dash+xml')!==-1||(rt&&rt.indexOf('<MPD')!==-1);" +
                         "if(ct.indexOf('mpegurl')!==-1||hasM3u){rep(ru,'stream','M3U8',(hasM3u&&rt.length<=1500000)?rt:null);}" +
+                        (optManifestCache ? "else if(hasMpd){rep(ru,'stream','MPD',(rt&&rt.length<=262144)?rt:null);}" : "else if(hasMpd){rep(ru,'stream','MPD');}") +
                         "}catch(x){}});return origSend.apply(this,arguments);};" +
-                        "var scanMedia=function(){try{document.querySelectorAll('video,audio,source').forEach(function(el){var s=el.currentSrc||el.src||el.getAttribute('src');if(s&&s.indexOf('http')===0){var isA=el.tagName==='AUDIO';var isH=s.indexOf('.m3u8')!==-1;rep(s,isH?'stream':(isA?'audio':'video'),isH?'M3U8':(isA?'MP3':'MP4'));}});}catch(x){}};" +
+                        "var scanMedia=function(){try{document.querySelectorAll('video,audio,source').forEach(function(el){var s=el.currentSrc||el.src||el.getAttribute('src');if(s&&s.indexOf('http')===0){var isA=el.tagName==='AUDIO';var isH=s.indexOf('.m3u8')!==-1;var isD=s.indexOf('.mpd')!==-1;rep(s,(isH||isD)?'stream':(isA?'audio':'video'),isH?'M3U8':(isD?'MPD':(isA?'MP3':'MP4')));}});" +
+                        (optDomGrabber
+                            ? "document.querySelectorAll('meta[property=\"og:video\"],meta[property=\"og:video:secure_url\"],meta[property=\"og:video:url\"]').forEach(function(m){var c=m.getAttribute('content');if(c&&c.indexOf('http')===0){var isH=c.indexOf('.m3u8')!==-1;rep(c,isH?'stream':'video',isH?'M3U8':'MP4');}});" +
+                              "document.querySelectorAll('script[type=\"application/ld+json\"]').forEach(function(sc){try{var j=JSON.parse(sc.textContent||'{}');var cu=j.contentUrl||(j.video&&j.video.contentUrl);if(typeof cu==='string'&&cu.indexOf('http')===0){var isH=cu.indexOf('.m3u8')!==-1;rep(cu,isH?'stream':'video',isH?'M3U8':'MP4');}}catch(e){}});"
+                            : "") +
+                        "}catch(x){}};" +
                         "scanMedia();setInterval(scanMedia,1200);" +
                         "})();";
                     view.evaluateJavascript(spyJs, null);
@@ -4744,8 +4776,28 @@ public class MorphEnginesPlugin extends Plugin {
                     if (resolved.get()) return null;
                     try {
                         String reqUrl = request.getUrl() != null ? request.getUrl().toString() : "";
-                        if (!reqUrl.startsWith("http") || isLikelyAdOrRedirectUrl(reqUrl)) {
+                        if (!reqUrl.startsWith("http")) {
                             return super.shouldInterceptRequest(view, request);
+                        }
+                        if (isLikelyAdOrRedirectUrl(reqUrl)) {
+                            if (optAdBlockShield && !request.isForMainFrame()) {
+                                return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                            }
+                            return super.shouldInterceptRequest(view, request);
+                        }
+                        if (optFullHeaders && request.getRequestHeaders() != null) {
+                            JSObject existingObj = captured.get(reqUrl);
+                            if (existingObj != null && !existingObj.has("extraHeaders")) {
+                                JSObject cloned = new JSObject();
+                                for (Map.Entry<String, String> en : request.getRequestHeaders().entrySet()) {
+                                    String ek = en.getKey() != null ? en.getKey() : "";
+                                    String kl = ek.toLowerCase(Locale.ROOT);
+                                    if (kl.equals("authorization") || kl.startsWith("x-auth") || kl.startsWith("x-token") || kl.startsWith("x-signature") || kl.equals("x-requested-with")) {
+                                        cloned.put(ek, en.getValue() != null ? en.getValue() : "");
+                                    }
+                                }
+                                if (cloned.length() > 0) existingObj.put("extraHeaders", cloned);
+                            }
                         }
                         String fullLower = reqUrl.toLowerCase(Locale.ROOT);
                         String lower = reqUrl.split("\\?")[0].toLowerCase(Locale.ROOT);
@@ -6029,6 +6081,9 @@ public class MorphEnginesPlugin extends Plugin {
         final String customUa = call.getString("userAgent", "");
         final String titleHint = call.getString("title", "morph-hls");
         final boolean rateLimited = Boolean.TRUE.equals(call.getBoolean("rateLimited", false));
+        final boolean hlsResume = !Boolean.FALSE.equals(call.getBoolean("hlsResume", true));
+        final boolean integrityGuard = !Boolean.FALSE.equals(call.getBoolean("integrityGuard", true));
+        final JSObject callExtraHeaders = call.getObject("extraHeaders");
         final Integer fragsObj = call.getInt("concurrentFragments", 4);
         final int threads = rateLimited ? 1 : (fragsObj != null ? Math.max(1, Math.min(8, fragsObj)) : 4);
         final String processId = call.getString("processId", "hls-" + System.currentTimeMillis());
@@ -6053,7 +6108,10 @@ public class MorphEnginesPlugin extends Plugin {
         executor.execute(() -> {
             PowerManager.WakeLock wakeLock = acquireWakeLockSafe(appCtx, "hls");
             startDownloadServiceSafe(appCtx, titleHint != null ? titleHint : "HLS Video");
-            File stageDir = new File(appCtx.getCacheDir(), "hls-" + processId.replaceAll("[^a-zA-Z0-9_-]", ""));
+            String ckptKey = Integer.toHexString(url.trim().hashCode());
+            File stageDir = hlsResume
+                ? new File(appCtx.getCacheDir(), "hls-ckpt-" + ckptKey)
+                : new File(appCtx.getCacheDir(), "hls-" + processId.replaceAll("[^a-zA-Z0-9_-]", ""));
             if (!stageDir.exists()) stageDir.mkdirs();
             ExecutorService segPool = null;
             final AtomicInteger latestPctHundredths = new AtomicInteger(600);
@@ -6071,6 +6129,16 @@ public class MorphEnginesPlugin extends Plugin {
                 final Map<String, String> hlsExtraHdr = new HashMap<>();
                 if (!effOrigin.isEmpty()) hlsExtraHdr.put("Origin", effOrigin);
                 if (!effCookie.isEmpty()) hlsExtraHdr.put("Cookie", effCookie);
+                if (callExtraHeaders != null) {
+                    Iterator<String> hk = callExtraHeaders.keys();
+                    while (hk.hasNext()) {
+                        String key = hk.next();
+                        String val = callExtraHeaders.getString(key, "");
+                        if (key != null && !key.trim().isEmpty() && val != null && !val.trim().isEmpty()) {
+                            hlsExtraHdr.put(sanitizeHeaderValue(key, 128), sanitizeHeaderValue(val, 2048));
+                        }
+                    }
+                }
                 if (!effCookie.isEmpty()) {
                     try {
                         CookieManager.getInstance().setCookie(activeUrl, effCookie);
@@ -6523,5 +6591,160 @@ public class MorphEnginesPlugin extends Plugin {
         } catch (Throwable ignored) {
         }
         super.handleOnDestroy();
+    }
+
+    private static void verifyDownloadedMediaIntegrity(File file) throws IOException {
+        if (file == null || !file.exists() || file.length() <= 0) {
+            throw new IOException("İndirilen dosya boş (0 byte).");
+        }
+        byte[] head = new byte[(int) Math.min(256, file.length())];
+        try (FileInputStream fis = new FileInputStream(file)) {
+            int n = fis.read(head);
+            if (n > 10) {
+                String snippet = new String(head, 0, n, StandardCharsets.UTF_8).trim().toLowerCase(Locale.ROOT);
+                if (snippet.startsWith("<!doctype html") || snippet.startsWith("<html") || snippet.startsWith("<head")) {
+                    throw new IOException("Sunucu video yerine HTML hata sayfası (403/404) döndürdü.");
+                }
+            }
+        }
+    }
+
+    @PluginMethod
+    public void downloadDashToMp4(PluginCall call) {
+        final String url = call.getString("url", "");
+        final String referer = call.getString("referer", "");
+        final String origin = call.getString("origin", "");
+        final String cookie = call.getString("cookie", "");
+        final String customUa = call.getString("userAgent", "");
+        final String titleHint = call.getString("title", "morph-dash");
+        final boolean integrityGuard = !Boolean.FALSE.equals(call.getBoolean("integrityGuard", true));
+        final JSObject callExtraHeaders = call.getObject("extraHeaders");
+        final String processId = call.getString("processId", "dash-" + System.currentTimeMillis());
+
+        if (url == null || !url.trim().matches("(?i)^https?://.+")) {
+            call.reject("Geçerli bir DASH (.mpd) bağlantısı girin.");
+            return;
+        }
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx == null) {
+            call.reject("Uygulama bağlamı hazır değil.");
+            return;
+        }
+        final AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        newPipeJobs.put(processId, cancelFlag);
+
+        executor.execute(() -> {
+            PowerManager.WakeLock wakeLock = acquireWakeLockSafe(appCtx, "dash");
+            startDownloadServiceSafe(appCtx, titleHint != null ? titleHint : "DASH Video");
+            File stageDir = new File(appCtx.getCacheDir(), "dash-" + processId.replaceAll("[^a-zA-Z0-9_-]", ""));
+            if (!stageDir.exists()) stageDir.mkdirs();
+            try {
+                final String ua = (customUa != null && !customUa.trim().isEmpty()) ? sanitizeHeaderValue(customUa, 512) : USER_AGENT;
+                final String ref = sanitizeHeaderValue(referer, 2048);
+                final String effOrigin = sanitizeHeaderValue(origin, 512);
+                final String effCookie = sanitizeHeaderValue(cookie, 4096);
+                final Map<String, String> extraHdr = new HashMap<>();
+                if (!effOrigin.isEmpty()) extraHdr.put("Origin", effOrigin);
+                if (!effCookie.isEmpty()) extraHdr.put("Cookie", effCookie);
+                if (callExtraHeaders != null) {
+                    Iterator<String> hk = callExtraHeaders.keys();
+                    while (hk.hasNext()) {
+                        String key = hk.next();
+                        String val = callExtraHeaders.getString(key, "");
+                        if (key != null && !key.trim().isEmpty() && val != null && !val.trim().isEmpty()) {
+                            extraHdr.put(sanitizeHeaderValue(key, 128), sanitizeHeaderValue(val, 2048));
+                        }
+                    }
+                }
+                String activeUrl = url.trim();
+                String mpdBody = getCachedHlsManifest(activeUrl);
+                if (mpdBody == null || mpdBody.isEmpty()) {
+                    HlsRateLimiter rl = new HlsRateLimiter(processId, false, n -> emitNewPipeProgress(processId, 10f, n));
+                    String[] resp = splitBodyAndFinalUrl(
+                        fetchTextHttpWithFinalUrl(activeUrl, ref, ua, extraHdr, cancelFlag, rl).finalUrl,
+                        activeUrl
+                    );
+                    mpdBody = resp[0];
+                    activeUrl = resp[1];
+                }
+                if (mpdBody == null || !mpdBody.contains("<BaseURL")) {
+                    throw new IOException("DASH manifestinde doğrudan BaseURL akışı bulunamadı (yt-dlp yedeğine geçiliyor).");
+                }
+                // Extract BaseURL candidates for video and audio AdaptationSets
+                String bestVideoUrl = "";
+                String bestAudioUrl = "";
+                Matcher adaptMatcher = Pattern.compile("(?is)<AdaptationSet([^>]*)>(.*?)</AdaptationSet>").matcher(mpdBody);
+                while (adaptMatcher.find()) {
+                    String attrs = adaptMatcher.group(1) != null ? adaptMatcher.group(1).toLowerCase(Locale.ROOT) : "";
+                    String block = adaptMatcher.group(2) != null ? adaptMatcher.group(2) : "";
+                    boolean isAudio = attrs.contains("audio");
+                    boolean isVideo = attrs.contains("video") || !isAudio;
+                    Matcher baseM = Pattern.compile("(?is)<BaseURL[^>]*>([^<]+)</BaseURL>").matcher(block);
+                    String lastBase = "";
+                    while (baseM.find()) {
+                        String cand = baseM.group(1).trim().replace("&amp;", "&");
+                        if (!cand.isEmpty()) lastBase = resolveRelativeUrl(activeUrl, cand);
+                    }
+                    if (!lastBase.isEmpty()) {
+                        if (isAudio && bestAudioUrl.isEmpty()) bestAudioUrl = lastBase;
+                        else if (isVideo) bestVideoUrl = lastBase;
+                    }
+                }
+                if (bestVideoUrl.isEmpty()) {
+                    throw new IOException("DASH manifestinde indirilebilir video akışı bulunamadı.");
+                }
+                File videoPart = new File(stageDir, "dash_v.mp4");
+                emitNewPipeProgress(processId, 18f, "DASH video indiriliyor…");
+                downloadStreamWithHeadersToFile(bestVideoUrl, videoPart, ref, ua, extraHdr, cancelFlag, (dl, tot) -> {
+                    float pct = tot > 0 ? (18f + (dl * 48f / tot)) : 42f;
+                    emitNewPipeProgress(processId, pct, "DASH Video: " + formatBytesReadable(dl));
+                });
+                if (integrityGuard) verifyDownloadedMediaIntegrity(videoPart);
+
+                File docsMorph = getPublicMorphDir(appCtx);
+                String baseClean = sanitizeFileName((titleHint != null ? titleHint : "morph-dash").replaceAll("\\.[a-zA-Z0-9]{2,5}$", ""));
+                File outFile = uniqueDestinationFile(docsMorph, baseClean + ".mp4");
+
+                if (!bestAudioUrl.isEmpty() && !bestAudioUrl.equals(bestVideoUrl)) {
+                    File audioPart = new File(stageDir, "dash_a.m4a");
+                    emitNewPipeProgress(processId, 68f, "DASH ses indiriliyor…");
+                    downloadStreamWithHeadersToFile(bestAudioUrl, audioPart, ref, ua, extraHdr, cancelFlag, (dl, tot) -> {
+                        float pct = tot > 0 ? (68f + (dl * 14f / tot)) : 75f;
+                        emitNewPipeProgress(processId, pct, "DASH Ses: " + formatBytesReadable(dl));
+                    });
+                    if (integrityGuard) verifyDownloadedMediaIntegrity(audioPart);
+                    emitNewPipeProgress(processId, 84f, "DASH video + ses MP4 olarak birleştiriliyor…");
+                    muxMp4VideoAndAudio(videoPart, audioPart, outFile, cancelFlag, (frac, st) ->
+                        emitNewPipeProgress(processId, 84f + frac * 15f, st)
+                    );
+                } else {
+                    moveOrCopyFile(videoPart, outFile);
+                }
+                if (integrityGuard) verifyDownloadedMediaIntegrity(outFile);
+
+                String outMime = guessMimeFromFile(outFile.getName());
+                try {
+                    MediaScannerConnection.scanFile(appCtx, new String[]{outFile.getAbsolutePath()}, new String[]{outMime}, null);
+                } catch (Exception ignored) {}
+
+                JSObject ret = new JSObject();
+                ret.put("filePath", outFile.getAbsolutePath());
+                ret.put("fileName", outFile.getName());
+                ret.put("mimeType", outMime);
+                ret.put("size", outFile.length());
+                ret.put("uri", Uri.fromFile(outFile).toString());
+                call.resolve(ret);
+            } catch (InterruptedException ie) {
+                call.reject("Cancelled", ie);
+            } catch (Throwable t) {
+                if (cancelFlag.get()) call.reject("Cancelled");
+                else call.reject("DASH indirme hatası: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            } finally {
+                newPipeJobs.remove(processId);
+                deleteDirRecursive(stageDir);
+                releaseWakeLockSafe(wakeLock);
+                stopDownloadServiceSafe(appCtx);
+            }
+        });
     }
 }

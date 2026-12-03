@@ -102,6 +102,8 @@ export interface MorphEnginesPlugin {
     origin?: string;
     cookie?: string;
     userAgent?: string;
+    extraHeaders?: Record<string, string>;
+    integrityGuard?: boolean;
     rateLimited?: boolean;
     trimStart?: string;
     trimEnd?: string;
@@ -118,8 +120,27 @@ export interface MorphEnginesPlugin {
     origin?: string;
     cookie?: string;
     userAgent?: string;
+    extraHeaders?: Record<string, string>;
+    hlsFmp4Aes?: boolean;
+    hlsResume?: boolean;
+    manifestCache?: boolean;
+    integrityGuard?: boolean;
+    autoNetworkResume?: boolean;
     concurrentFragments?: number;
     rateLimited?: boolean;
+    processId: string;
+  }): Promise<NativeNewPipeDownloadResult>;
+  downloadDashToMp4(options: {
+    url: string;
+    title?: string;
+    referer?: string;
+    origin?: string;
+    cookie?: string;
+    userAgent?: string;
+    extraHeaders?: Record<string, string>;
+    manifestCache?: boolean;
+    integrityGuard?: boolean;
+    autoNetworkResume?: boolean;
     processId: string;
   }): Promise<NativeNewPipeDownloadResult>;
   downloadMuxedStreamsToMp4(options: {
@@ -142,6 +163,9 @@ export interface MorphEnginesPlugin {
     cookie?: string;
     userAgent?: string;
     extraHeaders?: Record<string, string>;
+    integrityGuard?: boolean;
+    autoNetworkResume?: boolean;
+    tokenRefresh?: boolean;
     connections?: number;
     processId: string;
   }): Promise<{
@@ -201,6 +225,12 @@ export interface MorphEnginesPlugin {
     showUaToggle?: boolean;
     showStatusBar?: boolean;
     defaultDesktop?: boolean;
+    fullHeaders?: boolean;
+    dualCookies?: boolean;
+    adBlockShield?: boolean;
+    domGrabber?: boolean;
+    smartRanker?: boolean;
+    manifestCache?: boolean;
   }): Promise<{
     streams: Array<{
       url: string;
@@ -211,6 +241,7 @@ export interface MorphEnginesPlugin {
       origin?: string;
       cookie?: string;
       userAgent?: string;
+      extraHeaders?: Record<string, string>;
       mimeType?: string;
       isHls?: boolean;
       isMasterHls?: boolean;

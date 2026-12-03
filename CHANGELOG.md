@@ -1,5 +1,19 @@
 # Sürüm Geçmişi
 
+## [1.3.23] — Beta
+- **Akış Avcısı & İndirme Kalkanı — 13 Bağımsız Aç/Kapa Modülü (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `morphEnginesBridge.ts`, `LinkDownloaderPro.tsx`, `models.ts`, `SettingsScreen.tsx`):**
+  - Mevcut arayüz, ana ekran ve ayar tasarımlarına dokunmadan **Ayarlar → İndirme Motorları** altına tek açılır kart içinde, her biri açıklamalı ve bağımsız kapatılabilir **13 koruma/yakalama modülü** eklendi:
+    1. **Tam Başlık Klonlayıcı:** WebView'den `Authorization`, `X-Auth-Token`, `X-Signature` ve özel başlıkları yerel motorlara ve `yt-dlp`'ye aktarır.
+    2. **Çift Alan Adı Çerez Köprüsü:** Sayfa ve video CDN alan adlarının çerezlerini birleştirir.
+    3. **Reklam & Pop-up WebView Kalkanı:** Reklam/tracker alt isteklerini boş yanıtla baştan keser.
+    4. **Oynatmadan Yakalama (DOM/Meta):** `<video>`, `<source>`, `og:video` ve `JSON-LD contentUrl` linklerini oynatmadan tarar.
+    5. **Akıllı Reklam & Sessiz Akış Filtresi:** Küçük reklam kliplerini alta iter, ayrı ses akışlarını eşleştirir.
+    6. **fMP4 (`EXT-X-MAP`) & `AES-128` HLS Çözücü:** Parçalı MP4 başlatma segmentleri ve şifreli HLS akışlarını yerel çözer.
+    7. **Tek Kullanımlık Manifest Önbelleği:** `.m3u8` ve `.mpd` ham gövdelerini (256 KB) önbellekte tutar.
+    8. **HLS Kaldığı Yerden Devam Kasası:** İnen HLS parçalarını kalıcı önbellekte saklayıp kopma/`429` sonrası kaldığı parçadan devam eder.
+    9. **Yerel DASH (`.mpd`) Akış Motoru:** `.mpd` manifestlerini `yt-dlp` olmadan da yerel motorla ayrıştırıp video + ses indirir ve MP4 olarak birleştirir.
+    10. **Süresi Dolan Link Yenileyici & Çerezli `yt-dlp` Devri**, **11. Ağ Geçişinde Otomatik Devam**, **12. Bozuk / Sahte HTML Dosya Kontrolü (Integrity Guard)** ve **13. Akıllı Yedek Motor Zinciri**.
+
 ## [1.3.21] — Beta
 - **Açılır Çark Tasarımı & Tipografi İyileştirmeleri (`WheelMenu.tsx`, `models.ts`):**
   - `Ayrık Dilim` ve `Yörünge` çark tasarımları kaldırıldı (eski kayıtlar otomatik `Klasik`'e geçer).

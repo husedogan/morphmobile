@@ -1126,6 +1126,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         showUaToggle: Boolean(prefs?.expSnifferShowUaToggle),
         showStatusBar: prefs?.expSnifferShowStatusBar !== false,
         defaultDesktop: prefs?.expSnifferBrowserMode === 'desktop',
+        fullHeaders: prefs?.dlFullHeaders !== false,
+        dualCookies: prefs?.dlDualCookies !== false,
+        adBlockShield: prefs?.dlAdBlockShield !== false,
+        domGrabber: prefs?.dlDomGrabber !== false,
+        smartRanker: prefs?.dlSmartRanker !== false,
+        manifestCache: prefs?.dlManifestCache !== false,
       });
       const captured: SniffedMediaItem[] = sortSniffedStreams(
         Array.isArray(res?.streams) ? res.streams : []

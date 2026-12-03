@@ -780,6 +780,7 @@ export interface LinkDownloadExtraOptions {
   origin?: string;
   cookie?: string;
   userAgent?: string;
+  extraHeaders?: Record<string, string>;
   audioUrl?: string;
   pairedAudioUrl?: string;
   strictAudio?: boolean;
@@ -847,6 +848,12 @@ async function downloadNativeHlsStream(
       origin: extraOptions?.origin?.trim() || undefined,
       cookie: extraOptions?.cookie?.trim() || undefined,
       userAgent: extraOptions?.userAgent?.trim() || undefined,
+      extraHeaders: prefs.dlFullHeaders !== false ? extraOptions?.extraHeaders : undefined,
+      hlsFmp4Aes: prefs.dlHlsFmp4Aes !== false,
+      hlsResume: prefs.dlHlsResume !== false,
+      manifestCache: prefs.dlManifestCache !== false,
+      integrityGuard: prefs.dlIntegrityGuard !== false,
+      autoNetworkResume: prefs.dlAutoNetworkResume !== false,
       concurrentFragments: concurrency,
       rateLimited: isRateLimited,
       processId: procId,
@@ -1409,6 +1416,8 @@ async function runSingleEngineAttempt(
         origin: extraOptions?.origin?.trim() || undefined,
         cookie: extraOptions?.cookie?.trim() || undefined,
         userAgent: extraOptions?.userAgent?.trim() || undefined,
+        extraHeaders: prefs.dlFullHeaders !== false ? extraOptions?.extraHeaders : undefined,
+        integrityGuard: prefs.dlIntegrityGuard !== false,
         rateLimited: isRateLimited,
         trimStart: extraOptions?.trimStart?.trim() || undefined,
         trimEnd: extraOptions?.trimEnd?.trim() || undefined,
@@ -2541,10 +2550,50 @@ export async function downloadBuiltInLink(
     }
   }
 
-  // DASH (.mpd) manifests captured by sniffer: route through native yt-dlp on Android
+  // DASH (.mpd) manifests captured by sniffer: try Native DASH engine first (when enabled), then fall back to yt-dlp
   const looksLikeMpd = /\.(?:mpd)(?:[?#&]|$)/i.test(normalized);
   if (looksLikeMpd && mode !== 'thumbnail' && mode !== 'file' && isNativeApp()) {
     await ensureStoragePermission(true);
+    if (effectivePrefs.dlNativeDash !== false) {
+      try {
+        const dashProcId = `morph-dash-${Date.now().toString(36)}`;
+        onProgress(0.15, 'DASH (.mpd) akışı yerel motorla indiriliyor…', {
+          isDownload: true,
+          phase: 'downloading',
+          activeEngine: 'builtin',
+          platform: 'android',
+        });
+        const dashRes = await MorphEnginesNative.downloadDashToMp4({
+          url: normalized,
+          title,
+          referer: extraOptions?.referer?.trim() || undefined,
+          origin: extraOptions?.origin?.trim() || undefined,
+          cookie: extraOptions?.cookie?.trim() || undefined,
+          userAgent: extraOptions?.userAgent?.trim() || undefined,
+          extraHeaders: effectivePrefs.dlFullHeaders !== false ? extraOptions?.extraHeaders : undefined,
+          manifestCache: effectivePrefs.dlManifestCache !== false,
+          integrityGuard: effectivePrefs.dlIntegrityGuard !== false,
+          autoNetworkResume: effectivePrefs.dlAutoNetworkResume !== false,
+          processId: dashProcId,
+        });
+        const finalMime = dashRes.mimeType || mimeFromExt(dashRes.fileName.split('.').pop() || 'mp4');
+        diag.finish('success', {outputBytes: dashRes.size});
+        return {
+          id: createId(),
+          name: dashRes.fileName,
+          mime: finalMime,
+          size: dashRes.size,
+          createdAt: Date.now(),
+          tool: title,
+          blob: new Blob([], {type: finalMime}),
+          nativePath: dashRes.filePath,
+          nativeUri: dashRes.uri,
+        };
+      } catch (dashErr) {
+        if (effectivePrefs.dlAutoFallbackChain === false) throw dashErr;
+        diag.step('builtin', `Yerel DASH yedeğe devredildi: ${dashErr instanceof Error ? dashErr.message : 'Hata'}`);
+      }
+    }
     const dashItem = await runSingleEngineAttempt(
       'ytdlp_native',
       normalized,

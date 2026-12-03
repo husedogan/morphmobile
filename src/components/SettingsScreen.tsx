@@ -60,7 +60,9 @@ import {
 import {Lang, t} from '../data/i18n';
 import {
   CornerStylePref,
+  DOWNLOAD_SHIELD_MODULES,
   DownloadEngineId,
+  isDownloadShieldOn,
   EXP_TAB_TRANSITIONS,
   ExpJobDetailLevel,
   ExpLauncherLabelMode,
@@ -2821,6 +2823,94 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onChangePrefs={onChangePrefs}
             onShowToast={onShowToast}
           />
+
+          {/* 4b. Browser Sniffer & Download Reliability Shield (13 Individually Toggleable Modules) */}
+          <SettingsAccordionCard
+            icon={<ShieldCheck className="h-4.5 w-4.5" />}
+            title={
+              lang === 'tr'
+                ? 'Akış Avcısı & İndirme Kalkanı (13 Modül)'
+                : 'Browser Sniffer & Download Shield (13 Modules)'
+            }
+            subtitle={
+              lang === 'tr'
+                ? '403/429 koruması, reklam kalkanı, fMP4/AES-128, DASH (.mpd) ve otomatik devam modüllerini tek tek açıp kapat.'
+                : 'Individually toggle 403/429 protection, ad-block shield, fMP4/AES-128, DASH (.mpd), and auto-resume modules.'
+            }
+            badge={`${DOWNLOAD_SHIELD_MODULES.filter((m) => isDownloadShieldOn(prefs, m.key)).length}/${DOWNLOAD_SHIELD_MODULES.length}`}
+            defaultOpen={false}
+          >
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5">
+                <span className="text-[11px] font-medium text-[var(--muted)]">
+                  {lang === 'tr'
+                    ? 'Her modül bağımsızdır; sorun çıkaran bir site olursa ilgili korumayı tek dokunuşla kapatabilirsin.'
+                    : 'Every module is independent; toggle any protection off individually if a specific site requires it.'}
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangePrefs((p) => {
+                        const patch: Partial<Prefs> = {};
+                        for (const m of DOWNLOAD_SHIELD_MODULES) patch[m.key] = true;
+                        return {...p, ...patch};
+                      })
+                    }
+                    className="min-h-[34px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--accent-text)] hover:border-[var(--accent)]"
+                  >
+                    {lang === 'tr' ? 'Tümünü Aç' : 'Enable All'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangePrefs((p) => {
+                        const patch: Partial<Prefs> = {};
+                        for (const m of DOWNLOAD_SHIELD_MODULES) patch[m.key] = false;
+                        return {...p, ...patch};
+                      })
+                    }
+                    className="min-h-[34px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    {lang === 'tr' ? 'Tümünü Kapat' : 'Disable All'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                {DOWNLOAD_SHIELD_MODULES.map((mod) => {
+                  const enabled = isDownloadShieldOn(prefs, mod.key);
+                  return (
+                    <button
+                      key={mod.key}
+                      type="button"
+                      role="switch"
+                      aria-checked={enabled}
+                      onClick={() =>
+                        onChangePrefs((p) => ({
+                          ...p,
+                          [mod.key]: !isDownloadShieldOn(p, mod.key),
+                        }))
+                      }
+                      className="flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface)]/50"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold leading-snug text-[var(--ink)]">
+                          {lang === 'tr' ? mod.titleTr : mod.titleEn}
+                        </p>
+                        <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                          {lang === 'tr' ? mod.descTr : mod.descEn}
+                        </p>
+                      </div>
+                      <span className="morph-switch shrink-0" data-checked={enabled ? 'true' : 'false'}>
+                        <span className="morph-switch-thumb" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </SettingsAccordionCard>
 
           {/* 5. Collapsible Optional Python Morph Server */}
           <section className="overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
