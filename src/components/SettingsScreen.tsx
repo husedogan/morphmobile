@@ -41,6 +41,7 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Settings,
   Share2,
   ShieldCheck,
   SlidersHorizontal,
@@ -60,10 +61,12 @@ import {Lang, t} from '../data/i18n';
 import {
   CornerStylePref,
   DownloadEngineId,
+  EXP_TAB_TRANSITIONS,
   ExpJobDetailLevel,
   ExpLauncherLabelMode,
   ExpLauncherStyle,
   ExpLauncherTextSize,
+  ExpTabTransitionPref,
   ExportItem,
   Prefs,
   ScreenOrientationPref,
@@ -87,6 +90,7 @@ import {
   formatBytes,
 } from '../data/models';
 import {previewUiTouchSound} from './ExperimentalFxLayer';
+import {MorphTabBar} from './MorphTabBar';
 import {
   EXP_LAUNCHER_LABEL_MODES,
   EXP_LAUNCHER_STYLES,
@@ -133,8 +137,16 @@ import {
   requestAllAppPermissions,
 } from '../engine/nativeBridge';
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
+import {AdminSunsetVaultModal} from './AdminSunsetVault'; // [SUNSET]
+import {
+  bumpSunsetGeneration,
+  readSunsetLockoutState,
+  recordSunsetFailedAttempt,
+  resetSunsetFailedAttempts,
+  verifySunsetDynamic16Code,
+} from '../engine/adminSunsetGate'; // [SUNSET]
 import {PWAInstallButton} from './PWAInstallButton';
-import {renderWheelMenuStylePreviewSvg} from './WheelMenu';
+import {WheelMenu, renderWheelMenuStylePreviewSvg} from './WheelMenu';
 import {
   WheelPolygonBorder,
   getWheelOuterShapeGeometry,
@@ -457,11 +469,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [expPassInput, setExpPassInput] = useState('');
   const [expPassVisible, setExpPassVisible] = useState(false);
   const [expPassError, setExpPassError] = useState(false);
+  const [expPassFailCount, setExpPassFailCount] = useState<number>(() => readSunsetLockoutState().failedAttempts); // [SUNSET]
+  const [sunsetVaultOpen, setSunsetVaultOpen] = useState(false); // [SUNSET]
+  const [wheelStylePreview, setWheelStylePreview] = useState<WheelMenuStylePref | null>(null);
+  const wheelStyleHoldTimerRef = useRef<number | null>(null);
+  const wheelStyleSuppressClickRef = useRef(false);
   const [expSpinDetailsOpen, setExpSpinDetailsOpen] = useState(false);
   const [expLauncherFocusedScope, setExpLauncherFocusedScope] = useState<
     'expAltLauncherForMenus' | 'expAltLauncherForMain' | 'expAltLauncherForVideo'
   >('expAltLauncherForMenus');
   const [expDlBranch, setExpDlBranch] = useState<'layout' | 'engine' | 'sniffer' | 'tools'>('layout');
+  const [expTabPreviewId, setExpTabPreviewId] = useState<'appearance' | 'studio' | 'downloads' | 'system'>('appearance');
 
   const showShieldToast = useCallback((msg: string) => {
     if (shieldToastTimerRef.current !== null) {
@@ -590,11 +608,32 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const handleExpUnlockSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!expUnlocked && expPassInput.trim() === '070420') {
+    // [SUNSET] Respect active 30s lockout
+    if (readSunsetLockoutState().lockedUntil > Date.now()) {
+      setExpGateOpen(false);
+      return;
+    }
+    const rawTrimmed = expPassInput.trim();
+    // [SUNSET] 070420 opens Stage 2 AdminPanel-styled verification screen instead of direct unlock
+    if (rawTrimmed === '070420') {
+      setExpGateOpen(false);
+      setExpPassInput('');
+      setExpPassError(false);
+      setExpPassVisible(false);
+      setSunsetVaultOpen(true);
+      return;
+    }
+    // [SUNSET] Rotating 16-char code from Stage 2 unlocks AdminPanel cleanly and rotates generation
+    if (verifySunsetDynamic16Code(rawTrimmed)) {
+      resetSunsetFailedAttempts();
+      bumpSunsetGeneration();
+      setExpPassFailCount(0);
       openAdminPanelFromGate();
       return;
     }
     if (verifyExpPassphrase(expPassInput)) {
+      resetSunsetFailedAttempts();
+      setExpPassFailCount(0);
       setAdminPanelOpen(false);
       setExpUnlocked(true);
       setExpTabVisible(true);
@@ -612,6 +651,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         lang === 'tr' ? 'Deneysel sekmesi açıldı.' : 'Experimental tab unlocked.'
       );
     } else {
+      const {state, triggeredLockout} = recordSunsetFailedAttempt(); // [SUNSET]
+      setExpPassFailCount(state.failedAttempts);
       setExpPassError(true);
       setExpUnlocked(false);
       setExpTabVisible(false);
@@ -620,6 +661,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         window.localStorage.removeItem(EXP_TAB_VISIBLE_KEY);
       } catch {
         // Ignore storage restrictions
+      }
+      if (triggeredLockout) {
+        setExpGateOpen(false);
+        setExpPassInput('');
+        setExpPassError(false);
+        return;
       }
       expGateInputRef.current?.focus();
     }
@@ -1270,35 +1317,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </button>
       </div>
 
-      {/* Expanding Icon Tab Bar — active tab always fits its full label cleanly on mobile */}
-      <div
-        role="tablist"
-        aria-label={t('Settings', lang)}
-        className="no-scrollbar mt-4 flex w-full items-center gap-1 overflow-x-auto rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-1.5 sm:inline-flex sm:w-auto sm:gap-1.5"
-      >
-        {categories.map(({id, label, Icon}) => {
-          const active = category === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              aria-label={label}
-              title={label}
-              onClick={() => selectCategory(id)}
-              className={`flex min-h-[44px] items-center justify-center rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-200 ${
-                active
-                  ? 'morph-accent-solid shrink-0 gap-1.5 px-3.5 shadow-sm sm:gap-2 sm:px-4'
-                  : 'min-w-[34px] flex-1 px-0 text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)] sm:w-11 sm:flex-none'
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {active && <span className="whitespace-nowrap">{label}</span>}
-            </button>
-          );
-        })}
-      </div>
+      {/* Expanding Icon Tab Bar — active tab smoothly expands to fit its full label on mobile */}
+      <MorphTabBar
+        ariaLabel={t('Settings', lang)}
+        items={categories}
+        activeId={category}
+        onChange={selectCategory}
+        transitionMode={prefs.expTabTransition ?? 'instant'}
+        className="mt-4 sm:inline-flex sm:w-auto sm:gap-1.5"
+      />
 
       {/* CATEGORY STUDIO: VIDEO, AUDIO, IMAGE DEFAULTS & WORKFLOW */}
       {category === 'studio' && (
@@ -1886,9 +1913,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Opened Pop-up Radial Wheel Design (6 — 3x2 grid across all viewports) */}
+                {/* Opened Pop-up Radial Wheel Design (6 — 3x2 grid across all viewports; hold to live preview) */}
                 <div className="mt-3.5 border-t border-[var(--line)]/70 pt-3.5">
-                  <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="mb-1 flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[var(--ink)]">
                       {lang === 'tr' ? 'Açılır Çark Tasarımı' : 'Opened Wheel Design'}
                     </span>
@@ -1896,10 +1923,21 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       {lang === 'tr' ? activeMenuStyleMeta.titleTr : activeMenuStyleMeta.titleEn}
                     </span>
                   </div>
+                  <p className="mb-2 text-[10.5px] text-[var(--muted)]">
+                    {lang === 'tr'
+                      ? 'Seçmek için dokun, canlı önizlemek için basılı tut.'
+                      : 'Tap to select, press and hold to preview live.'}
+                  </p>
                   <div className="grid grid-cols-3 gap-2">
                     {WHEEL_MENU_STYLES.map((styleItem) => {
                       const selected = activeMenuStyle === styleItem.id;
                       const styleTitle = lang === 'tr' ? styleItem.titleTr : styleItem.titleEn;
+                      const clearHold = () => {
+                        if (wheelStyleHoldTimerRef.current !== null) {
+                          window.clearTimeout(wheelStyleHoldTimerRef.current);
+                          wheelStyleHoldTimerRef.current = null;
+                        }
+                      };
                       return (
                         <button
                           key={styleItem.id}
@@ -1907,19 +1945,45 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           title={lang === 'tr' ? styleItem.descTr : styleItem.descEn}
                           aria-label={styleTitle}
                           aria-pressed={selected}
-                          onClick={() =>
+                          onPointerDown={(e) => {
+                            if (e.button !== 0 && e.pointerType === 'mouse') return;
+                            clearHold();
+                            wheelStyleSuppressClickRef.current = false;
+                            wheelStyleHoldTimerRef.current = window.setTimeout(() => {
+                              wheelStyleHoldTimerRef.current = null;
+                              wheelStyleSuppressClickRef.current = true;
+                              setWheelStylePreview(styleItem.id);
+                            }, 240);
+                          }}
+                          onPointerUp={clearHold}
+                          onPointerLeave={clearHold}
+                          onPointerCancel={clearHold}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            clearHold();
+                            setWheelStylePreview(styleItem.id);
+                          }}
+                          onClick={() => {
+                            if (wheelStyleSuppressClickRef.current) {
+                              wheelStyleSuppressClickRef.current = false;
+                              return;
+                            }
                             onChangePrefs((p) => ({
                               ...p,
                               wheelMenuStyle: styleItem.id,
-                            }))
-                          }
-                          className={`flex min-h-[60px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.96] ${
+                            }));
+                          }}
+                          className={`no-touch-callout flex min-h-[60px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center select-none transition-all active:scale-[0.96] ${
                             selected
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                               : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                           }`}
                         >
-                          <svg viewBox="0 0 28 28" fill="none" className="h-6 w-6 shrink-0">
+                          <svg
+                            viewBox="0 0 28 28"
+                            fill="none"
+                            className={`h-6 w-6 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
+                          >
                             {renderWheelMenuStylePreviewSvg(styleItem.id)}
                           </svg>
                           <span className="whitespace-nowrap break-normal text-[11px] font-semibold leading-none [hyphens:none]">
@@ -3391,6 +3455,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expTerminal ||
                 prefs.expUiSounds ||
                 (prefs.expUiSoundProfile && prefs.expUiSoundProfile !== 'mechanical') ||
+                (prefs.expTabTransition && prefs.expTabTransition !== 'instant') ||
+                prefs.expBottomNavSettings ||
                 prefs.expProDownloader ||
                 prefs.expDlSmartDetect === false ||
                 prefs.expDlQualitySheet === false ||
@@ -3453,6 +3519,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expTerminal: false,
                       expUiSounds: false,
                       expUiSoundProfile: 'mechanical',
+                      expTabTransition: 'instant',
+                      expBottomNavSettings: false,
                       expDlSmartDetect: true,
                       expDlQualitySheet: true,
                       expDlErrorAdvisor: true,
@@ -3713,20 +3781,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     </button>
 
                     {/* Independent Scope Toggles: Convert/Tools/Actions vs Main Wheel vs Video Editor */}
-                    <div
-                      className={`px-3.5 py-3 ${
-                        altEnabled ? 'opacity-100' : 'opacity-65'
-                      }`}
-                    >
+                    <div className="px-3.5 py-3">
                       <p className="text-[11px] font-bold text-[var(--ink)]">
                         {lang === 'tr' ? 'Hangi Menülerde Kullanılsın?' : 'Where Should It Apply?'}
                       </p>
-                      <p className="mt-0.5 text-[10px] leading-snug text-[var(--muted)]">
+                      <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--muted)]">
                         {lang === 'tr'
                           ? 'Kapalı bıraktığın menüler klasik çark olarak çalışmaya devam eder.'
                           : 'Any area left off keeps using the classic radial wheel.'}
                       </p>
-                      <div className="mt-2 flex w-full items-stretch gap-1">
+                      <div className="mt-2.5 flex w-full items-stretch gap-1.5">
                         {(
                           [
                             {
@@ -3779,35 +3843,35 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   }));
                                 }
                               }}
-                              className={`relative flex min-h-[44px] items-center overflow-hidden rounded-xl border transition-all duration-200 focus:outline-none ${
+                              className={`flex min-h-[44px] items-center overflow-hidden rounded-xl border transition-all duration-200 focus:outline-none ${
                                 isExpanded
                                   ? 'flex-1 justify-between gap-1.5 px-2.5 py-1.5 text-left'
-                                  : 'w-[42px] shrink-0 justify-center p-1.5'
+                                  : 'w-[44px] shrink-0 justify-center p-1.5'
                               } ${
                                 scope.checked
                                   ? isExpanded
-                                    ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
-                                    : 'border-[var(--accent)]/45 bg-[var(--surface)] text-[var(--accent-text)]'
+                                    ? 'border-[var(--accent)]/70 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                                    : 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] shadow-sm'
                                   : isExpanded
-                                    ? 'border-[var(--line)] bg-[var(--surface)]/75 text-[var(--ink)]'
-                                    : 'border-[var(--line)] bg-[var(--surface)]/55 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                                    ? 'border-[var(--line)] bg-[var(--surface)]/80 text-[var(--ink)]'
+                                    : 'border-[var(--line)] bg-[var(--surface)]/65 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                               }`}
                             >
                               {isExpanded ? (
                                 <>
-                                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                  <div className="flex min-w-0 flex-1 items-center gap-2">
                                     <ScopeIcon
-                                      className={`h-3.5 w-3.5 shrink-0 ${
+                                      className={`h-4 w-4 shrink-0 ${
                                         scope.checked ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
                                       }`}
                                     />
-                                    <span className="break-normal text-[11px] font-bold leading-[1.15] text-[var(--ink)]">
+                                    <span className="break-normal text-[11.5px] font-bold leading-[1.15] text-[var(--ink)]">
                                       {lang === 'tr' ? scope.titleTr : scope.titleEn}
                                     </span>
                                   </div>
                                   <span className="inline-flex w-[36px] shrink-0 items-center justify-end">
                                     <span
-                                      className="morph-switch origin-right scale-[0.76]"
+                                      className="morph-switch origin-right scale-[0.78]"
                                       data-checked={scope.checked ? 'true' : 'false'}
                                     >
                                       <span className="morph-switch-thumb" />
@@ -3815,12 +3879,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   </span>
                                 </>
                               ) : (
-                                <>
-                                  <ScopeIcon className="h-4 w-4 shrink-0" />
-                                  {scope.checked && (
-                                    <Check className="absolute right-1 top-1 h-2.5 w-2.5 text-[var(--accent)]" />
-                                  )}
-                                </>
+                                <ScopeIcon className="h-4 w-4 shrink-0" />
                               )}
                             </button>
                           );
@@ -3829,80 +3888,79 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     </div>
                   </div>
 
-                  {/* Block B: 5 Selectable Styles (Hairline 2-Col Grid) */}
-                  <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
-                    <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/65 px-3.5 py-2.5">
-                      <span className="text-[11px] font-bold text-[var(--ink)]">
-                        {lang === 'tr' ? 'Başlatıcı Stili' : 'Launcher Style'}
-                      </span>
-                      <span className="font-mono-num text-[10.5px] font-semibold text-[var(--accent-text)]">
-                        5 {lang === 'tr' ? 'tasarım' : 'styles'}
-                      </span>
-                    </div>
-                    <div
-                      role="radiogroup"
-                      aria-label={lang === 'tr' ? 'Başlatıcı stili seç' : 'Choose launcher style'}
-                      className={`grid grid-cols-1 gap-px bg-[var(--line)]/55 sm:grid-cols-2 ${
-                        altEnabled ? 'opacity-100' : 'opacity-65'
-                      }`}
-                    >
-                      {EXP_LAUNCHER_STYLES.map((st, idx) => {
-                        const StyleIcon = st.icon;
-                        const selected = altStyle === st.id;
-                        return (
-                          <button
-                            key={st.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            onClick={() =>
-                              onChangePrefs((p) => ({
-                                ...p,
-                                expAltLauncherStyle: st.id,
-                              }))
-                            }
-                            className={`flex min-h-[56px] items-start gap-2.5 p-3 text-left transition-colors ${
-                              idx === 4 ? 'sm:col-span-2' : ''
-                            } ${
-                              selected
-                                ? 'bg-[var(--accent-soft)]/35'
-                                : 'bg-[var(--inset)] hover:bg-[var(--surface)]/45'
-                            }`}
-                          >
-                            <span
-                              className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                                selected
-                                  ? 'bg-[var(--accent)] text-white'
-                                  : 'bg-[var(--surface)] text-[var(--muted)]'
-                              }`}
-                            >
-                              <StyleIcon className="h-3.5 w-3.5" />
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-1">
-                                <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
-                                  {idx + 1}. {lang === 'tr' ? st.titleTr : st.titleEn}
-                                </p>
-                                {selected && (
-                                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                                )}
-                              </div>
-                              <p className="mt-0.5 text-[10px] leading-snug text-[var(--muted)]">
-                                {lang === 'tr' ? st.descTr : st.descEn}
-                              </p>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  {/* Block B: 5 Selectable Styles (Clean Morph Cards) */}
+                  {(() => {
+                    const activeAltStyleMeta =
+                      EXP_LAUNCHER_STYLES.find((st) => st.id === altStyle) ?? EXP_LAUNCHER_STYLES[0];
+                    return (
+                      <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                        <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/65 px-3.5 py-2.5">
+                          <span className="text-[11px] font-bold text-[var(--ink)]">
+                            {lang === 'tr' ? 'Başlatıcı Stili' : 'Launcher Style'}
+                          </span>
+                          <span className="text-[11px] font-semibold text-[var(--accent-text)]">
+                            {lang === 'tr' ? activeAltStyleMeta.titleTr : activeAltStyleMeta.titleEn}
+                          </span>
+                        </div>
+                        <div
+                          role="radiogroup"
+                          aria-label={lang === 'tr' ? 'Başlatıcı stili seç' : 'Choose launcher style'}
+                          className="grid grid-cols-1 gap-2 p-2.5 sm:grid-cols-2"
+                        >
+                          {EXP_LAUNCHER_STYLES.map((st, idx) => {
+                            const StyleIcon = st.icon;
+                            const selected = altStyle === st.id;
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                onClick={() =>
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    expAltLauncherStyle: st.id,
+                                  }))
+                                }
+                                className={`flex min-h-[56px] items-start gap-2.5 rounded-xl border p-3 text-left transition-all active:scale-[0.98] ${
+                                  idx === 4 ? 'sm:col-span-2' : ''
+                                } ${
+                                  selected
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-sm'
+                                    : 'border-[var(--line)] bg-[var(--surface)]/65 hover:border-[var(--accent)]/45'
+                                }`}
+                              >
+                                <span
+                                  className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                    selected
+                                      ? 'bg-[var(--accent)] text-white'
+                                      : 'bg-[var(--inset)] text-[var(--muted)]'
+                                  }`}
+                                >
+                                  <StyleIcon className="h-3.5 w-3.5" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                                    {lang === 'tr' ? st.titleTr : st.titleEn}
+                                  </p>
+                                  <p
+                                    className={`mt-0.5 text-[11px] leading-snug ${
+                                      selected ? 'text-[var(--ink)]/80' : 'text-[var(--muted)]'
+                                    }`}
+                                  >
+                                    {lang === 'tr' ? st.descTr : st.descEn}
+                                  </p>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Block C: Label & Text Appearance Settings — Unified Hairline Card */}
-                  <div
-                    className={`divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] ${
-                      altEnabled ? 'opacity-100' : 'opacity-70'
-                    }`}
-                  >
+                  <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
                     <button
                       type="button"
                       role="switch"
@@ -3954,13 +4012,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       </span>
                     </button>
 
-                    {/* Symmetric 2x2 Hairline Grid of 4 Label Display Modes */}
+                    {/* Symmetric 2x2 Grid of 4 Label Display Modes */}
                     <div
                       role="radiogroup"
                       aria-label={
                         lang === 'tr' ? 'Yazı gösterim biçimi' : 'Label display mode'
                       }
-                      className={`grid grid-cols-2 gap-px bg-[var(--line)]/55 transition-opacity ${
+                      className={`grid grid-cols-2 gap-2 p-2.5 transition-opacity ${
                         labelsEnabled ? 'opacity-100' : 'pointer-events-none opacity-45'
                       }`}
                     >
@@ -3980,31 +4038,30 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 expAltLauncherLabelMode: m.id,
                               }))
                             }
-                            className={`flex min-h-[54px] items-start gap-2 p-3 text-left transition-colors ${
+                            className={`flex min-h-[54px] items-start gap-2 rounded-xl border p-2.5 text-left transition-all active:scale-[0.98] ${
                               selected
-                                ? 'bg-[var(--accent-soft)]/35'
-                                : 'bg-[var(--inset)] hover:bg-[var(--surface)]/45'
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-sm'
+                                : 'border-[var(--line)] bg-[var(--surface)]/65 hover:border-[var(--accent)]/45'
                             }`}
                           >
                             <span
                               className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition-colors ${
                                 selected
                                   ? 'bg-[var(--accent)] text-white'
-                                  : 'bg-[var(--surface)] text-[var(--muted)]'
+                                  : 'bg-[var(--inset)] text-[var(--muted)]'
                               }`}
                             >
                               <ModeIcon className="h-3.5 w-3.5" />
                             </span>
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-1">
-                                <p className="break-normal text-[11px] font-bold leading-snug text-[var(--ink)]">
-                                  {lang === 'tr' ? m.titleTr : m.titleEn}
-                                </p>
-                                {selected && (
-                                  <Check className="h-3 w-3 shrink-0 text-[var(--accent)]" />
-                                )}
-                              </div>
-                              <p className="mt-0.5 text-[10px] leading-snug text-[var(--muted)]">
+                              <p className="break-normal text-[11px] font-bold leading-snug text-[var(--ink)]">
+                                {lang === 'tr' ? m.titleTr : m.titleEn}
+                              </p>
+                              <p
+                                className={`mt-0.5 text-[10.5px] leading-snug ${
+                                  selected ? 'text-[var(--ink)]/80' : 'text-[var(--muted)]'
+                                }`}
+                              >
                                 {lang === 'tr' ? m.descTr : m.descEn}
                               </p>
                             </div>
@@ -4043,7 +4100,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     expAltLauncherTextSize: sz.id,
                                   }))
                                 }
-                                className={`min-h-[32px] rounded-lg border px-2 text-[11px] font-bold transition-all whitespace-nowrap ${
+                                className={`min-h-[42px] rounded-lg border px-2.5 text-[11px] font-bold transition-all whitespace-nowrap ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -4225,65 +4282,68 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     </button>
 
                     {/* 12 Distinct 30-Second Burn Effects — Balanced 2x6 / 3x4 Grid */}
-                    <div className="px-3.5 py-3">
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <p className="text-[11px] font-bold text-[var(--ink)]">
-                          {lang === 'tr' ? 'Yanma Efekti Stili (12 Tasarım)' : 'Burn Effect Style (12 Designs)'}
-                        </p>
-                        <span className="text-[10px] font-semibold text-[var(--accent-text)]">
-                          {burnEnabled
-                            ? lang === 'tr'
-                              ? 'Aktif'
-                              : 'Active'
-                            : lang === 'tr'
-                              ? 'Seçince açılır'
-                              : 'Tap to enable'}
-                        </span>
-                      </div>
+                    {(() => {
+                      const activeBurnMeta =
+                        WHEEL_BURN_STYLES.find((s) => s.id === activeBurnStyle) ??
+                        WHEEL_BURN_STYLES[0];
+                      return (
+                        <div className="px-3.5 py-3">
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <p className="text-[11px] font-bold text-[var(--ink)]">
+                              {lang === 'tr' ? 'Yanma Efekti Stili' : 'Burn Effect Style'}
+                            </p>
+                            <span className="text-[10.5px] font-semibold text-[var(--accent-text)]">
+                              {burnEnabled
+                                ? lang === 'tr'
+                                  ? activeBurnMeta.titleTr
+                                  : activeBurnMeta.titleEn
+                                : lang === 'tr'
+                                  ? 'Seçince açılır'
+                                  : 'Tap to enable'}
+                            </span>
+                          </div>
 
-                      <div
-                        className={`grid grid-cols-2 gap-1.5 sm:grid-cols-3 transition-opacity ${
-                          burnEnabled ? 'opacity-100' : 'opacity-75'
-                        }`}
-                      >
-                        {WHEEL_BURN_STYLES.map((styleItem) => {
-                          const selected = activeBurnStyle === styleItem.id;
-                          return (
-                            <button
-                              key={styleItem.id}
-                              type="button"
-                              onClick={() =>
-                                onChangePrefs((p) => ({
-                                  ...p,
-                                  expWheelBurnEffect: true,
-                                  expWheelBurnStyle: styleItem.id,
-                                }))
-                              }
-                              className={`flex min-h-[38px] items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left transition-all active:scale-[0.98] ${
-                                selected && burnEnabled
-                                  ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
-                                  : selected
-                                    ? 'border-[var(--accent)]/40 bg-[var(--surface)]/75 text-[var(--ink)]'
-                                    : 'border-[var(--line)] bg-[var(--paper)]/55 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
-                              }`}
-                            >
-                              <span
-                                className="h-4 w-4 shrink-0 rounded-full border border-white/25 shadow-sm"
-                                style={{
-                                  background: `linear-gradient(135deg, ${styleItem.accent}, ${styleItem.secondary})`,
-                                }}
-                              />
-                              <span className="min-w-0 flex-1 break-normal text-[11px] font-semibold leading-snug text-[var(--ink)]">
-                                {lang === 'tr' ? styleItem.titleTr : styleItem.titleEn}
-                              </span>
-                              {selected && burnEnabled && (
-                                <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+                          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                            {WHEEL_BURN_STYLES.map((styleItem) => {
+                              const selected = activeBurnStyle === styleItem.id;
+                              return (
+                                <button
+                                  key={styleItem.id}
+                                  type="button"
+                                  aria-pressed={selected && burnEnabled}
+                                  onClick={() =>
+                                    onChangePrefs((p) => ({
+                                      ...p,
+                                      expWheelBurnEffect: true,
+                                      expWheelBurnStyle: styleItem.id,
+                                    }))
+                                  }
+                                  className={`flex min-h-[44px] items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
+                                    selected && burnEnabled
+                                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-sm'
+                                      : selected
+                                        ? 'border-[var(--accent)]/45 bg-[var(--surface)]/75'
+                                        : 'border-[var(--line)] bg-[var(--paper)]/55 hover:border-[var(--accent)]/45'
+                                  }`}
+                                >
+                                  <span
+                                    className={`h-4 w-4 shrink-0 rounded-full border border-white/25 shadow-sm ${
+                                      selected && burnEnabled ? 'ring-2 ring-[var(--accent)]/55' : ''
+                                    }`}
+                                    style={{
+                                      background: `linear-gradient(135deg, ${styleItem.accent}, ${styleItem.secondary})`,
+                                    }}
+                                  />
+                                  <span className="min-w-0 flex-1 break-normal text-[11px] font-semibold leading-snug text-[var(--ink)]">
+                                    {lang === 'tr' ? styleItem.titleTr : styleItem.titleEn}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })()}
@@ -4473,7 +4533,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     expWheelSpinTrigger: trig.id,
                                   }))
                                 }
-                                className={`min-h-[36px] rounded-lg border px-2 text-[11px] font-bold transition-all ${
+                                className={`min-h-[42px] rounded-lg border px-2 text-[11px] font-bold transition-all ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -4486,17 +4546,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         </div>
 
                         {/* 8 Dual-Layer Spin Choreographies */}
-                        <div
-                          className={`grid grid-cols-2 gap-1.5 sm:grid-cols-4 transition-opacity ${
-                            spinEnabled ? 'opacity-100' : 'opacity-80'
-                          }`}
-                        >
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                           {WHEEL_SPIN_MODES.map((modeItem) => {
                             const selected = activeSpinMode === modeItem.id;
                             return (
                               <button
                                 key={modeItem.id}
                                 type="button"
+                                aria-pressed={selected && spinEnabled}
                                 onClick={() =>
                                   onChangePrefs((p) => ({
                                     ...p,
@@ -4504,12 +4561,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     expWheelSpinMode: modeItem.id,
                                   }))
                                 }
-                                className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
+                                className={`flex min-h-[48px] items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
                                   selected && spinEnabled
-                                    ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-sm'
                                     : selected
-                                      ? 'border-[var(--accent)]/40 bg-[var(--surface)]/75 text-[var(--ink)]'
-                                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                                      ? 'border-[var(--accent)]/45 bg-[var(--surface)]/75'
+                                      : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/45'
                                 }`}
                               >
                                 <span
@@ -4525,7 +4582,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   <p className="break-normal text-[10.5px] font-bold leading-tight text-[var(--ink)]">
                                     {lang === 'tr' ? modeItem.titleTr : modeItem.titleEn}
                                   </p>
-                                  <p className="mt-0.5 text-[9.5px] leading-tight text-[var(--muted)]">
+                                  <p
+                                    className={`mt-0.5 text-[10px] leading-tight ${
+                                      selected && spinEnabled
+                                        ? 'text-[var(--ink)]/80'
+                                        : 'text-[var(--muted)]'
+                                    }`}
+                                  >
                                     {lang === 'tr' ? modeItem.descTr : modeItem.descEn}
                                   </p>
                                 </div>
@@ -4631,6 +4694,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   'Özelleştir butonunu gizler; çarkın ortasına veya başlatıcıda m amblemine 3 saniye basılı tutarak özelleştirirsin.',
                 descEn:
                   'Hides the Customize button; hold the center Morph hub for 3 seconds to customize.',
+              },
+              {
+                key: 'expBottomNavSettings' as const,
+                Icon: Settings,
+                titleTr: 'Alt Çubukta Ayarlar',
+                titleEn: 'Settings in Bottom Bar',
+                descTr:
+                  'Alt çubuğa Ayarlar sekmesini ekler; üstteki ayarlar simgesi yerine Bağlantı İndirici kısayolu yerleşir.',
+                descEn:
+                  'Adds Settings to the bottom bar and replaces the top gear with a quick Link Downloader shortcut.',
               },
               {
                 key: 'expLegacySliders' as const,
@@ -4750,7 +4823,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     }}
                                     className={`flex min-h-[48px] flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left transition active:scale-[0.98] ${
                                       isSel
-                                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
                                     }`}
                                   >
@@ -4759,7 +4832,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     </span>
                                     <span
                                       className={`mt-0.5 text-[10px] leading-tight ${
-                                        isSel ? 'text-[var(--accent-text)]/80' : 'text-[var(--muted)]'
+                                        isSel ? 'text-[var(--ink)]/75' : 'text-[var(--muted)]'
                                       }`}
                                     >
                                       {lang === 'tr' ? model.tagTr : model.tagEn}
@@ -4774,6 +4847,87 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     );
                   })}
                 </div>
+
+                {/* Tab Bar Expanding Transition Design Picker + Live Interactive Preview */}
+                {(() => {
+                  const activeTabTr: ExpTabTransitionPref = prefs.expTabTransition ?? 'instant';
+                  const activeTabTrMeta =
+                    EXP_TAB_TRANSITIONS.find((it) => it.id === activeTabTr) ?? EXP_TAB_TRANSITIONS[0];
+                  const previewOrder = ['appearance', 'studio', 'downloads', 'system'] as const;
+                  return (
+                    <div className="mt-3 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+                          <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                          {lang === 'tr' ? 'Sekme Geçiş Tasarımı' : 'Tab Transition Design'}
+                        </span>
+                        <span className="text-[11px] font-semibold text-[var(--accent-text)]">
+                          {lang === 'tr' ? activeTabTrMeta.labelTr : activeTabTrMeta.labelEn}
+                        </span>
+                      </div>
+
+                      <p className="mb-2.5 text-[10.5px] leading-snug text-[var(--muted)]">
+                        {lang === 'tr'
+                          ? 'Ayarlar, Kitaplık ve panel sekme çubuklarındaki genişleme animasyonunu seç.'
+                          : 'Choose the expanding animation for Settings, Library, and panel tab bars.'}
+                      </p>
+
+                      {/* Live Interactive Preview Bar (always previews mobile expand animation) */}
+                      <div className="mb-2.5 rounded-xl border border-[var(--line)]/70 bg-[var(--paper)]/55 p-2">
+                        <MorphTabBar
+                          expandAllOnWide={false}
+                          ariaLabel={lang === 'tr' ? 'Sekme geçiş önizlemesi' : 'Tab transition preview'}
+                          transitionMode={activeTabTr}
+                          activeId={expTabPreviewId}
+                          onChange={setExpTabPreviewId}
+                          items={[
+                            {id: 'appearance', label: lang === 'tr' ? 'Görünüm' : 'Look', Icon: Palette},
+                            {id: 'studio', label: lang === 'tr' ? 'Stüdyo' : 'Studio', Icon: Layers},
+                            {id: 'downloads', label: lang === 'tr' ? 'İndirme' : 'Downloads', Icon: Download},
+                            {id: 'system', label: lang === 'tr' ? 'Sistem' : 'System', Icon: Smartphone},
+                          ]}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                        {EXP_TAB_TRANSITIONS.map((trOpt) => {
+                          const isSel = activeTabTr === trOpt.id;
+                          return (
+                            <button
+                              key={trOpt.id}
+                              type="button"
+                              aria-pressed={isSel}
+                              onClick={() => {
+                                onChangePrefs((p) => ({
+                                  ...p,
+                                  expTabTransition: trOpt.id,
+                                }));
+                                const idx = previewOrder.indexOf(expTabPreviewId);
+                                setExpTabPreviewId(previewOrder[(idx + 1) % previewOrder.length]);
+                              }}
+                              className={`flex min-h-[48px] flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left transition active:scale-[0.98] ${
+                                isSel
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                                  : 'border-[var(--line)] bg-[var(--surface)]/65 text-[var(--ink)] hover:border-[var(--accent)]/40'
+                              }`}
+                            >
+                              <span className="break-normal text-[11px] font-bold leading-tight">
+                                {lang === 'tr' ? trOpt.labelTr : trOpt.labelEn}
+                              </span>
+                              <span
+                                className={`mt-0.5 text-[10px] leading-tight ${
+                                  isSel ? 'text-[var(--ink)]/75' : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {lang === 'tr' ? trOpt.tagTr : trOpt.tagEn}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </SettingsAccordionCard>
             );
           })()}
@@ -5057,12 +5211,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     ? 'Görünüm, motor, avcı ve araçlar'
                     : 'Layout, engine, sniffer & tools'
                 }
-                rightSlot={
-                  <span className="font-mono-num flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--accent-text)]">
-                    <Layers className="h-3 w-3" />
-                    {totalUiModules}/8
-                  </span>
-                }
+                badge={`${totalUiModules}/8 ${lang === 'tr' ? 'modül' : 'modules'}`}
                 defaultOpen={true}
               >
                 <div className="space-y-3">
@@ -5154,40 +5303,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     })}
                   </div>
 
-                  {/* 2. Symmetrical 4-Column Icon-First Section Switcher */}
-                  <div
-                    role="tablist"
-                    aria-label={lang === 'tr' ? 'İndirici bölümleri' : 'Downloader sections'}
-                    className="grid grid-cols-4 gap-1.5"
-                  >
-                    {branches.map((br) => {
-                      const active = expDlBranch === br.id;
-                      const BrIcon = br.Icon;
-                      return (
-                        <button
-                          key={br.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setExpDlBranch(br.id)}
-                          className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-2xl border px-1.5 py-2 text-center transition-all active:scale-[0.97] ${
-                            active
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          <BrIcon
-                            className={`h-4 w-4 shrink-0 ${
-                              active ? 'text-[var(--accent-text)]' : ''
-                            }`}
-                          />
-                          <span className="whitespace-nowrap break-normal text-[10.5px] font-bold leading-none">
-                            {lang === 'tr' ? br.labelTr : br.labelEn}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {/* 2. Expanding Solid-Accent Section Switcher — matches Settings & Library */}
+                  <MorphTabBar
+                    ariaLabel={lang === 'tr' ? 'İndirici bölümleri' : 'Downloader sections'}
+                    activeId={expDlBranch}
+                    onChange={setExpDlBranch}
+                    transitionMode={prefs.expTabTransition ?? 'instant'}
+                    items={branches.map((br) => ({
+                      id: br.id,
+                      label: lang === 'tr' ? br.labelTr : br.labelEn,
+                      Icon: br.Icon,
+                    }))}
+                  />
 
                   {/* SECTION 1: GÖRÜNÜM & MODÜLLER (Progress Bar, Smart Detect, 8-Module Icon Grid) */}
                   {expDlBranch === 'layout' && (
@@ -5309,15 +5436,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 }
                                 className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-1.5 text-center transition-all active:scale-[0.98] ${
                                   active
-                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                                     : 'border-[var(--line)] bg-[var(--surface)]/70 text-[var(--ink)] hover:border-[var(--accent)]/40'
                                 }`}
                               >
-                                <LevelIcon className="h-3.5 w-3.5 shrink-0" />
+                                <LevelIcon
+                                  className={`h-3.5 w-3.5 shrink-0 ${
+                                    active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                                  }`}
+                                />
                                 <span className="break-normal text-[11px] font-bold leading-tight">
                                   {lang === 'tr' ? lvl.labelTr : lvl.labelEn}
                                 </span>
-                                <span className="text-[9.5px] leading-tight text-[var(--muted)]">
+                                <span
+                                  className={`text-[10px] leading-tight ${
+                                    active ? 'text-[var(--ink)]/75' : 'text-[var(--muted)]'
+                                  }`}
+                                >
                                   {lang === 'tr' ? lvl.descTr : lvl.descEn}
                                 </span>
                               </button>
@@ -5355,7 +5490,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 expDlShowSubtitlesAndCookie: nextAll,
                               }));
                             }}
-                            className="flex min-h-[32px] items-center rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--ink)] hover:border-[var(--accent)] active:scale-95"
+                            className="flex min-h-[42px] items-center rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--accent)] active:scale-95"
                           >
                             {totalUiModules < 8
                               ? lang === 'tr'
@@ -5374,7 +5509,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               <button
                                 key={mod.key}
                                 type="button"
-                                role="checkbox"
+                                role="switch"
                                 aria-checked={mod.checked}
                                 onClick={() =>
                                   onChangePrefs((p) => ({
@@ -5384,14 +5519,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 }
                                 className={`flex min-h-[48px] items-center gap-2 rounded-xl border px-2 py-2 text-left transition-all active:scale-[0.97] ${
                                   mod.checked
-                                    ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                                     : 'border-[var(--line)]/70 bg-[var(--paper)]/45 text-[var(--muted)] hover:border-[var(--accent)]/35 hover:text-[var(--ink)]'
                                 }`}
                               >
                                 <span
                                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
                                     mod.checked
-                                      ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                      ? 'bg-[var(--accent)] text-white'
                                       : 'bg-[var(--surface)] text-[var(--muted)]'
                                   }`}
                                 >
@@ -5407,45 +5542,43 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       </div>
 
                       {/* Header & Address Bar Shortcut Icons */}
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
                         {headerBarItems.map((cb) => {
                           const DisplayIcon = cb.Icon;
                           return (
                             <button
                               key={cb.key}
                               type="button"
-                              role="checkbox"
+                              role="switch"
                               aria-checked={cb.checked}
+                              data-active={cb.checked ? 'true' : 'false'}
                               onClick={() =>
                                 onChangePrefs((p) => ({
                                   ...p,
                                   [cb.key]: !cb.checked,
                                 }))
                               }
-                              className={`flex min-h-[46px] items-center justify-between gap-1.5 rounded-2xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
-                                cb.checked
-                                  ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--ink)]'
-                                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                              }`}
+                              className="morph-setting-row flex min-h-[52px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
                             >
-                              <div className="flex min-w-0 items-center gap-1.5">
-                                <DisplayIcon
-                                  className={`h-4 w-4 shrink-0 ${
-                                    cb.checked ? 'text-[var(--accent-text)]' : ''
+                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                <span
+                                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                                    cb.checked
+                                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                      : 'bg-[var(--surface)] text-[var(--muted)]'
                                   }`}
-                                />
-                                <span className="break-normal text-[11px] font-bold leading-tight">
+                                >
+                                  <DisplayIcon className="h-4 w-4" />
+                                </span>
+                                <span className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
                                   {lang === 'tr' ? cb.labelTr : cb.labelEn}
                                 </span>
                               </div>
                               <span
-                                className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-[5px] border ${
-                                  cb.checked
-                                    ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                                    : 'border-[var(--line)] bg-[var(--paper)]'
-                                }`}
+                                className="morph-switch shrink-0"
+                                data-checked={cb.checked ? 'true' : 'false'}
                               >
-                                {cb.checked && <Check className="h-3 w-3 stroke-[2.75]" />}
+                                <span className="morph-switch-thumb" />
                               </span>
                             </button>
                           );
@@ -5545,7 +5678,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                         }
                                   )
                                 }
-                                className={`flex min-h-[40px] items-center justify-center rounded-lg border px-1 font-mono-num text-[11px] font-bold transition-all active:scale-[0.97] ${
+                                className={`flex min-h-[42px] items-center justify-center rounded-lg border px-1 font-mono-num text-[11px] font-bold transition-all active:scale-[0.97] ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -5679,7 +5812,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                             proDlDebridProvider: prov.id,
                                           }));
                                         }}
-                                        className={`flex min-h-[40px] items-center justify-center rounded-lg border px-2 text-[11.5px] font-bold transition-all active:scale-[0.98] ${
+                                        className={`flex min-h-[42px] items-center justify-center rounded-lg border px-2 text-[11.5px] font-bold transition-all active:scale-[0.98] ${
                                           active
                                             ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                             : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -5734,12 +5867,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                         setDebridChecking(false);
                                       }
                                     }}
-                                    className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/55 bg-[var(--accent-soft)] px-3 py-2 text-[11.5px] font-bold text-[var(--accent-text)] transition-all active:scale-[0.98] disabled:opacity-50"
+                                    className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-2 text-[11.5px] font-bold text-[var(--ink)] transition-all active:scale-[0.98] disabled:opacity-50"
                                   >
                                     {debridChecking ? (
-                                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                      <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
                                     ) : (
-                                      <ShieldCheck className="h-3.5 w-3.5" />
+                                      <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
                                     )}
                                     <span>
                                       {debridChecking
@@ -5952,11 +6085,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 }
                                 className={`flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border px-1.5 text-[11px] font-bold transition-all active:scale-[0.97] ${
                                   isOn
-                                    ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                                     : 'border-[var(--line)]/70 bg-[var(--paper)]/50 text-[var(--muted)]'
                                 }`}
                               >
-                                <BtnIcon className="h-3.5 w-3.5 shrink-0" />
+                                <BtnIcon
+                                  className={`h-3.5 w-3.5 shrink-0 ${isOn ? 'text-[var(--accent)]' : ''}`}
+                                />
                                 <span className="whitespace-nowrap">
                                   {lang === 'tr' ? btn.labelTr : btn.labelEn}
                                 </span>
@@ -5995,7 +6130,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     expSnifferBrowserMode: modeOpt.id,
                                   }))
                                 }
-                                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-bold transition-all active:scale-[0.98] ${
+                                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-bold transition-all active:scale-[0.98] ${
                                   activeMode
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -6135,7 +6270,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     proDlDefaultSubtitles: subOpt.id,
                                   }))
                                 }
-                                className={`flex min-h-[40px] items-center justify-center rounded-lg border px-1 text-[11px] font-bold transition-all active:scale-[0.97] ${
+                                className={`flex min-h-[42px] items-center justify-center rounded-lg border px-1 text-[11px] font-bold transition-all active:scale-[0.97] ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -6587,7 +6722,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                 {expPassError && (
                   <p className="text-left text-[11px] font-semibold text-red-400">
-                    {lang === 'tr' ? 'Anahtar hatalı, tekrar dene.' : 'Incorrect key, try again.'}
+                    {lang === 'tr'
+                      ? `Anahtar hatalı${expPassFailCount > 0 ? ` (${expPassFailCount}/5)` : ''}, tekrar dene.`
+                      : `Incorrect key${expPassFailCount > 0 ? ` (${expPassFailCount}/5)` : ''}, try again.`}
                   </p>
                 )}
 
@@ -6601,6 +6738,49 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* [SUNSET] Stage 2 AdminPanel-styled Verification Modal (070420 -> u3pym8sz -> 16-char rotating code) */}
+      <AdminSunsetVaultModal
+        open={sunsetVaultOpen}
+        lang={lang}
+        onClose={() => setSunsetVaultOpen(false)}
+        onReturnToFirstGate={() => {
+          setSunsetVaultOpen(false);
+          setExpPassInput('');
+          setExpPassError(false);
+          setExpPassVisible(false);
+          setExpGateOpen(true);
+        }}
+        onShowToast={onShowToast}
+      />
+
+      {/* Live Press-and-Hold Preview for Opened Radial Wheel Designs */}
+      {wheelStylePreview && (
+        <WheelMenu
+          open={true}
+          lang={lang}
+          menuStyle={wheelStylePreview}
+          title={(() => {
+            const meta = WHEEL_MENU_STYLES.find((s) => s.id === wheelStylePreview);
+            const name = meta ? (lang === 'tr' ? meta.titleTr : meta.titleEn) : '';
+            return lang === 'tr' ? `${name} · Önizleme` : `${name} · Preview`;
+          })()}
+          actions={[
+            {id: 'img', label: lang === 'tr' ? 'Görsel' : 'Image', icon: ImageIcon},
+            {id: 'vid', label: 'Video', icon: Film},
+            {id: 'aud', label: lang === 'tr' ? 'Ses' : 'Audio', icon: Music},
+            {id: 'pdf', label: 'PDF', icon: FileText},
+            {id: 'zip', label: 'ZIP', icon: Archive},
+            {id: 'dl', label: lang === 'tr' ? 'İndir' : 'Download', icon: Download},
+          ]}
+          onDismiss={() => setWheelStylePreview(null)}
+          onSelect={() => {
+            const chosen = wheelStylePreview;
+            onChangePrefs((p) => ({...p, wheelMenuStyle: chosen}));
+            setWheelStylePreview(null);
+          }}
+        />
       )}
 
       {/* Android-style bottom countdown toast for last 3 taps on Permissions shield */}

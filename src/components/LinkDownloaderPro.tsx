@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {MorphTabBar} from './MorphTabBar';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -1804,12 +1805,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               }}
               className={`flex h-[42px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
                 showHistory
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
                   : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]'
               }`}
               aria-label={isTr ? 'Geçmiş' : 'History'}
             >
-              <History className="h-4 w-4" />
+              <History className={`h-4 w-4 ${showHistory ? 'text-[var(--accent)]' : ''}`} />
               <span className="hidden sm:inline">{isTr ? 'Geçmiş' : 'History'}</span>
               {history.length > 0 && (
                 <span className="font-mono-num text-[11px] opacity-80">{history.length}</span>
@@ -1856,8 +1857,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 {
                   id: 'queue' as const,
                   icon: ListVideo,
-                  fullTr: queue.length > 0 ? `Kuyruk · ${queue.length}` : 'Kuyruk',
-                  fullEn: queue.length > 0 ? `Queue · ${queue.length}` : 'Queue',
+                  fullTr: 'Kuyruk',
+                  fullEn: 'Queue',
                   count: queue.length,
                 },
               ]
@@ -1876,43 +1877,18 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         ];
         if (modeTabs.length <= 1) return null;
         return (
-          <div className="mt-3.5 flex w-full items-stretch gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1">
-            {modeTabs.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              const fullLabel = isTr ? tab.fullTr : tab.fullEn;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-pressed={active}
-                  aria-label={fullLabel}
-                  title={fullLabel}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`relative flex min-h-[42px] min-w-[46px] basis-0 items-center justify-center overflow-hidden rounded-xl border text-xs font-bold transition-[flex-grow,background-color,border-color,color] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[flex-grow] active:scale-[0.98] ${
-                    active
-                      ? 'grow-[3.8] gap-2 border-[var(--accent)]/60 bg-[var(--surface)] px-3 text-[var(--ink)] shadow-sm'
-                      : 'grow-[0.85] border-transparent bg-transparent px-1.5 text-[var(--muted)] hover:bg-[var(--surface)]/50 hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <Icon
-                    className={`h-4 w-4 shrink-0 transition-colors ${
-                      active ? 'text-[var(--accent)]' : ''
-                    }`}
-                  />
-                  {active ? (
-                    <span className="font-mono-num whitespace-nowrap break-normal">
-                      {fullLabel}
-                    </span>
-                  ) : tab.count > 0 ? (
-                    <span className="font-mono-num ml-1 text-[10.5px] font-extrabold text-[var(--accent-text)]">
-                      {tab.count}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
+          <MorphTabBar
+            ariaLabel={isTr ? 'İndirici modları' : 'Downloader modes'}
+            activeId={activeTab}
+            onChange={setActiveTab}
+            className="mt-3.5"
+            items={modeTabs.map((tab) => ({
+              id: tab.id,
+              label: isTr ? tab.fullTr : tab.fullEn,
+              Icon: tab.icon,
+              count: tab.count,
+            }))}
+          />
         );
       })()}
 
@@ -2568,7 +2544,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 onClick={() => onChangePrefs((p) => ({...p, downloadEngine: eng.id}))}
                                 className={`min-h-[42px] rounded-xl border px-1.5 text-[11px] font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
                                   active
-                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
                                     : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                                 }`}
                               >
@@ -2868,7 +2844,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 onClick={() => setEmbedSubtitles(s)}
                                 className={`min-h-[36px] rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
                                   embedSubtitles === s
-                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
                                     : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
                                 }`}
                               >
@@ -3004,7 +2980,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           }}
                           className={`font-mono-num min-h-[32px] min-w-[34px] rounded-lg border px-2 text-[11px] font-bold transition-colors disabled:opacity-50 ${
                             active
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
                               : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                           }`}
                         >

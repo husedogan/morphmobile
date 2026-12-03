@@ -85,6 +85,8 @@ import {
   resolveLauncherLabelPrefs,
 } from './components/ExperimentalToolLauncher';
 import {MainWheelCustomizeModal} from './components/MainWheelCustomizeModal';
+import {AdminSunsetLockoutOverlay} from './components/AdminSunsetVault'; // [SUNSET]
+import {setGlobalTabTransition} from './components/MorphTabBar';
 import {CustomizeWheelTab, WheelCustomizeModal} from './components/WheelCustomizeModal';
 import {WheelActionItem, WheelFab, WheelMenu, isLandscapeFixedWheelViewport} from './components/WheelMenu';
 import {t} from './data/i18n';
@@ -331,6 +333,10 @@ export default function App() {
   useEffect(() => {
     applyScreenOrientationPref(prefs.screenOrientationLock ?? 'auto').catch(() => {});
   }, [prefs.screenOrientationLock]);
+
+  useEffect(() => {
+    setGlobalTabTransition(prefs.expTabTransition ?? 'instant');
+  }, [prefs.expTabTransition]);
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -2915,9 +2921,9 @@ export default function App() {
 
       <div>
       {/* Compact 3-Zone Top Bar with Android/iOS Safe-Area Top & Horizontal Insets */}
-      <header className="morph-app-header sticky top-0 z-30 border-b border-[var(--line)]/70 bg-[var(--paper)]/92 pt-safe px-safe backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
-          {/* Zone 1: Single-line Brand Wordmark */}
+      <header className="morph-app-header sticky top-0 z-30 border-b border-[var(--line)]/50 bg-[var(--paper)]/92 pt-safe px-safe backdrop-blur-md">
+        <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-4 px-4 sm:h-[52px] sm:gap-8 sm:px-6">
+          {/* Zone 1: Single-line Brand Wordmark — optically centered with header & right controls */}
           <button
             type="button"
             aria-label={`Morph — ${t('Studio', lang)}`}
@@ -2926,12 +2932,12 @@ export default function App() {
               resetNavigationFlow();
               setTab('studio');
             }}
-            className="flex min-h-[44px] items-center gap-2 whitespace-nowrap shrink-0 text-left"
+            className="flex min-h-[42px] items-center whitespace-nowrap shrink-0 text-left focus:outline-none"
           >
             <img
               src={isDark ? '/morph-wordmark.png' : '/morph-wordmark-light.png'}
               alt="Morph"
-              className="h-7 w-auto object-contain select-none"
+              className="h-[23px] w-auto translate-y-[2.5px] object-contain select-none sm:h-[25px]"
             />
           </button>
 
@@ -2973,70 +2979,122 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Optional Morph Terminal + Settings Gear */}
-          <div className="flex items-center gap-2 shrink-0">
-            {prefs.expTerminal && !isSimpleMode && (
-              <button
-                type="button"
-                onClick={() => setShowTerminal(true)}
-                aria-label={lang === 'tr' ? 'Morph Terminali Aç' : 'Open Morph Terminal'}
-                title={lang === 'tr' ? 'Morph Terminal (Ctrl+`)' : 'Morph Terminal (Ctrl+`)'}
-                className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-              >
-                <Terminal className="h-4.5 w-4.5" />
-              </button>
-            )}
-            <div
-              className="relative flex items-center shrink-0"
-              onMouseEnter={() => {
-                if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
-                  setShowGearCloud(true);
-                }
-              }}
-              onMouseLeave={() => setShowGearCloud(false)}
-            >
-            <button
-              type="button"
-              onClick={() => {
-                setShowGearCloud(false);
-                clearTerminalJobState();
-                resetNavigationFlow();
-                setSettingsCategory('appearance');
-                setTab('settings');
-              }}
-              onFocus={() => {
-                if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
-                  setShowGearCloud(true);
-                }
-              }}
-              onBlur={() => setShowGearCloud(false)}
-              aria-label={t('Settings', lang)}
-              className={`group flex h-11 w-11 items-center justify-center rounded-full border transition-colors ${
-                tab === 'settings' && !toolMode
-                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
-                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
-              }`}
-            >
-              <Settings
-                className={
-                  prefs.expSpinningGear
-                    ? 'morph-gear-spin h-5 w-5'
-                    : 'h-5 w-5 transition-transform duration-300 group-hover:rotate-45'
-                }
-              />
-            </button>
+          {/* Zone 3: Optional Morph Terminal + Settings Gear (swaps to Link Downloader on mobile when Settings moves to bottom bar) */}
+          {(() => {
+            const swapHeaderGearOnMobile = Boolean(
+              prefs.expBottomNavSettings &&
+                (isSimpleMode || prefs.showQuickWheel === false) &&
+                !isLandscapeFixedWheel
+            );
+            return (
+              <div className="flex items-center gap-1 shrink-0">
+                {prefs.expTerminal && !isSimpleMode && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTerminal(true)}
+                    aria-label={lang === 'tr' ? 'Morph Terminali Aç' : 'Open Morph Terminal'}
+                    title={lang === 'tr' ? 'Morph Terminal (Ctrl+`)' : 'Morph Terminal (Ctrl+`)'}
+                    className="group flex h-[42px] w-[42px] items-center justify-center focus:outline-none"
+                  >
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors group-hover:border-[var(--accent)] group-hover:text-[var(--accent)]">
+                      <Terminal className="h-4 w-4" />
+                    </span>
+                  </button>
+                )}
 
-            {!toolMode && job.status === 'idle' && showGearCloud && (
-              <div
-                role="tooltip"
-                className="pointer-events-none absolute right-0 top-[48px] z-40 rounded-2xl border border-[var(--accent)]/40 bg-[var(--surface)]/95 px-3 py-1.5 text-[11px] font-medium text-[var(--ink)] shadow-xl backdrop-blur-md whitespace-nowrap"
-              >
-                <span className="absolute -top-1.5 right-3.5 h-3 w-3 rotate-45 border-l border-t border-[var(--accent)]/40 bg-[var(--surface)]" />
-                {t('GearCloudTip', lang)}
+                {/* Mobile quick Link Downloader shortcut when Settings is placed in the bottom bar */}
+                {swapHeaderGearOnMobile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearTerminalJobState();
+                      if (toolMode === 'web') {
+                        resetNavigationFlow();
+                        setTab('studio');
+                      } else {
+                        resetNavigationFlow();
+                        setToolMode('web');
+                      }
+                    }}
+                    aria-label={t('LinkDownloadTitle', lang)}
+                    title={t('LinkDownloadTitle', lang)}
+                    className="group flex h-[42px] w-[42px] items-center justify-center focus:outline-none md:hidden"
+                  >
+                    <span
+                      className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                        toolMode === 'web'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] group-hover:border-[var(--accent)] group-hover:text-[var(--accent)]'
+                      }`}
+                    >
+                      <Download className="h-[18px] w-[18px]" />
+                    </span>
+                  </button>
+                )}
+
+                <div
+                  className={`relative items-center shrink-0 ${
+                    swapHeaderGearOnMobile ? 'hidden md:flex' : 'flex'
+                  }`}
+                  onMouseEnter={() => {
+                    if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+                      setShowGearCloud(true);
+                    }
+                  }}
+                  onMouseLeave={() => setShowGearCloud(false)}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowGearCloud(false);
+                      clearTerminalJobState();
+                      resetNavigationFlow();
+                      if (tab === 'settings' && !toolMode) {
+                        setTab('studio');
+                      } else {
+                        setSettingsCategory('appearance');
+                        setTab('settings');
+                      }
+                    }}
+                    onFocus={() => {
+                      if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+                        setShowGearCloud(true);
+                      }
+                    }}
+                    onBlur={() => setShowGearCloud(false)}
+                    aria-label={t('Settings', lang)}
+                    className="group flex h-[42px] w-[42px] items-center justify-center focus:outline-none"
+                  >
+                    <span
+                      className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                        tab === 'settings' && !toolMode
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] group-hover:border-[var(--accent)]'
+                      }`}
+                    >
+                      <Settings
+                        className={
+                          prefs.expSpinningGear
+                            ? 'morph-gear-spin h-[18px] w-[18px]'
+                            : 'h-[18px] w-[18px] transition-transform duration-300 group-hover:rotate-45'
+                        }
+                      />
+                    </span>
+                  </button>
+
+                  {!toolMode && job.status === 'idle' && showGearCloud && (
+                    <div
+                      role="tooltip"
+                      className="pointer-events-none absolute right-0 top-[44px] z-40 rounded-2xl border border-[var(--accent)]/40 bg-[var(--surface)]/95 px-3 py-1.5 text-[11px] font-medium text-[var(--ink)] shadow-xl backdrop-blur-md whitespace-nowrap"
+                    >
+                      <span className="absolute -top-1.5 right-3.5 h-3 w-3 rotate-45 border-l border-t border-[var(--accent)]/40 bg-[var(--surface)]" />
+                      {t('GearCloudTip', lang)}
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
-            </div>
-          </div>
+            );
+          })()}
         </div>
       </header>
 
@@ -3405,48 +3463,72 @@ export default function App() {
                 />
               )}
 
-            {/* Mobile Portrait Bottom Navigation Bar — shown on portrait mobile when Quick Wheel is disabled OR in Simple Mode (in landscape, top header nav is used instead) */}
+            {/* Mobile Portrait Bottom Navigation Bar — shown on main screens (Studio/Library, plus Settings only when expBottomNavSettings is enabled) */}
             {(isSimpleMode || prefs.showQuickWheel === false) &&
               !isLandscapeFixedWheel &&
               !toolMode &&
               !hideNavForModalJob &&
-              !hasBlockingOverlay && (
+              !hasBlockingOverlay &&
+              (prefs.expBottomNavSettings
+                ? tab === 'studio' || tab === 'library' || tab === 'settings'
+                : tab === 'studio' || tab === 'library') && (
                 <nav
                   aria-label={lang === 'tr' ? 'Alt gezinme' : 'Bottom navigation'}
-                  className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--line)]/75 bg-[var(--paper)]/95 px-4 px-safe pt-1.5 pb-[calc(var(--morph-safe-bottom)+0.45rem)] backdrop-blur-md md:hidden [@media(max-height:500px)]:hidden"
+                  className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 px-safe pb-[calc(var(--morph-safe-bottom)+0.65rem)] pt-2 md:hidden [@media(max-height:500px)]:hidden"
                 >
-                  {(
-                    [
-                      {id: 'studio' as Tab, label: t('Studio', lang), Icon: LayoutGrid},
-                      {id: 'library' as Tab, label: t('Library', lang), Icon: Grid},
-                    ] as const
-                  ).map(({id, label, Icon}) => {
-                    const active = tab === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        aria-current={active ? 'page' : undefined}
-                        onClick={() => setTab(id)}
-                        className={`flex min-h-[50px] flex-1 flex-col items-center justify-center gap-1 py-0.5 text-[11px] font-semibold transition-colors active:scale-[0.97] ${
-                          active
-                            ? 'text-[var(--accent-text)]'
-                            : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        <span
-                          className={`flex h-7 w-14 items-center justify-center rounded-full border transition-all ${
+                  <div className="pointer-events-auto inline-flex items-center gap-1 rounded-2xl border border-[var(--line)] bg-[var(--surface)]/95 p-1.5 shadow-xl backdrop-blur-md">
+                    {(
+                      [
+                        {id: 'studio' as const, label: t('Studio', lang), Icon: LayoutGrid, count: 0},
+                        {
+                          id: 'library' as const,
+                          label: t('Library', lang),
+                          Icon: Grid,
+                          count: library.length,
+                        },
+                        ...(prefs.expBottomNavSettings
+                          ? [{id: 'settings' as const, label: t('Settings', lang), Icon: Settings, count: 0}]
+                          : []),
+                      ] as const
+                    ).map((navItem) => {
+                      const active = tab === navItem.id;
+                      const NavIcon = navItem.Icon;
+                      return (
+                        <button
+                          key={navItem.id}
+                          type="button"
+                          aria-current={active ? 'page' : undefined}
+                          aria-label={navItem.label}
+                          title={navItem.label}
+                          onClick={() => {
+                            clearTerminalJobState();
+                            resetNavigationFlow();
+                            if (navItem.id === 'settings') {
+                              setSettingsCategory('appearance');
+                            }
+                            setTab(navItem.id);
+                          }}
+                          className={`flex min-h-[44px] items-center justify-center rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 focus:outline-none active:scale-[0.97] ${
                             active
-                              ? 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                              : 'border-transparent bg-transparent'
+                              ? 'morph-accent-solid gap-1.5 px-4 shadow-sm'
+                              : 'min-w-[52px] px-3 text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]'
                           }`}
                         >
-                          <Icon className="h-[18px] w-[18px]" />
-                        </span>
-                        <span className="leading-none">{label}</span>
-                      </button>
-                    );
-                  })}
+                          <NavIcon className="h-[17px] w-[17px] shrink-0" />
+                          {active ? (
+                            <span className="break-normal">
+                              {navItem.label}
+                              {navItem.count > 0 ? ` · ${navItem.count}` : ''}
+                            </span>
+                          ) : navItem.count > 0 ? (
+                            <span className="font-mono-num ml-1 text-[10.5px] font-bold text-[var(--accent-text)]">
+                              {navItem.count}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </nav>
               )}
           </>
@@ -4121,6 +4203,8 @@ export default function App() {
           }}
         />
       )}
+      {/* [SUNSET] Global 5-fail 30-second lockout overlay */}
+      <AdminSunsetLockoutOverlay lang={lang} />
     </div>
   );
 }

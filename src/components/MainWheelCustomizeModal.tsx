@@ -227,11 +227,15 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                       onClick={() => onChangeMenuStyle(styleItem.id)}
                       className={`flex min-h-[58px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.97] ${
                         selected
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                           : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                       }`}
                     >
-                      <svg viewBox="0 0 28 28" fill="none" className="h-6 w-6 shrink-0">
+                      <svg
+                        viewBox="0 0 28 28"
+                        fill="none"
+                        className={`h-6 w-6 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
+                      >
                         {renderWheelMenuStylePreviewSvg(styleItem.id)}
                       </svg>
                       <span className="whitespace-nowrap break-normal text-[11px] font-semibold leading-none [hyphens:none]">

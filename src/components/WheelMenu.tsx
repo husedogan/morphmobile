@@ -237,17 +237,23 @@ function describePolygonSlice(
   startDeg: number,
   endDeg: number
 ): string {
-  const outerStart = polarToCartesian(cx, cy, outerR, startDeg);
-  const outerEnd = polarToCartesian(cx, cy, outerR, endDeg);
-  const innerEnd = polarToCartesian(cx, cy, innerR, endDeg);
-  const innerStart = polarToCartesian(cx, cy, innerR, startDeg);
-  return [
-    `M ${outerStart.x.toFixed(2)} ${outerStart.y.toFixed(2)}`,
-    `L ${outerEnd.x.toFixed(2)} ${outerEnd.y.toFixed(2)}`,
-    `L ${innerEnd.x.toFixed(2)} ${innerEnd.y.toFixed(2)}`,
-    `L ${innerStart.x.toFixed(2)} ${innerStart.y.toFixed(2)}`,
-    'Z',
-  ].join(' ');
+  const spanDeg = Math.max(0.5, endDeg - startDeg);
+  // Subdivide wide slices (> 62°) into clean geometric facets so 2/3/4/5-slice wheels stay a true polygonal ring
+  // instead of collapsing into a sharp triangle with labels floating outside the chord!
+  const facets = spanDeg > 62 ? Math.ceil(spanDeg / 45) : 1;
+  const cmds: string[] = [];
+  for (let i = 0; i <= facets; i++) {
+    const deg = startDeg + (spanDeg * i) / facets;
+    const p = polarToCartesian(cx, cy, outerR, deg);
+    cmds.push(`${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`);
+  }
+  for (let i = facets; i >= 0; i--) {
+    const deg = startDeg + (spanDeg * i) / facets;
+    const p = polarToCartesian(cx, cy, innerR, deg);
+    cmds.push(`L ${p.x.toFixed(2)} ${p.y.toFixed(2)}`);
+  }
+  cmds.push('Z');
+  return cmds.join(' ');
 }
 
 function describeRegularPolygon(cx: number, cy: number, r: number, sides: number, offsetDeg = -90): string {
@@ -269,24 +275,35 @@ export function renderWheelMenuStylePreviewSvg(style: WheelMenuStylePref): React
   const cy = 14;
   switch (style) {
     case 'floating_petals':
+      // Yörünge (Orbital): crisp separated arc blades floating over a subtle inner orbital ring
       return (
         <>
+          <circle
+            cx={cx}
+            cy={cy}
+            r="6.2"
+            fill="none"
+            stroke="currentColor"
+            strokeOpacity="0.45"
+            strokeWidth="0.95"
+            strokeDasharray="2.2 1.8"
+          />
           {[0, 1, 2, 3, 4, 5].map((i) => {
-            const s = -90 - 30 + i * 60 + 5.5;
-            const e = -90 - 30 + (i + 1) * 60 - 5.5;
+            const s = -90 - 30 + i * 60 + 6.5;
+            const e = -90 - 30 + (i + 1) * 60 - 6.5;
             return (
               <path
                 key={i}
-                d={describeRoundedRingSlice(cx, cy, 5.9, 12.2, s, e, 1.8)}
+                d={describeRingSlice(cx, cy, 7.2, 12.6, s, e)}
                 fill="currentColor"
-                fillOpacity={i === 0 ? 0.38 : 0.14}
+                fillOpacity={i === 0 ? 0.42 : 0.14}
                 stroke="currentColor"
                 strokeWidth="1.15"
                 strokeLinejoin="round"
               />
             );
           })}
-          <circle cx={cx} cy={cy} r="3.5" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeWidth="1.25" />
+          <circle cx={cx} cy={cy} r="3.4" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeWidth="1.25" />
         </>
       );
     case 'cyber_hex':
@@ -696,14 +713,16 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
               : 1.9
           : baseGapDeg;
 
-    // Exact trigonometric chord width at inner side of label zone so text/numbers never cross wedge walls
-    const sliceHalfRad = Math.PI / Math.max(2, rCount);
-    const polyApothemFactor = menuStyle === 'cyber_hex' ? Math.max(0.84, Math.cos(sliceHalfRad)) : 1;
+    // Exact trigonometric chord width & apothem matching describePolygonSlice subdivision
+    const polySpanDeg = Math.max(0.5, step - gapDeg * 2);
+    const polyFacets = polySpanDeg > 62 ? Math.ceil(polySpanDeg / 45) : 1;
+    const facetHalfRad = ((polySpanDeg / polyFacets) * Math.PI) / 360;
+    const polyApothemFactor = menuStyle === 'cyber_hex' ? Math.cos(facetHalfRad) : 1;
     const effectiveLabelR =
       menuStyle === 'cyber_hex'
         ? ((ringIn + ringOut) * 0.5) * polyApothemFactor
         : menuStyle === 'floating_petals'
-          ? (ringIn + 4 + ringOut - 2) * 0.5
+          ? (ringIn + 7 + ringOut - 1.5) * 0.5
           : labelR;
     const halfAngleRad = Math.min(Math.PI / 3.4, (Math.PI * 0.78) / Math.max(2, rCount));
     const safeChordPx = Math.max(38, 2 * (effectiveLabelR - 10) * Math.sin(halfAngleRad) * 0.84);
@@ -812,6 +831,31 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
           />
         </g>
       );
+    } else if (menuStyle === 'floating_petals') {
+      // Yörünge (Orbital): crisp floating inner guide ring connecting separated arc blades
+      ringBackdrop.push(
+        <g key={`orbital-track-${indexOffset}`} pointerEvents="none">
+          <circle
+            cx={geo.cx}
+            cy={geo.cy}
+            r={ringIn + 3.2}
+            fill="none"
+            stroke="var(--accent)"
+            strokeOpacity={0.42}
+            strokeWidth="1.2"
+            strokeDasharray="4 4"
+          />
+          <circle
+            cx={geo.cx}
+            cy={geo.cy}
+            r={ringOut + 1.5}
+            fill="none"
+            stroke="var(--line)"
+            strokeOpacity={0.45}
+            strokeWidth="1"
+          />
+        </g>
+      );
     }
 
     const sliceNodes = ringItems.map((action, localIdx) => {
@@ -894,19 +938,26 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
         menuStyle === 'cinema_dial'
           ? ringIn + 2.5
           : menuStyle === 'floating_petals'
-            ? ringIn + 4
+            ? ringIn + 7
             : ringIn;
       const effOut =
         menuStyle === 'cinema_dial'
           ? ringOut - 5
           : menuStyle === 'floating_petals'
-            ? ringOut - 2
+            ? ringOut - 1.5
             : ringOut;
       const d =
         menuStyle === 'cyber_hex'
           ? describePolygonSlice(geo.cx, geo.cy, effIn + 1.5, effOut - 1.5, sAngle, eAngle)
           : menuStyle === 'floating_petals'
-            ? describeRoundedRingSlice(geo.cx, geo.cy, effIn, effOut, sAngle, eAngle, geo.dualRing ? 8 : 11)
+            ? describeRingSlice(
+                geo.cx,
+                geo.cy,
+                effIn,
+                effOut,
+                sAngle + (rCount > 1 ? 1.1 : 0),
+                eAngle - (rCount > 1 ? 1.1 : 0)
+              )
             : describeRingSlice(geo.cx, geo.cy, effIn, effOut, sAngle, eAngle);
 
       if (action.disabled) {
@@ -933,11 +984,26 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
             fill={isActive ? 'url(#morph-active-slice-grad)' : 'var(--surface)'}
             fillOpacity={isActive ? 0.98 : 0.96}
             stroke={isActive ? 'var(--accent)' : 'var(--line)'}
-            strokeOpacity={isActive ? 0.9 : 0.85}
-            strokeWidth={menuStyle === 'floating_petals' ? '1.35' : '1.2'}
+            strokeOpacity={isActive ? 0.95 : 0.85}
+            strokeWidth={menuStyle === 'floating_petals' ? '1.3' : '1.2'}
             strokeLinejoin="round"
             className="transition-colors duration-100"
           />
+          {menuStyle === 'floating_petals' && (
+            <path
+              d={describeRingSlice(
+                geo.cx,
+                geo.cy,
+                effOut - 3.6,
+                effOut - 1.3,
+                sAngle + (rCount > 1 ? 2.4 : 0),
+                eAngle - (rCount > 1 ? 2.4 : 0)
+              )}
+              fill={isActive ? 'var(--accent-ink)' : 'var(--accent)'}
+              fillOpacity={isActive ? 0.85 : 0.35}
+              pointerEvents="none"
+            />
+          )}
           {menuStyle === 'cyber_hex' && !isActive && (
             <path
               d={describePolygonSlice(
@@ -1222,7 +1288,8 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
           {/* Center Hub */}
           {menuStyle === 'cyber_hex' ? (
             (() => {
-              const hubSides = Math.max(4, geo.dualRing ? geo.innerCount : geo.outerCount);
+              const rawCount = geo.dualRing ? geo.innerCount : geo.outerCount;
+              const hubSides = rawCount >= 6 ? rawCount : 6;
               const hubOffsetDeg = -90 - 180 / hubSides;
               return (
                 <path

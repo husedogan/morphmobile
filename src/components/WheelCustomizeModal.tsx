@@ -13,6 +13,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
+import {MorphTabBar} from './MorphTabBar';
 import {Lang, t} from '../data/i18n';
 import {
   ALL_CONVERT_FORMATS_CATALOG,
@@ -313,11 +314,15 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                       onClick={() => onChangeMenuStyle(styleItem.id)}
                       className={`flex min-h-[58px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.97] ${
                         selected
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                           : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                       }`}
                     >
-                      <svg viewBox="0 0 28 28" fill="none" className="h-6 w-6 shrink-0">
+                      <svg
+                        viewBox="0 0 28 28"
+                        fill="none"
+                        className={`h-6 w-6 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
+                      >
                         {renderWheelMenuStylePreviewSvg(styleItem.id)}
                       </svg>
                       <span className="whitespace-nowrap break-normal text-[11px] font-semibold leading-none [hyphens:none]">
@@ -378,35 +383,21 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
               <p className="mt-1.5 text-xs font-medium text-[var(--accent)]">{limitAlert}</p>
             )}
 
-            <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1.5">
-              {(
-                [
-                  {id: 'convert' as const, label: t('TabConvertWheel', lang), Icon: ArrowLeftRight},
-                  {id: 'tools' as const, label: t('TabToolsWheel', lang), Icon: SlidersHorizontal},
-                  {id: 'actions' as const, label: t('TabActionsWheel', lang), Icon: MoreHorizontal},
-                ] as const
-              ).map(({id, label, Icon}) => {
-                const selected = activeTab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(id);
-                      setLimitAlert(null);
-                    }}
-                    className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      selected
-                        ? 'morph-accent-solid shadow-sm'
-                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <MorphTabBar
+              ariaLabel={t('CustomizeWheel', lang)}
+              tone="inset"
+              className="mt-2"
+              activeId={activeTab}
+              onChange={(next) => {
+                setActiveTab(next);
+                setLimitAlert(null);
+              }}
+              items={[
+                {id: 'convert', label: t('TabConvertWheel', lang), Icon: ArrowLeftRight},
+                {id: 'tools', label: t('TabToolsWheel', lang), Icon: SlidersHorizontal},
+                {id: 'actions', label: t('TabActionsWheel', lang), Icon: MoreHorizontal},
+              ]}
+            />
 
             {/* Tab Body: Convert Formats — uniform h-12 cards & pixel-aligned arrows */}
             {activeTab === 'convert' && (

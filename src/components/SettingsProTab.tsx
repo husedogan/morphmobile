@@ -637,9 +637,9 @@ export const SettingsDownloadsExtra: React.FC<{
                       const next = on ? sbCats.filter((x) => x !== c.id) : [...sbCats, c.id];
                       onChangePrefs((p) => ({...p, proDlSponsorBlockCats: next}));
                     }}
-                    className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap break-normal transition-colors ${
+                    className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap break-normal transition-colors ${
                       on
-                        ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
                         : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >

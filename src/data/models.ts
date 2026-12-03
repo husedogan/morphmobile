@@ -335,10 +335,10 @@ export const WHEEL_MENU_STYLES: readonly WheelMenuStyleMeta[] = [
   },
   {
     id: 'floating_petals',
-    titleTr: 'Yumuşak',
-    titleEn: 'Soft Arcs',
-    descTr: 'Yuvarlatılmış ferah yaprak dilimler',
-    descEn: 'Rounded floating arc petals with soft gaps',
+    titleTr: 'Yörünge',
+    titleEn: 'Orbital',
+    descTr: 'Ayrık kapsül kanatlar ve iç yörünge halkası',
+    descEn: 'Sculpted floating arc blades with inner orbital ring',
   },
   {
     id: 'crystal_ring',
@@ -777,6 +777,10 @@ export interface Prefs {
   expUiSounds?: boolean;
   /** Experimental: Selected touch sound synthesis model (default: 'mechanical') */
   expUiSoundProfile?: UiSoundProfilePref;
+  /** Experimental: Transition animation style for expanding icon tab bars (default: 'instant') */
+  expTabTransition?: ExpTabTransitionPref;
+  /** Experimental: Add Settings to mobile bottom bar and swap top header gear for Link Downloader shortcut */
+  expBottomNavSettings?: boolean;
   /** Experimental (default true): Smart platform & content-type detection with brand icons and auto-format */
   expDlSmartDetect?: boolean;
   /** Experimental (default true): Modern bottom-sheet quality & estimated size picker in Link Downloader */
@@ -914,6 +918,29 @@ export const UI_SOUND_PROFILES: ReadonlyArray<{
   {id: 'wood_marimba', labelTr: 'Ahşap', labelEn: 'Wood', tagTr: 'Sıcak marimba', tagEn: 'Warm wood'},
   {id: 'cyber_pulse', labelTr: 'Dijital', labelEn: 'Cyber', tagTr: 'Mikro synth', tagEn: 'Micro synth'},
   {id: 'soft_pop', labelTr: 'Yumuşak Pop', labelEn: 'Soft Pop', tagTr: 'Hafif hava', tagEn: 'Velvet pop'},
+];
+
+export type ExpTabTransitionPref =
+  | 'classic'
+  | 'glide'
+  | 'spring'
+  | 'liquid'
+  | 'soft'
+  | 'instant';
+
+export const EXP_TAB_TRANSITIONS: ReadonlyArray<{
+  id: ExpTabTransitionPref;
+  labelTr: string;
+  labelEn: string;
+  tagTr: string;
+  tagEn: string;
+}> = [
+  {id: 'instant', labelTr: 'Anlık', labelEn: 'Instant', tagTr: 'Varsayılan · Gecikmesiz', tagEn: 'Default · Zero delay'},
+  {id: 'classic', labelTr: 'Klasik Genişleme', labelEn: 'Classic Expand', tagTr: 'Normal sakin geçiş', tagEn: 'Smooth native expand'},
+  {id: 'glide', labelTr: 'Kayan Kapsül', labelEn: 'Sliding Pill', tagTr: 'Yavaş akıcı kayma', tagEn: 'Lush smooth glide'},
+  {id: 'spring', labelTr: 'Yaylı Genişleme', labelEn: 'Spring Expand', tagTr: 'Esnek yavaş açılış', tagEn: 'Elastic spring unfold'},
+  {id: 'liquid', labelTr: 'Sıvı Akış', labelEn: 'Liquid Flow', tagTr: 'Elastik kapsül', tagEn: 'Fluid stretch glide'},
+  {id: 'soft', labelTr: 'Yumuşak Açılış', labelEn: 'Soft Unfold', tagTr: 'Sakin genişleme', tagEn: 'Calm slow unfold'},
 ];
 
 export interface VideoEditorSizingPrefs {

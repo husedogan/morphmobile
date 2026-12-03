@@ -1,4 +1,5 @@
 import React, {useCallback, useEffect, useState} from 'react';
+import {MorphTabBar} from './MorphTabBar';
 import {
   Activity,
   AlertTriangle,
@@ -1429,36 +1430,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </button>
         </div>
 
-        {/* 7-Icon Single-Row Side-by-Side Switcher */}
-        <div
-          className="mt-3 grid grid-cols-7 gap-1 rounded-xl p-1 sm:gap-1.5 sm:p-1.5"
-          style={insetStyle}
-          role="tablist"
-        >
-          {tabs.map(({id, label, Icon}) => {
-            const active = activeTab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                aria-label={label}
-                title={label}
-                onClick={() => setActiveTab(id)}
-                className="flex min-h-[44px] items-center justify-center rounded-lg transition"
-                style={{
-                  backgroundColor: active ? activeTheme.accentSoft : 'transparent',
-                  color: active ? activeTheme.accentText : activeTheme.muted,
-                  border: `1px solid ${active ? activeTheme.accent : 'transparent'}`,
-                  boxShadow: active ? `0 0 12px ${activeTheme.accentGlow}` : 'none',
-                }}
-              >
-                <Icon className="h-[18px] w-[18px]" />
-              </button>
-            );
-          })}
-        </div>
+        {/* 7-Icon Single-Row Expanding Switcher */}
+        <MorphTabBar
+          dense
+          ariaLabel={tr('Yönetici Paneli sekmeleri', 'Admin Panel tabs')}
+          items={tabs}
+          activeId={activeTab}
+          onChange={setActiveTab}
+          className="mt-3"
+          customTheme={{
+            trackBg: activeTheme.inset,
+            trackBorder: activeTheme.border,
+            accent: activeTheme.accent,
+            accentGlow: activeTheme.accentGlow,
+            muted: activeTheme.muted,
+          }}
+        />
       </section>
 
       {confirmPrompt && (
