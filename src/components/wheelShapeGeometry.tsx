@@ -44,7 +44,7 @@ export function resolveAutoWheelInnerCore(
     case 'morph':
       return 'morph_m';
     case 'gear':
-      return 'gear_hub';
+      return 'atom_core';
     case 'compass':
       return 'polar_star';
     case 'hex':
@@ -63,7 +63,7 @@ export function resolveAutoWheelInnerCore(
     case 'pill_dock':
       return 'wheel_spokes';
     case 'octa_shield':
-      return 'crosshair';
+      return 'minimal_dot';
     case 'blade_hex':
       return 'turbine';
     case 'star_prism':
@@ -77,15 +77,15 @@ export function resolveAutoWheelInnerCore(
     case 'hex_tall':
       return 'hex_core';
     case 'octa_star':
-      return 'aperture';
-    case 'star_five':
       return 'polar_star';
+    case 'star_five':
+      return 'atom_core';
     case 'star_six':
-      return 'aperture';
+      return 'infinity_loop';
     case 'plus_cross':
-      return 'crosshair';
+      return 'grid_quad';
     case 'delta_tri':
-      return 'prism_tri';
+      return 'diamond_core';
     default:
       return 'minimal_dot';
   }
@@ -386,6 +386,30 @@ export function renderWheelInnerCoreSvg(
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+        </>
+      );
+    case 'atom_core':
+      return (
+        <>
+          <ellipse
+            cx="14"
+            cy="14"
+            rx="8.6"
+            ry="3.8"
+            stroke={tone}
+            strokeWidth="1.65"
+            transform="rotate(45 14 14)"
+          />
+          <ellipse
+            cx="14"
+            cy="14"
+            rx="8.6"
+            ry="3.8"
+            stroke={tone}
+            strokeWidth="1.65"
+            transform="rotate(-45 14 14)"
+          />
+          <circle cx="14" cy="14" r={2.3 + toothReveal * 0.45} fill={tone} />
         </>
       );
     case 'gear_hub':

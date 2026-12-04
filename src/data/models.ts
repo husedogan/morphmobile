@@ -346,6 +346,7 @@ export type WheelInnerStylePref =
   | 'turbine'
   | 'orbit'
   | 'gear_hub'
+  | 'atom_core'
   | 'polar_star'
   | 'hex_core'
   | 'diamond_core'
@@ -587,7 +588,7 @@ export const WHEEL_INNER_STYLES: readonly WheelInnerStyleMeta[] = [
   {id: 'wheel_spokes', titleTr: 'Çark', titleEn: 'Spokes'},
   {id: 'turbine', titleTr: 'Türbin', titleEn: 'Turbine'},
   {id: 'orbit', titleTr: 'Yörünge', titleEn: 'Orbit'},
-  {id: 'gear_hub', titleTr: 'Dişli', titleEn: 'Gear'},
+  {id: 'atom_core', titleTr: 'Atom', titleEn: 'Atom'},
   {id: 'polar_star', titleTr: 'Yıldız', titleEn: 'Spark'},
   {id: 'hex_core', titleTr: 'Altıgen', titleEn: 'Hex'},
   {id: 'diamond_core', titleTr: 'Elmas', titleEn: 'Gem'},
