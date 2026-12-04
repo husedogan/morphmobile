@@ -44,7 +44,7 @@ export function resolveAutoWheelInnerCore(
     case 'morph':
       return 'morph_m';
     case 'gear':
-      return 'atom_core';
+      return 'compass_core';
     case 'compass':
       return 'polar_star';
     case 'hex':
@@ -79,7 +79,7 @@ export function resolveAutoWheelInnerCore(
     case 'octa_star':
       return 'polar_star';
     case 'star_five':
-      return 'atom_core';
+      return 'compass_core';
     case 'star_six':
       return 'infinity_loop';
     case 'plus_cross':
@@ -386,6 +386,16 @@ export function renderWheelInnerCoreSvg(
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+        </>
+      );
+    case 'compass_core':
+      return (
+        <>
+          <circle cx="14" cy="14" r="8.4" stroke={tone} strokeWidth="1.65" strokeOpacity="0.65" />
+          <g transform="rotate(45 14 14)">
+            <path d="M14 7.4 L16.4 14 L14 20.6 L11.6 14 Z" fill={tone} />
+            <circle cx="14" cy="14" r="1.45" fill="var(--surface, #0B0B0E)" />
+          </g>
         </>
       );
     case 'atom_core':
