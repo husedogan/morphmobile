@@ -871,18 +871,31 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     .filter(Boolean)
     .join(' · ');
 
-  const rulerTickCount = Math.min(48, Math.max(2, Math.round(trackWidthPx / 72)));
-  const tickStepSec = safeCanvasDur / Math.max(1, rulerTickCount - 1);
-  const showCentiseconds = tickStepSec < 1.25 || timelineZoom >= 3;
+  const showHours = safeCanvasDur >= 3600;
+  const approxTickCount = Math.min(48, Math.max(6, Math.round(trackWidthPx / 76)));
+  const approxTickStepSec = safeCanvasDur / Math.max(1, approxTickCount - 1);
+  const showMilliseconds = approxTickStepSec < 0.5 || timelineZoom >= 4;
+  const showCentiseconds = !showMilliseconds && (approxTickStepSec < 1.5 || timelineZoom >= 2);
+  const minPxPerTick = showHours ? 90 : showMilliseconds ? 84 : 74;
+  const rulerTickCount = Math.min(48, Math.max(5, Math.round(trackWidthPx / minPxPerTick)));
   const formatRulerTime = (sec: number): string => {
     const clamped = Math.max(0, sec);
-    if (!showCentiseconds) {
-      return formatSmpteTimecode(clamped, project.fps).slice(0, 5);
+    const totalWholeSec = Math.floor(clamped);
+    const hrs = Math.floor(totalWholeSec / 3600);
+    const mins = Math.floor((totalWholeSec % 3600) / 60);
+    const secs = totalWholeSec % 60;
+    const base = showHours
+      ? `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+      : `${String(Math.floor(totalWholeSec / 60)).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    if (showMilliseconds) {
+      const ms = Math.floor((clamped - totalWholeSec) * 1000);
+      return `${base}.${String(ms).padStart(3, '0')}`;
     }
-    const mins = Math.floor(clamped / 60);
-    const secs = Math.floor(clamped % 60);
-    const cs = Math.floor((clamped - Math.floor(clamped)) * 100);
-    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+    if (showCentiseconds) {
+      const cs = Math.floor((clamped - totalWholeSec) * 100);
+      return `${base}.${String(cs).padStart(2, '0')}`;
+    }
+    return base;
   };
   const rulerTicks = Array.from({length: rulerTickCount}, (_, i) => {
     const ratio = i / Math.max(1, rulerTickCount - 1);
@@ -2197,7 +2210,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       >
         <div
           ref={timelineTrackRef}
-          style={{width: `${timelineZoom * 100}%`, minWidth: '120px'}}
+          style={{width: `${Math.max(1, timelineZoom) * 100}%`, minWidth: '100%'}}
           className={`relative flex flex-col pr-1 ${
             isCompactLandscape
               ? 'gap-1 pb-1.5'

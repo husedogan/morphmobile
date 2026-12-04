@@ -1578,8 +1578,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         : Math.max(0.5, totalTimelineDur, duration || 0);
     // ~10% breathing room (min 0.5s) so the last clip edge stays grabbable at the right edge.
     const padding = Math.max(0.5, contentSpan * 0.1);
-    return Math.max(2, Number((contentSpan + padding).toFixed(2)));
-  }, [duration, totalTimelineDur, project.videoClips.length]);
+    const baseSpan = Math.max(2, Number((contentSpan + padding).toFixed(2)));
+    // When zoomed out below 1x (e.g. 0.5x, 0.25x), keep the timeline track & top time ruler full 100% width
+    // while expanding the visible time scale proportionally so the clip shrinks smoothly and the ruler stays fixed & full-width.
+    if (timelineZoom < 1) {
+      return Number((baseSpan / Math.max(0.1, timelineZoom)).toFixed(2));
+    }
+    return baseSpan;
+  }, [duration, totalTimelineDur, project.videoClips.length, timelineZoom]);
 
   const selectedClip: TimelineVideoClip | undefined = useMemo(
     () =>
