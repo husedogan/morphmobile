@@ -3,6 +3,7 @@ import {fetchFile, toBlobURL} from '@ffmpeg/util';
 import {PickedFile, mimeFromExt} from '../data/models';
 import {getAudioClipBlob} from './audioEngine';
 import {PRIMARY_MEDIA_ID, getMediaAssetBlob} from './mediaLibraryEngine';
+import {ASPECT_RATIO_VALUES} from './videoTimelineEngine';
 
 let ffmpegInstance: FFmpeg | null = null;
 let ffmpegLoading: Promise<FFmpeg> | null = null;
@@ -729,7 +730,7 @@ async function runLocalFfmpegToolInternal(
   if (toolId === 'video_studio') {
     const action = options.action || 'export';
     const cropAspect = options.cropAspect || 'orig';
-    const fitMode = options.fitMode || 'crop';
+    const fitMode = options.fitMode || 'pad';
     const zoom = Math.min(3, Math.max(1, Number(options.zoom) || 1));
     const rotateMode = options.rotateMode || '0';
     const flipH = options.flipH === '1';
@@ -810,33 +811,28 @@ async function runLocalFfmpegToolInternal(
       const hasTrimEnd = endSec > startSec + 0.1 && (totalDur === 0 || endSec < totalDur - 0.15);
       const trimDur = endSec > startSec + 0.1 ? Number((endSec - startSec).toFixed(3)) : 0;
 
-      // Resolve exact target dimensions for framing/blur/pad/overlay compositing
+      // Resolve exact target dimensions for framing/blur/pad/overlay compositing.
+      // Uses the shared geometry helper so preview and export can never drift apart.
       const rawW = info.width > 0 ? info.width : Number(options.videoW) || 1280;
       const rawH = info.height > 0 ? info.height : Number(options.videoH) || 720;
       const rotated90 = rotateMode === '90' || rotateMode === '270';
       const rotW = rotated90 ? rawH : rawW;
       const rotH = rotated90 ? rawW : rawH;
-      const aspectRatioMap: Record<string, number | null> = {
-        '1:1': 1,
-        '16:9': 16 / 9,
-        '9:16': 9 / 16,
-        '4:5': 4 / 5,
-        '3:4': 3 / 4,
-      };
-      const targetRatio = aspectRatioMap[cropAspect] ?? null;
+      const targetRatio = ASPECT_RATIO_VALUES[cropAspect] ?? null;
 
       let outW = hasCustomCropBox ? Math.round(rotW * cropW) : rotW;
       let outH = hasCustomCropBox ? Math.round(rotH * cropH) : rotH;
       if (targetRatio) {
         if (fitMode === 'crop') {
-          if (!hasCustomCropBox) {
-            if (rotW / rotH > targetRatio) {
-              outH = rotH;
-              outW = Math.round(rotH * targetRatio);
-            } else {
-              outW = rotW;
-              outH = Math.round(rotW / targetRatio);
-            }
+          // Source isn't actually cropped to the preset: keep the source aspect
+          // and let the framing crop below trim the frame. Never scale one axis.
+          const srcRatio = outW / Math.max(1, outH);
+          if (srcRatio > targetRatio) {
+            outH = outW;
+            outW = Math.round(outW * targetRatio);
+          } else if (srcRatio < targetRatio) {
+            outW = outH;
+            outH = Math.round(outH / targetRatio);
           }
         } else {
           const shortSide = Math.min(rotW, rotH);
@@ -852,6 +848,8 @@ async function runLocalFfmpegToolInternal(
           }
         }
       }
+      outW = makeEven(outW);
+      outH = makeEven(outH);
 
       const resCap =
         resolution === '2160'
@@ -1152,14 +1150,16 @@ async function runLocalFfmpegToolInternal(
         if (targetRatio && fitMode === 'blur') {
           lines.push(`[${curPad}]split=2[fgsrc][bgsrc]`);
           lines.push(
-            `[bgsrc]scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},boxblur=14:2[bgblur]`
+            `[bgsrc]scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},setsar=1,boxblur=14:2[bgblur]`
           );
-          lines.push(`[fgsrc]scale=${outW}:${outH}:force_original_aspect_ratio=decrease[fgfit]`);
+          lines.push(
+            `[fgsrc]scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[fgfit]`
+          );
           lines.push('[bgblur][fgfit]overlay=(W-w)/2:(H-h)/2[vframed]');
           curPad = 'vframed';
         } else if (targetRatio && fitMode === 'pad') {
           lines.push(
-            `[${curPad}]scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black[vframed]`
+            `[${curPad}]scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[vframed]`
           );
           curPad = 'vframed';
         } else {
@@ -1175,7 +1175,9 @@ async function runLocalFfmpegToolInternal(
             else if (cropAspect === '3:4')
               cropSteps.push("crop='trunc(min(iw,ih*3/4)/2)*2':'trunc(min(ih,iw*4/3)/2)*2'");
           }
-          cropSteps.push(`scale=${outW}:${outH}`);
+          cropSteps.push(`scale=${outW}:${outH}:force_original_aspect_ratio=decrease`);
+          cropSteps.push(`pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black`);
+          cropSteps.push('setsar=1');
           lines.push(`[${curPad}]${cropSteps.join(',')}[vframed]`);
           curPad = 'vframed';
         }
@@ -2427,10 +2429,12 @@ async function runLocalFfmpegToolInternal(
               ? [
                   `scale=${outW}:${outH}:force_original_aspect_ratio=decrease`,
                   `pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black`,
+                  'setsar=1',
                 ]
               : [
                   `scale=${pipW}:${pipH}:force_original_aspect_ratio=increase`,
                   `crop=${pipW}:${pipH}`,
+                  'setsar=1',
                 ];
             if (ov.isFreezeFrame) {
               pipPreOps.push(

@@ -20,6 +20,14 @@ export type ProjectFps = number;
 export type AspectRatioPreset = 'orig' | 'free' | '16:9' | '9:16' | '1:1' | '4:5' | '3:4';
 export type FitFillMode = 'crop' | 'blur' | 'pad';
 
+export const ASPECT_RATIO_VALUES: Record<string, number> = {
+  '16:9': 16 / 9,
+  '9:16': 9 / 16,
+  '1:1': 1,
+  '4:5': 4 / 5,
+  '3:4': 3 / 4,
+};
+
 export type ColorFilterPreset =
   | 'orig'
   | 'cinema'
@@ -51,6 +59,65 @@ export interface CropBoxRect {
   y: number;
   w: number;
   h: number;
+}
+
+const toEven = (n: number): number => {
+  const v = Math.max(2, Math.round(n));
+  return v % 2 === 0 ? v : v + 1;
+};
+
+/**
+ * Single source of truth for project output geometry.
+ *
+ * Both the live preview (CSS) and the FFmpeg export pipeline MUST derive their
+ * canvas size from this function. Keeping the calculation in one place is what
+ * prevents the "trimmed clip stretches when lengthened" class of bugs: clip
+ * duration / speed / timeline math never feed into it, and neither side may
+ * scale X and Y independently.
+ *
+ * Invariants:
+ *  - The source pixel aspect ratio is never altered.
+ *  - A preset frame is reached by trimming (crop) or letterboxing (pad/blur),
+ *    never by stretching.
+ *  - Output dimensions are always even (H.264 yuv420p requirement).
+ *  - A custom crop box is honoured before the preset is applied.
+ */
+export function resolveOutputDimensions(params: {
+  sourceWidth: number;
+  sourceHeight: number;
+  rotateDeg?: number;
+  cropBox?: CropBoxRect | null;
+  aspectRatio?: AspectRatioPreset;
+}): {w: number; h: number; sourceW: number; sourceH: number} {
+  const rot = params.rotateDeg ?? 0;
+  const rot90 = rot === 90 || rot === 270;
+  const rawW = params.sourceWidth > 0 ? params.sourceWidth : 1280;
+  const rawH = params.sourceHeight > 0 ? params.sourceHeight : 720;
+  const srcW = rot90 ? rawH : rawW;
+  const srcH = rot90 ? rawW : rawH;
+
+  const crop = params.cropBox ?? {x: 0, y: 0, w: 1, h: 1};
+  const cropW = Math.min(1, Math.max(0.01, crop.w));
+  const cropH = Math.min(1, Math.max(0.01, crop.h));
+
+  // Start from the cropped source, preserving its aspect ratio exactly.
+  let w = srcW * cropW;
+  let h = srcH * cropH;
+
+  const preset = params.aspectRatio ?? 'orig';
+  const ratio = ASPECT_RATIO_VALUES[preset];
+  if (ratio) {
+    // Fit the cropped source inside the preset frame (letterbox / pillarbox),
+    // which keeps every pixel square. No independent X/Y scaling.
+    const srcRatio = w / Math.max(1e-6, h);
+    if (srcRatio > ratio) {
+      w = h * ratio;
+    } else if (srcRatio < ratio) {
+      h = w / ratio;
+    }
+  }
+
+  return {w: toEven(w), h: toEven(h), sourceW: toEven(srcW * cropW), sourceH: toEven(srcH * cropH)};
 }
 
 export type KeyframeEasingType = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut';
@@ -527,7 +594,7 @@ export function createInitialNleProject(
     fps,
     snapEnabled: true,
     aspectRatio: 'orig',
-    fitMode: 'crop',
+    fitMode: 'pad',
     cropBox: {x: 0, y: 0, w: 1, h: 1},
     rotateDeg: 0,
     flipH: false,

@@ -111,6 +111,7 @@ import {
   moveTextClipOnTimeline,
   moveVideoClip2D,
   parseSrtSubtitles,
+  resolveOutputDimensions,
   setVideoClipLayerMode,
   snapToFrame,
   splitAudioClipAtPlayhead,
@@ -5249,26 +5250,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   ]);
 
   const targetDimensions = useMemo(() => {
-    const rot90 = project.rotateDeg === 90 || project.rotateDeg === 270;
-    const baseW = rot90 ? videoMeta.h : videoMeta.w;
-    const baseH = rot90 ? videoMeta.w : videoMeta.h;
-    const ratioMap: Record<AspectRatioPreset, number | null> = {
-      orig: null,
-      free: null,
-      '16:9': 16 / 9,
-      '9:16': 9 / 16,
-      '1:1': 1,
-      '4:5': 4 / 5,
-      '3:4': 3 / 4,
-    };
-    const r = ratioMap[project.aspectRatio];
-    let w = Math.round(baseW * project.cropBox.w);
-    let h = Math.round(baseH * project.cropBox.h);
-    if (r) {
-      if (w / h > r) w = Math.round(h * r);
-      else h = Math.round(w / r);
-    }
-    return {w: Math.max(2, w), h: Math.max(2, h)};
+    // Shared with the export pipeline (ffmpegOps) — same numbers, same guarantees.
+    const dims = resolveOutputDimensions({
+      sourceWidth: videoMeta.w,
+      sourceHeight: videoMeta.h,
+      rotateDeg: project.rotateDeg,
+      cropBox: project.cropBox,
+      aspectRatio: project.aspectRatio,
+    });
+    return {w: dims.w, h: dims.h};
   }, [videoMeta, project.rotateDeg, project.aspectRatio, project.cropBox]);
 
   const estimatedBytes = useMemo(
