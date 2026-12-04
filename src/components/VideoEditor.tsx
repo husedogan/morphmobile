@@ -682,7 +682,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     x: false,
     y: false,
   });
-  const [timelineZoom, setTimelineZoom] = useState<1 | 2 | 4 | 8>(1);
+  const [timelineZoom, setTimelineZoom] = useState<number>(1);
   const [thumbnails, setThumbnails] = useState<string[]>([]);
   const [realWaveformBars, setRealWaveformBars] = useState<number[] | null>(null);
   const [waveformStatus, setWaveformStatus] = useState<'loading' | 'ready' | 'silent'>('loading');
@@ -4357,14 +4357,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const dy = e.touches[0].clientY - e.touches[1].clientY;
     const dist = Math.hypot(dx, dy);
     const ratio = dist / Math.max(1, pinchStartDistRef.current);
-    const steps: Array<1 | 2 | 4 | 8> = [1, 2, 4, 8];
-    const currentIdx = steps.indexOf(timelineZoom);
+    const steps = [1, 2, 4, 8];
+    const currentIdx = steps.findIndex((s) => s >= timelineZoom - 0.1);
+    const safeIdx = currentIdx >= 0 ? currentIdx : steps.length - 1;
 
-    if (ratio > 1.28 && currentIdx < steps.length - 1) {
-      setTimelineZoom(steps[currentIdx + 1]);
+    if (ratio > 1.28 && safeIdx < steps.length - 1) {
+      setTimelineZoom(steps[safeIdx + 1]);
       pinchStartDistRef.current = dist;
-    } else if (ratio < 0.78 && currentIdx > 0) {
-      setTimelineZoom(steps[currentIdx - 1]);
+    } else if (ratio < 0.78 && safeIdx > 0) {
+      setTimelineZoom(steps[safeIdx - 1]);
       pinchStartDistRef.current = dist;
     }
   };
@@ -4699,6 +4700,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const dragCanvasDur = Math.max(4, canvasDuration);
     const startClientX = e.clientX;
     const startClientY = e.clientY;
+    const initZoom = timelineZoom;
     const pointerType = e.pointerType;
 
     // Resolve targetId (auto-detaching original audio on immediate trim!)
@@ -4963,87 +4965,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       didMutate = true;
 
       if ((mode === 'trim-left' || mode === 'trim-right') && targetId) {
-        if (mode === 'trim-left') {
-          const snappedLeftEdge = snapTimelineSec(
-            Math.max(0, initStartSec + deltaSec),
-            targetId,
-            dragCanvasDur,
-            freeTimelineMode
-          );
-          const effectiveDelta = snappedLeftEdge - initStartSec;
-          const newSourceStart = initSourceStart + effectiveDelta * initSpeed;
-          setProject((prev) => {
-            const nextVids = trimVideoClipHandle(
-              prev.videoClips,
-              targetId!,
-              'left',
-              newSourceStart,
-              maxSrcDur,
-              prev.fps
-            );
-            const nextAuds = selectedAudioId
-              ? prev.audioClips
-              : prev.audioClips.map((a) => {
-                  if (a.kind === 'original') return a;
-                  const aEnd = a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart);
-                  if (a.timelineStart < snappedLeftEdge && aEnd > snappedLeftEdge + 0.25) {
-                    const cutAmt = snappedLeftEdge - a.timelineStart;
-                    return {
-                      ...a,
-                      sourceStart: snapToFrame(Math.min(a.sourceEnd - 0.25, a.sourceStart + cutAmt), prev.fps),
-                      timelineStart: initStartSec <= 0.001 ? 0 : snappedLeftEdge,
-                    };
-                  }
-                  return a;
-                });
-            return {
-              ...prev,
-              videoClips: nextVids,
-              audioClips: nextAuds,
-            };
-          });
-        } else {
-          const snappedRightEdge = snapTimelineSec(
-            Math.max(initStartSec + 0.15, initStartSec + initSpanSec + deltaSec),
-            targetId,
-            dragCanvasDur,
-            freeTimelineMode
-          );
-          const effectiveDelta = snappedRightEdge - (initStartSec + initSpanSec);
-          const newSourceEnd = initSourceEnd + effectiveDelta * initSpeed;
-          setProject((prev) => {
-            const nextVids = trimVideoClipHandle(
-              prev.videoClips,
-              targetId!,
-              'right',
-              newSourceEnd,
-              maxSrcDur,
-              prev.fps
-            );
-            const newEnd = computeTotalTimelineDuration(nextVids, 0.5);
-            const nextAuds = selectedAudioId
-              ? prev.audioClips
-              : prev.audioClips.map((a) => {
-                  if (a.kind === 'original') return a;
-                  const aEnd = a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart);
-                  if (a.timelineStart < newEnd - 0.25 && aEnd > newEnd + 0.01) {
-                    return {
-                      ...a,
-                      sourceEnd: snapToFrame(
-                        Math.max(a.sourceStart + 0.25, a.sourceStart + (newEnd - a.timelineStart)),
-                        prev.fps
-                      ),
-                    };
-                  }
-                  return a;
-                });
-            return {
-              ...prev,
-              videoClips: nextVids,
-              audioClips: nextAuds,
-            };
-          });
-        }
+        // Side-handle drag controls smooth Timeline Zoom & Time Ruler Precision (1x..8x) without cutting/altering duration!
+        // Real cutting/trimming is performed via the dedicated Böl / Sol Kes / Sağ Kes toolbar controls.
+        const dxPx = clientX - startClientX;
+        const zoomDir = mode === 'trim-right' ? 1 : -1;
+        const nextZoom = Number(
+          Math.max(1, Math.min(8, initZoom * Math.pow(2, (dxPx * zoomDir) / 140))).toFixed(2)
+        );
+        setTimelineZoom(nextZoom);
+        return;
       } else if ((mode === 'trim-text-left' || mode === 'trim-text-right') && targetId) {
         const rawEdgeSec =
           mode === 'trim-text-left'
@@ -5181,27 +5111,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
     const onUp = () => {
       cleanup();
-      if (didMutate && mode !== 'playhead') {
+      if (didMutate && mode !== 'playhead' && mode !== 'trim-left' && mode !== 'trim-right') {
         setHasUnsavedChanges(true);
-        let latest = projectRef.current;
-        // Lock the trimmed clip's cut boundaries on pointer release so subsequent outward drags
-        // NEVER recover cut scenes or increase duration (Undo still restores the full history snapshot).
-        if ((mode === 'trim-left' || mode === 'trim-right') && targetId) {
-          latest = {
-            ...latest,
-            videoClips: latest.videoClips.map((c) =>
-              c.id === targetId
-                ? {
-                    ...c,
-                    lockedSourceStart: c.sourceStart,
-                    lockedSourceEnd: c.sourceEnd,
-                  }
-                : c
-            ),
-          };
-          projectRef.current = latest;
-          setProject(latest);
-        }
+        const latest = projectRef.current;
         const baseIdx = historyIdxRef.current;
         const nextHistory = [...history.slice(0, baseIdx + 1).slice(-35), latest];
         const nextIdx = nextHistory.length - 1;
@@ -9479,10 +9391,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         );
       }}
       onZoomIn={() =>
-        setTimelineZoom((z) => (z === 1 ? 2 : z === 2 ? 4 : 8))
+        setTimelineZoom((z) => (z < 1.95 ? 2 : z < 3.95 ? 4 : 8))
       }
       onZoomOut={() =>
-        setTimelineZoom((z) => (z === 8 ? 4 : z === 4 ? 2 : 1))
+        setTimelineZoom((z) => (z > 4.05 ? 4 : z > 2.05 ? 2 : 1))
       }
       onResetZoom={() => setTimelineZoom(1)}
       onLocatePlayhead={() => locatePlayheadInTimeline(true)}

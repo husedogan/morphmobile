@@ -189,7 +189,7 @@ interface MultiTrackTimelineProps {
   totalTimelineDur: number;
   canvasDuration: number;
   sourceDuration: number;
-  timelineZoom: 1 | 2 | 4 | 8;
+  timelineZoom: number;
   selectedLayerType: SelectedLayerType;
   activeDragLaneHint: ActiveDragLaneHint;
   selectedClip: TimelineVideoClip | undefined;
@@ -1243,8 +1243,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     });
   };
 
-  const zoomStepIndex = timelineZoom === 1 ? 0 : timelineZoom === 2 ? 1 : timelineZoom === 4 ? 2 : 3;
-  const zoomPercent = timelineZoom * 100;
+  const zoomStepIndex = timelineZoom < 1.5 ? 0 : timelineZoom < 3 ? 1 : timelineZoom < 6 ? 2 : 3;
+  const zoomPercent = Math.round(timelineZoom * 100);
 
   const cutMenuPortal =
     cutMenuAnchor && typeof document !== 'undefined'
