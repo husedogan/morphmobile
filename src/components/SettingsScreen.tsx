@@ -1275,8 +1275,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
                 {(
                   [
-                    ['tr', 'Türkçe'],
-                    ['en', 'English'],
+                    ['tr', 'TR'],
+                    ['en', 'EN'],
                   ] as const
                 ).map(([code, label]) => {
                   const active = prefs.lang === code;
@@ -1744,8 +1744,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <div className="inline-flex gap-1 rounded-xl bg-[var(--inset)] p-1 ring-1 ring-[var(--line)]/70">
                 {(
                   [
-                    ['tr', 'Türkçe'],
-                    ['en', 'English'],
+                    ['tr', 'TR'],
+                    ['en', 'EN'],
                   ] as const
                 ).map(([code, label]) => {
                   const active = prefs.lang === code;

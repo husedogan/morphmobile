@@ -592,11 +592,7 @@ export const WHEEL_INNER_STYLES: readonly WheelInnerStyleMeta[] = [
   {id: 'hex_core', titleTr: 'Altıgen', titleEn: 'Hex'},
   {id: 'diamond_core', titleTr: 'Elmas', titleEn: 'Gem'},
   {id: 'infinity_loop', titleTr: 'Sonsuz', titleEn: 'Loop'},
-  {id: 'bolt', titleTr: 'Şimşek', titleEn: 'Bolt'},
-  {id: 'crosshair', titleTr: 'Nişan', titleEn: 'Target'},
   {id: 'grid_quad', titleTr: 'Kareler', titleEn: 'Grid'},
-  {id: 'aperture', titleTr: 'Diyafram', titleEn: 'Iris'},
-  {id: 'prism_tri', titleTr: 'Üçgen', titleEn: 'Delta'},
 ] as const;
 
 export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
@@ -657,13 +653,6 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     descEn: 'Shield crest',
   },
   {
-    id: 'chamfer_box',
-    titleTr: 'Pahlı',
-    titleEn: 'Chamfer',
-    descTr: 'Çapraz kesik',
-    descEn: 'Diagonal cut',
-  },
-  {
     id: 'penta_crest',
     titleTr: 'Beşgen',
     titleEn: 'Pentagon',
@@ -678,13 +667,6 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     descEn: 'Vertical hex',
   },
   {
-    id: 'octa_star',
-    titleTr: 'Sekiz Uç',
-    titleEn: 'Octagram',
-    descTr: '8 uçlu yıldız',
-    descEn: '8-point star',
-  },
-  {
     id: 'star_five',
     titleTr: 'Beş Uç',
     titleEn: 'Star',
@@ -697,20 +679,6 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     titleEn: 'Hexagram',
     descTr: '6 uçlu yıldız',
     descEn: '6-point star',
-  },
-  {
-    id: 'plus_cross',
-    titleTr: 'Artı',
-    titleEn: 'Cross',
-    descTr: 'Geometrik artı',
-    descEn: 'Geometric cross',
-  },
-  {
-    id: 'delta_tri',
-    titleTr: 'Üçgen',
-    titleEn: 'Delta',
-    descTr: 'Pahlı üçgen',
-    descEn: 'Beveled delta',
   },
 ] as const;
 
