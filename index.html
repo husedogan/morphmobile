@@ -42,12 +42,9 @@
         } catch (e) {}
       })();
     </script>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <!-- Fonts are bundled in /public/fonts and declared in src/fonts.css: the Capacitor WebView
+         has no reliable network, so the Google Fonts request only produced a silent fallback to
+         the Android system font (which is what made captions look wrong). -->
   </head>
   <body>
     <div id="root"></div>

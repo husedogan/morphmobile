@@ -1,4 +1,5 @@
 import React from 'react';
+import {resolveCaptionFont} from '../../engine/textFonts';
 import {
   Camera,
   ChevronLeft,
@@ -34,6 +35,39 @@ import {StudioTooltipBtn} from './StudioTooltipBtn';
 
 const TRANSPARENT_POSTER =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+// Text overlays used to be styled with fixed Tailwind sizes (text-sm = 14px) on an unscaled
+// overlay layer. On a phone the stage is only ~396px wide, so 14px is ~3.5% of the frame while the
+// exported 1080p frame draws 0.054 * 1080 = 58px (~5.4%). Result: the preview caption rendered
+// ~3x too big relative to the scene, and the fixed 1px -webkit-text-stroke (0.5px burned into the
+// glyph body) ate the letterforms at that tiny size. Measure the stage and scale both the font and
+// the stroke from the same factors the export canvas uses so the preview is WYSIWYG.
+const TEXT_FONT_SIZE_FACTOR = {sm: 0.038, md: 0.054, lg: 0.072, xl: 0.092} as const;
+
+function useStageSize(ref: React.RefObject<HTMLDivElement | null>) {
+  const [size, setSize] = React.useState({w: 0, h: 0});
+  React.useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      setSize((prev) =>
+        Math.abs(prev.w - r.width) < 0.5 && Math.abs(prev.h - r.height) < 0.5
+          ? prev
+          : {w: r.width, h: r.height}
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return size;
+}
 
 interface PreviewMonitorProps {
   isTr: boolean;
@@ -328,6 +362,11 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           100) *
         evaluatedTransition.opacityMultiplier;
 
+  const stageSize = useStageSize(previewStageRef);
+  // Export canvas: `shortEdge * sizeFactor` with a hard 18px floor. Mirror it on the stage so the
+  // preview matches the burned-in caption (min 18 screen px keeps it readable on very small stages).
+  const stageShortEdge = Math.max(stageSize.w, stageSize.h);
+
   const startSplitHandleDrag = (e: React.PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -476,6 +515,20 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 playsInline
                 preload="auto"
                 poster={TRANSPARENT_POSTER}
+                onLoadStart={() => {
+                  // FIRST FRAME: the element shows `poster` (a transparent GIF) until decode reaches
+                  // readyState >= HAVE_CURRENT_DATA. On Android WebView, a recreated <video> (same
+                  // element identity across trackVisibility / project switches) can sit at
+                  // readyState 1 - 2 with a valid frame and stay blank until a seek lands. Snap to
+                  // the first frame once decode completes.
+                  const el = videoRef.current;
+                  if (!el) return;
+                  const reveal = () => {
+                    el.removeEventListener('loadeddata', reveal);
+                    if (el.currentTime < 0.05 && !el.seeking) el.currentTime = 0.001;
+                  };
+                  el.addEventListener('loadeddata', reveal);
+                }}
                 onClick={() => {
                   if (!freePositionMode) onTogglePlay();
                 }}
@@ -753,7 +806,54 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
 
           {/* Interactive 8-handle / Corner Crop Box */}
           {isCropTabActive && !compareOriginal && (
-            <div className="pointer-events-none absolute inset-0">
+            // Dim only the area AROUND the crop frame. A 9999px box-shadow on the frame itself leaks
+            // past the clipped stage and paints a translucent black layer over the whole editor
+            // (and, in the vertical-flow layout, on top of its own preview video).
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              <div
+                aria-hidden
+                className="pointer-events-none absolute"
+                style={{
+                  left: 0,
+                  top: 0,
+                  width: '100%',
+                  height: `${project.cropBox.y * 100}%`,
+                  background: 'rgba(0, 0, 0, 0.62)',
+                }}
+              />
+              <div
+                aria-hidden
+                className="pointer-events-none absolute"
+                style={{
+                  left: 0,
+                  top: `${(project.cropBox.y + project.cropBox.h) * 100}%`,
+                  width: '100%',
+                  bottom: 0,
+                  background: 'rgba(0, 0, 0, 0.62)',
+                }}
+              />
+              <div
+                aria-hidden
+                className="pointer-events-none absolute"
+                style={{
+                  left: 0,
+                  top: `${project.cropBox.y * 100}%`,
+                  width: `${project.cropBox.x * 100}%`,
+                  height: `${project.cropBox.h * 100}%`,
+                  background: 'rgba(0, 0, 0, 0.62)',
+                }}
+              />
+              <div
+                aria-hidden
+                className="pointer-events-none absolute"
+                style={{
+                  left: `${(project.cropBox.x + project.cropBox.w) * 100}%`,
+                  top: `${project.cropBox.y * 100}%`,
+                  right: 0,
+                  height: `${project.cropBox.h * 100}%`,
+                  background: 'rgba(0, 0, 0, 0.62)',
+                }}
+              />
               <div
                 onPointerDown={(e) => onStartCropDrag(e, 'move')}
                 style={{
@@ -761,7 +861,6 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   top: `${project.cropBox.y * 100}%`,
                   width: `${project.cropBox.w * 100}%`,
                   height: `${project.cropBox.h * 100}%`,
-                  boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.62)',
                 }}
                 className="pointer-events-auto absolute cursor-move border-[1.5px] border-[#F43F5E]"
               >
@@ -844,6 +943,20 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                       ? 50
                       : 84;
                 const isSelectedText = selectedTextId === tItem.id;
+                const textFactor = TEXT_FONT_SIZE_FACTOR[tItem.fontSize] ?? TEXT_FONT_SIZE_FACTOR.md;
+                // Same formula the export canvas uses (VideoEditor.renderSingleTextClipPng).
+                const previewFontPx =
+                  stageShortEdge > 0
+                    ? Math.max(18, Math.round(stageShortEdge * textFactor))
+                    : 0;
+                const captionFont = resolveCaptionFont(tItem.fontFamily);
+                // Export geometry is expressed in multiples of the caption font size
+                // (padX 0.7em, padY 0.42em, radius 0.4em, stroke 2px @58px). Reproduce the same
+                // ratios here instead of Tailwind's fixed px-2.5/py-1 so the preview matches.
+                const padX = Math.round(previewFontPx * 0.7);
+                const padY = Math.round(previewFontPx * 0.42);
+                const radius = Math.round(previewFontPx * 0.4);
+                const strokePx = previewFontPx > 0 ? (Math.max(2, tItem.strokeWidth * 2) / 58) * previewFontPx : 0;
                 return (
                   <div
                     key={tItem.id}
@@ -862,7 +975,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                       top: `${topPct}%`,
                       transform: 'translate(-50%, -50%)',
                     }}
-                    className={`absolute max-w-[90%] ${
+                    className={`absolute max-w-[86%] ${
                       freePositionMode
                         ? `pointer-events-auto cursor-move touch-none rounded-lg p-0.5 ${
                             isSelectedText
@@ -875,23 +988,26 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     <span
                       style={{
                         color: tItem.textColor,
-                        fontFamily: tItem.fontFamily,
+                        fontFamily: captionFont.id,
+                        fontWeight: captionFont.weight,
+                        letterSpacing: captionFont.tracking ? `${captionFont.tracking}em` : undefined,
+                        textTransform: captionFont.uppercase ? 'uppercase' : undefined,
                         backgroundColor: tItem.bgEnabled ? tItem.bgColor : 'transparent',
+                        padding: `${padY}px ${padX}px`,
+                        borderRadius: `${radius}px`,
+                        // Scale the stroke with the stage instead of pinning it to 1 CSS px: the old
+                        // fixed 1px burned ~half a pixel into each glyph and turned a 14px caption
+                        // into an unreadable smear on phones.
                         WebkitTextStroke:
-                          tItem.strokeWidth > 0
-                            ? `${tItem.strokeWidth}px ${tItem.strokeColor}`
+                          tItem.strokeWidth > 0 && strokePx > 0
+                            ? `${Math.max(0.5, strokePx).toFixed(2)}px ${tItem.strokeColor}`
                             : undefined,
                         textShadow: tItem.shadowEnabled ? '0 2px 6px rgba(0,0,0,0.85)' : 'none',
+                        ...(previewFontPx > 0
+                          ? {fontSize: `${previewFontPx}px`, lineHeight: 1.26}
+                          : {}),
                       }}
-                      className={`block whitespace-pre-line break-words rounded-md px-2.5 py-1 text-center font-extrabold tracking-tight ${
-                        tItem.fontSize === 'sm'
-                          ? 'text-xs'
-                          : tItem.fontSize === 'lg'
-                            ? 'text-lg'
-                            : tItem.fontSize === 'xl'
-                              ? 'text-xl'
-                              : 'text-sm'
-                      }`}
+                      className="block whitespace-pre-line break-words text-center"
                     >
                       {tItem.text}
                     </span>

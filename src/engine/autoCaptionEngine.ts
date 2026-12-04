@@ -6,6 +6,7 @@ import {
   getClipTrackIndex,
   snapToFrame,
 } from './videoTimelineEngine';
+import {CAPTION_FONTS} from './textFonts';
 
 export type CaptionStylePresetId = 'classic' | 'reels' | 'highlight' | 'cinema';
 export type CaptionDensityMode = 'standard' | 'short';
@@ -259,7 +260,7 @@ export function getCaptionStylePatch(
 > {
   if (preset === 'reels') {
     return {
-      fontFamily: 'Inter, system-ui, sans-serif',
+      fontFamily: CAPTION_FONTS[0].id,
       fontSize: 'lg',
       textColor: '#FFFFFF',
       bgEnabled: false,
@@ -276,7 +277,7 @@ export function getCaptionStylePatch(
   }
   if (preset === 'cinema') {
     return {
-      fontFamily: 'Inter, system-ui, sans-serif',
+      fontFamily: CAPTION_FONTS[0].id,
       fontSize: 'md',
       textColor: '#F8FAFC',
       bgEnabled: false,
@@ -293,7 +294,7 @@ export function getCaptionStylePatch(
   }
   if (preset === 'highlight') {
     return {
-      fontFamily: 'Inter, system-ui, sans-serif',
+      fontFamily: CAPTION_FONTS[0].id,
       fontSize: 'lg',
       textColor: '#FACC15',
       bgEnabled: false,
@@ -310,7 +311,7 @@ export function getCaptionStylePatch(
   }
   // classic broadcast / studio box
   return {
-    fontFamily: 'Inter, system-ui, sans-serif',
+    fontFamily: CAPTION_FONTS[0].id,
     fontSize: 'md',
     textColor: '#FFFFFF',
     bgEnabled: true,

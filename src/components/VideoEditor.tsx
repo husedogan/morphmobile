@@ -57,6 +57,7 @@ import {
   resolveLauncherLabelPrefs,
 } from './ExperimentalToolLauncher';
 import {isNativeApp} from '../engine/nativeBridge';
+import {CAPTION_FONTS, resolveCaptionFont} from '../engine/textFonts';
 import {applyScreenOrientationPref} from '../engine/morphEnginesBridge';
 import {loadPrefs} from '../engine/libraryDb';
 import {
@@ -473,12 +474,7 @@ const TRANSITION_OPTIONS: {id: ClipTransitionType; labelTr: string; labelEn: str
   {id: 'wipe', labelTr: 'Wipe', labelEn: 'Wipe'},
 ];
 
-const TEXT_FONTS = [
-  {id: 'Inter, system-ui, sans-serif', label: 'Inter / SF Pro'},
-  {id: 'Georgia, serif', label: 'Serif Classic'},
-  {id: 'Impact, sans-serif', label: 'Impact Bold'},
-  {id: 'monospace', label: 'Mono Code'},
-];
+const TEXT_FONTS = CAPTION_FONTS.map((f) => ({id: f.id, label: f.label}));
 
 const TEXT_COLORS = ['#FFFFFF', '#FDE047', '#E94F78', '#38BDF8', '#34D399', '#FB923C', '#101114'];
 
@@ -628,6 +624,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const preferredAudioRowRef = useRef<number | null>(null);
   const hasInitializedMetadataRef = useRef<boolean>(false);
   const pendingSourceSeekRef = useRef<{time: number; autoplay: boolean} | null>(null);
+  // SEAM RE-ENTRY LOCK: after crossing a V1 seam we set currentTime + setPlayhead ASYNC. Until the
+  // render lands, `activeTimelineClip` still maps to the outgoing clip, so the very next
+  // `timeupdate` can re-enter the branch and re-issue the same seek. On 3+ clip timelines that
+  // produced a seek storm (`seeking@1.367 -> seeked@1.367 ...`) and pinned playback at the seam.
+  // The lock ignores timeupdates for one async tick after a seam hop.
+  const seamHopLockRef = useRef(false);
+  const seamHopLockTimerRef = useRef<number | null>(null);
+  // Blob URL adopted for the currently loaded saved project. Kept in a ref (not just state) so
+  // rapid open→open cycles always revoke the previous one; the old owners were only reachable
+  // through a stale closure inside the [relinkedVideoUrl] cleanup effect, leaking (and reviving)
+  // projects' source URLs and making "rebind on open" intermittently fall back to the launch file.
+  const pendingRelinkSrcRef = useRef<string | null>(null);
   const pinchStartDistRef = useRef<number | null>(null);
   const externalAudioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -1196,6 +1204,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     registerMediaAssetBlob(PRIMARY_MEDIA_ID, file.file, file.name);
     const url = URL.createObjectURL(file.file);
     setVideoUrl(url);
+    // Drop any blob URL adopted by a previously opened saved project: it belonged to THAT project's
+    // bundled source and would otherwise be revived by the unmount cleanup during the next load.
+    if (pendingRelinkSrcRef.current) {
+      if (pendingRelinkSrcRef.current !== url) URL.revokeObjectURL(pendingRelinkSrcRef.current);
+      pendingRelinkSrcRef.current = null;
+    }
     setRelinkedVideoUrl(null);
     const cached = getCachedProxyUrl(file, '540') ?? getCachedProxyUrl(file, '720');
     setProxyUrl(cached?.url ?? null);
@@ -1206,9 +1220,34 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   useEffect(() => {
     return () => {
-      if (relinkedVideoUrl) URL.revokeObjectURL(relinkedVideoUrl);
+      // Real project URLs are owned by pendingRelinkSrcRef (replaced on every load / unmount);
+      // revoking them on the dependency change could hit a URL that the current render still uses.
+      // Cleanup keeps only the pre-existing 'URL.revokeObjectURL(relinkedVideoUrl)' behaviour for
+      // cases where the caller replaced the value.
+      if (!relinkedVideoUrl) return;
+      if (pendingRelinkSrcRef.current === relinkedVideoUrl) return;
+      try {
+        URL.revokeObjectURL(relinkedVideoUrl);
+      } catch {
+        // Ignore
+      }
     };
   }, [relinkedVideoUrl]);
+
+  // The project source URL lives in a ref; drop it when the editor unmounts.
+  useEffect(() => {
+    return () => {
+      const src = pendingRelinkSrcRef.current;
+      pendingRelinkSrcRef.current = null;
+      if (src) {
+        try {
+          URL.revokeObjectURL(src);
+        } catch {
+          // Ignore
+        }
+      }
+    };
+  }, []);
 
   // Revoke all imported external audio & voiceover Blob URLs on editor unmount
   useEffect(() => {
@@ -1672,7 +1711,36 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const handleTimeUpdate = () => {
     const v = videoRef.current;
     if (!v || !isPlaying || isInGap) return;
-    const currentClip = activeTimelineClip;
+    // A seam hop already scheduled setPlayhead/currentTime; swallow updates until it lands.
+    if (seamHopLockRef.current) return;
+    // GUARD: On a seam the playhead jumps to the next clip's timelineStart while the <video>
+    // still holds the previous clip's sourceEnd. activeTimelineClip is derived from playhead, so
+    // it flips to the NEXT clip at that instant — srcTime is then BELOW nextClip.sourceStart and
+    // srcTime >= currentClip.sourceEnd can never become true again, freezing every V1 split at
+    // the seam (playhead pinned, stale seek storm). The element's own source range is the ground
+    // truth: pick any main clip whose [sourceStart, sourceEnd] contains currentTime.
+    const srcNow = v.currentTime;
+    const isInsideSource = (c: TimelineVideoClip) =>
+      srcNow >= c.sourceStart - 0.003 && srcNow <= c.sourceEnd + 0.003;
+    let currentClip = activeTimelineClip;
+    if (currentClip?.isFreezeFrame || currentClip?.reversed) {
+      // Special-clock clips do not advance the element; keep the original branch behaviour.
+    } else if (!currentClip || !isInsideSource(currentClip)) {
+      const srcMatches = project.videoClips
+        .filter((c) => !isClipPipOverlay(c) && !c.isFreezeFrame && isInsideSource(c))
+        .sort((a, b) => a.timelineStart - b.timelineStart);
+      const mapped = timelineToSourceTime(project.videoClips, playhead, 0);
+      currentClip =
+        srcMatches.find((c) => c.id === mapped.clip?.id) ?? srcMatches[0] ?? mapped.clip ?? null;
+      if (
+        !currentClip ||
+        srcNow < currentClip.sourceStart - 0.003 ||
+        srcNow > currentClip.sourceEnd + 0.003
+      ) {
+        // Never rewrite currentTime from a clip the element is not sitting in.
+        return;
+      }
+    }
     if (!currentClip || currentClip.isFreezeFrame || currentClip.reversed) return;
     if (project.effectMode === 'boomerang' && boomerangPhaseRef.current === 'backward') return;
 
@@ -3195,13 +3263,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         trackRow: assignedRow,
         timelineStart: start,
         durationSec: dur,
-        fontFamily: 'Inter, system-ui, sans-serif',
+        fontFamily: CAPTION_FONTS[0].id,
         fontSize: 'md',
         textColor: '#FFFFFF',
-        bgEnabled: true,
-        bgColor: 'rgba(16,17,20,0.75)',
+        // Clean broadcast look by default: heavy 800 weight + soft shadow instead of the old
+        // opaque grey box, which read as a "template" watermark on real footage. Both the box
+        // and the outline stay available in the inspector.
+        bgEnabled: false,
+        bgColor: 'rgba(9,10,12,0.62)',
         strokeColor: '#000000',
-        strokeWidth: 1,
+        strokeWidth: 0,
         shadowEnabled: true,
         align: 'center',
         posY: 'bottom',
@@ -3952,12 +4023,43 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const handleLoadProject = async (summary: SavedNleProjectSummary) => {
     const loaded = await loadNleProjectIdb(summary.projectId);
     const nextState = loaded?.state ?? summary.state;
+    // RELINK GUARD: the editor was opened with some [file] and its blob URL is the PRIMARY_MEDIA_ID
+    // source. Opening a saved project used to swap only the timeline state (clips still point at
+    // sourceStart/sourceEnd of the project's own video) while <video> kept playing the file the
+    // editor was launched with. When that file was shorter than the saved clips the seam branch
+    // (`srcTime >= sourceEnd - 0.035`) never fired and playback froze at the wrong video's end.
+    // Rebind the project's bundled source video to PRIMARY_MEDIA_ID so timeline time == element time.
+    if (loaded?.sourceVideoBlob && loaded.sourceVideoBlob.size > 0) {
+      const sourceName =
+        nextState.sourceFileName ||
+        (loaded.sourceVideoBlob instanceof File ? loaded.sourceVideoBlob.name : `${summary.projectName}.mp4`);
+      registerMediaAssetBlob(PRIMARY_MEDIA_ID, loaded.sourceVideoBlob, sourceName);
+      const nextUrl = URL.createObjectURL(loaded.sourceVideoBlob);
+      const prevUrl = pendingRelinkSrcRef.current;
+      pendingRelinkSrcRef.current = nextUrl;
+      if (prevUrl && prevUrl !== nextUrl) URL.revokeObjectURL(prevUrl);
+      setRelinkedVideoUrl(nextUrl);
+      setIsProxyEnabled(false);
+      // A saved project restores its own V1 assets; drop clips stitched into the previous project so
+      // the restored timeline does not inherit another project's media. loadNleProjectIdb has
+      // already re-registered every videoMediaKeys blob, so this only removes stale entries.
+      clearSecondaryMediaBlobs();
+    }
     setProject(nextState);
     setHistory([nextState]);
     setHistoryIdx(0);
     setHasUnsavedChanges(false);
     setSelectedClipId(nextState.videoClips[0]?.id || 'clip-main-1');
     setShowProjectsModal(false);
+    // The restored project's source often loads before its blob URL reaches <video>. That
+    // `loadedmetadata` ran while `initialImportedProject` was still null and rebuilt a fresh
+    // single-clip project from the launch file (Duration "00:00:24"), so the opened timeline existed
+    // only in state. Mark metadata as done and let the already-loaded element stand for the project
+    // source; handleLoadedMetadata only re-applies a pending seek from here on.
+    hasInitializedMetadataRef.current = true;
+    if (typeof nextState.videoClips[0]?.timelineStart === 'number') {
+      setPlayhead(nextState.videoClips[0].timelineStart);
+    }
     notifyStatus(
       loaded && (loaded.restoredAudioCount > 0 || loaded.restoredVideoCount > 0)
         ? tr(
@@ -5314,13 +5416,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               ? 0.092
               : 0.054;
       const fontPx = Math.max(18, Math.round(shortEdge * sizeFactor));
-      ctx.font = `800 ${fontPx}px ${tItem.fontFamily}`;
+      // Resolve through the bundled-font registry so the burned-in captions use exactly the
+      // same face/weight as the preview (before this, the stored family name often resolved to
+      // the Android system font and the export silently disagreed with what the user saw).
+      const captionFont = resolveCaptionFont(tItem.fontFamily);
+      ctx.font = `${captionFont.weight} ${fontPx}px ${captionFont.id}`;
+      if (captionFont.tracking) {
+        ctx.letterSpacing = `${(captionFont.tracking * fontPx).toFixed(2)}px`;
+      }
+      const displayText = captionFont.uppercase ? tItem.text.toUpperCase() : tItem.text;
       ctx.textAlign = tItem.align;
       ctx.textBaseline = 'middle';
 
       // Auto-wrap long lines so captions never clip off the left/right edges
       const maxLinePx = Math.max(160, cw * 0.86);
-      const rawLines = tItem.text.trim().split('\n');
+      const rawLines = displayText.trim().split('\n');
       const lines: string[] = [];
       for (const rl of rawLines) {
         const words = rl.trim().split(/\s+/).filter(Boolean);

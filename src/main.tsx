@@ -3,7 +3,13 @@ import {createRoot} from 'react-dom/client';
 import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import {isNativeApp} from './engine/nativeBridge';
+import {preloadCaptionFonts} from './engine/textFonts';
+import './fonts.css';
 import './index.css';
+
+// The caption/title faces ship inside the bundle; decode them early so the preview and the
+// first canvas-based export never fall back to the Android system font.
+preloadCaptionFonts();
 
 if (isNativeApp()) {
   // Never trap bundled Capacitor Android WebView assets behind a Web Service Worker cache.

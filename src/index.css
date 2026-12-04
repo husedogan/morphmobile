@@ -534,6 +534,24 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-thumb
   background: transparent !important;
 }
 
+/* OVERLAY LEAK: with autoplay disabled, Chromium paints its built-in media overlay (dimmed frame +
+ * start-play-back button) whenever the element loses a user gesture. On Android WebView that
+ * overlay is drawn ABOVE all page content (it is not a DOM node), so it covered the tile, the
+ * timeline and the editor chrome in captures and on device. We never use native controls (the
+ * editor has its own transport), so request the controls-less path in the UA stylesheet too.
+ */
+video.morph-nle-video {
+  -webkit-media-controls: none;
+  -webkit-media-controls-panel: none;
+}
+video.morph-nle-video::-internal-media-controls-overlay-cast-button,
+video.morph-nle-video::-internal-media-controls-overlay-play-button,
+video.morph-nle-video::-internal-media-controls-download-button,
+video.morph-nle-video::-internal-media-controls {
+  display: none !important;
+  opacity: 0 !important;
+}
+
 /* Suppress Android WebView default gray play overlay ONLY on custom VideoEditor NLE video elements */
 video.morph-nle-video::-webkit-media-controls,
 video.morph-nle-video::-webkit-media-controls-enclosure,
