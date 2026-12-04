@@ -1512,10 +1512,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     return Math.max(0.5, Number(maxEnd.toFixed(4)));
   }, [project.videoClips, project.audioClips, project.textClips, duration]);
 
-  // Decoupled timeline canvas span: shrinking a clip to 0.15s NEVER collapses the ruler or traps the clip!
+  // Decoupled timeline canvas span: shrinking a clip to 0.15s NEVER collapses the ruler or traps the clip.
+  // The span must follow the REAL content: a fixed 8s/10s floor used to lay a 5s project across a
+  // 10s ruler (ruler showed 00:00..00:10 while the video ended at 00:05), so every clip looked half
+  // size and its right edge sat mid-screen, making over-drags very easy.
   const canvasDuration = useMemo(() => {
-    const srcSpan = Math.max(duration || 10, 8);
-    return Math.max(srcSpan * 1.2, totalTimelineDur + Math.max(4, srcSpan * 0.35), 10);
+    const contentSpan = Math.max(0.5, totalTimelineDur, duration || 0);
+    // ~10% breathing room (min 0.5s) so the last clip edge stays grabbable at the right edge.
+    const padding = Math.max(0.5, contentSpan * 0.1);
+    return Math.max(2, Number((contentSpan + padding).toFixed(2)));
   }, [duration, totalTimelineDur]);
 
   const selectedClip: TimelineVideoClip | undefined = useMemo(
@@ -4488,7 +4493,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       initRow = getClipTrackIndex(vc);
       const mediaId = getClipMediaId(vc);
       const assetMeta = (project.mediaAssets || []).find((m) => m.id === mediaId);
-      maxSrcDur = Math.max(assetMeta?.durationSec || duration || 10, vc.sourceEnd);
+      // The source limit MUST come from the real asset duration. Allowing vc.sourceEnd to raise it
+      // meant one over-extended clip permanently raised the ceiling, so dragging kept inflating
+      // the total timeline (5s clip -> 7s -> 8s...). Freeze frames are handled inside
+      // trimVideoClipHandle and are allowed to overrun.
+      const assetDur = Number(assetMeta?.durationSec);
+      const fallbackDur = Number(duration);
+      const realDur =
+        Number.isFinite(assetDur) && assetDur > 0
+          ? assetDur
+          : Number.isFinite(fallbackDur) && fallbackDur > 0
+            ? fallbackDur
+            : vc.sourceEnd;
+      maxSrcDur = realDur;
     } else if (
       (mode === 'move-text' || mode === 'trim-text-left' || mode === 'trim-text-right') &&
       targetId
@@ -4621,7 +4638,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
         if (mode === 'move-video' && targetId) {
           // Dragging DOWN (+dy) moves V1 -> V2 -> V3... (below V1); dragging UP (-dy) moves back toward V1!
-          const rowDelta = Math.abs(dy) < 20 ? 0 : Math.round(dy / 38);
+          // Lane pitch follows the real row height (52px on phones); a stale 38px divisor made a
+          // half-row drag jump a row and a deliberate drag feel unresponsive.
+          const rowPitch = 52;
+          const rowDelta = Math.abs(dy) < rowPitch * 0.5 ? 0 : Math.round(dy / rowPitch);
           const nextTrack = Math.max(0, Math.min(maxPipRowIndex, initRow + rowDelta));
           setActiveDragLaneHint({kind: 'video', row: nextTrack});
           setProject((prev) => ({
@@ -5474,9 +5494,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (wm.mode === 'image' && resolvedImgSrc) {
       loadedImg = await new Promise<HTMLImageElement | null>((resolve) => {
         const img = new Image();
+        let settled = false;
+        const done = (value: HTMLImageElement | null) => {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        };
         img.crossOrigin = 'anonymous';
-        img.onload = () => resolve(img);
-        img.onerror = () => resolve(null);
+        img.onload = () => done(img);
+        img.onerror = () => done(null);
+        // An unreachable watermark asset must not hang the export forever.
+        window.setTimeout(() => done(null), 4000);
         img.src = resolvedImgSrc;
       });
       if (!loadedImg) return '';
@@ -5663,8 +5691,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (isPreparingExport) return;
     setIsPreparingExport(true);
     try {
-      const wmPng =
-        action === 'export' || action === 'snapshot' ? await buildWatermarkPngDataUrl() : '';
+      let wmPng = '';
+      if (action === 'export' || action === 'snapshot') {
+        try {
+          wmPng = (await buildWatermarkPngDataUrl()) || '';
+        } catch {
+          // A failed watermark layer must never block the actual render.
+          wmPng = '';
+        }
+      }
       const payload = buildPayload(action, wmPng || undefined);
       setShowExportConfirm(false);
       onExport(payload);

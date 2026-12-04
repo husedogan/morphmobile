@@ -2370,9 +2370,20 @@ async function runLocalFfmpegToolInternal(
               outFile,
             ]);
             if (signal?.aborted) throw new Error('Cancelled');
-            if (rc !== 0) throw new Error('Video düzenlemesi dışa aktarılamadı.');
+            // QA-DIAG (temporary): surface the real rc/log so silent exports are impossible.
+            console.warn(
+              '[QA-DIAG] export rc=' + rc + ' outFile=' + outFile + ' logTail=' +
+                JSON.stringify(studioLogTail.slice(-8))
+            );
+            if (rc !== 0) {
+              throw new Error(
+                describeFfmpegFailure(studioLogTail, 'Video düzenlemesi dışa aktarılamadı.')
+              );
+            }
           }
         }
+        // QA-DIAG (temporary): reached the end of the primary render pass.
+        console.warn('[QA-DIAG] primary pass finished; overlays=' + v2OverlaySegments.length + ' outFile=' + outFile);
 
         // Real Multi-Layer V2–V5 Overlay / Picture-in-Picture & Overlapping Normal Layer Compositing Pass
         if (!isGif && v2OverlaySegments.length > 0) {

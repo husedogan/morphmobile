@@ -491,7 +491,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     }
   };
 
-  const safeCanvasDur = Math.max(4, canvasDuration, totalTimelineDur);
+  // Follow the real content; a hard 4s floor on a 1s clip would waste 3/4 of the ruler width.
+  const safeCanvasDur = Math.max(0.5, canvasDuration, totalTimelineDur);
   const safeSourceDur = Math.max(0.2, sourceDuration || totalTimelineDur || 10);
   const playheadPct = Math.min(100, Math.max(0, (playhead / safeCanvasDur) * 100));
 
@@ -685,7 +686,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   }, [timelineTrackRef, timelineScrollRef, timelineZoom, isPortraitMode, isCompactLandscape]);
 
   const v1LaneHeightPx = isCompactLandscape ? 36 : 52;
-  const pipLaneHeightPx = isCompactLandscape ? 26 : 38;
+  // Overlay (V2+) video rows use the SAME lane height as V1 — moving a clip down must not shrink it.
+  const pipLaneHeightPx = v1LaneHeightPx;
 
   // Request clip-specific visible multi-frame filmstrip tiles responsive to trim, split, zoom, scroll & media source
   useEffect(() => {
@@ -2235,7 +2237,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             {v1Clips.map((clip, clipIdx) => {
               const dur = clipTimelineDuration(clip);
               const leftPct = (clip.timelineStart / safeCanvasDur) * 100;
-              const widthPct = Math.max(5.5, (dur / safeCanvasDur) * 100);
+              // Width follows the REAL duration. The old 5.5% floor widened a 0.17s clip to ~22px
+              // (its true width is ~6px) and left both trim handles on top of each other. The floor
+              // now only guarantees room for the two trim handles.
+              const widthPct = Math.max((12 / Math.max(1, trackWidthPx)) * 100, (dur / safeCanvasDur) * 100);
+              // Pixel width of the rendered card (after the left/right clamping used in style below).
+              const renderedWidthPx =
+                (Math.min(100 - Math.max(0, leftPct), widthPct) / 100) * trackWidthPx;
               const isSelected = selectedLayerType === 'video' && selectedClip?.id === clip.id;
               const mediaId = getClipMediaId(clip);
               const isSecondarySource = mediaId !== PRIMARY_MEDIA_ID;
@@ -2338,33 +2346,46 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       </div>
                     )}
 
+                    {/* Trim handles: a fixed 20px handle on a short clip made the left and right
+                        handles overlap completely, so the right edge could never be grabbed again.
+                        Cap both the handle width AND its hit-area bleed by the real card width; the
+                        right handle stays on top so "extend back" always wins in the overlap zone. */}
                     {/* Wide Tactile "<" Left Trim Handle */}
                     <div
                       onPointerDown={(e) => onStartTimelineDrag(e, 'trim-left', clip.id)}
-                      className={`absolute inset-y-0 left-0 z-20 flex w-5 cursor-ew-resize touch-none items-center justify-center transition-colors after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] ${
+                      style={{
+                        width: `min(20px, max(4px, ${renderedWidthPx / 2}px))`,
+                        minWidth: 0,
+                      }}
+                      className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden transition-colors after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-1.5'} ${
                         isSelected
                           ? 'bg-[#F43F5E] text-white'
                           : 'bg-white/15 text-white/75 hover:bg-white/30'
                       }`}
                     >
-                      <ChevronLeft className="h-3.5 w-3.5 stroke-[3]" />
+                      <ChevronLeft className="h-3.5 w-3.5 shrink-0 stroke-[3]" />
                     </div>
 
                     {/* Wide Tactile ">" Right Trim Handle */}
                     <div
                       onPointerDown={(e) => onStartTimelineDrag(e, 'trim-right', clip.id)}
-                      className={`absolute inset-y-0 right-0 z-20 flex w-5 cursor-ew-resize touch-none items-center justify-center transition-colors after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] ${
+                      style={{
+                        width: `min(20px, max(4px, ${renderedWidthPx / 2}px))`,
+                        minWidth: 0,
+                      }}
+                      className={`absolute inset-y-0 right-0 z-30 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden transition-colors after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-1.5'} ${
                         isSelected
                           ? 'bg-[#F43F5E] text-white'
                           : 'bg-white/15 text-white/75 hover:bg-white/30'
                       }`}
                     >
-                      <ChevronRight className="h-3.5 w-3.5 stroke-[3]" />
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 stroke-[3]" />
                     </div>
                   </div>
 
-                  {/* Interactive Cut Seam Transition Marker between touching V1 clips */}
-                  {isTouchingPrev && (
+                  {/* Interactive Cut Seam Transition Marker between touching V1 clips.
+                      Hidden on very short clips: a 20px marker would cover the trim handles. */}
+                  {isTouchingPrev && renderedWidthPx >= 40 && (
                     <button
                       type="button"
                       onPointerDown={(e) => e.stopPropagation()}
@@ -2378,7 +2399,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           ? `${clip.transitionIn.toUpperCase()} (${clip.transitionDurationSec.toFixed(1)}s)`
                           : tr('Video Geçiş Efekti Ekle', 'Add Video Cut Transition')
                       }
-                      className={`absolute top-1/2 z-30 flex h-5.5 w-5.5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md transition-transform active:scale-90 ${
+                      className={`absolute top-1/2 z-10 flex h-5.5 w-5.5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md transition-transform active:scale-90 ${
                         clip.transitionIn !== 'none'
                           ? 'border-[#F43F5E] bg-[#281018] text-[#FB7185]'
                           : 'border-white/40 bg-[#141418] text-white/90 hover:border-[#F43F5E] hover:text-[#FB7185]'
@@ -2411,7 +2432,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               <div
                 key={`pip-row-${pipTrackIdx}`}
                 className={`relative rounded-lg transition-all ${
-                  isCompactLandscape ? 'h-7' : 'h-10'
+                  isCompactLandscape ? 'h-9' : 'h-13'
                 } ${
                   isDropTarget
                     ? 'bg-[#A855F7]/22 ring-1 ring-[#C084FC]'
@@ -2462,7 +2483,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 {rowClips.map((clip, idx) => {
                   const dur = clipTimelineDuration(clip);
                   const leftPct = (clip.timelineStart / safeCanvasDur) * 100;
-                  const widthPct = Math.max(5.5, (dur / safeCanvasDur) * 100);
+                  const widthPct = Math.max((12 / Math.max(1, trackWidthPx)) * 100, (dur / safeCanvasDur) * 100);
+                  const renderedWidthPx =
+                    (Math.min(100 - Math.max(0, leftPct), widthPct) / 100) * trackWidthPx;
                   const isSelected = selectedLayerType === 'video' && selectedClip?.id === clip.id;
                   const isPip = isClipPipOverlay(clip);
                   const assetThumb = assetThumbMap.get(getClipMediaId(clip));
@@ -2557,7 +2580,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         )}
                         <div
                           onPointerDown={(e) => onStartTimelineDrag(e, 'trim-left', clip.id)}
-                          className={`absolute inset-y-0 left-0 z-20 flex w-4.5 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${
+                          style={{width: `min(18px, max(4px, ${renderedWidthPx / 2}px))`}}
+                          className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${
                             isPip
                               ? isSelected
                                 ? 'bg-[#C084FC] text-black'
@@ -2567,11 +2591,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                                 : 'bg-white/20 text-white'
                           }`}
                         >
-                          <ChevronLeft className="h-3 w-3 stroke-[3]" />
+                          <ChevronLeft className="h-3 w-3 shrink-0 stroke-[3]" />
                         </div>
                         <div
                           onPointerDown={(e) => onStartTimelineDrag(e, 'trim-right', clip.id)}
-                          className={`absolute inset-y-0 right-0 z-20 flex w-4.5 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${
+                          style={{width: `min(18px, max(4px, ${renderedWidthPx / 2}px))`}}
+                          className={`absolute inset-y-0 right-0 z-30 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${
                             isPip
                               ? isSelected
                                 ? 'bg-[#C084FC] text-black'
@@ -2581,11 +2606,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                                 : 'bg-white/20 text-white'
                           }`}
                         >
-                          <ChevronRight className="h-3 w-3 stroke-[3]" />
+                          <ChevronRight className="h-3 w-3 shrink-0 stroke-[3]" />
                         </div>
                       </div>
 
-                      {isTouchingPrev && (
+                      {isTouchingPrev && renderedWidthPx >= 40 && (
                         <button
                           type="button"
                           onPointerDown={(e) => e.stopPropagation()}
@@ -2594,7 +2619,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             onOpenSeamTransition('video', clip.id);
                           }}
                           style={{left: `${Math.min(98, Math.max(2, leftPct))}%`}}
-                          className={`absolute top-1/2 z-30 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md ${
+                          className={`absolute top-1/2 z-10 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md ${
                             clip.transitionIn !== 'none'
                               ? 'border-[#C084FC] bg-[#24123D] text-[#E9D5FF]'
                               : 'border-white/35 bg-[#141418] text-white/85 hover:border-[#C084FC]'

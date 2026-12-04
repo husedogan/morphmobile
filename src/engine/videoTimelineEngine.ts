@@ -925,6 +925,44 @@ export function trimVideoClipHandle(
     .sort((a, b) => a.timelineStart - b.timelineStart);
   const v2Clips = updated.filter((c) => getClipTrackIndex(c) >= 1);
 
+  // Extending a clip on the right must NOT push its neighbour to the right: that silently grows
+  // the whole timeline (a 5s project turned into 7s+). Instead the extension stops where the
+  // neighbour begins, so cutting a 10s video in half keeps 5s + 5s forever.
+  const movedIndex = v1Sorted.findIndex((c) => c.id === clipId);
+  if (movedIndex >= 0) {
+    const moved = v1Sorted[movedIndex];
+    const updatedMoved = updated.find((c) => c.id === clipId)!;
+    if (side === 'right' && movedIndex + 1 < v1Sorted.length) {
+      const nextStart = v1Sorted[movedIndex + 1].timelineStart;
+      const speed = Math.max(0.25, updatedMoved.speed || 1);
+      const maxEnd = moved.timelineStart + Math.max(minDur, (nextStart - moved.timelineStart));
+      if (moved.timelineStart + clipTimelineDuration(moved) > maxEnd + 0.001) {
+        const allowedSourceSpan = Math.max(minDur, (maxEnd - moved.timelineStart) * speed);
+        const cappedEnd = snapToFrame(
+          Math.max(updatedMoved.sourceStart + minDur, updatedMoved.sourceStart + allowedSourceSpan),
+          fps
+        );
+        v1Sorted[movedIndex] = {...moved, sourceEnd: Math.min(updatedMoved.sourceEnd, cappedEnd)};
+      }
+    }
+    if (side === 'left' && movedIndex > 0) {
+      const prevEnd = clipTimelineEnd(v1Sorted[movedIndex - 1]);
+      if (moved.timelineStart < prevEnd - 0.001) {
+        const speed = Math.max(0.25, updatedMoved.speed || 1);
+        const backSec = (prevEnd - moved.timelineStart) * speed;
+        const cappedStart = snapToFrame(
+          Math.min(updatedMoved.sourceEnd - minDur, updatedMoved.sourceStart + backSec),
+          fps
+        );
+        v1Sorted[movedIndex] = {
+          ...moved,
+          sourceStart: Math.max(updatedMoved.sourceStart, cappedStart),
+          timelineStart: prevEnd,
+        };
+      }
+    }
+  }
+
   let prevEnd = 0;
   const resolvedV1 = v1Sorted.map((c, idx) => {
     const start = idx === 0 ? Math.max(0, snapToFrame(c.timelineStart, fps)) : Math.max(prevEnd, snapToFrame(c.timelineStart, fps));
