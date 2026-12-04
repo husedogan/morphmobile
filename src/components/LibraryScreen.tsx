@@ -1087,7 +1087,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             items={filterTabs}
             activeId={filter}
             onChange={setFilter}
-            className="sm:inline-flex sm:w-auto sm:gap-1.5"
+            className="md:inline-flex md:w-auto md:gap-1.5"
           />
 
           <div className="flex items-center gap-2">

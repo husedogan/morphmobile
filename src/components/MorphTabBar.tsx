@@ -121,7 +121,10 @@ export function MorphTabBar<T extends string = string>({
       const activeBtn = btnRefs.current[activeId];
       if (!track || !activeBtn) return;
       const trackWidth = track.clientWidth;
-      if (track.scrollWidth <= trackWidth + 1) return;
+      if (track.scrollWidth <= trackWidth + 1) {
+        if (track.scrollLeft !== 0) track.scrollLeft = 0;
+        return;
+      }
       const btnLeft = activeBtn.offsetLeft;
       const btnRight = btnLeft + activeBtn.offsetWidth;
       const pad = 12;
@@ -150,7 +153,7 @@ export function MorphTabBar<T extends string = string>({
       window.cancelAnimationFrame(raf);
       if (settleTimer !== undefined) window.clearTimeout(settleTimer);
     };
-  }, [activeId, effectiveTransitionMode]);
+  }, [activeId, items.length, effectiveTransitionMode]);
 
   const trackStyle: React.CSSProperties | undefined = customTheme
     ? {
@@ -159,14 +162,23 @@ export function MorphTabBar<T extends string = string>({
       }
     : undefined;
 
+  const isCrowded = !alwaysShowLabels && items.length >= 6;
+  const wideExpand = expandAllOnWide && !alwaysShowLabels;
+
   return (
     <div
       ref={trackRef}
       role="tablist"
       aria-label={ariaLabel}
       style={trackStyle}
-      className={`morph-tabbar-track no-scrollbar relative flex flex-nowrap items-center justify-between gap-1 overflow-x-auto rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1.5 ${
-        fullWidthOnDesktop || alwaysShowLabels ? 'w-full' : 'w-full sm:w-auto'
+      className={`morph-tabbar-track no-scrollbar relative flex max-w-full flex-nowrap items-center justify-between overflow-x-auto rounded-2xl border border-[var(--line)] bg-[var(--inset)] ${
+        isCrowded ? 'gap-0.5 p-1 md:gap-1 md:p-1.5' : 'gap-1 p-1.5'
+      } ${
+        fullWidthOnDesktop || alwaysShowLabels
+          ? 'w-full'
+          : isCrowded
+            ? 'w-full md:w-auto'
+            : 'w-full sm:w-auto'
       } ${className}`}
     >
       {items.map((item) => {
@@ -175,6 +187,36 @@ export function MorphTabBar<T extends string = string>({
         const badgePresent =
           item.badge !== undefined && item.badge !== null && String(item.badge).length > 0;
         const showLabelNow = active || alwaysShowLabels;
+
+        const buttonSizeClasses = alwaysShowLabels
+          ? 'min-h-[46px] flex-1 shrink-0 px-2.5 sm:px-3.5'
+          : active
+            ? `${dense ? 'min-h-[44px]' : 'min-h-[48px]'} shrink-0 ${
+                dense
+                  ? isCrowded
+                    ? 'px-2.5 md:px-3'
+                    : 'px-3'
+                  : isCrowded
+                    ? 'px-2.5 md:px-3.5'
+                    : 'px-3.5'
+              } ${
+                items.length === 1
+                  ? 'flex-1'
+                  : fullWidthOnDesktop
+                    ? isCrowded
+                      ? 'md:flex-1'
+                      : 'sm:flex-1'
+                    : ''
+              }`
+            : `${dense ? 'min-h-[44px]' : 'min-h-[48px]'} flex-1 basis-0 ${
+                badgePresent ? 'min-w-[36px] px-1' : 'min-w-[28px] px-0.5'
+              } ${
+                wideExpand
+                  ? isCrowded
+                    ? `${fullWidthOnDesktop ? 'md:flex-1' : 'md:flex-none'} md:basis-auto md:shrink-0 md:min-w-0 ${dense ? 'md:px-3' : 'md:px-3.5'}`
+                    : `${fullWidthOnDesktop ? 'sm:flex-1' : 'sm:flex-none'} sm:basis-auto sm:shrink-0 sm:min-w-0 ${dense ? 'sm:px-3' : 'sm:px-3.5'}`
+                  : ''
+              }`;
 
         return (
           <button
@@ -202,17 +244,7 @@ export function MorphTabBar<T extends string = string>({
                   : {color: customTheme.muted}
                 : {}),
             }}
-            className={`relative flex shrink-0 items-center justify-center rounded-xl py-2 text-xs font-semibold whitespace-nowrap break-normal [word-break:normal] [overflow-wrap:normal] [hyphens:none] focus:outline-none active:scale-[0.97] ${
-              alwaysShowLabels
-                ? 'min-h-[46px] flex-1 px-2.5 sm:px-3.5'
-                : dense
-                  ? active
-                    ? 'min-h-[44px] px-3'
-                    : `min-h-[44px] min-w-[42px] px-2 ${expandAllOnWide ? 'sm:px-3' : ''}`
-                  : active
-                    ? 'min-h-[48px] px-3.5'
-                    : `min-h-[48px] min-w-[44px] px-2.5 ${expandAllOnWide ? 'sm:px-3.5' : ''}`
-            } ${!alwaysShowLabels && (items.length === 1 ? 'flex-1' : fullWidthOnDesktop ? 'sm:flex-1' : '')} ${
+            className={`relative flex items-center justify-center rounded-xl py-2 text-xs font-semibold whitespace-nowrap break-normal [word-break:normal] [overflow-wrap:normal] [hyphens:none] focus:outline-none active:scale-[0.97] ${buttonSizeClasses} ${
               active
                 ? customTheme
                   ? 'border shadow-sm'
@@ -228,8 +260,10 @@ export function MorphTabBar<T extends string = string>({
 
             <span
               className={`grid items-center [grid-template-columns:var(--tab-cols)] ml-[var(--tab-ml)] opacity-[var(--tab-op)] ${
-                expandAllOnWide && !alwaysShowLabels
-                  ? 'sm:[--tab-cols:1fr] sm:[--tab-ml:0.45rem] sm:[--tab-op:1]'
+                wideExpand
+                  ? isCrowded
+                    ? 'md:[--tab-cols:1fr] md:[--tab-ml:0.45rem] md:[--tab-op:1]'
+                    : 'sm:[--tab-cols:1fr] sm:[--tab-ml:0.45rem] sm:[--tab-op:1]'
                   : ''
               }`}
               style={{
@@ -247,7 +281,13 @@ export function MorphTabBar<T extends string = string>({
             {badgePresent && (
               <span
                 className={`font-mono-num shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-                  showLabelNow || expandAllOnWide ? 'ml-1.5' : 'ml-1'
+                  showLabelNow
+                    ? 'ml-1.5'
+                    : wideExpand
+                      ? isCrowded
+                        ? 'ml-1 md:ml-1.5'
+                        : 'ml-1 sm:ml-1.5'
+                      : 'ml-1'
                 } ${
                   active
                     ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'

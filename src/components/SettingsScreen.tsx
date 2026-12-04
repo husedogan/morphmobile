@@ -1718,7 +1718,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         activeId={category}
         onChange={selectCategory}
         transitionMode={prefs.expTabTransition ?? 'instant'}
-        className="mt-4 sm:inline-flex sm:w-auto sm:gap-1.5"
+        className="mt-4 md:inline-flex md:w-auto md:gap-1.5"
       />
 
       {/* CATEGORY STUDIO: VIDEO, AUDIO, IMAGE DEFAULTS & WORKFLOW */}
