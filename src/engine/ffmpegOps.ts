@@ -1411,44 +1411,150 @@ async function runLocalFfmpegToolInternal(
 
       const extraInputs = hasOverlayPng ? ['-i', 'overlay.png'] : [];
 
-      // Action 1: Capture current frame snapshot
+      // Action 1: Capture current frame snapshot (lightweight geometry-only graph + canvas fallback to avoid wasm OOM on 1080x1920+)
       if (action === 'snapshot') {
         const frameSec = Math.max(0, Number(options.playheadSec) || startSec);
         const outFrame = `${first.baseName}-frame.jpg`;
         tempFilesToClean.push(outFrame);
-        const {complex, outPad} = buildVideoComplexGraph(1, 'snapshot', false);
+
+        const captureViaCanvasFallback = async (): Promise<Blob | null> => {
+          if (typeof document === 'undefined' || !first.file) return null;
+          const objUrl = URL.createObjectURL(first.file);
+          try {
+            const vid = document.createElement('video');
+            vid.muted = true;
+            vid.playsInline = true;
+            vid.preload = 'auto';
+            vid.src = objUrl;
+            await new Promise<void>((resolve, reject) => {
+              const t = window.setTimeout(() => reject(new Error('timeout')), 12000);
+              vid.onloadeddata = () => {
+                window.clearTimeout(t);
+                resolve();
+              };
+              vid.onerror = () => {
+                window.clearTimeout(t);
+                reject(new Error('video load failed'));
+              };
+            });
+            const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
+            const targetSec = dur > 0 ? Math.min(Math.max(0, frameSec), Math.max(0, dur - 0.05)) : 0;
+            if (targetSec > 0.01) {
+              await new Promise<void>((resolve) => {
+                const t = window.setTimeout(() => resolve(), 5000);
+                vid.onseeked = () => {
+                  window.clearTimeout(t);
+                  resolve();
+                };
+                try {
+                  vid.currentTime = targetSec;
+                } catch {
+                  window.clearTimeout(t);
+                  resolve();
+                }
+              });
+            }
+            const vw = vid.videoWidth || outW || 1080;
+            const vh = vid.videoHeight || outH || 1920;
+            const cw = outW > 0 ? outW : vw;
+            const ch = outH > 0 ? outH : vh;
+            const canvas = document.createElement('canvas');
+            canvas.width = cw;
+            canvas.height = ch;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return null;
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, cw, ch);
+            const scale = Math.min(cw / vw, ch / vh);
+            const dw = Math.round(vw * scale);
+            const dh = Math.round(vh * scale);
+            const dx = Math.round((cw - dw) / 2);
+            const dy = Math.round((ch - dh) / 2);
+            ctx.drawImage(vid, dx, dy, dw, dh);
+            return await new Promise<Blob | null>((resolve) =>
+              canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9)
+            );
+          } catch {
+            return null;
+          } finally {
+            URL.revokeObjectURL(objUrl);
+          }
+        };
+
+        // Cap snapshot dimensions to max 1080 short edge / 1920 long edge (even) for wasm heap safety
+        let snapW = outW;
+        let snapH = outH;
+        const maxLong = Math.max(snapW, snapH);
+        if (maxLong > 1920) {
+          const ratio = 1920 / maxLong;
+          snapW = makeEven(Math.round(snapW * ratio));
+          snapH = makeEven(Math.round(snapH * ratio));
+        }
+        const snapBaseChain = [
+          `scale=${snapW}:${snapH}:force_original_aspect_ratio=decrease`,
+          `pad=${snapW}:${snapH}:(ow-iw)/2:(oh-ih)/2:black`,
+          'setsar=1',
+        ].join(',');
         const snapIncludeWm =
           hasWatermarkPng && (!hasWmRange || (frameSec >= wmStartNum && frameSec <= wmEndNum));
         const snapInputs = [...extraInputs, ...(snapIncludeWm ? ['-i', 'watermark.png'] : [])];
-        const wmInpIdx = hasOverlayPng ? 2 : 1;
-        const snapComplex = snapIncludeWm
-          ? `${complex};[${wmInpIdx}:v]scale=${outW}:${outH},format=rgba[swm];[${outPad}][swm]overlay=0:0[vsnap]`
-          : complex;
-        const snapOutPad = snapIncludeWm ? 'vsnap' : outPad;
+
+        let snapFilterArgs: string[];
+        if (hasOverlayPng || snapIncludeWm) {
+          const chains: string[] = [`[0:v]${snapBaseChain}[sbase]`];
+          let curPad = 'sbase';
+          let nextIdx = 1;
+          if (hasOverlayPng) {
+            chains.push(`[${nextIdx}:v]scale=${snapW}:${snapH},format=rgba[sov];[${curPad}][sov]overlay=0:0[sv1]`);
+            curPad = 'sv1';
+            nextIdx += 1;
+          }
+          if (snapIncludeWm) {
+            chains.push(`[${nextIdx}:v]scale=${snapW}:${snapH},format=rgba[swm];[${curPad}][swm]overlay=0:0[sv2]`);
+            curPad = 'sv2';
+          }
+          chains.push(`[${curPad}]format=yuvj420p[vsnap]`);
+          snapFilterArgs = ['-filter_complex', chains.join(';'), '-map', '[vsnap]'];
+        } else {
+          snapFilterArgs = ['-vf', `${snapBaseChain},format=yuvj420p`];
+        }
 
         onProgress(0.35, outFrame);
-        const rc = await ffmpeg.exec([
-          '-ss',
-          String(frameSec),
-          '-i',
-          inName,
-          ...snapInputs,
-          '-filter_complex',
-          snapComplex,
-          '-map',
-          `[${snapOutPad}]`,
-          '-frames:v',
-          '1',
-          '-q:v',
-          '2',
-          '-y',
-          outFrame,
-        ]);
-        if (signal?.aborted) throw new Error('Cancelled');
-        if (rc !== 0) throw new Error('Kare yakalanamadı.');
-        const data = await ffmpeg.readFile(outFrame);
-        const uint8 = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array();
-        return [{name: outFrame, blob: new Blob([uint8], {type: 'image/jpeg'})}];
+        try {
+          const rc = await ffmpeg.exec([
+            '-ss',
+            String(frameSec),
+            '-i',
+            inName,
+            ...snapInputs,
+            ...snapFilterArgs,
+            '-frames:v',
+            '1',
+            '-q:v',
+            '4',
+            '-y',
+            outFrame,
+          ]);
+          if (signal?.aborted) throw new Error('Cancelled');
+          if (rc === 0) {
+            const data = await ffmpeg.readFile(outFrame);
+            const uint8 = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array();
+            if (uint8.byteLength > 0) {
+              return [{name: outFrame, blob: new Blob([uint8], {type: 'image/jpeg'})}];
+            }
+          }
+        } catch (snapErr) {
+          if (signal?.aborted || (snapErr instanceof Error && snapErr.message === 'Cancelled')) {
+            throw snapErr;
+          }
+          // Fall through to zero-wasm hardware <video> -> <canvas> fallback below
+        }
+
+        const fallbackBlob = await captureViaCanvasFallback();
+        if (fallbackBlob && fallbackBlob.size > 0) {
+          return [{name: outFrame, blob: fallbackBlob}];
+        }
+        throw new Error('Kare yakalanamadı.');
       }
 
       // Action 2: Extract MP3 audio

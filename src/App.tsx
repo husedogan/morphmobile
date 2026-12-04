@@ -815,11 +815,16 @@ export default function App() {
         setWheelKind(null);
         return;
       }
-      if (job.status === 'done' || job.status === 'failed') {
+      if (job.status === 'done') {
         // E·Y8: After export, Back returns cleanly to the main list instead of a stale tool screen
         setJob({status: 'idle'});
         resetNavigationFlow();
         window.scrollTo({top: 0});
+        return;
+      }
+      if (job.status === 'failed') {
+        // Preserve open project/editor state when dismissing an error dialog
+        setJob({status: 'idle'});
         return;
       }
       if (toolMode) {
@@ -3386,7 +3391,7 @@ export default function App() {
               UserFeedback.silent(lang === 'tr' ? 'Dosyalar temizlendi' : 'Files cleared');
             }}
           />
-        ) : job.status === 'failed' ? (
+        ) : job.status === 'failed' && !toolMode ? (
           <ErrorView
             message={job.message}
             title={job.title}
@@ -3397,7 +3402,8 @@ export default function App() {
             onShowToast={showToast}
           />
         ) : toolMode ? (
-          <ToolFlow
+          <>
+            <ToolFlow
             mode={toolMode}
             files={files}
             lang={lang}
@@ -3495,6 +3501,20 @@ export default function App() {
               setTab('library');
             }}
           />
+          {job.status === 'failed' && (
+            <div className="fixed inset-0 z-50 overflow-y-auto bg-[var(--paper)]/96 pt-safe pb-safe px-safe backdrop-blur-sm">
+              <ErrorView
+                message={job.message}
+                title={job.title}
+                reportCode={job.reportCode}
+                nextStep={job.nextStep}
+                lang={lang}
+                onDismiss={() => setJob({status: 'idle'})}
+                onShowToast={showToast}
+              />
+            </div>
+          )}
+          </>
         ) : tab === 'library' ? (
           <LibraryScreen
             items={library}
