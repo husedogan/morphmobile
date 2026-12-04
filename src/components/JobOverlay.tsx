@@ -809,6 +809,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const [startedAt, setStartedAt] = useState<number>(() => Date.now());
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [expanded, setExpanded] = useState<boolean>(false);
+  const [techDetailsOpen, setTechDetailsOpen] = useState<boolean>(false);
   const prevExpandSignalRef = useRef(expandSignal);
   const [capsulePos, setCapsulePos] = useState<{x: number; y: number}>(() =>
     getInitialCapsulePos(bottomRaised)
@@ -1870,11 +1871,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               </p>
             ) : (
               <p className="mt-1 truncate text-xs leading-snug text-[var(--muted)]">
-                {effectiveDetailLevel === 'technical'
-                  ? `[${getStageCodeTag(activeStageKind, jobStep, jobMeta)}] · ${activeStageVisual.label} (${activePipeIdx + 1}/${stageSteps.length})`
-                  : lang === 'tr'
-                    ? `Aşama ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`
-                    : `Stage ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`}
+                {lang === 'tr'
+                  ? `Aşama ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`
+                  : `Stage ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`}
               </p>
             )}
           </div>
@@ -2052,62 +2051,66 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               </div>
             )}
 
-            {/* 2x2 Honest Telemetry Readout */}
-            <div className="grid grid-cols-2 gap-1.5">
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
-                <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
-                  <Gauge className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                  <span>{lang === 'tr' ? 'Hız' : 'Speed'}</span>
+            {/* Unified Clean 2x2 Metrics Summary */}
+            <div className="overflow-hidden rounded-xl border border-[var(--line)]/80 bg-[var(--surface)]/80 divide-y divide-[var(--line)]/50">
+              <div className="grid grid-cols-2 divide-x divide-[var(--line)]/50">
+                <div className="px-3 py-2.5">
+                  <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--muted)]">
+                    <Gauge className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                    <span className="truncate">{lang === 'tr' ? 'Hız' : 'Speed'}</span>
+                  </div>
+                  <p className="font-mono-num mt-1 truncate text-xs font-bold text-[var(--ink)]">
+                    {speedDisplay}
+                  </p>
                 </div>
-                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
-                  {speedDisplay}
-                </p>
-              </div>
 
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
-                <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
-                  <Activity className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                  <span>
-                    {segTotalReal
-                      ? lang === 'tr'
-                        ? 'Parça / Veri'
-                        : 'Segments'
-                      : hasRealDataOrSegments
+                <div className="px-3 py-2.5">
+                  <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--muted)]">
+                    <Activity className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                    <span className="truncate">
+                      {segTotalReal
                         ? lang === 'tr'
-                          ? 'Aktarılan'
-                          : 'Transferred'
-                        : lang === 'tr'
-                          ? 'Veri Boyutu'
-                          : 'Data Size'}
-                  </span>
+                          ? 'Parça / Veri'
+                          : 'Segments'
+                        : hasRealDataOrSegments
+                          ? lang === 'tr'
+                            ? 'Aktarılan'
+                            : 'Transferred'
+                          : lang === 'tr'
+                            ? 'Veri Boyutu'
+                            : 'Data Size'}
+                    </span>
+                  </div>
+                  <p className="font-mono-num mt-1 truncate text-xs font-bold text-[var(--ink)]">
+                    {dataOrSegmentDisplay}
+                  </p>
                 </div>
-                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
-                  {dataOrSegmentDisplay}
-                </p>
               </div>
 
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
-                <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
-                  <Clock className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                  <span>{lang === 'tr' ? 'Geçen Süre' : 'Elapsed'}</span>
+              <div className="grid grid-cols-2 divide-x divide-[var(--line)]/50">
+                <div className="px-3 py-2.5">
+                  <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--muted)]">
+                    <Clock className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                    <span className="truncate">{lang === 'tr' ? 'Geçen Süre' : 'Elapsed'}</span>
+                  </div>
+                  <p className="font-mono-num mt-1 truncate text-xs font-bold text-[var(--ink)]">
+                    {formatDurationShort(elapsedSec, lang)}
+                  </p>
                 </div>
-                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
-                  {formatDurationShort(elapsedSec, lang)}
-                </p>
-              </div>
 
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/65 px-2.5 py-2">
-                <div className="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--muted)]">
-                  <Hourglass className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                  <span>{lang === 'tr' ? 'Kalan Süre' : 'Remaining'}</span>
+                <div className="px-3 py-2.5">
+                  <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--muted)]">
+                    <Hourglass className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                    <span className="truncate">{lang === 'tr' ? 'Kalan Süre' : 'Remaining'}</span>
+                  </div>
+                  <p className="font-mono-num mt-1 truncate text-xs font-bold text-[var(--ink)]">
+                    {remainingDisplay}
+                  </p>
                 </div>
-                <p className="font-mono-num mt-0.5 truncate text-[11px] font-bold text-[var(--ink)]">
-                  {remainingDisplay}
-                </p>
               </div>
             </div>
 
-            {/* Tier 3: Teknik Inspector (strictly gated behind Admin 070420 unlock — zero fabricated HTTP/attempt values) */}
+            {/* Tier 3: Optional Collapsible Technical Details (strictly gated behind Admin unlock) */}
             {effectiveDetailLevel === 'technical' && (() => {
               const stageCode = getStageCodeTag(activeStageKind, jobStep, jobMeta);
               const cpuCores =
@@ -2119,6 +2122,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               const runtimeLabel = `${platformStr}${cpuCores > 0 ? ` · ${cpuCores}C` : ''}`;
               const selectedEng = jobMeta?.selectedEngine || (isDlJob ? naText : 'local');
               const activeEng = jobMeta?.activeEngine || selectedEng;
+              const engineLabel =
+                selectedEng === activeEng ? activeEng : `${selectedEng} → ${activeEng}`;
               const httpPart = jobMeta?.httpStatus ? `HTTP ${jobMeta.httpStatus}` : naText;
               const attemptPart =
                 jobMeta?.attempt !== undefined
@@ -2134,88 +2139,118 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 : segTotalReal
                   ? `${segDoneReal ?? 0}/${segTotalReal}`
                   : naText;
+              const logCount = traceLogsRef.current.length;
 
               return (
-                <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--surface)]/95 p-2.5 font-mono text-[10px]">
-                  <div className="flex items-center justify-between gap-2 border-b border-[var(--line)]/75 pb-1.5">
-                    <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
-                      <Terminal className="h-3.5 w-3.5 shrink-0" />
+                <div className="overflow-hidden rounded-xl border border-[var(--line)]/80 bg-[var(--surface)]/75">
+                  <button
+                    type="button"
+                    aria-expanded={techDetailsOpen}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setTechDetailsOpen((prev) => !prev);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-[var(--inset)]/60"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-[var(--ink)]">
+                      <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                       <span className="truncate">
-                        {lang === 'tr' ? 'TEKNİK TELEMETRİ' : 'ENGINE TRACE'}
+                        {lang === 'tr' ? 'Teknik Ayrıntılar' : 'Technical Details'}
                       </span>
                     </span>
-                    <span className="font-mono-num shrink-0 whitespace-nowrap rounded-md border border-[var(--line)] bg-[var(--inset)] px-2 py-0.5 text-[9.5px] font-bold text-[var(--muted)]">
-                      {runtimeLabel}
+                    <span className="inline-flex shrink-0 items-center gap-1.5">
+                      <span className="font-mono-num rounded-md bg-[var(--inset)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--muted)]">
+                        {logCount > 0
+                          ? lang === 'tr'
+                            ? `${logCount} kayıt`
+                            : `${logCount} logs`
+                          : stageCode}
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 text-[var(--muted)] transition-transform duration-200 ${
+                          techDetailsOpen ? 'rotate-180' : ''
+                        }`}
+                      />
                     </span>
-                  </div>
+                  </button>
 
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
-                      <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                        {lang === 'tr' ? 'SEÇİLEN / ETKİN MOTOR' : 'SELECTED / ACTIVE ENGINE'}
-                      </span>
-                      <span className="font-mono-num mt-0.5 block truncate text-[10.5px] font-bold text-[var(--ink)]">
-                        {selectedEng === activeEng ? activeEng : `${selectedEng} → ${activeEng}`}
-                      </span>
-                    </div>
-                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
-                      <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                        STAGE_CODE
-                      </span>
-                      <span className={`font-mono-num mt-0.5 block truncate text-[10.5px] font-bold ${activeStageVisual.textClass}`}>
-                        {stageCode}
-                      </span>
-                    </div>
-                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
-                      <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                        {lang === 'tr' ? 'HTTP / DENEME' : 'HTTP / ATTEMPT'}
-                      </span>
-                      <span className="font-mono-num mt-0.5 block truncate text-[10.5px] font-bold text-[var(--ink)]">
-                        {httpAttemptLabel}
-                      </span>
-                    </div>
-                    <div className="rounded-lg border border-[var(--line)]/75 bg-[var(--inset)]/80 px-2.5 py-1.5">
-                      <span className="block text-[8.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                        {lang === 'tr' ? 'EŞZAMANLILIK / PARÇA' : 'CONCURRENCY / PARTS'}
-                      </span>
-                      <span className="font-mono-num mt-0.5 block truncate text-[10.5px] font-bold text-[var(--ink)]">
-                        {workerSlotLabel}
-                      </span>
-                    </div>
-                  </div>
+                  {techDetailsOpen && (
+                    <div className="border-t border-[var(--line)]/60 px-3 py-2.5 space-y-2.5">
+                      <dl className="divide-y divide-[var(--line)]/45 text-[11px]">
+                        <div className="flex items-center justify-between gap-3 py-1.5 first:pt-0">
+                          <dt className="text-[var(--muted)]">
+                            {lang === 'tr' ? 'Motor' : 'Engine'}
+                          </dt>
+                          <dd className="font-mono-num truncate font-semibold text-[var(--ink)]">
+                            {engineLabel}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 py-1.5">
+                          <dt className="text-[var(--muted)]">
+                            {lang === 'tr' ? 'Aşama Kodu' : 'Stage Code'}
+                          </dt>
+                          <dd className={`font-mono-num truncate font-semibold ${activeStageVisual.textClass}`}>
+                            {stageCode}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 py-1.5">
+                          <dt className="text-[var(--muted)]">
+                            {lang === 'tr' ? 'HTTP Durumu' : 'HTTP Status'}
+                          </dt>
+                          <dd className="font-mono-num truncate font-semibold text-[var(--ink)]">
+                            {httpAttemptLabel}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 py-1.5">
+                          <dt className="text-[var(--muted)]">
+                            {lang === 'tr' ? 'Eşzamanlılık' : 'Concurrency'}
+                          </dt>
+                          <dd className="font-mono-num truncate font-semibold text-[var(--ink)]">
+                            {workerSlotLabel}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 py-1.5 last:pb-0">
+                          <dt className="text-[var(--muted)]">
+                            {lang === 'tr' ? 'Ortam' : 'Runtime'}
+                          </dt>
+                          <dd className="font-mono-num truncate font-medium text-[var(--muted)]">
+                            {runtimeLabel}
+                          </dd>
+                        </div>
+                      </dl>
 
-                  {traceLogsRef.current.length > 0 && (
-                    <div className="space-y-1 border-t border-[var(--line)]/75 pt-1.5">
-                      <div className="flex items-center justify-between text-[8.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
-                        <span>{lang === 'tr' ? 'ADIM İZİ' : 'STEP TRACE'}</span>
-                        <span className="font-mono-num opacity-75">
-                          {traceLogsRef.current.length} {lang === 'tr' ? 'KAYIT' : 'LOGS'}
-                        </span>
-                      </div>
-                      <div className="divide-y divide-[var(--line)]/45 rounded-lg border border-[var(--line)]/65 bg-[var(--inset)]/65">
-                        {traceLogsRef.current.map((entry, idx) => {
-                          const isLatest = idx === traceLogsRef.current.length - 1;
-                          return (
-                            <div
-                              key={`${entry.phaseKey}-${idx}`}
-                              className={`grid grid-cols-[40px_42px_minmax(0,1fr)_32px] items-center gap-1.5 px-2 py-1 ${
-                                isLatest ? 'text-[var(--ink)]' : 'text-[var(--muted)]'
-                              }`}
-                            >
-                              <span className="font-mono-num whitespace-nowrap text-[9px] text-[var(--accent-text)]">
-                                +{entry.tsSec.toFixed(1)}s
-                              </span>
-                              <span className="whitespace-nowrap text-[9px] font-bold text-amber-700 dark:text-amber-300">
-                                [{entry.tag}]
-                              </span>
-                              <span className="truncate text-[9.5px]">{entry.msg}</span>
-                              <span className="font-mono-num text-right text-[9px] font-bold opacity-85">
-                                %{entry.pct}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
+                      {logCount > 0 && (
+                        <div className="space-y-1.5 border-t border-[var(--line)]/55 pt-2">
+                          <div className="flex items-center justify-between text-[10px] font-semibold text-[var(--muted)]">
+                            <span>{lang === 'tr' ? 'İşlem Kayıtları' : 'Activity Logs'}</span>
+                            <span className="font-mono-num">{logCount}</span>
+                          </div>
+                          <div className="max-h-36 overflow-y-auto divide-y divide-[var(--line)]/40 rounded-lg border border-[var(--line)]/55 bg-[var(--inset)]/60">
+                            {traceLogsRef.current.map((entry, idx) => {
+                              const isLatest = idx === logCount - 1;
+                              return (
+                                <div
+                                  key={`${entry.phaseKey}-${idx}`}
+                                  className={`grid grid-cols-[42px_auto_minmax(0,1fr)_34px] items-center gap-1.5 px-2 py-1.5 text-[10px] ${
+                                    isLatest ? 'bg-[var(--surface)]/70 text-[var(--ink)]' : 'text-[var(--muted)]'
+                                  }`}
+                                >
+                                  <span className="font-mono-num whitespace-nowrap text-[9.5px] text-[var(--accent-text)]">
+                                    +{entry.tsSec.toFixed(1)}s
+                                  </span>
+                                  <span className="rounded bg-[var(--surface)] px-1 py-0.5 font-mono text-[8.5px] font-semibold text-[var(--muted)]">
+                                    {entry.tag}
+                                  </span>
+                                  <span className="truncate">{entry.msg}</span>
+                                  <span className="font-mono-num text-right text-[9.5px] font-semibold">
+                                    %{entry.pct}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
