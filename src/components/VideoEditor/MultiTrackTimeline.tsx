@@ -871,7 +871,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     .filter(Boolean)
     .join(' · ');
 
-  const rulerTickCount = Math.min(48, Math.max(6, Math.round(trackWidthPx / 72)));
+  const rulerTickCount = Math.min(48, Math.max(2, Math.round(trackWidthPx / 72)));
   const tickStepSec = safeCanvasDur / Math.max(1, rulerTickCount - 1);
   const showCentiseconds = tickStepSec < 1.25 || timelineZoom >= 3;
   const formatRulerTime = (sec: number): string => {
@@ -1243,7 +1243,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     });
   };
 
-  const zoomStepIndex = timelineZoom < 1.5 ? 0 : timelineZoom < 3 ? 1 : timelineZoom < 6 ? 2 : 3;
+  const zoomStepIndex =
+    timelineZoom < 0.75 ? -1 : timelineZoom < 1.5 ? 0 : timelineZoom < 3 ? 1 : timelineZoom < 6 ? 2 : 3;
   const zoomPercent = Math.round(timelineZoom * 100);
 
   const cutMenuPortal =
@@ -2098,7 +2099,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 `Zoom Out Timeline (${zoomPercent}%)`
               )}
               align="right"
-              disabled={timelineZoom <= 1}
+              disabled={timelineZoom <= 0.25}
               onClick={onZoomOut}
               className={`flex items-center justify-center rounded-[6px] text-white/65 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 ${
                 isCompactLandscape ? 'h-[22px] w-6' : 'h-[26px] w-[22px] min-[400px]:w-6 sm:h-7 sm:w-7'
@@ -2109,8 +2110,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
             <StudioTooltipBtn
               tooltip={tr(
-                `Yakınlaştırma: %${zoomPercent}${timelineZoom > 1 ? ' · Sıfırlamak için dokun' : ''}`,
-                `Timeline Zoom: ${zoomPercent}%${timelineZoom > 1 ? ' · Tap to reset' : ''}`
+                `Yakınlaştırma: %${zoomPercent}${timelineZoom !== 1 ? ' · Sıfırlamak için dokun' : ''}`,
+                `Timeline Zoom: ${zoomPercent}%${timelineZoom !== 1 ? ' · Tap to reset' : ''}`
               )}
               align="right"
               onClick={onResetZoom}
@@ -2196,7 +2197,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       >
         <div
           ref={timelineTrackRef}
-          style={{width: `${timelineZoom * 100}%`, minWidth: '100%'}}
+          style={{width: `${timelineZoom * 100}%`, minWidth: '120px'}}
           className={`relative flex flex-col pr-1 ${
             isCompactLandscape
               ? 'gap-1 pb-1.5'

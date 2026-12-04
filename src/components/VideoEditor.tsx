@@ -4357,8 +4357,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const dy = e.touches[0].clientY - e.touches[1].clientY;
     const dist = Math.hypot(dx, dy);
     const ratio = dist / Math.max(1, pinchStartDistRef.current);
-    const steps = [1, 2, 4, 8];
-    const currentIdx = steps.findIndex((s) => s >= timelineZoom - 0.1);
+    const steps = [0.25, 0.5, 1, 2, 4, 8];
+    const currentIdx = steps.findIndex((s) => s >= timelineZoom - 0.05);
     const safeIdx = currentIdx >= 0 ? currentIdx : steps.length - 1;
 
     if (ratio > 1.28 && safeIdx < steps.length - 1) {
@@ -4965,12 +4965,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       didMutate = true;
 
       if ((mode === 'trim-left' || mode === 'trim-right') && targetId) {
-        // Side-handle drag controls smooth Timeline Zoom & Time Ruler Precision (1x..8x) without cutting/altering duration!
+        // Side-handle drag controls smooth Timeline Zoom & Time Ruler Precision (0.25x..8x) without cutting/altering duration!
         // Real cutting/trimming is performed via the dedicated Böl / Sol Kes / Sağ Kes toolbar controls.
         const dxPx = clientX - startClientX;
         const zoomDir = mode === 'trim-right' ? 1 : -1;
         const nextZoom = Number(
-          Math.max(1, Math.min(8, initZoom * Math.pow(2, (dxPx * zoomDir) / 140))).toFixed(2)
+          Math.max(0.25, Math.min(8, initZoom * Math.pow(2, (dxPx * zoomDir) / 140))).toFixed(2)
         );
         setTimelineZoom(nextZoom);
         return;
@@ -9391,10 +9391,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         );
       }}
       onZoomIn={() =>
-        setTimelineZoom((z) => (z < 1.95 ? 2 : z < 3.95 ? 4 : 8))
+        setTimelineZoom((z) => {
+          const steps = [0.25, 0.5, 1, 2, 4, 8];
+          const next = steps.find((s) => s > z + 0.03);
+          return next ?? 8;
+        })
       }
       onZoomOut={() =>
-        setTimelineZoom((z) => (z > 4.05 ? 4 : z > 2.05 ? 2 : 1))
+        setTimelineZoom((z) => {
+          const steps = [0.25, 0.5, 1, 2, 4, 8];
+          const prev = [...steps].reverse().find((s) => s < z - 0.03);
+          return prev ?? 0.25;
+        })
       }
       onResetZoom={() => setTimelineZoom(1)}
       onLocatePlayhead={() => locatePlayheadInTimeline(true)}
