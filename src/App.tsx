@@ -179,6 +179,24 @@ type Tab = 'studio' | 'library' | 'settings';
 type ToolMode = 'convert' | 'tools' | 'web' | null;
 type WheelKind = 'main' | 'convert' | 'tools' | 'actions' | null;
 
+/**
+ * Extract a human-readable message from anything thrown.
+ * FFmpeg runs inside a module worker, so a rejected `ffmpeg.exec()` can surface as a cross-realm
+ * error object that fails `instanceof Error` in the main thread. Without this the user only saw the
+ * generic "İşlem tamamlanamadı." instead of "Kare yakalanamadı." and the cause was lost.
+ */
+function errorText(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'string' && err.trim()) return err;
+  if (err && typeof err === 'object') {
+    const direct = (err as {message?: unknown}).message;
+    if (typeof direct === 'string' && direct.trim()) return direct;
+    const nested = (err as {data?: {message?: unknown}}).data?.message;
+    if (typeof nested === 'string' && nested.trim()) return nested;
+  }
+  return fallback;
+}
+
 function wheelIconForLocalTool(id: ToolId) {
   switch (id) {
     case 'CONVERT':
@@ -1229,7 +1247,7 @@ export default function App() {
           setJob({status: 'idle'});
           return;
         }
-        const message = err instanceof Error ? err.message : t('ProcessFailed', lang);
+        const message = errorText(err, t('ProcessFailed', lang));
         setJob({status: 'failed', message});
       }
     },
@@ -1304,7 +1322,7 @@ export default function App() {
   );
 
   const handleRunServer = useCallback(
-    async (tool: ServerToolDef, options: Record<string, string>) => {
+    async (tool: ServerToolDef, options: Record<string, string>, sourceFile?: File) => {
       const title = lang === 'tr' ? tool.titleTr : tool.titleEn;
       abortRef.current?.abort();
       activeLinkJobRequestRef.current = null;
@@ -1348,7 +1366,7 @@ export default function App() {
         const result = await runEmbeddedMediaTool(
           tool,
           title,
-          files,
+          sourceFile ? [buildPickedFile(sourceFile)] : files,
           effectiveOptions,
           (progress, step) => {
             if (!ctrl.signal.aborted) {
@@ -1381,7 +1399,10 @@ export default function App() {
           setJob({status: 'idle'});
           return;
         }
-        setJob({status: 'failed', message: err instanceof Error ? err.message : t('ProcessFailed', lang)});
+        setJob({
+          status: 'failed',
+          message: errorText(err, t('ProcessFailed', lang)),
+        });
       }
     },
     [
@@ -1659,7 +1680,7 @@ export default function App() {
           setJob({status: 'cancelled', title, isDownload: true});
           return;
         }
-        const rawMessage = err instanceof Error ? err.message : t('ProcessFailed', lang);
+        const rawMessage = errorText(err, t('ProcessFailed', lang));
         const message = sanitizeEngineErrorMessage(rawMessage, lang);
         if (cleanUrl && prefs.proDlSaveHistory !== false) {
           updateDownloadHistoryStatus(cleanUrl, 'failed', {errorMsg: message});

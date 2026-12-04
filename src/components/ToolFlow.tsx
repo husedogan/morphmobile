@@ -504,7 +504,7 @@ interface ToolFlowProps {
   directEntry?: boolean;
   onBack: () => void;
   onRunLocal: (tool: ToolId, title: string, options: ToolOptions) => void;
-  onRunServer: (tool: ServerToolDef, options: Record<string, string>) => void;
+  onRunServer: (tool: ServerToolDef, options: Record<string, string>, sourceFile?: File) => void;
   onRunLink: (url: string, options: Record<string, string>) => void | Promise<void>;
   onCancelQueue?: () => void;
   onOpenSettings: () => void;
@@ -922,7 +922,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
               : undefined
           }
           onBack={() => (directEntry ? onBack() : setSelectedServerTool(null))}
-          onExport={(opts) => onRunServer(studioDef, opts)}
+          onExport={(opts, sourceFile) => onRunServer(studioDef, opts, sourceFile)}
         />
       </Suspense>
     );

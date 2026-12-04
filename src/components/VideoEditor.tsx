@@ -276,7 +276,13 @@ interface VideoEditorProps {
   videoEditorSizing?: Partial<VideoEditorSizingPrefs>;
   onChangeVideoEditorSizing?: (patch: Partial<VideoEditorSizingPrefs>) => void;
   onBack: () => void;
-  onExport: (options: Record<string, string>) => void;
+  /**
+   * `sourceFile` is the media of the project that is currently open in the editor. It differs from
+   * the `file` the editor was launched with whenever the user opens a saved project: export must
+   * read the project's own video, otherwise clip trim ranges are applied to the wrong file (a
+   * 0.8 s launch file made every snapshot past 0.8 s fail with "İşlem tamamlanamadı").
+   */
+  onExport: (options: Record<string, string>, sourceFile?: File) => void;
 }
 
 const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4] as const;
@@ -636,11 +642,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   // through a stale closure inside the [relinkedVideoUrl] cleanup effect, leaking (and reviving)
   // projects' source URLs and making "rebind on open" intermittently fall back to the launch file.
   const pendingRelinkSrcRef = useRef<string | null>(null);
+  // Media of the project currently open in the editor (null = the launch file is the source).
+  // Export reads this instead of the launch file so reopened projects render their own video.
+  const projectSourceFileRef = useRef<File | null>(null);
   const pinchStartDistRef = useRef<number | null>(null);
   const externalAudioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const voiceChunksRef = useRef<Blob[]>([]);
   const boomerangPhaseRef = useRef<'forward' | 'backward'>('forward');
+  // Single source of truth for "which file is the project's media". Everything that reads the
+  // original video (export, snapshot, save/autosave, package export, transcription, silence detect)
+  // must use this instead of `file.file`, because a reopened project carries its own video blob.
+  const getActiveSourceFile = () => projectSourceFileRef.current ?? file.file;
 
   const [videoUrl, setVideoUrl] = useState('');
   const [relinkedVideoUrl, setRelinkedVideoUrl] = useState<string | null>(null);
@@ -1201,6 +1214,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   useEffect(() => {
     hasInitializedMetadataRef.current = false;
     clearSecondaryMediaBlobs();
+    // Launch file is the source again (fresh project or a different file picked).
+    projectSourceFileRef.current = null;
     registerMediaAssetBlob(PRIMARY_MEDIA_ID, file.file, file.name);
     const url = URL.createObjectURL(file.file);
     setVideoUrl(url);
@@ -1412,7 +1427,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     let cancelled = false;
     setRealWaveformBars(null);
     setWaveformStatus('loading');
-    void extractRealAudioWaveform(file.file, 88).then((bars) => {
+    void extractRealAudioWaveform(getActiveSourceFile(), 88).then((bars) => {
       if (cancelled) return;
       if (bars && bars.length > 0 && bars.some((b) => b > 0.015)) {
         setRealWaveformBars(bars);
@@ -1425,7 +1440,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [file]);
+  }, [file, relinkedVideoUrl]);
 
   // Desktop-web-only keyboard shortcuts (Escape, ?, Ctrl/Cmd+Z, Ctrl/Cmd+Y, Space)
   // Never active on native mobile or touch devices
@@ -3331,7 +3346,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     setCaptionProgressLabel(tr('Ses ayrıştırılıyor...', 'Extracting audio...'));
 
     try {
-      const extracted = await extractMonoWavForTranscription(file.file);
+      const extracted = await extractMonoWavForTranscription(getActiveSourceFile());
       setCaptionProgressLabel(tr('Konuşma çözülüyor...', 'Transcribing speech...'));
 
       const result = await requestAutoCaptions({
@@ -3985,7 +4000,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   // PROJECT SAVE / LOAD + DEBOUNCED INDEXEDDB AUTOSAVE
   // ============================================================================
   const handleSaveProject = useCallback(async () => {
-    const res = await saveNleProjectIdb(project, file.file);
+    const res = await saveNleProjectIdb(project, getActiveSourceFile());
     setSavedProjects(res.projects);
     setHasUnsavedChanges(false);
     notifyStatus(
@@ -4002,7 +4017,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   useEffect(() => {
     if (!hasUnsavedChanges) return;
     const timer = window.setTimeout(() => {
-      void saveNleProjectIdb(project, file.file).then((res) => {
+      void saveNleProjectIdb(project, getActiveSourceFile()).then((res) => {
         if (res.savedInIdb) {
           setSavedProjects(res.projects);
           setHasUnsavedChanges(false);
@@ -4034,6 +4049,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         nextState.sourceFileName ||
         (loaded.sourceVideoBlob instanceof File ? loaded.sourceVideoBlob.name : `${summary.projectName}.mp4`);
       registerMediaAssetBlob(PRIMARY_MEDIA_ID, loaded.sourceVideoBlob, sourceName);
+      // Export/snapshot must read THIS project's media. The App-level `files` still holds the file
+      // the editor was launched with, so without this the trim ranges of the project were applied to
+      // the wrong (usually shorter) video and every snapshot past that duration failed.
+      projectSourceFileRef.current =
+        loaded.sourceVideoBlob instanceof File
+          ? loaded.sourceVideoBlob
+          : new File([loaded.sourceVideoBlob], sourceName, {
+              type: loaded.sourceVideoBlob.type || 'video/mp4',
+            });
       const nextUrl = URL.createObjectURL(loaded.sourceVideoBlob);
       const prevUrl = pendingRelinkSrcRef.current;
       pendingRelinkSrcRef.current = nextUrl;
@@ -4074,7 +4098,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (isBusyPackage) return;
     setIsBusyPackage(true);
     try {
-      const pkg = await exportMorphPackage(project, file.file);
+      const pkg = await exportMorphPackage(project, getActiveSourceFile());
       const dlUrl = URL.createObjectURL(pkg.blob);
       const a = document.createElement('a');
       a.href = dlUrl;
@@ -4234,7 +4258,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       )
     );
     try {
-      const silences = await detectAudioSilences(file.file, 0.024, 0.55);
+      const silences = await detectAudioSilences(getActiveSourceFile(), 0.024, 0.55);
       if (silences.length === 0) {
         notifyStatus(
           tr(
@@ -5801,6 +5825,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (isPreparingExport) return;
     setIsPreparingExport(true);
     try {
+      // Captions are rasterised from <canvas>: if a bundled face has not been decoded yet the
+      // canvas silently falls back to the system font and the burned-in text disagrees with the
+      // preview. Wait for the font set before the first rasterise.
+      const fontSet = (document as Document & {fonts?: FontFaceSet}).fonts;
+      if (fontSet && typeof fontSet.ready?.then === 'function') {
+        await Promise.race([fontSet.ready.catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+      }
       let wmPng = '';
       if (action === 'export' || action === 'snapshot') {
         try {
@@ -5812,7 +5843,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
       const payload = buildPayload(action, wmPng || undefined);
       setShowExportConfirm(false);
-      onExport(payload);
+      onExport(payload, projectSourceFileRef.current ?? undefined);
     } finally {
       setIsPreparingExport(false);
     }
@@ -6729,7 +6760,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     if (!file?.file) return;
                     setIsScanningBeats(true);
                     try {
-                      const decoded = await decodeAudioBlob(file.file);
+                      const decoded = await decodeAudioBlob(getActiveSourceFile());
                       const beats = detectAudioBeats(decoded, 0.58);
                       setBeatMarkers(beats.slice(0, 64));
                       notifyStatus(
