@@ -2699,17 +2699,65 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       side,
       targetSourceSec,
       Math.max(assetDur, targetClip.sourceEnd),
-      project.fps
+      project.fps,
+      true
     );
+    const newVideoEnd = computeTotalTimelineDuration(trimmedClips, 0.5);
+    const prevClipStart = targetClip.timelineStart;
+    const nextTargetClip = trimmedClips.find((c) => c.id === targetClip.id);
+    const leftTrimDeltaSec =
+      side === 'left' && nextTargetClip
+        ? Math.max(0, (nextTargetClip.sourceStart - targetClip.sourceStart) / speed)
+        : 0;
+    const syncAudioForVideoTrim = (auds: TimelineAudioClip[]): TimelineAudioClip[] => {
+      if (selectedAudioId) return auds; // Audio explicitly selected -> don't auto-trim here
+      return auds
+        .map((a) => {
+          if (a.kind === 'original') return a;
+          const aLen = Math.max(0.25, a.sourceEnd - a.sourceStart);
+          const aEnd = a.timelineStart + aLen;
+          if (side === 'right') {
+            if (a.timelineStart >= newVideoEnd - 0.05) return null;
+            if (aEnd > newVideoEnd + 0.01) {
+              const nextEnd = Math.max(a.sourceStart + 0.25, a.sourceStart + (newVideoEnd - a.timelineStart));
+              return {...a, sourceEnd: snapToFrame(nextEnd, project.fps)};
+            }
+            return a;
+          } else {
+            // Left trim: trim audio overlapping the cut point & shift with V1 leading ripple
+            if (aEnd <= playhead + 0.05) return null;
+            if (a.timelineStart < playhead && aEnd > playhead) {
+              const cutAmt = playhead - a.timelineStart;
+              const nextSrcStart = Math.min(a.sourceEnd - 0.25, a.sourceStart + cutAmt);
+              const nextTlStart =
+                prevClipStart <= 0.001 ? 0 : snapToFrame(playhead, project.fps);
+              return {
+                ...a,
+                sourceStart: snapToFrame(nextSrcStart, project.fps),
+                timelineStart: nextTlStart,
+              };
+            }
+            if (prevClipStart <= 0.001 && leftTrimDeltaSec > 0.001) {
+              return {
+                ...a,
+                timelineStart: Math.max(0, snapToFrame(a.timelineStart - leftTrimDeltaSec, project.fps)),
+              };
+            }
+            return a;
+          }
+        })
+        .filter((x): x is TimelineAudioClip => x !== null);
+    };
     commitProject((prev) => ({
       ...prev,
       videoClips: trimmedClips,
+      audioClips: syncAudioForVideoTrim(prev.audioClips),
     }));
     setSelectedClipId(targetClip.id);
     notifyStatus(
       side === 'left'
-        ? tr('Klibin imleçten solu kesildi.', 'Clip trimmed from left at playhead.')
-        : tr('Klibin imleçten sağı kesildi.', 'Clip trimmed from right at playhead.')
+        ? tr('Video ve sesin imleçten solu kesildi.', 'Video & audio trimmed from left at playhead.')
+        : tr('Video ve sesin imleçten sağı kesildi.', 'Video & audio trimmed from right at playhead.')
     );
   };
 
@@ -4924,17 +4972,36 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           );
           const effectiveDelta = snappedLeftEdge - initStartSec;
           const newSourceStart = initSourceStart + effectiveDelta * initSpeed;
-          setProject((prev) => ({
-            ...prev,
-            videoClips: trimVideoClipHandle(
+          setProject((prev) => {
+            const nextVids = trimVideoClipHandle(
               prev.videoClips,
               targetId!,
               'left',
               newSourceStart,
               maxSrcDur,
               prev.fps
-            ),
-          }));
+            );
+            const nextAuds = selectedAudioId
+              ? prev.audioClips
+              : prev.audioClips.map((a) => {
+                  if (a.kind === 'original') return a;
+                  const aEnd = a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart);
+                  if (a.timelineStart < snappedLeftEdge && aEnd > snappedLeftEdge + 0.25) {
+                    const cutAmt = snappedLeftEdge - a.timelineStart;
+                    return {
+                      ...a,
+                      sourceStart: snapToFrame(Math.min(a.sourceEnd - 0.25, a.sourceStart + cutAmt), prev.fps),
+                      timelineStart: initStartSec <= 0.001 ? 0 : snappedLeftEdge,
+                    };
+                  }
+                  return a;
+                });
+            return {
+              ...prev,
+              videoClips: nextVids,
+              audioClips: nextAuds,
+            };
+          });
         } else {
           const snappedRightEdge = snapTimelineSec(
             Math.max(initStartSec + 0.15, initStartSec + initSpanSec + deltaSec),
@@ -4944,17 +5011,38 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           );
           const effectiveDelta = snappedRightEdge - (initStartSec + initSpanSec);
           const newSourceEnd = initSourceEnd + effectiveDelta * initSpeed;
-          setProject((prev) => ({
-            ...prev,
-            videoClips: trimVideoClipHandle(
+          setProject((prev) => {
+            const nextVids = trimVideoClipHandle(
               prev.videoClips,
               targetId!,
               'right',
               newSourceEnd,
               maxSrcDur,
               prev.fps
-            ),
-          }));
+            );
+            const newEnd = computeTotalTimelineDuration(nextVids, 0.5);
+            const nextAuds = selectedAudioId
+              ? prev.audioClips
+              : prev.audioClips.map((a) => {
+                  if (a.kind === 'original') return a;
+                  const aEnd = a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart);
+                  if (a.timelineStart < newEnd - 0.25 && aEnd > newEnd + 0.01) {
+                    return {
+                      ...a,
+                      sourceEnd: snapToFrame(
+                        Math.max(a.sourceStart + 0.25, a.sourceStart + (newEnd - a.timelineStart)),
+                        prev.fps
+                      ),
+                    };
+                  }
+                  return a;
+                });
+            return {
+              ...prev,
+              videoClips: nextVids,
+              audioClips: nextAuds,
+            };
+          });
         }
       } else if ((mode === 'trim-text-left' || mode === 'trim-text-right') && targetId) {
         const rawEdgeSec =
@@ -5095,7 +5183,25 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       cleanup();
       if (didMutate && mode !== 'playhead') {
         setHasUnsavedChanges(true);
-        const latest = projectRef.current;
+        let latest = projectRef.current;
+        // Lock the trimmed clip's cut boundaries on pointer release so subsequent outward drags
+        // NEVER recover cut scenes or increase duration (Undo still restores the full history snapshot).
+        if ((mode === 'trim-left' || mode === 'trim-right') && targetId) {
+          latest = {
+            ...latest,
+            videoClips: latest.videoClips.map((c) =>
+              c.id === targetId
+                ? {
+                    ...c,
+                    lockedSourceStart: c.sourceStart,
+                    lockedSourceEnd: c.sourceEnd,
+                  }
+                : c
+            ),
+          };
+          projectRef.current = latest;
+          setProject(latest);
+        }
         const baseIdx = historyIdxRef.current;
         const nextHistory = [...history.slice(0, baseIdx + 1).slice(-35), latest];
         const nextIdx = nextHistory.length - 1;

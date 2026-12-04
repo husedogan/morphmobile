@@ -189,6 +189,9 @@ export interface TimelineVideoClip {
   pipRect?: PipOverlayRect;
   sourceStart: number;
   sourceEnd: number;
+  /** Hard-cut source floor/ceiling locked after split or trim so dragging outward never brings back cut scenes. */
+  lockedSourceStart?: number;
+  lockedSourceEnd?: number;
   timelineStart: number;
   speed: number;
   reversed: boolean;
@@ -816,20 +819,28 @@ export function splitVideoClipAtPlayhead(
   const idA = `${target.id}-a-${stamp}`;
   const idB = `${target.id}-b-${stamp}`;
 
+  const firstStart = target.reversed ? sourceSplitPoint : target.sourceStart;
+  const firstEnd = target.reversed ? target.sourceEnd : sourceSplitPoint;
   const firstPart: TimelineVideoClip = {
     ...target,
     id: idA,
-    sourceStart: target.reversed ? sourceSplitPoint : target.sourceStart,
-    sourceEnd: target.reversed ? target.sourceEnd : sourceSplitPoint,
+    sourceStart: firstStart,
+    sourceEnd: firstEnd,
+    lockedSourceStart: firstStart,
+    lockedSourceEnd: firstEnd,
     timelineStart: clipStart,
     fadeOutSec: 0,
   };
 
+  const secondStart = target.reversed ? target.sourceStart : sourceSplitPoint;
+  const secondEnd = target.reversed ? sourceSplitPoint : target.sourceEnd;
   const secondPart: TimelineVideoClip = {
     ...target,
     id: idB,
-    sourceStart: target.reversed ? target.sourceStart : sourceSplitPoint,
-    sourceEnd: target.reversed ? sourceSplitPoint : target.sourceEnd,
+    sourceStart: secondStart,
+    sourceEnd: secondEnd,
+    lockedSourceStart: secondStart,
+    lockedSourceEnd: secondEnd,
     timelineStart: snapToFrame(clipStart + clipTimelineDuration(firstPart), fps),
     fadeInSec: 0,
     transitionIn: 'none',
@@ -883,7 +894,8 @@ export function trimVideoClipHandle(
   side: 'left' | 'right',
   newSourceTimeSec: number,
   maxSourceDuration: number,
-  fps: ProjectFps
+  fps: ProjectFps,
+  lockAfterTrim = false
 ): TimelineVideoClip[] {
   const minDur = Math.max(0.15, framesToSec(4, fps));
   const target = videoClips.find((c) => c.id === clipId);
@@ -894,8 +906,10 @@ export function trimVideoClipHandle(
     if (c.id !== clipId) return c;
     const speed = Math.max(0.25, c.speed || 1);
     if (side === 'left') {
+      // Never extend left past lockedSourceStart (cut/split scenes stay permanently removed)
+      const floorStart = Math.max(0, c.lockedSourceStart ?? 0);
       const clampedStart = snapToFrame(
-        Math.max(0, Math.min(c.sourceEnd - minDur, newSourceTimeSec)),
+        Math.max(floorStart, Math.min(c.sourceEnd - minDur, newSourceTimeSec)),
         fps
       );
       const deltaSrc = clampedStart - c.sourceStart;
@@ -905,14 +919,25 @@ export function trimVideoClipHandle(
         targetTrack === 0 && c.timelineStart <= 0.001
           ? 0
           : Math.max(0, snapToFrame(c.timelineStart + deltaSrc / speed, fps));
-      return {...c, sourceStart: clampedStart, timelineStart: nextTimelineStart};
+      return {
+        ...c,
+        sourceStart: clampedStart,
+        ...(lockAfterTrim ? {lockedSourceStart: clampedStart} : {}),
+        timelineStart: nextTimelineStart,
+      };
     } else {
       const safeMax = c.isFreezeFrame ? Math.max(maxSourceDuration, c.sourceStart + 30) : maxSourceDuration;
+      // Never extend right past lockedSourceEnd (split/trimmed clips cannot recover deleted scenes or grow duration)
+      const ceilEnd = c.isFreezeFrame ? safeMax : Math.min(safeMax, c.lockedSourceEnd ?? safeMax);
       const clampedEnd = snapToFrame(
-        Math.min(safeMax, Math.max(c.sourceStart + minDur, newSourceTimeSec)),
+        Math.min(ceilEnd, Math.max(c.sourceStart + minDur, newSourceTimeSec)),
         fps
       );
-      return {...c, sourceEnd: clampedEnd};
+      return {
+        ...c,
+        sourceEnd: clampedEnd,
+        ...(lockAfterTrim ? {lockedSourceEnd: clampedEnd} : {}),
+      };
     }
   });
 
