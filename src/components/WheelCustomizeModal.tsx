@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import {MorphTabBar} from './MorphTabBar';
+import {UserFeedback} from '../engine/toastPolicy';
 import {Lang, t} from '../data/i18n';
 import {
   ALL_CONVERT_FORMATS_CATALOG,
@@ -21,7 +22,7 @@ import {
   ALL_TOOLS,
   ALL_WHEEL_ACTIONS_CATALOG,
   DEFAULT_WHEEL_CONFIG,
-  MAX_WHEEL_SLICES,
+  MIN_WHEEL_SLICES,
   SERVER_TOOLS,
   ToolId,
   WHEEL_MENU_STYLES,
@@ -29,6 +30,7 @@ import {
   WheelDisplayMode,
   WheelMenuStylePref,
   WheelToolCategory,
+  getMaxWheelSlicesForStyle,
   getWheelModeForKind,
   getWheelToolCategory,
   shortWheelToolLabel,
@@ -139,6 +141,8 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
       : activeTab === 'tools'
         ? config.styleTools
         : config.styleActions) ?? menuStyle;
+  const maxWheelSlices = getMaxWheelSlicesForStyle(activeTabStyle);
+  const maxMainWheelSlices = getMaxWheelSlicesForStyle(config.styleMain ?? menuStyle);
 
   const setMode = (mode: WheelDisplayMode) => {
     const mk = modeKeyForTab(activeTab);
@@ -159,7 +163,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
       styleActions: nextStyle,
       styleMain: nextStyle,
     }));
-    onShowToast?.(
+    UserFeedback.silent(
       lang === 'tr' ? 'Çark tasarımı tüm çarklara uygulandı.' : 'Wheel design applied to all wheels.'
     );
   };
@@ -168,10 +172,19 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
     listKey: 'pinnedConvert' | 'pinnedTools' | 'pinnedActions',
     itemId: string
   ) => {
-    const currentList = (config[listKey] ?? []).slice(0, MAX_WHEEL_SLICES);
+    const currentList = (config[listKey] ?? []).slice(0, maxWheelSlices);
     const alreadyExists = currentList.includes(itemId);
-    if (!alreadyExists && currentList.length >= MAX_WHEEL_SLICES) {
-      const msg = t('WheelMaxLimitToast', lang);
+    if (alreadyExists && currentList.length <= MIN_WHEEL_SLICES) {
+      const msg = t('WheelMinLimitToast', lang);
+      setLimitAlert(msg);
+      onShowToast?.(msg);
+      return;
+    }
+    if (!alreadyExists && currentList.length >= maxWheelSlices) {
+      const msg =
+        lang === 'tr'
+          ? `Çarka en fazla ${maxWheelSlices} seçenek eklenebilir.`
+          : `Maximum ${maxWheelSlices} items per wheel.`;
       setLimitAlert(msg);
       onShowToast?.(msg);
       return;
@@ -185,11 +198,11 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
           ? 'modeTools'
           : 'modeActions';
     onChangeConfig((prev) => {
-      const current = (prev[listKey] ?? []).slice(0, MAX_WHEEL_SLICES);
+      const current = (prev[listKey] ?? []).slice(0, maxWheelSlices);
       const exists = current.includes(itemId);
       const nextList = exists
         ? current.filter((x) => x !== itemId)
-        : [...current, itemId].slice(0, MAX_WHEEL_SLICES);
+        : [...current, itemId].slice(0, maxWheelSlices);
       return {
         ...prev,
         [mk]: 'pinned',
@@ -211,7 +224,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
           ? 'modeTools'
           : 'modeActions';
     onChangeConfig((prev) => {
-      const current = [...(prev[listKey] ?? []).slice(0, MAX_WHEEL_SLICES)];
+      const current = [...(prev[listKey] ?? []).slice(0, maxWheelSlices)];
       const idx = current.indexOf(itemId);
       if (idx <= 0) return prev;
       const [picked] = current.splice(idx, 1);
@@ -256,7 +269,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
       : activeTab === 'tools'
         ? config.pinnedTools
         : config.pinnedActions
-  ).slice(0, MAX_WHEEL_SLICES);
+  ).slice(0, maxWheelSlices);
 
   const activePinnedCount = activePinnedList.length;
 
@@ -338,13 +351,14 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
           </button>
         </div>
 
-        {/* Scrollable Content — D·B4: generous bottom padding above fixed footer */}
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 pt-4 pb-24">
+        {/* Scrollable Content */}
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 pt-4 pb-5">
           {/* Top 3 Wheel Selector Tabs so Style & View Mode clearly apply per-wheel (B1·C2 & B2·C3) */}
           <MorphTabBar
             ariaLabel={t('CustomizeWheel', lang)}
-            tone="inset"
             activeId={activeTab}
+            alwaysShowLabels
+            fullWidthOnDesktop
             onChange={(next) => {
               setActiveTab(next);
               setLimitAlert(null);
@@ -454,7 +468,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                 {t('PinnedItemsHeader', lang)}
               </p>
               <span className="font-mono-num tabular-nums text-xs font-semibold text-[var(--ink)]">
-                {activePinnedCount} / {MAX_WHEEL_SLICES} {t('PinnedCountSuffix', lang)}
+                {activePinnedCount} / {maxWheelSlices} {t('PinnedCountSuffix', lang)}
               </span>
             </div>
 
@@ -477,10 +491,26 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                         type="button"
                         onClick={() => {
                           const exists = mainWheelItems.includes(item.id);
+                          if (exists && mainWheelItems.length <= MIN_WHEEL_SLICES) {
+                            const msg = t('MainWheelMinLimitToast', lang);
+                            setLimitAlert(msg);
+                            onShowToast?.(msg);
+                            return;
+                          }
+                          if (!exists && mainWheelItems.length >= maxMainWheelSlices) {
+                            const msg =
+                              lang === 'tr'
+                                ? `Çarka en fazla ${maxMainWheelSlices} seçenek eklenebilir.`
+                                : `Maximum ${maxMainWheelSlices} items per wheel.`;
+                            setLimitAlert(msg);
+                            onShowToast?.(msg);
+                            return;
+                          }
+                          setLimitAlert(null);
                           const next = exists
                             ? mainWheelItems.filter((x) => x !== item.id)
-                            : [...mainWheelItems, item.id].slice(0, MAX_WHEEL_SLICES);
-                          if (next.length > 0) onChangeMainWheelItems(next);
+                            : [...mainWheelItems, item.id].slice(0, maxMainWheelSlices);
+                          if (next.length >= MIN_WHEEL_SLICES) onChangeMainWheelItems(next);
                         }}
                         className={`flex min-h-[40px] items-center justify-between gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
                           active
@@ -501,7 +531,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
             {activeTab === 'convert' && (
               <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {ALL_CONVERT_FORMATS_CATALOG.map((fmt) => {
-                  const orderIdx = config.pinnedConvert.slice(0, MAX_WHEEL_SLICES).indexOf(fmt);
+                  const orderIdx = config.pinnedConvert.slice(0, maxWheelSlices).indexOf(fmt);
                   const pinned = orderIdx >= 0;
                   return (
                     <div
@@ -574,7 +604,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
 
                 <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
                   {filteredToolCatalog.map((tool) => {
-                    const orderIdx = config.pinnedTools.slice(0, MAX_WHEEL_SLICES).indexOf(tool.id);
+                    const orderIdx = config.pinnedTools.slice(0, maxWheelSlices).indexOf(tool.id);
                     const pinned = orderIdx >= 0;
                     return (
                       <div
@@ -615,7 +645,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
             {activeTab === 'actions' && (
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {ALL_WHEEL_ACTIONS_CATALOG.map((act) => {
-                  const orderIdx = config.pinnedActions.slice(0, MAX_WHEEL_SLICES).indexOf(act.id);
+                  const orderIdx = config.pinnedActions.slice(0, maxWheelSlices).indexOf(act.id);
                   const pinned = orderIdx >= 0;
                   return (
                     <div

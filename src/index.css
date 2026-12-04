@@ -1478,10 +1478,24 @@ code,
   -webkit-touch-callout: default;
 }
 
+@keyframes morphSearchPulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 65%, transparent);
+    background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  55% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 22%, transparent);
+    background-color: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+    background-color: transparent;
+  }
+}
 
-
-
-
-
-
-
+.morph-search-highlight {
+  animation: morphSearchPulse 1.5s cubic-bezier(0.22, 1, 0.36, 1);
+  outline: 2px solid color-mix(in srgb, var(--accent) 75%, transparent);
+  outline-offset: -2px;
+  border-radius: 1rem;
+}

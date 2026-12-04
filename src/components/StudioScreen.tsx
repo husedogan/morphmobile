@@ -30,6 +30,7 @@ import {GithubUpdateInfo, isUpdateApkDownloaded} from '../engine/githubUpdater';
 import {fileExtLower, isRichDocumentExt} from '../engine/previewParsers';
 import {QuickToolEntry} from '../engine/workspaceProStore';
 import {FileThumb} from './FileThumb';
+import {LongPressTruncatedText} from './LongPressFullName';
 import {DEFAULT_PRO_SUITES_ORDER, ProSuiteId} from './SettingsProTab';
 
 interface StudioScreenProps {
@@ -254,7 +255,12 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                     <div key={file.id} className="flex items-center gap-3 px-3 py-2.5">
                       <FileThumb previewUrl={file.previewUrl} kind={file.kind} alt={file.name} sizeClass="h-10 w-10" />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-[var(--ink)]">{file.name}</p>
+                        <LongPressTruncatedText
+                          as="p"
+                          lang={lang}
+                          text={file.name}
+                          className="truncate text-sm font-semibold text-[var(--ink)]"
+                        />
                         <p className="font-mono-num text-xs text-[var(--muted)]">{formatBytes(file.size)}</p>
                       </div>
                       <button
@@ -554,7 +560,12 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                     >
                       <FileThumb previewUrl={file.previewUrl} kind={file.kind} alt={file.name} sizeClass="h-10 w-10" />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-[var(--ink)]">{file.name}</p>
+                        <LongPressTruncatedText
+                          as="p"
+                          lang={lang}
+                          text={file.name}
+                          className="truncate text-sm font-semibold text-[var(--ink)]"
+                        />
                         <p className="font-mono-num text-xs text-[var(--muted)]">
                           {formatBytes(file.size)} · {file.ext ? file.ext.toUpperCase() : file.kind}
                         </p>

@@ -92,7 +92,8 @@ export const DEFAULT_PREFS: Prefs = {
   expDlSmartDetect: true,
   expDlQualitySheet: true,
   expDlErrorAdvisor: true,
-  expJobFloatingDefault: true,
+  expJobFloatingDefault: false,
+  expSettingsSearch: false,
   expJobDetailedMetrics: false,
   expJobDetailLevel: 'standard',
   expProDownloader: false,
@@ -128,6 +129,7 @@ export function loadPrefs(): Prefs {
     const parsed = JSON.parse(raw) as Partial<Prefs> & {
       enginesDefaultV2?: boolean;
       studioLayoutDefaultOffV1?: boolean;
+      jobFloatingDefaultOffV1?: boolean;
     };
     const showIntegratedEngines = parsed.enginesDefaultV2
       ? Boolean(parsed.showIntegratedEngines)
@@ -139,6 +141,10 @@ export function loadPrefs(): Prefs {
       : false;
     const proShowResultChainBar = studioMigrated ? Boolean(parsed.proShowResultChainBar) : false;
     const proShowClipboardBanner = studioMigrated ? Boolean(parsed.proShowClipboardBanner) : false;
+    const expJobFloatingDefault = parsed.jobFloatingDefaultOffV1
+      ? Boolean(parsed.expJobFloatingDefault)
+      : false;
+    const expSettingsSearch = Boolean(parsed.expSettingsSearch);
     const isAccidental8 =
       Array.isArray(parsed.mainWheelItems) &&
       parsed.mainWheelItems.length === ACCIDENTAL_8_SLICE_DEFAULT.length &&
@@ -181,6 +187,8 @@ export function loadPrefs(): Prefs {
       proShowPinnedRecentStrip,
       proShowResultChainBar,
       proShowClipboardBanner,
+      expJobFloatingDefault,
+      expSettingsSearch,
       wheelConfig: {
         ...DEFAULT_WHEEL_CONFIG,
         ...rawWc,
@@ -207,6 +215,7 @@ export function savePrefs(prefs: Prefs): void {
         ...prefs,
         enginesDefaultV2: true,
         studioLayoutDefaultOffV1: true,
+        jobFloatingDefaultOffV1: true,
       })
     );
   } catch {

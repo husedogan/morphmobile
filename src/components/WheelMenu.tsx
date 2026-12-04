@@ -2,7 +2,6 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {LucideIcon, SlidersHorizontal} from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {
-  MAX_WHEEL_SLICES,
   WheelBurnStylePref,
   WheelIconStylePref,
   WheelInnerStylePref,
@@ -10,6 +9,7 @@ import {
   WheelSidePref,
   WheelSpinModePref,
   WheelSpinTriggerPref,
+  getMaxWheelSlicesForStyle,
 } from '../data/models';
 import {
   WheelPolygonBorder,
@@ -93,26 +93,43 @@ interface WheelGeometry {
   containerWidthClass: string;
 }
 
-function getWheelGeometry(count: number): WheelGeometry {
-  if (count > 8) {
+const HEPTAGON_OFFSET_DEG = -90 - 180 / 7;
+
+function getCyberHexPolygonConfig(): {sides: number; offsetDeg: number} {
+  return {sides: 7, offsetDeg: HEPTAGON_OFFSET_DEG};
+}
+
+function getWheelGeometry(count: number, menuStyle: WheelMenuStylePref = 'classic'): WheelGeometry {
+  const singleRingCap = menuStyle === 'cyber_hex' ? 7 : 8;
+  if (count > singleRingCap) {
     const size = 384;
-    const outerCount = Math.min(9, Math.ceil(count * 0.6));
+    let outerCount: number;
+    if (menuStyle === 'eightgen') {
+      // Octagon: up to 8 outer + 8 inner = 16; proportionally balances both concentric octagons below 16
+      outerCount = Math.min(8, Math.max(Math.ceil(count * 0.53), count - 8));
+    } else if (menuStyle === 'cyber_hex') {
+      // Heptagon: up to 7 outer + 7 inner = 14; proportionally balances both concentric heptagons below 14
+      outerCount = Math.min(7, Math.max(Math.ceil(count * 0.54), count - 7));
+    } else {
+      // Round wheels: up to 9 outer + 6 inner = 15; inner ring max is 6, outer max 9, proportional below 15
+      outerCount = Math.min(9, Math.max(Math.ceil(count * 0.6), count - 6));
+    }
     const innerCount = Math.max(1, count - outerCount);
     return {
       size,
       cx: size / 2,
       cy: size / 2,
-      centerR: 48,
+      centerR: 46,
       dualRing: true,
       outerCount,
       innerCount,
-      innerRingIn: 51,
-      innerRingOut: 117,
-      innerLabelR: 84,
-      outerRingIn: 120,
-      outerRingOut: 186,
-      outerLabelR: 153,
-      containerWidthClass: 'w-[min(336px,86vw,58dvh)]',
+      innerRingIn: 49,
+      innerRingOut: 118,
+      innerLabelR: 86,
+      outerRingIn: 121,
+      outerRingOut: 188,
+      outerLabelR: 154.5,
+      containerWidthClass: 'w-[min(364px,92vw,62dvh)]',
     };
   }
 
@@ -229,6 +246,19 @@ function describeRoundedRingSlice(
   ].join(' ');
 }
 
+function radiusOnRegularPolygon(
+  circumR: number,
+  sides: number,
+  offsetDeg: number,
+  angleDeg: number
+): number {
+  const sectorDeg = 360 / sides;
+  const rel = (((angleDeg - offsetDeg) % sectorDeg) + sectorDeg) % sectorDeg;
+  const halfRad = Math.PI / sides;
+  const deltaRad = ((rel - sectorDeg / 2) * Math.PI) / 180;
+  return circumR * (Math.cos(halfRad) / Math.cos(deltaRad));
+}
+
 function describePolygonSlice(
   cx: number,
   cy: number,
@@ -237,23 +267,17 @@ function describePolygonSlice(
   startDeg: number,
   endDeg: number
 ): string {
-  const spanDeg = Math.max(0.5, endDeg - startDeg);
-  // Subdivide wide slices (> 62°) into clean geometric facets so 2/3/4/5-slice wheels stay a true polygonal ring
-  // instead of collapsing into a sharp triangle with labels floating outside the chord!
-  const facets = spanDeg > 62 ? Math.ceil(spanDeg / 45) : 1;
-  const cmds: string[] = [];
-  for (let i = 0; i <= facets; i++) {
-    const deg = startDeg + (spanDeg * i) / facets;
-    const p = polarToCartesian(cx, cy, outerR, deg);
-    cmds.push(`${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`);
-  }
-  for (let i = facets; i >= 0; i--) {
-    const deg = startDeg + (spanDeg * i) / facets;
-    const p = polarToCartesian(cx, cy, innerR, deg);
-    cmds.push(`L ${p.x.toFixed(2)} ${p.y.toFixed(2)}`);
-  }
-  cmds.push('Z');
-  return cmds.join(' ');
+  const outerStart = polarToCartesian(cx, cy, outerR, startDeg);
+  const outerEnd = polarToCartesian(cx, cy, outerR, endDeg);
+  const innerEnd = polarToCartesian(cx, cy, innerR, endDeg);
+  const innerStart = polarToCartesian(cx, cy, innerR, startDeg);
+  return [
+    `M ${outerStart.x.toFixed(2)} ${outerStart.y.toFixed(2)}`,
+    `L ${outerEnd.x.toFixed(2)} ${outerEnd.y.toFixed(2)}`,
+    `L ${innerEnd.x.toFixed(2)} ${innerEnd.y.toFixed(2)}`,
+    `L ${innerStart.x.toFixed(2)} ${innerStart.y.toFixed(2)}`,
+    'Z',
+  ].join(' ');
 }
 
 function describeRegularPolygon(cx: number, cy: number, r: number, sides: number, offsetDeg = -90): string {
@@ -265,6 +289,53 @@ function describeRegularPolygon(cx: number, cy: number, r: number, sides: number
   }
   pts.push('Z');
   return pts.join(' ');
+}
+
+function describePolygonArcAndTip(
+  cx: number,
+  cy: number,
+  r: number,
+  sides: number,
+  offsetDeg: number,
+  startFrac: number,
+  spanFrac: number
+): {path: string; tip: {x: number; y: number}} {
+  const verts = Array.from({length: sides}, (_, i) =>
+    polarToCartesian(cx, cy, r, offsetDeg + (i * 360) / sides)
+  );
+  const pointAt = (t: number) => {
+    const wrapped = ((t % 1) + 1) % 1;
+    const scaled = wrapped * sides;
+    const idx = Math.floor(scaled) % sides;
+    const frac = scaled - Math.floor(scaled);
+    const a = verts[idx];
+    const b = verts[(idx + 1) % sides];
+    return {
+      x: a.x + (b.x - a.x) * frac,
+      y: a.y + (b.y - a.y) * frac,
+    };
+  };
+
+  if (spanFrac >= 0.995) {
+    const full = describeRegularPolygon(cx, cy, r, sides, offsetDeg);
+    return {path: full, tip: pointAt(startFrac + spanFrac)};
+  }
+
+  const normStart = ((startFrac % 1) + 1) % 1;
+  const startPt = pointAt(normStart);
+  const endU = normStart + spanFrac;
+  const cmds: string[] = [`M ${startPt.x.toFixed(2)} ${startPt.y.toFixed(2)}`];
+
+  const firstVertStep = Math.floor(normStart * sides) + 1;
+  const lastVertStep = Math.floor(endU * sides);
+  for (let stepIdx = firstVertStep; stepIdx <= lastVertStep; stepIdx++) {
+    const v = verts[stepIdx % sides];
+    cmds.push(`L ${v.x.toFixed(2)} ${v.y.toFixed(2)}`);
+  }
+
+  const endPt = pointAt(endU);
+  cmds.push(`L ${endPt.x.toFixed(2)} ${endPt.y.toFixed(2)}`);
+  return {path: cmds.join(' '), tip: endPt};
 }
 
 /**
@@ -321,24 +392,49 @@ export function renderWheelMenuStylePreviewSvg(style: WheelMenuStylePref): React
         </>
       );
     case 'cyber_hex':
+      // Geometrik: soft-bevel 7-sided heptagon ring with matching 7-sided center hub
       return (
         <>
-          {[0, 1, 2, 3, 4, 5].map((i) => {
-            const s = -90 - 30 + i * 60 + 2.2;
-            const e = -90 - 30 + (i + 1) * 60 - 2.2;
+          <path
+            d={describeRegularPolygon(cx, cy, 12.3, 7, HEPTAGON_OFFSET_DEG)}
+            fill="currentColor"
+            fillOpacity="0.1"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <path
+            d={describePolygonSlice(cx, cy, 5.2, 11.4, HEPTAGON_OFFSET_DEG, HEPTAGON_OFFSET_DEG + 360 / 7)}
+            fill="currentColor"
+            fillOpacity="0.42"
+            strokeLinejoin="round"
+          />
+          {Array.from({length: 7}).map((_, i) => {
+            const deg = HEPTAGON_OFFSET_DEG + (i * 360) / 7;
+            const p1 = polarToCartesian(cx, cy, 5.0, deg);
+            const p2 = polarToCartesian(cx, cy, 12.0, deg);
             return (
-              <path
+              <line
                 key={i}
-                d={describePolygonSlice(cx, cy, 5.5, 12.4, s, e)}
-                fill="currentColor"
-                fillOpacity={i === 0 ? 0.38 : 0.12}
+                x1={p1.x}
+                y1={p1.y}
+                x2={p2.x}
+                y2={p2.y}
                 stroke="currentColor"
-                strokeWidth="1.15"
-                strokeLinejoin="round"
+                strokeOpacity="0.55"
+                strokeWidth="0.9"
+                strokeLinecap="round"
               />
             );
           })}
-          <path d={describeRegularPolygon(cx, cy, 3.8, 6, -60)} stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
+          <path
+            d={describeRegularPolygon(cx, cy, 4.3, 7, HEPTAGON_OFFSET_DEG)}
+            fill="currentColor"
+            fillOpacity="0.18"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
         </>
       );
     case 'neon_orbit':
@@ -534,7 +630,6 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
 }) => {
   const menuStyle: WheelMenuStylePref = rawMenuStyle || 'classic';
   const [activeIndex, setActiveIndex] = useState<number>(-1);
-  const [pageIndex, setPageIndex] = useState<number>(0);
   const [holdProgress, setHoldProgress] = useState<number>(0);
   const [orbitDeg, setOrbitDeg] = useState<number>(0);
 
@@ -548,31 +643,9 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
   const backdropDownRef = useRef<boolean>(false);
   const isPointerDownRef = useRef<boolean>(false);
 
-  // B5 · C9: Enforce strict per-ring item cap (hexagon=6, octagon=8, circle=8) with clean pagination instead of overlapping dual rings
-  const maxPerRing = menuStyle === 'cyber_hex' ? 6 : 8;
-  const cappedActions = actions.slice(0, MAX_WHEEL_SLICES);
-  const totalPages = Math.max(1, Math.ceil(cappedActions.length / maxPerRing));
-  const safePage = Math.min(pageIndex, totalPages - 1);
-  const rawPageActions = cappedActions.slice(safePage * maxPerRing, (safePage + 1) * maxPerRing);
-  // 8gen special case: always render 8 exact 45° octagonal slices aligned 1:1 to the 8 flat sides of the octagon
-  const pageActions: WheelActionItem[] =
-    menuStyle === 'eightgen' && rawPageActions.length > 0 && rawPageActions.length < 8
-      ? [
-          ...rawPageActions,
-          ...Array.from({length: 8 - rawPageActions.length}, (_, emptyIdx) => ({
-            id: `__eightgen_empty_${emptyIdx}`,
-            label: '',
-            icon: SlidersHorizontal,
-            disabled: true,
-          })),
-        ]
-      : rawPageActions;
-
-  useEffect(() => {
-    if (open) {
-      setPageIndex(0);
-    }
-  }, [open, actions.length, menuStyle]);
+  // Shape-specific concentric dual-ring capacity (15 round, 16 octagon, 12 hexagon) — no pagination
+  const maxForStyle = getMaxWheelSlicesForStyle(menuStyle);
+  const visibleActions = actions.slice(0, maxForStyle);
 
   useEffect(() => {
     if (!open) return;
@@ -624,8 +697,9 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
     };
   }, [stopHoldAnimation]);
 
-  const count = pageActions.length;
-  const geo = getWheelGeometry(Math.max(1, count));
+  const count = visibleActions.length;
+  const geo = getWheelGeometry(Math.max(1, count), menuStyle);
+  const cyberHexPoly = getCyberHexPolygonConfig();
 
   const startCenterHold = useCallback(() => {
     if (!expWheelCenterHoldCustomize || !onOpenCustomize || holdingCenterRef.current || completedHoldRef.current) return;
@@ -677,7 +751,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
       if (idx !== activeRef.current) {
         activeRef.current = idx;
         setActiveIndex(idx);
-        const item = idx >= 0 && idx < pageActions.length ? pageActions[idx] : undefined;
+        const item = idx >= 0 && idx < visibleActions.length ? visibleActions[idx] : undefined;
         if (idx >= 0 && !item?.disabled) {
           vibrateIfAllowed(8);
         }
@@ -693,7 +767,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
 
       return hit;
     },
-    [expWheelCenterHoldCustomize, geo, onOpenCustomize, pageActions, startCenterHold, stopHoldAnimation]
+    [expWheelCenterHoldCustomize, geo, onOpenCustomize, visibleActions, startCenterHold, stopHoldAnimation]
   );
 
   if (!open || count === 0) return null;
@@ -751,29 +825,37 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
               : 2.0
           : baseGapDeg;
 
-    // Exact trigonometric chord width & apothem matching describePolygonSlice subdivision
-    const polySpanDeg = Math.max(0.5, step - gapDeg * 2);
-    const polyFacets = polySpanDeg > 62 ? Math.ceil(polySpanDeg / 45) : 1;
-    const facetHalfRad = ((polySpanDeg / polyFacets) * Math.PI) / 360;
+    // Exact trigonometric chord width & apothem matching polygon/circle geometry
     const polyApothemFactor =
-      menuStyle === 'cyber_hex' || menuStyle === 'eightgen' ? Math.cos(facetHalfRad) : 1;
+      menuStyle === 'eightgen'
+        ? Math.cos(Math.PI / 8)
+        : menuStyle === 'cyber_hex'
+          ? Math.cos(Math.PI / cyberHexPoly.sides)
+          : 1;
     const effectiveLabelR =
       menuStyle === 'cyber_hex' || menuStyle === 'eightgen'
         ? ((ringIn + ringOut) * 0.5) * polyApothemFactor
         : labelR;
     const halfAngleRad = Math.min(Math.PI / 3.4, (Math.PI * 0.86) / Math.max(2, rCount));
-    const safeChordPx = Math.max(52, 2 * effectiveLabelR * Math.sin(halfAngleRad) * 0.96);
-    const safeRadialPx = Math.max(40, (ringOut - ringIn) * 0.88 * polyApothemFactor);
+    const safeChordPx = Math.max(54, 2 * effectiveLabelR * Math.sin(halfAngleRad) * 0.98);
+    const safeRadialPx = Math.max(42, (ringOut - ringIn) * 0.9 * polyApothemFactor);
     const labelWidthPct = Math.min(28, (safeChordPx / geo.size) * 100);
     const labelMaxHeightPct = (safeRadialPx / geo.size) * 100;
 
-    const iconSizeClass = geo.dualRing ? 'h-[13px] w-[13px]' : rCount >= 7 ? 'h-[14px] w-[14px]' : 'h-[17px] w-[17px]';
-    const labelTextClass =
-      geo.dualRing
-        ? 'text-[8px] leading-[1.1] py-[0.5px]'
-        : rCount >= 7
-          ? 'text-[8.5px] leading-[1.12] tracking-tighter py-[0.5px]'
-          : 'text-[10px] leading-[1.16] py-[1px]';
+    const iconSizeClass = geo.dualRing
+      ? isInnerRing
+        ? 'h-[12px] w-[12px]'
+        : 'h-[13.5px] w-[13.5px]'
+      : rCount >= 7
+        ? 'h-[14px] w-[14px]'
+        : 'h-[17px] w-[17px]';
+    const labelTextClass = geo.dualRing
+      ? isInnerRing
+        ? 'text-[7.5px] sm:text-[8px] leading-[1.08] tracking-tight'
+        : 'text-[8.5px] sm:text-[9px] leading-[1.12] tracking-tight'
+      : rCount >= 7
+        ? 'text-[8.5px] leading-[1.12] tracking-tighter py-[0.5px]'
+        : 'text-[10px] leading-[1.16] py-[1px]';
 
     const ringBackdrop: React.ReactNode[] = [];
 
@@ -894,6 +976,49 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
           />
         </g>
       );
+    } else if (menuStyle === 'cyber_hex') {
+      const outerPoly = describeRegularPolygon(
+        geo.cx,
+        geo.cy,
+        ringOut - 1,
+        cyberHexPoly.sides,
+        cyberHexPoly.offsetDeg
+      );
+      const innerPoly = describeRegularPolygon(
+        geo.cx,
+        geo.cy,
+        ringIn + 1,
+        cyberHexPoly.sides,
+        cyberHexPoly.offsetDeg
+      );
+      const accentInner = describeRegularPolygon(
+        geo.cx,
+        geo.cy,
+        ringIn + 4.5,
+        cyberHexPoly.sides,
+        cyberHexPoly.offsetDeg
+      );
+      ringBackdrop.push(
+        <g key={`cyberhex-frame-${indexOffset}`} pointerEvents="none">
+          <path
+            d={`${outerPoly} ${innerPoly}`}
+            fill="var(--surface)"
+            fillRule="evenodd"
+            fillOpacity={0.98}
+            stroke="var(--line)"
+            strokeWidth="1.5"
+            strokeLinejoin="round"
+          />
+          <path
+            d={accentInner}
+            fill="none"
+            stroke="var(--accent)"
+            strokeOpacity={0.28}
+            strokeWidth="1"
+            strokeLinejoin="round"
+          />
+        </g>
+      );
     }
 
     const sliceNodes = ringItems.map((action, localIdx) => {
@@ -903,21 +1028,26 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
       const isActive = globalIdx === activeIndex;
 
       if (menuStyle === 'eightgen') {
-        const isEmptyFiller = action.id.startsWith('__eightgen_empty_');
         const divAngle = startBase + localIdx * step;
         const innerV = polarToCartesian(geo.cx, geo.cy, ringIn * 0.85, divAngle);
         const outerV = polarToCartesian(geo.cx, geo.cy, ringOut * 1.15, divAngle);
-        const clippedWedge = describeRingSlice(
-          geo.cx,
-          geo.cy,
-          ringIn * 0.8,
-          ringOut * 1.15,
-          startBase + localIdx * step + 0.6,
-          startBase + (localIdx + 1) * step - 0.6
-        );
+        const clippedWedge =
+          rCount === 1
+            ? describeRingSlice(geo.cx, geo.cy, ringIn * 0.8, ringOut * 1.15, 0, 359.9)
+            : describeRingSlice(
+                geo.cx,
+                geo.cy,
+                ringIn * 0.8,
+                ringOut * 1.15,
+                startBase + localIdx * step + 0.6,
+                startBase + (localIdx + 1) * step - 0.6
+              );
+        const clipUrl = isInnerRing
+          ? 'url(#morph-eightgen-inner-clip)'
+          : 'url(#morph-eightgen-outer-clip)';
         return (
-          <g key={action.id} clipPath="url(#morph-eightgen-ring-clip)">
-            {isActive && !action.disabled && !isEmptyFiller && (
+          <g key={action.id} clipPath={clipUrl}>
+            {isActive && !action.disabled && (
               <path
                 d={clippedWedge}
                 fill="url(#morph-active-slice-grad)"
@@ -927,18 +1057,10 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
                 pointerEvents="none"
               />
             )}
-            {action.disabled && !isEmptyFiller && (
+            {action.disabled && (
               <path
                 d={clippedWedge}
                 fill="url(#morph-disabled-hatch)"
-                pointerEvents="none"
-              />
-            )}
-            {isEmptyFiller && (
-              <path
-                d={clippedWedge}
-                fill="var(--paper)"
-                fillOpacity={0.35}
                 pointerEvents="none"
               />
             )}
@@ -951,6 +1073,60 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
                 stroke="var(--line)"
                 strokeOpacity={0.78}
                 strokeWidth="1.25"
+                pointerEvents="none"
+              />
+            )}
+          </g>
+        );
+      }
+
+      if (menuStyle === 'cyber_hex') {
+        const divAngle = startBase + localIdx * step;
+        const innerV = polarToCartesian(geo.cx, geo.cy, ringIn * 0.82, divAngle);
+        const outerV = polarToCartesian(geo.cx, geo.cy, ringOut * 1.15, divAngle);
+        const clippedWedge =
+          rCount === 1
+            ? describeRingSlice(geo.cx, geo.cy, ringIn * 0.8, ringOut * 1.15, 0, 359.9)
+            : describeRingSlice(
+                geo.cx,
+                geo.cy,
+                ringIn * 0.8,
+                ringOut * 1.15,
+                startBase + localIdx * step + 0.5,
+                startBase + (localIdx + 1) * step - 0.5
+              );
+        const clipUrl = isInnerRing
+          ? 'url(#morph-cyberhex-inner-clip)'
+          : 'url(#morph-cyberhex-outer-clip)';
+        return (
+          <g key={action.id} clipPath={clipUrl}>
+            {isActive && !action.disabled && (
+              <path
+                d={clippedWedge}
+                fill="url(#morph-active-slice-grad)"
+                fillOpacity={0.96}
+                stroke="var(--accent)"
+                strokeWidth="1.35"
+                pointerEvents="none"
+              />
+            )}
+            {action.disabled && (
+              <path
+                d={clippedWedge}
+                fill="url(#morph-disabled-hatch)"
+                pointerEvents="none"
+              />
+            )}
+            {rCount > 1 && (
+              <line
+                x1={innerV.x}
+                y1={innerV.y}
+                x2={outerV.x}
+                y2={outerV.y}
+                stroke="var(--line)"
+                strokeOpacity={0.82}
+                strokeWidth="1.4"
+                strokeLinecap="round"
                 pointerEvents="none"
               />
             )}
@@ -1030,10 +1206,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
 
       const effIn = menuStyle === 'cinema_dial' ? ringIn + 2.5 : ringIn;
       const effOut = menuStyle === 'cinema_dial' ? ringOut - 5 : ringOut;
-      const d =
-        menuStyle === 'cyber_hex'
-          ? describePolygonSlice(geo.cx, geo.cy, effIn + 1.5, effOut - 1.5, sAngle, eAngle)
-          : describeRingSlice(geo.cx, geo.cy, effIn, effOut, sAngle, eAngle);
+      const d = describeRingSlice(geo.cx, geo.cy, effIn, effOut, sAngle, eAngle);
 
       if (action.disabled) {
         return (
@@ -1064,21 +1237,6 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
             strokeLinejoin="round"
             className="transition-colors duration-100"
           />
-          {menuStyle === 'cyber_hex' && !isActive && (
-            <path
-              d={describePolygonSlice(
-                geo.cx,
-                geo.cy,
-                effIn + 2.2,
-                effIn + 4.4,
-                sAngle + Math.min(3.5, step * 0.08),
-                eAngle - Math.min(3.5, step * 0.08)
-              )}
-              fill="var(--accent)"
-              fillOpacity={0.32}
-              pointerEvents="none"
-            />
-          )}
         </g>
       );
     });
@@ -1091,10 +1249,19 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
     );
 
     const labels = ringItems.map((action, localIdx) => {
-      if (action.id.startsWith('__eightgen_empty_')) return null;
       const globalIdx = indexOffset + localIdx;
       const midAngle = -90 + localIdx * step;
-      const pos = polarToCartesian(geo.cx, geo.cy, effectiveLabelR, midAngle);
+      const sliceLabelR =
+        menuStyle === 'eightgen'
+          ? (radiusOnRegularPolygon(ringIn, 8, -67.5, midAngle) +
+              radiusOnRegularPolygon(ringOut, 8, -67.5, midAngle)) *
+            0.5
+          : menuStyle === 'cyber_hex'
+            ? (radiusOnRegularPolygon(ringIn, cyberHexPoly.sides, cyberHexPoly.offsetDeg, midAngle) +
+                radiusOnRegularPolygon(ringOut, cyberHexPoly.sides, cyberHexPoly.offsetDeg, midAngle)) *
+              0.5
+            : effectiveLabelR;
+      const pos = polarToCartesian(geo.cx, geo.cy, sliceLabelR, midAngle);
       const Icon = action.icon;
       const isActive = globalIdx === activeIndex && !action.disabled;
       const isDisabled = Boolean(action.disabled);
@@ -1108,7 +1275,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
             top: `${(pos.y / geo.size) * 100}%`,
             width: `${labelWidthPct.toFixed(2)}%`,
             maxHeight: `${labelMaxHeightPct.toFixed(2)}%`,
-            opacity: isDisabled ? 0.38 : 1,
+            opacity: isDisabled ? 0.42 : 1,
           }}
         >
           <Icon
@@ -1126,7 +1293,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
             }}
           />
           <span
-            className={`mt-1 w-full whitespace-normal break-words font-semibold [hyphens:none] ${labelTextClass}`}
+            className={`mt-0.5 w-full line-clamp-2 whitespace-normal break-normal [word-break:normal] [overflow-wrap:normal] [hyphens:none] font-semibold ${labelTextClass}`}
             style={{color: isDisabled ? 'var(--muted)' : isActive ? 'var(--accent-ink)' : 'var(--ink)'}}
           >
             {action.label}
@@ -1139,7 +1306,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
   };
 
   const outerSliceGroup = renderRingSlicesAndLabels(
-    geo.dualRing ? pageActions.slice(0, geo.outerCount) : pageActions,
+    geo.dualRing ? visibleActions.slice(0, geo.outerCount) : visibleActions,
     0,
     geo.outerRingIn,
     geo.outerRingOut,
@@ -1149,7 +1316,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
 
   const innerSliceGroup = geo.dualRing
     ? renderRingSlicesAndLabels(
-        pageActions.slice(geo.outerCount),
+        visibleActions.slice(geo.outerCount),
         geo.outerCount,
         geo.innerRingIn,
         geo.innerRingOut,
@@ -1205,7 +1372,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
         className="pointer-events-none absolute inset-0 bg-black/72"
       />
 
-      {(title || canTopCustomize || totalPages > 1) && (
+      {(title || canTopCustomize) && (
         <div
           className="relative z-10 flex max-w-[94vw] flex-wrap items-center justify-center gap-2"
           onClick={(e) => e.stopPropagation()}
@@ -1215,22 +1382,6 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
             <div className="flex min-h-[40px] items-center gap-2 truncate rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-xs font-bold tracking-wide text-[var(--ink)] shadow-lg whitespace-nowrap">
               <span>{title}</span>
             </div>
-          )}
-          {totalPages > 1 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                vibrateIfAllowed(8);
-                setActiveIndex(-1);
-                activeRef.current = -1;
-                setPageIndex((p) => (p + 1) % totalPages);
-              }}
-              className="flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--accent)]/60 bg-[var(--surface)] px-3.5 py-1 text-xs font-bold text-[var(--ink)] shadow-lg transition-colors hover:border-[var(--accent)] whitespace-nowrap"
-            >
-              <span>{`${safePage + 1} / ${totalPages}`}</span>
-              <span className="text-[var(--accent-text)]">▸</span>
-            </button>
           )}
           {canTopCustomize && (
             <button
@@ -1301,10 +1452,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
           activeRef.current = -1;
 
           if (hit.zone === 'slice' && hit.sliceIndex >= 0 && hit.sliceIndex < count) {
-            const chosen = pageActions[hit.sliceIndex];
-            if (chosen.id.startsWith('__eightgen_empty_')) {
-              return;
-            }
+            const chosen = visibleActions[hit.sliceIndex];
             if (chosen.disabled) {
               vibrateIfAllowed([10, 24, 10]);
               onDisabledSelect?.(chosen);
@@ -1360,12 +1508,34 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
               <stop offset="0%" stopColor="var(--accent-btn-start, var(--accent))" />
               <stop offset="100%" stopColor="var(--accent-btn-end, var(--accent-end))" />
             </linearGradient>
-            <clipPath id="morph-eightgen-ring-clip">
+            <clipPath id="morph-eightgen-outer-clip">
               <path
                 d={`${describeRegularPolygon(geo.cx, geo.cy, geo.outerRingOut - 1.2, 8, -90 + 22.5)} ${describeRegularPolygon(geo.cx, geo.cy, geo.outerRingIn + 1.2, 8, -90 + 22.5)}`}
                 clipRule="evenodd"
               />
             </clipPath>
+            {geo.dualRing && (
+              <clipPath id="morph-eightgen-inner-clip">
+                <path
+                  d={`${describeRegularPolygon(geo.cx, geo.cy, geo.innerRingOut - 1.2, 8, -90 + 22.5)} ${describeRegularPolygon(geo.cx, geo.cy, geo.innerRingIn + 1.2, 8, -90 + 22.5)}`}
+                  clipRule="evenodd"
+                />
+              </clipPath>
+            )}
+            <clipPath id="morph-cyberhex-outer-clip">
+              <path
+                d={`${describeRegularPolygon(geo.cx, geo.cy, geo.outerRingOut - 2, cyberHexPoly.sides, cyberHexPoly.offsetDeg)} ${describeRegularPolygon(geo.cx, geo.cy, geo.outerRingIn + 2, cyberHexPoly.sides, cyberHexPoly.offsetDeg)}`}
+                clipRule="evenodd"
+              />
+            </clipPath>
+            {geo.dualRing && (
+              <clipPath id="morph-cyberhex-inner-clip">
+                <path
+                  d={`${describeRegularPolygon(geo.cx, geo.cy, geo.innerRingOut - 2, cyberHexPoly.sides, cyberHexPoly.offsetDeg)} ${describeRegularPolygon(geo.cx, geo.cy, geo.innerRingIn + 2, cyberHexPoly.sides, cyberHexPoly.offsetDeg)}`}
+                  clipRule="evenodd"
+                />
+              </clipPath>
+            )}
           </defs>
 
           {outerSliceGroup.paths}
@@ -1392,21 +1562,24 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
               />
             </g>
           ) : menuStyle === 'cyber_hex' ? (
-            (() => {
-              const rawCount = geo.dualRing ? geo.innerCount : geo.outerCount;
-              const hubSides = rawCount >= 6 ? rawCount : 6;
-              const hubOffsetDeg = -90 - 180 / hubSides;
-              return (
-                <path
-                  d={describeRegularPolygon(geo.cx, geo.cy, geo.centerR, hubSides, hubOffsetDeg)}
-                  fill="var(--paper)"
-                  stroke={holdProgress > 0.01 ? 'var(--accent)' : 'var(--line)'}
-                  strokeOpacity={1}
-                  strokeWidth="1.5"
-                  strokeLinejoin="round"
-                />
-              );
-            })()
+            <g>
+              <path
+                d={describeRegularPolygon(geo.cx, geo.cy, geo.centerR, cyberHexPoly.sides, cyberHexPoly.offsetDeg)}
+                fill="var(--paper)"
+                stroke={holdProgress > 0.01 ? 'var(--accent)' : 'var(--line)'}
+                strokeOpacity={1}
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+              <path
+                d={describeRegularPolygon(geo.cx, geo.cy, geo.centerR - 4.2, cyberHexPoly.sides, cyberHexPoly.offsetDeg)}
+                fill="none"
+                stroke="var(--accent)"
+                strokeOpacity={0.32}
+                strokeWidth="1"
+                strokeLinejoin="round"
+              />
+            </g>
           ) : (
             <g>
               <circle
@@ -1442,40 +1615,80 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
             </g>
           )}
 
-          {/* Orbiting & filling ring around the center circle during 3-second hold (no numeric timer) */}
+          {/* Orbiting & filling ring around the center hub during 3-second hold — matches exact hub shape */}
           {canCenterHoldCustomize && holdProgress > 0.005 && (
-            <g pointerEvents="none">
-              <circle
-                cx={geo.cx}
-                cy={geo.cy}
-                r={orbitR}
-                fill="none"
-                stroke="var(--line)"
-                strokeOpacity="0.7"
-                strokeWidth="2.2"
-              />
-              <g transform={`rotate(${orbitDeg.toFixed(1)} ${geo.cx} ${geo.cy})`}>
+            menuStyle === 'eightgen' || menuStyle === 'cyber_hex' ? (
+              (() => {
+                const polySides = menuStyle === 'eightgen' ? 8 : cyberHexPoly.sides;
+                const polyOffset = menuStyle === 'eightgen' ? -90 + 22.5 : cyberHexPoly.offsetDeg;
+                const polyRadius = menuStyle === 'eightgen' ? geo.centerR - 3.6 : geo.centerR - 3.4;
+                const {path: arcPath, tip} = describePolygonArcAndTip(
+                  geo.cx,
+                  geo.cy,
+                  polyRadius,
+                  polySides,
+                  polyOffset,
+                  orbitDeg / 360,
+                  orbitArcRatio
+                );
+                return (
+                  <g pointerEvents="none">
+                    <path
+                      d={describeRegularPolygon(geo.cx, geo.cy, polyRadius, polySides, polyOffset)}
+                      fill="none"
+                      stroke="var(--line)"
+                      strokeOpacity="0.72"
+                      strokeWidth="2.1"
+                      strokeLinejoin={menuStyle === 'eightgen' ? 'miter' : 'round'}
+                    />
+                    <path
+                      d={arcPath}
+                      fill="none"
+                      stroke="url(#morph-hub-gear-grad)"
+                      strokeWidth="2.8"
+                      strokeLinecap="round"
+                      strokeLinejoin={menuStyle === 'eightgen' ? 'miter' : 'round'}
+                    />
+                    {holdProgress < 0.98 && (
+                      <circle cx={tip.x} cy={tip.y} r="2.4" fill="var(--accent-end)" />
+                    )}
+                  </g>
+                );
+              })()
+            ) : (
+              <g pointerEvents="none">
                 <circle
                   cx={geo.cx}
                   cy={geo.cy}
                   r={orbitR}
                   fill="none"
-                  stroke="url(#morph-hub-gear-grad)"
-                  strokeWidth="2.8"
-                  strokeLinecap="round"
-                  strokeDasharray={`${orbitArcLen.toFixed(2)} ${orbitCircumference.toFixed(2)}`}
-                  transform={`rotate(-90 ${geo.cx} ${geo.cy})`}
+                  stroke="var(--line)"
+                  strokeOpacity="0.7"
+                  strokeWidth="2.2"
                 />
-                {holdProgress < 0.98 && (
+                <g transform={`rotate(${orbitDeg.toFixed(1)} ${geo.cx} ${geo.cy})`}>
                   <circle
-                    cx={headTipPos.x}
-                    cy={headTipPos.y}
-                    r="2.4"
-                    fill="var(--accent-end)"
+                    cx={geo.cx}
+                    cy={geo.cy}
+                    r={orbitR}
+                    fill="none"
+                    stroke="url(#morph-hub-gear-grad)"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                    strokeDasharray={`${orbitArcLen.toFixed(2)} ${orbitCircumference.toFixed(2)}`}
+                    transform={`rotate(-90 ${geo.cx} ${geo.cy})`}
                   />
-                )}
+                  {holdProgress < 0.98 && (
+                    <circle
+                      cx={headTipPos.x}
+                      cy={headTipPos.y}
+                      r="2.4"
+                      fill="var(--accent-end)"
+                    />
+                  )}
+                </g>
               </g>
-            </g>
+            )
           )}
         </svg>
 
@@ -1552,7 +1765,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
         className="sr-only focus-within:not-sr-only focus-within:mt-2 focus-within:flex focus-within:max-w-[92vw] focus-within:flex-wrap focus-within:justify-center focus-within:gap-1.5 focus-within:rounded-2xl focus-within:border focus-within:border-[var(--line)] focus-within:bg-[var(--surface)] focus-within:p-2"
         onClick={(e) => e.stopPropagation()}
       >
-        {pageActions.map((item) => (
+        {visibleActions.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -3478,7 +3691,7 @@ export const WheelFab: React.FC<{
         }
         className={`no-touch-callout fixed z-40 touch-none select-none transition-opacity duration-150 ${
           dragPos ? '' : cornerClass
-        } ${hidden ? 'pointer-events-none invisible opacity-0' : ''}`}
+        } ${hidden ? 'pointer-events-none invisible opacity-0' : ''} ${className ?? ''}`}
       >
         {!isDragging && !isPressing && heat < 0.08 && phase === 'idle' && cloud}
         {/* Shape-contoured glowing heat aura + perimeter flames rotated in lockstep with outer shell */}

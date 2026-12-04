@@ -1,11 +1,12 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Capacitor} from '@capacitor/core';
-import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, Eye, FolderOpen, Grid, Music, Share2, Sparkles, X} from 'lucide-react';
+import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, Eye, FolderOpen, Music, Share2, Sparkles, X} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {ExportItem, ExportResult, detectFileKind, formatBytes} from '../data/models';
 import {MorphEnginesNative} from '../engine/morphEnginesBridge';
 import {isNativeApp} from '../engine/nativeBridge';
 import {FileThumb} from './FileThumb';
+import {LongPressTruncatedText} from './LongPressFullName';
 import {PdfCanvasViewer} from './PdfCanvasViewer';
 
 interface ResultViewProps {
@@ -223,9 +224,12 @@ export const ResultView: React.FC<ResultViewProps> = ({
               >
                 <FileThumb previewUrl={item.previewUrl} kind={kind} alt={item.name} />
                 <div className="min-w-0 flex-1">
-                  <p className="line-clamp-2 break-words text-sm font-bold leading-snug text-[var(--ink)] transition-colors group-hover:text-[var(--accent-text)]">
-                    {item.name}
-                  </p>
+                  <LongPressTruncatedText
+                    text={item.name}
+                    lang={lang}
+                    as="p"
+                    className="line-clamp-2 break-words text-sm font-bold leading-snug text-[var(--ink)] transition-colors group-hover:text-[var(--accent-text)]"
+                  />
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <span className="font-mono-num whitespace-nowrap rounded-md bg-[var(--inset)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--ink)]">
                       {formatBytes(item.size)}
@@ -396,7 +400,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
             onClick={onOpenLibrary}
             className="flex min-h-[46px] w-full min-w-0 items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-center text-sm font-semibold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
           >
-            <Grid className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+            <FolderOpen className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
             <span>{t('OpenLibrary', lang)}</span>
           </button>
           {isNativeApp() && (
@@ -441,7 +445,12 @@ export const ResultView: React.FC<ResultViewProps> = ({
         >
           <div className="flex shrink-0 items-center justify-between gap-3 pb-3 text-white" onClick={(e) => e.stopPropagation()}>
             <div className="min-w-0">
-              <p className="truncate text-sm font-bold">{previewItem.item.name}</p>
+              <LongPressTruncatedText
+                text={previewItem.item.name}
+                lang={lang}
+                as="p"
+                className="truncate text-sm font-bold"
+              />
               <p className="font-mono-num text-[11px] text-white/60">
                 {formatBytes(previewItem.item.size)}
               </p>
@@ -489,7 +498,12 @@ export const ResultView: React.FC<ResultViewProps> = ({
                   <Music className="h-8 w-8" />
                 </div>
                 <div className="w-full text-center">
-                  <p className="truncate text-sm font-bold">{previewItem.item.name}</p>
+                  <LongPressTruncatedText
+                    text={previewItem.item.name}
+                    lang={lang}
+                    as="p"
+                    className="truncate text-sm font-bold"
+                  />
                   <p className="font-mono-num mt-1 text-xs text-white/60">
                     {formatBytes(previewItem.item.size)}
                   </p>

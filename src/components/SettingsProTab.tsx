@@ -154,6 +154,8 @@ export const SettingsAccordionCard: React.FC<{
   badge?: string;
   rightSlot?: React.ReactNode;
   defaultOpen?: boolean;
+  forceOpenSignal?: number;
+  settingId?: string;
   accentBorder?: boolean;
   children: React.ReactNode;
 }> = ({
@@ -163,13 +165,22 @@ export const SettingsAccordionCard: React.FC<{
   badge,
   rightSlot,
   defaultOpen = false,
+  forceOpenSignal = 0,
+  settingId,
   accentBorder = false,
   children,
 }) => {
   const [open, setOpen] = useState(defaultOpen);
 
+  useEffect(() => {
+    if (forceOpenSignal > 0) {
+      setOpen(true);
+    }
+  }, [forceOpenSignal]);
+
   return (
     <section
+      data-setting-id={settingId}
       className={`overflow-hidden rounded-3xl border bg-[var(--surface)] transition-colors ${
         accentBorder ? 'border-[var(--accent)]/45' : 'border-[var(--line)]'
       }`}
@@ -235,6 +246,7 @@ interface SettingsProTabProps {
   onChangePrefs: (updater: (prev: Prefs) => Prefs) => void;
   onShowToast?: (msg: string) => void;
   onPinnedChanged?: () => void;
+  forceOpenSignals?: Record<string, number>;
 }
 
 const ToggleRow: React.FC<{
@@ -284,7 +296,8 @@ export const SettingsDownloadsExtra: React.FC<{
   lang: Lang;
   onChangePrefs: (updater: (prev: Prefs) => Prefs) => void;
   onShowToast?: (msg: string) => void;
-}> = ({prefs, lang, onChangePrefs, onShowToast}) => {
+  forceOpenSignals?: Record<string, number>;
+}> = ({prefs, lang, onChangePrefs, onShowToast, forceOpenSignals = {}}) => {
   const isTr = lang === 'tr';
   const [historyCount, setHistoryCount] = useState(() => loadDownloadHistory().length);
   const [queueCount, setQueueCount] = useState(() => loadDownloadQueue().length);
@@ -323,6 +336,8 @@ export const SettingsDownloadsExtra: React.FC<{
     <div className="space-y-3.5">
       {/* Parallel Range Accelerator & Auto-Categorization */}
       <SettingsAccordionCard
+        settingId="downloads-accelerator"
+        forceOpenSignal={forceOpenSignals['downloads-accelerator'] || 0}
         icon={<Zap className="h-4.5 w-4.5" />}
         title={isTr ? 'Hızlandırıcı & Klasörleme' : 'Accelerator & Sorting'}
         subtitle={
@@ -489,6 +504,8 @@ export const SettingsDownloadsExtra: React.FC<{
 
       {/* Link Downloader Defaults, SponsorBlock, Cookies & History */}
       <SettingsAccordionCard
+        settingId="downloads-defaults"
+        forceOpenSignal={forceOpenSignals['downloads-defaults'] || 0}
         icon={<Download className="h-4.5 w-4.5" />}
         title={isTr ? 'İndirici Ayarları' : 'Downloader Defaults'}
         subtitle={
@@ -730,7 +747,8 @@ export const SettingsStudioLayoutCard: React.FC<{
   prefs: Prefs;
   lang: Lang;
   onChangePrefs: (updater: (prev: Prefs) => Prefs) => void;
-}> = ({prefs, lang, onChangePrefs}) => {
+  forceOpenSignal?: number;
+}> = ({prefs, lang, onChangePrefs, forceOpenSignal = 0}) => {
   const isTr = lang === 'tr';
   const [folders, setFolders] = useState<LibraryFolder[]>(() => loadLibraryFolders());
   const [newFolderName, setNewFolderName] = useState('');
@@ -767,6 +785,8 @@ export const SettingsStudioLayoutCard: React.FC<{
 
   return (
     <SettingsAccordionCard
+      settingId="appearance-studio-layout"
+      forceOpenSignal={forceOpenSignal}
       icon={<Sparkles className="h-4.5 w-4.5" />}
       title={isTr ? 'Stüdyo & Kitaplık' : 'Studio & Library'}
       subtitle={
@@ -1037,6 +1057,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
   onChangePrefs,
   onShowToast,
   onPinnedChanged,
+  forceOpenSignals = {},
 }) => {
   const isTr = lang === 'tr';
 
@@ -1124,6 +1145,8 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
 
       {/* 1. VIDEO EDITOR (Mobile UI + Control Sizes) — Default Open */}
       <SettingsAccordionCard
+        settingId="studio-video"
+        forceOpenSignal={forceOpenSignals['studio-video'] || 0}
         icon={<Film className="h-4.5 w-4.5" />}
         title={isTr ? 'Video Düzenleyici' : 'Video Editor'}
         subtitle={
@@ -1346,6 +1369,8 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
 
       {/* 2. AUDIO STUDIO DEFAULTS */}
       <SettingsAccordionCard
+        settingId="studio-audio"
+        forceOpenSignal={forceOpenSignals['studio-audio'] || 0}
         icon={<Sliders className="h-4.5 w-4.5" />}
         title={isTr ? 'Ses Stüdyosu' : 'Audio Studio'}
         subtitle={
@@ -1576,6 +1601,8 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
 
       {/* 3. IMAGE STUDIO DEFAULTS */}
       <SettingsAccordionCard
+        settingId="studio-image"
+        forceOpenSignal={forceOpenSignals['studio-image'] || 0}
         icon={<ImageIcon className="h-4.5 w-4.5" />}
         title={isTr ? 'Görsel Stüdyosu' : 'Image Studio'}
         subtitle={
@@ -1703,6 +1730,8 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
 
       {/* 4. PINNED TOOLS & SAVED PIPELINES MANAGER */}
       <SettingsAccordionCard
+        settingId="studio-workflow"
+        forceOpenSignal={forceOpenSignals['studio-workflow'] || 0}
         icon={<Pin className="h-4.5 w-4.5" />}
         title={isTr ? 'Kısayollar & Tarifler' : 'Shortcuts & Recipes'}
         subtitle={

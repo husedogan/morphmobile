@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   ArrowUpDown,
   ArrowUpRight,
+  Check,
   CheckCircle2,
   Cloud,
   Contact,
@@ -21,6 +22,7 @@ import {
   FileOutput,
   FileText,
   Film,
+  FolderOpen,
   Grid,
   Hash,
   Image as ImageIcon,
@@ -60,7 +62,8 @@ import {PdfCanvasViewer} from './components/PdfCanvasViewer';
 import {ErrorView, ResultView} from './components/ResultView';
 import {SettingsCategory, SettingsScreen} from './components/SettingsScreen';
 import {StudioScreen} from './components/StudioScreen';
-import {ToolFlow} from './components/ToolFlow';
+import {ToolFlow, ToolFlowBottomJobBar} from './components/ToolFlow';
+import {UserFeedback} from './engine/toastPolicy';
 import {
   detectPlatformFromUrl,
   isSupportedMediaUrl,
@@ -104,7 +107,8 @@ import {
   ExportResult,
   JobState,
   JobTelemetryMeta,
-  MAX_WHEEL_SLICES,
+  MIN_WHEEL_SLICES,
+  getMaxWheelSlicesForStyle,
   PickedFile,
   Prefs,
   SERVER_TOOLS,
@@ -257,6 +261,13 @@ export default function App() {
   const [job, setJob] = useState<JobState>({status: 'idle'});
   const [jobOverlayExpanded, setJobOverlayExpanded] = useState(false);
   const [collapseJobSignal, setCollapseJobSignal] = useState(0);
+  const [expandJobSignal, setExpandJobSignal] = useState(0);
+  const [jobPaused, setJobPaused] = useState(false);
+  const jobPausedRef = useRef(false);
+  const [jobElapsedSec, setJobElapsedSec] = useState(0);
+  const jobStartedAtRef = useRef<number>(Date.now());
+  const [altBarDoneResult, setAltBarDoneResult] = useState<ExportResult | null>(null);
+  const activeLinkJobRequestRef = useRef<{url: string; options: Record<string, string>} | null>(null);
   const lastLinkMetaRef = useRef<JobTelemetryMeta | undefined>(undefined);
   const jobIdCounterRef = useRef(0);
   const [serverStatus, setServerStatus] = useState('');
@@ -414,8 +425,8 @@ export default function App() {
         window.setTimeout(() => {
           showToast(
             curLang === 'tr'
-              ? 'Aura kaldırıldı, yeni tasarım: 8gen'
-              : 'Aura was removed, new design: 8gen'
+              ? 'Aura kaldırıldı, yeni tasarım: Prizma'
+              : 'Aura was removed, new design: Prism'
           );
         }, 600);
       }
@@ -843,6 +854,15 @@ export default function App() {
   // Keep screen awake during active encoding/downloading jobs and notify if completed in background
   useEffect(() => {
     if (job.status === 'running') {
+      if (!jobPaused) {
+        jobStartedAtRef.current = Date.now();
+        setJobElapsedSec(0);
+      }
+      const tickId = window.setInterval(() => {
+        if (!jobPausedRef.current) {
+          setJobElapsedSec(Math.max(0, Math.round((Date.now() - jobStartedAtRef.current) / 1000)));
+        }
+      }, 500);
       let active = true;
       let releaseFn: (() => void) | null = null;
       acquireJobWakeLock().then((fn) => {
@@ -853,6 +873,7 @@ export default function App() {
         }
       });
       return () => {
+        window.clearInterval(tickId);
         active = false;
         releaseFn?.();
       };
@@ -860,7 +881,7 @@ export default function App() {
     if (job.status === 'done') {
       notifyJobCompleted('Morph', `${job.result.tool} · ${t('JobDoneTitle', lang)}`);
     }
-  }, [job, lang]);
+  }, [job, jobPaused, lang]);
 
   // Safety 3-second auto-dismiss when clouds are revealed on touch/focus
   useEffect(() => {
@@ -876,8 +897,10 @@ export default function App() {
   }, [showGearCloud]);
 
   const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
+    UserFeedback.emit(msg, (filteredMsg) => {
+      setToast(filteredMsg);
+      setTimeout(() => setToast((cur) => (cur === filteredMsg ? null : cur)), 2800);
+    });
   }, []);
 
   useEffect(() => {
@@ -912,8 +935,14 @@ export default function App() {
       opts?: {folderName?: string | null; subtitle?: string}
     ) => {
       const wasExpanded = jobOverlayExpanded;
+      activeLinkJobRequestRef.current = null;
+      jobPausedRef.current = false;
+      setJobPaused(false);
       setWebLinkFailedNotice(null);
       setJob((cur) => (cur.status === 'running' ? {status: 'idle'} : cur));
+      if (!prefs.expJobFloatingDefault) {
+        setAltBarDoneResult(result);
+      }
       setDownloadReadyNotice({
         id: `dl-ready-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         result,
@@ -922,7 +951,7 @@ export default function App() {
         wasExpanded,
       });
     },
-    [jobOverlayExpanded]
+    [jobOverlayExpanded, prefs.expJobFloatingDefault]
   );
 
   const openDownloadNoticeResult = useCallback(() => {
@@ -1144,6 +1173,7 @@ export default function App() {
       nextMode: ToolMode,
       opts?: {tool?: ToolId | null; format?: string | null; serverTool?: ServerToolDef | null}
     ) => {
+      setAltBarDoneResult(null);
       setDirectTool(opts?.tool ?? null);
       setDirectFormat(opts?.format ?? null);
       setDirectServerTool(opts?.serverTool ?? null);
@@ -1155,6 +1185,10 @@ export default function App() {
   const handleRunLocal = useCallback(
     async (toolId: ToolId, title: string, options: ToolOptions) => {
       abortRef.current?.abort();
+      activeLinkJobRequestRef.current = null;
+      jobPausedRef.current = false;
+      setJobPaused(false);
+      setAltBarDoneResult(null);
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       setJob({status: 'running', title, progress: 0.05, step: '', canCancel: true});
@@ -1184,7 +1218,12 @@ export default function App() {
           );
         }
         prependLibraryItems(result.items);
-        setJob({status: 'done', result});
+        if (!prefs.expJobFloatingDefault && toolModeRef.current) {
+          setJob({status: 'idle'});
+          setAltBarDoneResult(result);
+        } else {
+          setJob({status: 'done', result});
+        }
       } catch (err) {
         if (ctrl.signal.aborted) {
           setJob({status: 'idle'});
@@ -1268,6 +1307,10 @@ export default function App() {
     async (tool: ServerToolDef, options: Record<string, string>) => {
       const title = lang === 'tr' ? tool.titleTr : tool.titleEn;
       abortRef.current?.abort();
+      activeLinkJobRequestRef.current = null;
+      jobPausedRef.current = false;
+      setJobPaused(false);
+      setAltBarDoneResult(null);
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       setJob({
@@ -1326,7 +1369,12 @@ export default function App() {
           );
         }
         prependLibraryItems(result.items);
-        setJob({status: 'done', result});
+        if (!prefs.expJobFloatingDefault && toolModeRef.current) {
+          setJob({status: 'idle'});
+          setAltBarDoneResult(result);
+        } else {
+          setJob({status: 'done', result});
+        }
       } catch (err) {
         activeServerJobIdRef.current = null;
         if (ctrl.signal.aborted) {
@@ -1391,6 +1439,10 @@ export default function App() {
       if (isQueueItem) {
         queueAbortsRef.current.add(ctrl);
       } else {
+        jobPausedRef.current = false;
+        setJobPaused(false);
+        setAltBarDoneResult(null);
+        activeLinkJobRequestRef.current = {url, options};
         abortRef.current?.abort();
         abortRef.current = ctrl;
         lastLinkMetaRef.current = initMeta;
@@ -1583,6 +1635,24 @@ export default function App() {
         }
         activeServerJobIdRef.current = null;
         if (ctrl.signal.aborted) {
+          if (jobPausedRef.current) {
+            setJob((cur) =>
+              cur.status === 'running'
+                ? {
+                    ...cur,
+                    step:
+                      lang === 'tr'
+                        ? 'Durduruldu — devam için oynat simgesine dokun'
+                        : 'Paused — tap resume to continue',
+                    meta: {
+                      ...(cur.meta ?? initMeta),
+                      phase: 'paused',
+                    },
+                  }
+                : cur
+            );
+            return;
+          }
           if (cleanUrl && prefs.proDlSaveHistory !== false) {
             updateDownloadHistoryStatus(cleanUrl, 'cancelled');
           }
@@ -1794,6 +1864,9 @@ export default function App() {
   }, []);
 
   const handleCancelJob = useCallback(() => {
+    jobPausedRef.current = false;
+    setJobPaused(false);
+    activeLinkJobRequestRef.current = null;
     abortRef.current?.abort();
     handleCancelQueueDownloads();
     const serverJobId = activeServerJobIdRef.current;
@@ -1807,6 +1880,20 @@ export default function App() {
         : {status: 'idle'}
     );
   }, [handleCancelQueueDownloads, prefs.serverToken, prefs.serverUrl]);
+
+  const handleTogglePauseJob = useCallback(() => {
+    const req = activeLinkJobRequestRef.current;
+    if (!req) return;
+    if (!jobPausedRef.current) {
+      jobPausedRef.current = true;
+      setJobPaused(true);
+      abortRef.current?.abort();
+    } else {
+      jobPausedRef.current = false;
+      setJobPaused(false);
+      void handleRunLink(req.url, req.options);
+    }
+  }, [handleRunLink]);
 
   const handleSaveOrDownload = useCallback(
     async (item: ExportItem) => {
@@ -1980,6 +2067,7 @@ export default function App() {
     wheelActions: WheelActionItem[];
   }>(() => {
     const activeWheelStyle = getWheelStyleForKind(prefs, wheelKind);
+    const maxWheelSlices = getMaxWheelSlicesForStyle(activeWheelStyle);
     const isEightGen = activeWheelStyle === 'eightgen';
     const smartCap = isEightGen ? 8 : 6;
 
@@ -2010,9 +2098,9 @@ export default function App() {
                 ...inapplicable.map((fmt) => toFormatSlice(fmt, false)),
               ];
         const slices =
-          rawSlices.length > MAX_WHEEL_SLICES
+          rawSlices.length > maxWheelSlices
             ? [
-                ...rawSlices.slice(0, MAX_WHEEL_SLICES - 1),
+                ...rawSlices.slice(0, maxWheelSlices - 1),
                 {id: 'open:convert', label: t('AllFormatsShort', lang), icon: ArrowLeftRight},
               ]
             : rawSlices;
@@ -2023,23 +2111,31 @@ export default function App() {
       }
 
       if (mode === 'pinned' && wheelConfig.pinnedConvert.length > 0) {
-        const cappedPinned = wheelConfig.pinnedConvert.slice(0, MAX_WHEEL_SLICES);
+        const cappedPinned = wheelConfig.pinnedConvert.slice(0, maxWheelSlices);
         // B4 · C4: In "Öne Çıkardıklarım" mode, pinned items always render brightly (no passive/hatched drawing)
         const pinnedSlices = cappedPinned.map((fmt) => toFormatSlice(fmt, true));
         const hasMoreCompatible = compatible.some((fmt) => !cappedPinned.includes(fmt));
         const finalSlices = hasMoreCompatible
           ? [
-              ...pinnedSlices.slice(0, MAX_WHEEL_SLICES - 1),
+              ...pinnedSlices.slice(0, maxWheelSlices - 1),
               {id: 'open:convert', label: t('AllFormatsShort', lang), icon: ArrowLeftRight},
             ]
           : pinnedSlices;
+        if (finalSlices.length < MIN_WHEEL_SLICES) {
+          for (const fmt of ALL_CONVERT_FORMATS_CATALOG) {
+            if (finalSlices.length >= MIN_WHEEL_SLICES) break;
+            if (!finalSlices.some((s) => s.id === `fmt:${fmt}`)) {
+              finalSlices.push(toFormatSlice(fmt, compatibleSet.has(fmt)));
+            }
+          }
+        }
         return {
           wheelTitle: t('Convert', lang),
           wheelActions: finalSlices,
         };
       }
 
-      // Smart mode: rank formats by exact file extension and count (8gen auto-fills 8 slices)
+      // Smart mode: rank formats by exact file extension and count
       if (compatible.length === 0) {
         const emptyFmts = isEightGen
           ? ['pdf', 'jpg', 'mp4', 'mp3', 'png', 'webp']
@@ -2062,9 +2158,18 @@ export default function App() {
           ],
         };
       }
+      const smartConvertSlices = smartTargets.map((fmt) => toFormatSlice(fmt, true));
+      if (smartConvertSlices.length < MIN_WHEEL_SLICES) {
+        for (const fmt of ALL_CONVERT_FORMATS_CATALOG) {
+          if (smartConvertSlices.length >= MIN_WHEEL_SLICES) break;
+          if (!smartConvertSlices.some((s) => s.id === `fmt:${fmt}`)) {
+            smartConvertSlices.push(toFormatSlice(fmt, compatibleSet.has(fmt)));
+          }
+        }
+      }
       return {
         wheelTitle: t('Convert', lang),
-        wheelActions: smartTargets.map((fmt) => toFormatSlice(fmt, true)),
+        wheelActions: smartConvertSlices,
       };
     }
 
@@ -2113,9 +2218,9 @@ export default function App() {
           ...inapplicableIds.map((id) => allCatalogMap.get(id)!),
         ];
         const slices =
-          rawSlices.length > MAX_WHEEL_SLICES
+          rawSlices.length > maxWheelSlices
             ? [
-                ...rawSlices.slice(0, MAX_WHEEL_SLICES - 1),
+                ...rawSlices.slice(0, maxWheelSlices - 1),
                 {id: 'open:tools', label: t('AllToolsShort', lang), icon: SlidersHorizontal},
               ]
             : rawSlices;
@@ -2128,7 +2233,7 @@ export default function App() {
       if (mode === 'pinned' && wheelConfig.pinnedTools.length > 0) {
         const cappedPinned = wheelConfig.pinnedTools
           .filter((id) => allCatalogMap.has(id))
-          .slice(0, MAX_WHEEL_SLICES);
+          .slice(0, maxWheelSlices);
         // B4 · C4: Pinned items always render brightly (no passive/hatched rendering)
         const pinnedSlices = cappedPinned.map((id) => ({...allCatalogMap.get(id)!, disabled: false}));
         const hasMoreCompatible = Array.from(compatibleSet).some(
@@ -2136,17 +2241,25 @@ export default function App() {
         );
         const finalSlices = hasMoreCompatible
           ? [
-              ...pinnedSlices.slice(0, MAX_WHEEL_SLICES - 1),
+              ...pinnedSlices.slice(0, maxWheelSlices - 1),
               {id: 'open:tools', label: t('AllToolsShort', lang), icon: SlidersHorizontal},
             ]
           : pinnedSlices;
+        if (finalSlices.length < MIN_WHEEL_SLICES) {
+          for (const id of allCatalogMap.keys()) {
+            if (finalSlices.length >= MIN_WHEEL_SLICES) break;
+            if (!finalSlices.some((s) => s.id === id)) {
+              finalSlices.push(allCatalogMap.get(id)!);
+            }
+          }
+        }
         return {
           wheelTitle: t('Tools', lang),
           wheelActions: finalSlices,
         };
       }
 
-      // Smart mode: prioritize context-aware tools by file kind, count, size, and name (8gen auto-fills 8 slices)
+      // Smart mode: prioritize context-aware tools by file kind, count, size, and name
       if (smartIds.length > smartCap) {
         return {
           wheelTitle: t('Tools', lang),
@@ -2156,9 +2269,18 @@ export default function App() {
           ],
         };
       }
+      const smartToolSlices = smartIds.map((id) => allCatalogMap.get(id)!);
+      if (smartToolSlices.length < MIN_WHEEL_SLICES) {
+        for (const id of allCatalogMap.keys()) {
+          if (smartToolSlices.length >= MIN_WHEEL_SLICES) break;
+          if (!smartToolSlices.some((s) => s.id === id)) {
+            smartToolSlices.push(allCatalogMap.get(id)!);
+          }
+        }
+      }
       return {
         wheelTitle: t('Tools', lang),
-        wheelActions: smartIds.map((id) => allCatalogMap.get(id)!),
+        wheelActions: smartToolSlices,
       };
     }
 
@@ -2217,24 +2339,33 @@ export default function App() {
       if (mode === 'all') {
         return {
           wheelTitle: t('TabActionsWheel', lang),
-          wheelActions: Array.from(fullActionMap.values()).slice(0, MAX_WHEEL_SLICES),
+          wheelActions: Array.from(fullActionMap.values()).slice(0, maxWheelSlices),
         };
       }
 
       if (mode === 'pinned' && wheelConfig.pinnedActions.length > 0) {
         const chosen = wheelConfig.pinnedActions
           .filter((id) => fullActionMap.has(id))
-          .slice(0, MAX_WHEEL_SLICES)
+          .slice(0, maxWheelSlices)
           .map((id) => ({...fullActionMap.get(id)!, disabled: false}));
         const hasSheet = chosen.some((c) => c.id === 'action:sheet');
         const compatibleCount = Array.from(fullActionMap.values()).filter((a) => !a.disabled).length;
         const activeChosenCount = chosen.filter((a) => !a.disabled).length;
+        const finalActions =
+          compatibleCount > activeChosenCount && !hasSheet && fullActionMap.has('action:sheet')
+            ? [...chosen.slice(0, maxWheelSlices - 1), fullActionMap.get('action:sheet')!]
+            : chosen;
+        if (finalActions.length < MIN_WHEEL_SLICES) {
+          for (const act of fullActionMap.values()) {
+            if (finalActions.length >= MIN_WHEEL_SLICES) break;
+            if (!finalActions.some((s) => s.id === act.id)) {
+              finalActions.push(act);
+            }
+          }
+        }
         return {
           wheelTitle: t('TabActionsWheel', lang),
-          wheelActions:
-            compatibleCount > activeChosenCount && !hasSheet && fullActionMap.has('action:sheet')
-              ? [...chosen.slice(0, MAX_WHEEL_SLICES - 1), fullActionMap.get('action:sheet')!]
-              : chosen,
+          wheelActions: finalActions,
         };
       }
 
@@ -2279,7 +2410,7 @@ export default function App() {
         case 'nav:studio':
           return Sparkles;
         case 'nav:library':
-          return Grid;
+          return FolderOpen;
         case 'nav:settings':
           return Settings;
         case 'nav:server':
@@ -2323,17 +2454,20 @@ export default function App() {
     const mainCatalogMap = new Map(ALL_MAIN_WHEEL_CATALOG.map((item) => [item.id, item]));
     const configuredMainIds =
       Array.isArray(prefs.mainWheelItems) && prefs.mainWheelItems.length > 0
-        ? prefs.mainWheelItems.filter((id) => mainCatalogMap.has(id)).slice(0, MAX_WHEEL_SLICES)
-        : DEFAULT_MAIN_WHEEL_ITEMS;
-    const baseMainIds =
-      configuredMainIds.length > 0 ? [...configuredMainIds] : [...DEFAULT_MAIN_WHEEL_ITEMS];
-    if (isEightGen && baseMainIds.length < 8) {
-      for (const item of ALL_MAIN_WHEEL_CATALOG) {
-        if (baseMainIds.length >= 8) break;
-        if (!baseMainIds.includes(item.id)) baseMainIds.push(item.id);
+        ? prefs.mainWheelItems.filter((id) => mainCatalogMap.has(id)).slice(0, maxWheelSlices)
+        : DEFAULT_MAIN_WHEEL_ITEMS.slice(0, maxWheelSlices);
+    const finalMainIds =
+      configuredMainIds.length > 0
+        ? [...configuredMainIds]
+        : DEFAULT_MAIN_WHEEL_ITEMS.slice(0, maxWheelSlices);
+    if (finalMainIds.length < MIN_WHEEL_SLICES) {
+      for (const fallbackId of DEFAULT_MAIN_WHEEL_ITEMS) {
+        if (finalMainIds.length >= MIN_WHEEL_SLICES) break;
+        if (!finalMainIds.includes(fallbackId) && mainCatalogMap.has(fallbackId)) {
+          finalMainIds.push(fallbackId);
+        }
       }
     }
-    const finalMainIds = baseMainIds;
 
     const compatibleLocalIds = new Set(toolsForSelection(files).map((d) => `local:${d.id}`));
     const mainActions: WheelActionItem[] = finalMainIds.map((itemId) => {
@@ -2792,7 +2926,7 @@ export default function App() {
         accent: '#38BDF8',
         items: [
           {id: 'nav:studio', label: t('Studio', lang), icon: Sparkles},
-          {id: 'nav:library', label: t('Library', lang), icon: Grid},
+          {id: 'nav:library', label: t('Library', lang), icon: FolderOpen},
           {id: 'nav:settings', label: t('Settings', lang), icon: Settings},
           {id: 'nav:server', label: t('WheelCloud', lang), icon: Cloud},
         ],
@@ -3225,9 +3359,10 @@ export default function App() {
             onNewTask={() => {
               clearFiles();
               setJob({status: 'idle'});
+              setAltBarDoneResult(null);
               resetNavigationFlow();
               setTab('studio');
-              showToast(lang === 'tr' ? 'Dosyalar temizlendi' : 'Files cleared');
+              UserFeedback.silent(lang === 'tr' ? 'Dosyalar temizlendi' : 'Files cleared');
             }}
           />
         ) : job.status === 'failed' ? (
@@ -3256,6 +3391,36 @@ export default function App() {
             linkError={linkDownloadError}
             onClearLinkError={() => setLinkDownloadError(null)}
             directEntry={Boolean(directTool || directFormat || directServerTool)}
+            bottomJobBar={
+              !prefs.expJobFloatingDefault
+                ? job.status === 'running'
+                  ? ({
+                      status: 'running',
+                      pct: Math.min(100, Math.max(0, Math.round(job.progress * 100))),
+                      elapsedSec: jobElapsedSec,
+                      indeterminate: Boolean(job.meta?.indeterminate) && job.progress <= 0.16,
+                      onExpand: () => setExpandJobSignal((n) => n + 1),
+                      onCancel: handleCancelJob,
+                    } satisfies ToolFlowBottomJobBar)
+                  : altBarDoneResult
+                    ? ({
+                        status: 'done',
+                        pct: 100,
+                        elapsedSec: jobElapsedSec,
+                        onExpand: () => {},
+                        onCancel: () => setAltBarDoneResult(null),
+                        onDownloadDone: () => {
+                          const res = altBarDoneResult;
+                          setAltBarDoneResult(null);
+                          if (res) {
+                            void handleDownloadAll(res.items);
+                            setJob({status: 'done', result: res});
+                          }
+                        },
+                      } satisfies ToolFlowBottomJobBar)
+                    : null
+                : null
+            }
             onBack={() => {
               setDirectTool(null);
               setDirectFormat(null);
@@ -3263,6 +3428,7 @@ export default function App() {
               setImportedMorphProject(null);
               setInitialLinkUrl('');
               setLinkDownloadError(null);
+              setAltBarDoneResult(null);
               setToolMode(null);
             }}
             onRunLocal={handleRunLocal}
@@ -3490,6 +3656,24 @@ export default function App() {
           job.status === 'failed' ||
           (job.status === 'running' && jobOverlayExpanded);
 
+        const showMobileDock =
+          (isSimpleMode || prefs.showQuickWheel === false) &&
+          wheelKind === null &&
+          !isLandscapeFixedWheel &&
+          !toolMode &&
+          !hideNavForModalJob &&
+          !hasBlockingOverlay &&
+          !(prefs.expJobFloatingDefault === false && (job.status === 'running' || Boolean(altBarDoneResult))) &&
+          (prefs.expBottomNavSettings
+            ? tab === 'studio' || tab === 'library' || tab === 'settings'
+            : tab === 'studio' || tab === 'library');
+
+        const globalAltBarVisible =
+          !prefs.expJobFloatingDefault &&
+          !jobOverlayExpanded &&
+          (!toolMode || toolMode === 'web') &&
+          (job.status === 'running' || Boolean(altBarDoneResult));
+
         return (
           <>
             {!isSimpleMode &&
@@ -3561,74 +3745,134 @@ export default function App() {
                 />
               )}
 
-            {/* Mobile Portrait Bottom Navigation Bar — shown on main screens (Studio/Library, plus Settings only when expBottomNavSettings is enabled) */}
-            {(isSimpleMode || prefs.showQuickWheel === false) &&
-              !isLandscapeFixedWheel &&
-              !toolMode &&
-              !hideNavForModalJob &&
-              !hasBlockingOverlay &&
-              (prefs.expBottomNavSettings
-                ? tab === 'studio' || tab === 'library' || tab === 'settings'
-                : tab === 'studio' || tab === 'library') && (
-                <nav
-                  aria-label={lang === 'tr' ? 'Alt gezinme' : 'Bottom navigation'}
-                  className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 px-safe pb-[calc(var(--morph-safe-bottom)+0.65rem)] pt-2 md:hidden [@media(max-height:500px)]:hidden"
-                >
-                  <div className="pointer-events-auto grid w-full max-w-sm auto-cols-fr grid-flow-col items-center gap-1 rounded-2xl border border-[var(--line)] bg-[var(--surface)]/95 p-1.5 shadow-xl backdrop-blur-md">
-                    {(
-                      [
-                        {id: 'studio' as const, label: t('Studio', lang), Icon: LayoutGrid, count: 0},
-                        {
-                          id: 'library' as const,
-                          label: t('Library', lang),
-                          Icon: Grid,
-                          count: library.length,
-                        },
-                        ...(prefs.expBottomNavSettings
-                          ? [{id: 'settings' as const, label: t('Settings', lang), Icon: Settings, count: 0}]
-                          : []),
-                      ] as const
-                    ).map((navItem) => {
-                      const active = tab === navItem.id;
-                      const NavIcon = navItem.Icon;
-                      return (
-                        <button
-                          key={navItem.id}
-                          type="button"
-                          aria-current={active ? 'page' : undefined}
-                          aria-label={navItem.label}
-                          title={navItem.label}
-                          onClick={() => {
-                            clearTerminalJobState();
-                            resetNavigationFlow();
-                            if (navItem.id === 'settings') {
-                              setSettingsCategory('appearance');
-                            }
-                            setTab(navItem.id);
-                          }}
-                          className={`flex min-h-[52px] w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-colors duration-150 focus:outline-none active:scale-[0.97] ${
-                            active
-                              ? 'morph-accent-solid shadow-sm'
-                              : 'text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          <NavIcon className="h-[17px] w-[17px] shrink-0" />
-                          {active ? (
-                            <span className="break-normal">
-                              {navItem.label}
-                              {navItem.count > 0 ? ` · ${navItem.count}` : ''}
-                            </span>
-                          ) : navItem.count > 0 ? (
-                            <span className="font-mono-num ml-1 text-[10.5px] font-bold text-[var(--accent-text)]">
-                              {navItem.count}
-                            </span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </nav>
-              )}
+            {/* Mobile Bottom Navigation Dock — shown only when Quick Wheel is off or in Simple Mode; Library is sade icon with zero text/counter */}
+            {showMobileDock && (
+              <nav
+                aria-label={lang === 'tr' ? 'Alt gezinme' : 'Bottom navigation'}
+                className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 px-safe pb-[calc(var(--morph-safe-bottom)+0.65rem)] pt-2 md:hidden [@media(max-height:500px)]:hidden"
+              >
+                <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)]/95 p-1.5 shadow-xl backdrop-blur-md">
+                  <button
+                    type="button"
+                    aria-current={tab === 'studio' ? 'page' : undefined}
+                    aria-label={t('Studio', lang)}
+                    title={t('Studio', lang)}
+                    onClick={() => {
+                      clearTerminalJobState();
+                      resetNavigationFlow();
+                      setTab('studio');
+                    }}
+                    className={`flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 focus:outline-none active:scale-[0.97] ${
+                      tab === 'studio'
+                        ? 'morph-accent-solid shadow-sm'
+                        : 'text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <Sparkles className="h-[18px] w-[18px] shrink-0" />
+                    <span className="break-normal">{t('Studio', lang)}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-current={tab === 'library' ? 'page' : undefined}
+                    aria-label={t('Library', lang)}
+                    title={t('Library', lang)}
+                    onClick={() => {
+                      clearTerminalJobState();
+                      resetNavigationFlow();
+                      setTab('library');
+                    }}
+                    className={`flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl px-3 transition-colors duration-150 focus:outline-none active:scale-[0.97] ${
+                      tab === 'library'
+                        ? 'morph-accent-solid shadow-sm'
+                        : 'text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <FolderOpen className="h-[18px] w-[18px] shrink-0" />
+                  </button>
+
+                  {prefs.expBottomNavSettings && (
+                    <button
+                      type="button"
+                      aria-current={tab === 'settings' ? 'page' : undefined}
+                      aria-label={t('Settings', lang)}
+                      title={t('Settings', lang)}
+                      onClick={() => {
+                        clearTerminalJobState();
+                        resetNavigationFlow();
+                        setSettingsCategory('appearance');
+                        setTab('settings');
+                      }}
+                      className={`flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl px-3 transition-colors duration-150 focus:outline-none active:scale-[0.97] ${
+                        tab === 'settings'
+                          ? 'morph-accent-solid shadow-sm'
+                          : 'text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <Settings className="h-[18px] w-[18px] shrink-0" />
+                    </button>
+                  )}
+                </div>
+              </nav>
+            )}
+
+            {/* Ş9: Global Alt bar progress/done slot when floating capsule is disabled (Home, Library, LinkDownloaderPro) */}
+            {globalAltBarVisible && (
+              <div className="fixed bottom-0 left-0 right-0 z-[74] border-t border-[var(--line)] bg-[var(--paper)]/95 pl-[max(1rem,var(--morph-safe-left))] pr-[max(1rem,var(--morph-safe-right))] pt-3 pb-[max(0.75rem,var(--morph-safe-bottom))] backdrop-blur-md">
+                <div className="mx-auto max-w-2xl">
+                  {job.status === 'running' ? (
+                    <div className="flex min-h-[50px] w-full items-center gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)] px-3 py-1.5 shadow-lg">
+                      <button
+                        type="button"
+                        onClick={() => setExpandJobSignal((n) => n + 1)}
+                        aria-label={lang === 'tr' ? 'İlerleme ayrıntılarını aç' : 'Open progress details'}
+                        className="flex min-h-[40px] min-w-0 flex-1 items-center gap-2.5 text-left"
+                      >
+                        <span className="font-mono-num shrink-0 whitespace-nowrap text-xs font-extrabold text-[var(--ink)]">
+                          {Boolean(job.meta?.indeterminate) && job.progress <= 0.16
+                            ? '—'
+                            : `%${Math.min(100, Math.max(0, Math.round(job.progress * 100)))}`}{' '}
+                          · {jobElapsedSec} {lang === 'tr' ? 'sn' : 's'}
+                        </span>
+                        <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--inset)]">
+                          {Boolean(job.meta?.indeterminate) && job.progress <= 0.16 ? (
+                            <div className="morph-indeterminate-bar h-full rounded-full bg-[var(--accent)]" />
+                          ) : (
+                            <div
+                              className="morph-progress-fill h-full rounded-full transition-[width] duration-200"
+                              style={{width: `${Math.min(100, Math.max(0, Math.round(job.progress * 100)))}%`}}
+                            />
+                          )}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCancelJob}
+                        aria-label={lang === 'tr' ? 'İptal' : 'Cancel'}
+                        title={lang === 'tr' ? 'İptal' : 'Cancel'}
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--danger)]/45 bg-[var(--danger)]/12 text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 active:scale-95"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ) : altBarDoneResult ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = altBarDoneResult;
+                        setAltBarDoneResult(null);
+                        setDownloadReadyNotice(null);
+                        setJob({status: 'done', result: res});
+                      }}
+                      className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 px-5 text-sm font-bold text-emerald-700 shadow-lg transition-transform active:scale-[0.98] dark:text-emerald-300"
+                    >
+                      <Check className="h-4 w-4 shrink-0" />
+                      <span>{lang === 'tr' ? 'Tamamlandı · İndir' : 'Completed · Download'}</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            )}
           </>
         );
       })()}
@@ -3731,10 +3975,10 @@ export default function App() {
             mainWheelItems: DEFAULT_MAIN_WHEEL_ITEMS,
             wheelConfig: {
               ...(prev.wheelConfig ?? DEFAULT_WHEEL_CONFIG),
-              styleMain: 'classic',
+              styleMain: undefined,
             },
           }));
-          showToast(t('WheelSettingsSavedToast', lang));
+          UserFeedback.silent(t('WheelSettingsSavedToast', lang));
         }}
         onClose={() => {
           setShowMainWheelCustomize(false);
@@ -3789,11 +4033,13 @@ export default function App() {
       <JobOverlay
         job={job}
         lang={lang}
-        floatingDefault={prefs.expJobFloatingDefault !== false}
+        floatingDefault={prefs.expJobFloatingDefault === true}
         detailedMetrics={Boolean(prefs.expJobDetailedMetrics)}
         detailLevel={prefs.expJobDetailLevel}
         technicalUnlocked={Boolean(prefs.devJobTechnicalMode)}
         collapseSignal={collapseJobSignal}
+        expandSignal={expandJobSignal}
+        paused={jobPaused}
         downloadReadyNotice={downloadReadyNotice}
         linkFailedNotice={webLinkFailedNotice}
         hideLinkFailNotice={toolMode === 'web' && Boolean(linkDownloadError)}
@@ -3815,6 +4061,9 @@ export default function App() {
         }
         onExpandedChange={setJobOverlayExpanded}
         onCancel={handleCancelJob}
+        onTogglePause={
+          activeLinkJobRequestRef.current || jobPaused ? handleTogglePauseJob : undefined
+        }
         onOpenDownloadResult={openDownloadNoticeResult}
         onNavigateToErrorDetails={() => {
           setWebLinkFailedNotice(null);

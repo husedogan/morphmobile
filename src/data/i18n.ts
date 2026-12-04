@@ -635,6 +635,10 @@ const DICT: Record<string, {tr: string; en: string}> = {
   SetCatPermissions: {tr: 'İzinler', en: 'Permissions'},
   SetCatAbout: {tr: 'Güncelleme', en: 'Updates'},
   CurrentVersionLabel: {tr: 'Mevcut Sürüm', en: 'Current Version'},
+  WheelMinLimitToast: {
+    tr: 'Çarkta en az 3 seçenek bulunmalıdır',
+    en: 'Keep at least 3 items on the wheel',
+  },
   WheelMaxLimitToast: {
     tr: 'Çarka en fazla 15 seçenek eklenebilir',
     en: 'Maximum 15 items per wheel',
@@ -693,8 +697,8 @@ const DICT: Record<string, {tr: string; en: string}> = {
     en: 'Tip: Press and hold the center m hub for 3 seconds on the home wheel to open this customization screen anytime.',
   },
   MainWheelMinLimitToast: {
-    tr: 'Çarkta en az 1 kısayol kalmalı (tamamen gizlemek için üstten kapatabilirsin)',
-    en: 'Keep at least 1 shortcut on the wheel (use the toggle above to hide the wheel)',
+    tr: 'Çarkta en az 3 kısayol kalmalı (tamamen gizlemek için üstten kapatabilirsin)',
+    en: 'Keep at least 3 shortcuts on the wheel (use the toggle above to hide the wheel)',
   },
   MainWheelCatNav: {tr: 'Gezinme', en: 'Navigation'},
   MainWheelCatMedia: {tr: 'Medya & Giriş', en: 'Media & Input'},

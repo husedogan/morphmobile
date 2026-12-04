@@ -11,11 +11,11 @@ import {
   Camera,
   Check,
   CheckSquare,
-  Clock,
   Cloud,
   Code,
   Coffee,
   Compass,
+  Copy,
   Cpu,
   Download,
   Eye,
@@ -38,6 +38,7 @@ import {
   Lock,
   MapPin,
   Minus,
+  MoreVertical,
   Music,
   Package,
   Palette,
@@ -71,8 +72,10 @@ import {
   setLibraryItemFolder,
 } from '../engine/workspaceProStore';
 import {FileThumb} from './FileThumb';
+import {LongPressTruncatedText} from './LongPressFullName';
 import {PdfCanvasViewer} from './PdfCanvasViewer';
 import {FOLDER_ICON_OPTIONS} from '../data/libraryFolderIcons';
+import {UserFeedback} from '../engine/toastPolicy';
 
 interface LibraryScreenProps {
   items: ExportItem[];
@@ -124,6 +127,71 @@ function resolveFolderIconId(f: LibraryFolder): string {
 
 const FOLDER_COLORS = ['#EC4899', '#3B82F6', '#10B981', '#F59E0B', '#8B5CF6', '#EF4444', '#06B6D4', '#84CC16'];
 
+interface LibraryActionIconBtnProps {
+  label: string;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  disabled?: boolean;
+  className?: string;
+  children: React.ReactNode;
+}
+
+const LibraryActionIconBtn: React.FC<LibraryActionIconBtnProps> = ({
+  label,
+  onClick,
+  disabled = false,
+  className = '',
+  children,
+}) => {
+  const [showHint, setShowHint] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  const clearTimer = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  useEffect(() => clearTimer, []);
+
+  return (
+    <div className="relative flex items-center justify-center">
+      {showHint && (
+        <span
+          role="tooltip"
+          className="pointer-events-none absolute -top-9 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-[10px] font-bold text-[var(--ink)] shadow-lg"
+        >
+          {label}
+        </span>
+      )}
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={(e) => {
+          setShowHint(false);
+          onClick(e);
+        }}
+        onPointerDown={() => {
+          if (disabled) return;
+          clearTimer();
+          timerRef.current = window.setTimeout(() => {
+            setShowHint(true);
+            window.setTimeout(() => setShowHint(false), 1600);
+          }, 420);
+        }}
+        onPointerUp={clearTimer}
+        onPointerCancel={clearTimer}
+        onPointerLeave={clearTimer}
+        aria-label={label}
+        title={label}
+        className={`flex h-12 w-12 items-center justify-center rounded-xl transition-colors disabled:cursor-not-allowed disabled:opacity-30 ${className}`}
+      >
+        {children}
+      </button>
+    </div>
+  );
+};
+
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   items,
   lang,
@@ -156,6 +224,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const [activeFolder, setActiveFolder] = useState<string>('all');
   const [addingFolder, setAddingFolder] = useState(false);
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
+  const [moreMenuItem, setMoreMenuItem] = useState<ExportItem | null>(null);
   const [allFolderIconId, setAllFolderIconId] = useState<string>(() => {
     try {
       const saved = window.localStorage.getItem(ALL_FOLDER_ICON_KEY);
@@ -317,25 +386,29 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   }, []);
 
   useEffect(() => {
-    onModalCountChange?.((previewItem ? 1 : 0) + (confirmClear ? 1 : 0));
-  }, [previewItem, confirmClear, onModalCountChange]);
+    onModalCountChange?.((previewItem ? 1 : 0) + (confirmClear ? 1 : 0) + (moreMenuItem ? 1 : 0));
+  }, [previewItem, confirmClear, moreMenuItem, onModalCountChange]);
 
   useEffect(() => {
     if (closeSignal === prevCloseSignalRef.current) return;
     prevCloseSignalRef.current = closeSignal;
     if (previewItem) {
       closePreview();
+    } else if (moreMenuItem) {
+      setMoreMenuItem(null);
     } else if (confirmClear) {
       setConfirmClear(false);
     }
-  }, [closeSignal, previewItem, confirmClear]);
+  }, [closeSignal, previewItem, confirmClear, moreMenuItem]);
 
   useEffect(() => {
-    if (!confirmClear && !previewItem) return;
+    if (!confirmClear && !previewItem && !moreMenuItem) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (previewItem) {
           closePreview();
+        } else if (moreMenuItem) {
+          setMoreMenuItem(null);
         } else if (confirmClear) {
           setConfirmClear(false);
         }
@@ -409,7 +482,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       }
       setEditingFolderId(null);
       setNewFolderName('');
-      onShowToast?.(lang === 'tr' ? 'Simge güncellendi.' : 'Icon updated.');
+      UserFeedback.silent(lang === 'tr' ? 'Simge güncellendi.' : 'Icon updated.');
       return;
     }
 
@@ -428,7 +501,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       saveLibraryFolders(next);
       setEditingFolderId(null);
       setNewFolderName('');
-      onShowToast?.(lang === 'tr' ? 'Klasör simgesi güncellendi.' : 'Folder icon updated.');
+      UserFeedback.silent(lang === 'tr' ? 'Klasör simgesi güncellendi.' : 'Folder icon updated.');
       return;
     }
 
@@ -458,7 +531,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     if (activeFolder === editingFolderId) setActiveFolder('all');
     setEditingFolderId(null);
     setNewFolderName('');
-    onShowToast?.(lang === 'tr' ? 'Klasör kaldırıldı.' : 'Folder removed.');
+    UserFeedback.silent(lang === 'tr' ? 'Klasör kaldırıldı.' : 'Folder removed.');
   };
 
   const handleBatchZipDownload = async () => {
@@ -1202,7 +1275,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   <FileThumb previewUrl={item.previewUrl} kind={kind} alt={item.name} sizeClass="h-11 w-11 sm:h-12 sm:w-12" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <p className="truncate text-sm font-semibold text-[var(--ink)]">{item.name}</p>
+                      <LongPressTruncatedText
+                        text={item.name}
+                        lang={lang}
+                        as="p"
+                        className="truncate text-sm font-semibold text-[var(--ink)]"
+                      />
                       {showFoldersBar && itemTags[item.id] && (() => {
                         const fld = folders.find((f) => f.id === itemTags[item.id]);
                         if (!fld) return null;
@@ -1231,84 +1309,75 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                           {lang === 'tr' ? 'Oturum süresi doldu (100 MB+)' : 'Session expired (100 MB+)'}
                         </span>
                       ) : (
-                        <>
-                          <Clock className="h-3 w-3 shrink-0 opacity-75" />
-                          <span className="truncate">{formatDate(item.createdAt, lang)}</span>
-                        </>
+                        <span className="truncate">{formatDate(item.createdAt, lang)}</span>
                       )}
                     </p>
                   </div>
                   {!selectMode && (
-                    <div className="flex w-full shrink-0 items-center justify-end gap-1 border-t border-[var(--line)]/50 pt-1.5 sm:w-auto sm:border-t-0 sm:pt-0 sm:gap-1.5">
-                      {showFoldersBar && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const curId = itemTags[item.id];
-                            const idx = curId ? folders.findIndex((f) => f.id === curId) : -1;
-                            const nextFolder = idx + 1 < folders.length ? folders[idx + 1] : null;
-                            setItemTags(setLibraryItemFolder(item.id, nextFolder ? nextFolder.id : null));
-                          }}
-                          title={lang === 'tr' ? 'Klasör / Etiket Değiştir' : 'Assign Folder Tag'}
-                          className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--accent-text)]"
-                        >
-                          <Tag className="h-4 w-4" />
-                        </button>
-                      )}
-                      {canPreview && (
-                        <button
-                          type="button"
-                          onClick={() => openPreview(item)}
-                          aria-label={t('Preview', lang)}
-                          className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                      )}
-                      {hasNativeFile && item.nativeUri && (
-                        <button
-                          type="button"
-                          onClick={() =>
+                    <div className="grid w-full shrink-0 grid-cols-6 items-center justify-items-center gap-0.5 border-t border-[var(--line)]/50 pt-1.5 sm:flex sm:w-auto sm:justify-end sm:gap-1 sm:border-t-0 sm:pt-0">
+                      <LibraryActionIconBtn
+                        label={canPreview ? t('Preview', lang) : lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
+                        disabled={!canPreview && !(hasNativeFile && item.nativeUri)}
+                        onClick={() => {
+                          if (canPreview) {
+                            openPreview(item);
+                          } else if (hasNativeFile && item.nativeUri) {
                             void MorphEnginesNative.openDownloadedFile({
-                              uriOrPath: item.nativeUri!,
+                              uriOrPath: item.nativeUri,
                               mimeType: item.mime,
-                            })
+                            });
                           }
-                          aria-label={lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
-                          title={lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
-                          className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
-                        >
-                          <FolderOpen className="h-4 w-4" />
-                        </button>
-                      )}
-                      {!isBlobExpired && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => onShare(item)}
-                            aria-label={t('Share', lang)}
-                            className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
-                          >
-                            <Share2 className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDownload(item)}
-                            aria-label={t('Download', lang)}
-                            className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--accent-text)] transition-colors hover:bg-[var(--inset)]"
-                          >
-                            <Download className="h-4 w-4" />
-                          </button>
-                        </>
-                      )}
-                      <button
-                        type="button"
+                        }}
+                        className="text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                      >
+                        <Eye className="h-4 w-4" />
+                      </LibraryActionIconBtn>
+
+                      <LibraryActionIconBtn
+                        label={t('Download', lang)}
+                        disabled={isBlobExpired && !hasNativeFile}
+                        onClick={() => onDownload(item)}
+                        className="text-[var(--accent-text)] hover:bg-[var(--inset)]"
+                      >
+                        <Download className="h-4 w-4" />
+                      </LibraryActionIconBtn>
+
+                      <LibraryActionIconBtn
+                        label={t('Share', lang)}
+                        disabled={isBlobExpired && !hasNativeFile}
+                        onClick={() => onShare(item)}
+                        className="text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                      >
+                        <Share2 className="h-4 w-4" />
+                      </LibraryActionIconBtn>
+
+                      <LibraryActionIconBtn
+                        label={lang === 'tr' ? 'Kopyala' : 'Copy'}
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(item.name).then(() => {
+                            onShowToast?.(lang === 'tr' ? 'Kopyalandı' : 'Copied');
+                          }).catch(() => {});
+                        }}
+                        className="text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                      >
+                        <Copy className="h-4 w-4" />
+                      </LibraryActionIconBtn>
+
+                      <LibraryActionIconBtn
+                        label={lang === 'tr' ? 'Diğer' : 'More'}
+                        onClick={() => setMoreMenuItem(item)}
+                        className="text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                      >
+                        <MoreVertical className="h-4 w-4" />
+                      </LibraryActionIconBtn>
+
+                      <LibraryActionIconBtn
+                        label={t('Remove', lang)}
                         onClick={() => onDelete(item.id)}
-                        aria-label={t('Remove', lang)}
-                        className="ml-0.5 flex h-11 w-11 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
+                        className="text-[var(--muted)] hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
                       >
                         <Trash2 className="h-4 w-4" />
-                      </button>
+                      </LibraryActionIconBtn>
                     </div>
                   )}
                 </div>
@@ -1317,6 +1386,105 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           </div>
         )}
       </div>
+
+      {/* Per-item More actions bottom sheet (Klasör/Etiket, Sistemde Aç, ZIP Dışa Aktar) */}
+      {moreMenuItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={moreMenuItem.name}
+          onClick={() => setMoreMenuItem(null)}
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85dvh] w-full max-w-sm overflow-y-auto rounded-t-3xl border-t border-[var(--line)] bg-[var(--surface)] p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] text-[var(--ink)] shadow-2xl sm:rounded-3xl sm:border sm:p-5"
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--line)] sm:hidden" />
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[var(--line)]">
+              <div className="min-w-0 flex-1">
+                <p className="select-all break-words text-sm font-bold text-[var(--ink)]">{moreMenuItem.name}</p>
+                <p className="font-mono-num mt-0.5 text-xs text-[var(--muted)]">{formatBytes(moreMenuItem.size)}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoreMenuItem(null)}
+                aria-label={t('Close', lang)}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 space-y-2">
+              {Boolean(moreMenuItem.nativeUri && isNativeApp()) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const uri = moreMenuItem.nativeUri!;
+                    const mime = moreMenuItem.mime;
+                    setMoreMenuItem(null);
+                    void MorphEnginesNative.openDownloadedFile({uriOrPath: uri, mimeType: mime});
+                  }}
+                  className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  <FolderOpen className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                  <span>{lang === 'tr' ? 'Dosyayı Sistemde Aç' : 'Open File'}</span>
+                </button>
+              )}
+              {showFoldersBar && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const curId = itemTags[moreMenuItem.id];
+                    const idx = curId ? folders.findIndex((f) => f.id === curId) : -1;
+                    const nextFolder = idx + 1 < folders.length ? folders[idx + 1] : null;
+                    setItemTags(setLibraryItemFolder(moreMenuItem.id, nextFolder ? nextFolder.id : null));
+                    setMoreMenuItem(null);
+                  }}
+                  className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  <Tag className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                  <span>{lang === 'tr' ? 'Klasör / Etiket Değiştir' : 'Change Folder Tag'}</span>
+                </button>
+              )}
+              {Boolean(moreMenuItem.blob && moreMenuItem.blob.size > 0) && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const target = moreMenuItem;
+                    setMoreMenuItem(null);
+                    try {
+                      const z = new JSZip();
+                      z.file(target.name || 'file', target.blob);
+                      const zBlob = await z.generateAsync({type: 'blob'});
+                      await saveOrDownloadBlob(zBlob, `${(target.name || 'export').replace(/\.[^.]+$/, '')}.zip`, true);
+                      onShowToast?.(lang === 'tr' ? 'ZIP olarak dışa aktarıldı' : 'Exported as ZIP');
+                    } catch {
+                      onShowToast?.(t('ProcessFailed', lang));
+                    }
+                  }}
+                  className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  <FileArchive className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                  <span>{lang === 'tr' ? 'ZIP Olarak Dışa Aktar' : 'Export as ZIP'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const id = moreMenuItem.id;
+                  setMoreMenuItem(null);
+                  onDelete(id);
+                }}
+                className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-3.5 text-xs font-bold text-[var(--danger)]"
+              >
+                <Trash2 className="h-4 w-4 shrink-0" />
+                <span>{t('Remove', lang)}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {!simpleMode && (
         <p className="mt-4 flex items-center gap-1.5 text-[11px] text-[var(--muted)] sm:text-xs">

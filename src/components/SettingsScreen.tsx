@@ -8,6 +8,7 @@ import {
   Bell,
   Check,
   ChevronDown,
+  ChevronRight,
   ClipboardCopy,
   ClipboardPaste,
   Clock,
@@ -42,6 +43,7 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Search,
   Settings,
   Share2,
   ShieldCheck,
@@ -150,7 +152,7 @@ import {
   verifySunsetDynamic16Code,
 } from '../engine/adminSunsetGate'; // [SUNSET]
 import {PWAInstallButton} from './PWAInstallButton';
-import {WheelMenu, renderWheelMenuStylePreviewSvg} from './WheelMenu';
+import {WheelActionItem, WheelMenu, renderWheelMenuStylePreviewSvg} from './WheelMenu';
 import {
   WheelPolygonBorder,
   getWheelOuterShapeGeometry,
@@ -168,6 +170,32 @@ import {
   SettingsProTab,
   SettingsStudioLayoutCard,
 } from './SettingsProTab';
+
+interface SettingsSearchItem {
+  id: string;
+  tab: SettingsCategory;
+  tabLabelTr: string;
+  tabLabelEn: string;
+  titleTr: string;
+  titleEn: string;
+  keywordsTr: string;
+  keywordsEn: string;
+  accordionKey?: string;
+}
+
+function normalizeSearchTr(raw: string): string {
+  return raw
+    .replace(/İ/g, 'i')
+    .replace(/I/g, 'ı')
+    .toLowerCase()
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ş/g, 's')
+    .replace(/ı/g, 'i')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+    .trim();
+}
 
 export type SettingsCategory =
   | 'appearance'
@@ -480,7 +508,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [expPassError, setExpPassError] = useState(false);
   const [expPassFailCount, setExpPassFailCount] = useState<number>(() => readSunsetLockoutState().failedAttempts); // [SUNSET]
   const [sunsetVaultOpen, setSunsetVaultOpen] = useState(false); // [SUNSET]
-  const [wheelStylePreview, setWheelStylePreview] = useState<WheelMenuStylePref | null>(null);
+  const [liveWheelPreviewStyle, setLiveWheelPreviewStyle] = useState<WheelMenuStylePref | null>(null);
   const wheelStyleHoldTimerRef = useRef<number | null>(null);
   const wheelStyleSuppressClickRef = useRef(false);
   const [expSpinDetailsOpen, setExpSpinDetailsOpen] = useState(false);
@@ -489,6 +517,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   >('expAltLauncherForMenus');
   const [expDlBranch, setExpDlBranch] = useState<'layout' | 'engine' | 'sniffer' | 'tools'>('layout');
   const [expTabPreviewId, setExpTabPreviewId] = useState<'appearance' | 'studio' | 'downloads' | 'system'>('appearance');
+  const [settingsSearchQuery, setSettingsSearchQuery] = useState('');
+  const [accordionSignals, setAccordionSignals] = useState<Record<string, number>>({});
+  const [highlightedSettingId, setHighlightedSettingId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
   const showShieldToast = useCallback((msg: string) => {
     if (shieldToastTimerRef.current !== null) {
@@ -515,6 +547,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     return () => {
       if (shieldToastTimerRef.current !== null) {
         window.clearTimeout(shieldToastTimerRef.current);
+      }
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
       }
     };
   }, []);
@@ -771,7 +806,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     try {
       const updated = await requestAllAppPermissions();
       setPerms(updated);
-      onShowToast?.(t('PermissionsUpdatedToast', lang));
     } finally {
       setRequestingPerms(false);
     }
@@ -789,7 +823,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       }
       const updated = await checkAppPermissions();
       setPerms(updated);
-      onShowToast?.(t('PermissionsUpdatedToast', lang));
     } finally {
       setRequestingPerms(false);
     }
@@ -1170,11 +1203,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               type="button"
               onClick={() => {
                 onChangePrefs((p) => ({...p, simpleMode: false}));
-                onShowToast?.(
-                  lang === 'tr'
-                    ? 'Basit Mod kapatıldı — tüm özellikler geri geldi.'
-                    : 'Simple Mode off — all features restored.'
-                );
               }}
               aria-pressed={true}
               className="flex min-h-[48px] w-full items-center justify-between gap-3 text-left"
@@ -1359,6 +1387,330 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </button>
       </div>
 
+      {/* Optional Experimental Settings Search Bar (Ş12) */}
+      {prefs.expSettingsSearch && (() => {
+        const searchRegistry: SettingsSearchItem[] = [
+          {
+            id: 'appearance-lang-mode',
+            tab: 'appearance',
+            tabLabelTr: 'Görünüm',
+            tabLabelEn: 'Appearance',
+            titleTr: 'Dil & Basit Mod',
+            titleEn: 'Language & Simple Mode',
+            keywordsTr: 'görünüm dil türkçe ingilizce basit mod sade arayüz',
+            keywordsEn: 'appearance language simple mode minimal ui',
+          },
+          {
+            id: 'appearance-themes',
+            tab: 'appearance',
+            tabLabelTr: 'Görünüm',
+            tabLabelEn: 'Appearance',
+            titleTr: 'Temalar & Açık / Koyu Mod',
+            titleEn: 'Themes & Light / Dark Mode',
+            keywordsTr: 'tema renk açık koyu sistem gece gündüz görünüm',
+            keywordsEn: 'theme dark light system colors appearance',
+          },
+          {
+            id: 'appearance-wheel',
+            tab: 'appearance',
+            tabLabelTr: 'Görünüm',
+            tabLabelEn: 'Appearance',
+            titleTr: 'Hızlı Çark Tasarımı, Dış Şekil & Prizma',
+            titleEn: 'Quick Wheel Design, Outer Shape & Prism',
+            keywordsTr: 'çark dış şekil iç tasarım açılır çark prizma konum görünüm',
+            keywordsEn: 'wheel outer shape inner prism design position appearance',
+            accordionKey: 'appearance-wheel',
+          },
+          {
+            id: 'appearance-interface',
+            tab: 'appearance',
+            tabLabelTr: 'Görünüm',
+            tabLabelEn: 'Appearance',
+            titleTr: 'Arayüz Ölçeği, Köşe Yumuşaklığı & Titreşim',
+            titleEn: 'UI Scale, Corner Softness & Haptics',
+            keywordsTr: 'ölçek yazı boyutu köşe yumuşaklığı hareket azaltma titreşim görünüm',
+            keywordsEn: 'scale font size corner softness reduced motion haptics appearance',
+            accordionKey: 'appearance-interface',
+          },
+          {
+            id: 'appearance-progress-placement',
+            tab: 'appearance',
+            tabLabelTr: 'Görünüm',
+            tabLabelEn: 'Appearance',
+            titleTr: 'İlerleme yerleşimi (Alt bar / Kapsül)',
+            titleEn: 'Progress placement (Bottom bar / Capsule)',
+            keywordsTr: 'ilerleme yerleşimi alt bar kapsül indirme dönüştürme çubuğu görünüm',
+            keywordsEn: 'progress placement bottom bar capsule floating',
+            accordionKey: 'appearance-interface',
+          },
+          {
+            id: 'appearance-studio-layout',
+            tab: 'appearance',
+            tabLabelTr: 'Görünüm',
+            tabLabelEn: 'Appearance',
+            titleTr: 'Stüdyo & Kitaplık Şeritleri',
+            titleEn: 'Studio & Library Strips',
+            keywordsTr: 'stüdyo şeritleri kitaplık klasörler pano sonuç zinciri',
+            keywordsEn: 'studio strips library folders clipboard result chain',
+            accordionKey: 'appearance-studio-layout',
+          },
+          {
+            id: 'studio-video',
+            tab: 'studio',
+            tabLabelTr: 'Stüdyo',
+            tabLabelEn: 'Studio',
+            titleTr: 'Video Düzenleyici & Sinema Çarkı',
+            titleEn: 'Video Editor & Cinema Wheel',
+            keywordsTr: 'stüdyo video düzenleyici sinema çarkı armadillo oynatma boyut',
+            keywordsEn: 'studio video editor cinema wheel armadillo controls',
+            accordionKey: 'studio-video',
+          },
+          {
+            id: 'studio-audio',
+            tab: 'studio',
+            tabLabelTr: 'Stüdyo',
+            tabLabelEn: 'Studio',
+            titleTr: 'Ses Stüdyosu Varsayılanları (EQ & Efektler)',
+            titleEn: 'Audio Studio Defaults (EQ & Effects)',
+            keywordsTr: 'stüdyo ses ekolayzer eq efekt dengeleme kompresör sessizlik',
+            keywordsEn: 'studio audio equalizer eq effects normalize compressor silence',
+            accordionKey: 'studio-audio',
+          },
+          {
+            id: 'studio-image',
+            tab: 'studio',
+            tabLabelTr: 'Stüdyo',
+            tabLabelEn: 'Studio',
+            titleTr: 'Görsel Stüdyosu (Format, KB & Arka Plan)',
+            titleEn: 'Image Studio (Format, KB & Background)',
+            keywordsTr: 'stüdyo görsel fotoğraf webp avif hedef boyut sıkıştırma',
+            keywordsEn: 'studio image photo webp avif target kb compression',
+            accordionKey: 'studio-image',
+          },
+          {
+            id: 'studio-workflow',
+            tab: 'studio',
+            tabLabelTr: 'Stüdyo',
+            tabLabelEn: 'Studio',
+            titleTr: 'Kısayollar & Otomasyon Tarifleri',
+            titleEn: 'Shortcuts & Automation Pipelines',
+            keywordsTr: 'stüdyo sabitlenen kısayollar tarif zinciri otomasyon',
+            keywordsEn: 'studio pinned shortcuts pipelines recipes',
+            accordionKey: 'studio-workflow',
+          },
+          {
+            id: 'downloads-engines',
+            tab: 'downloads',
+            tabLabelTr: 'İndirmeler',
+            tabLabelEn: 'Downloads',
+            titleTr: 'İndirme Motorları (Yerleşik, yt-dlp, NewPipe, Cobalt)',
+            titleEn: 'Download Engines (Built-in, yt-dlp, NewPipe, Cobalt)',
+            keywordsTr: 'indirmeler motor ytdlp newpipe cobalt yerel test',
+            keywordsEn: 'downloads engine ytdlp newpipe cobalt test',
+          },
+          {
+            id: 'downloads-prefs',
+            tab: 'downloads',
+            tabLabelTr: 'İndirmeler',
+            tabLabelEn: 'Downloads',
+            titleTr: 'Wi-Fi, Mobil Veri Sınırı, Kalite & Parçalı Hız',
+            titleEn: 'Wi-Fi Only, Cellular Limit, Quality & Fragments',
+            keywordsTr: 'indirmeler wifi mobil veri kalite 1080p 720p hız yedek motor',
+            keywordsEn: 'downloads wifi cellular quality fallback fragments speed',
+            accordionKey: 'downloads-prefs',
+          },
+          {
+            id: 'downloads-accelerator',
+            tab: 'downloads',
+            tabLabelTr: 'İndirmeler',
+            tabLabelEn: 'Downloads',
+            titleTr: 'Hızlandırıcı & Otomatik Klasörleme',
+            titleEn: 'Accelerator & Auto-Sorting',
+            keywordsTr: 'indirmeler hızlandırıcı range devam önbellek kategori kural',
+            keywordsEn: 'downloads accelerator range resume cache categorize rules',
+            accordionKey: 'downloads-accelerator',
+          },
+          {
+            id: 'downloads-defaults',
+            tab: 'downloads',
+            tabLabelTr: 'İndirmeler',
+            tabLabelEn: 'Downloads',
+            titleTr: 'İndirici Varsayılanları, SponsorBlock & Çerezler',
+            titleEn: 'Downloader Defaults, SponsorBlock & Cookies',
+            keywordsTr: 'indirmeler sponsorblock altyazı çerez cookie geçmiş kuyruk',
+            keywordsEn: 'downloads sponsorblock subtitles cookie history queue',
+            accordionKey: 'downloads-defaults',
+          },
+          {
+            id: 'downloads-shield',
+            tab: 'downloads',
+            tabLabelTr: 'İndirmeler',
+            tabLabelEn: 'Downloads',
+            titleTr: 'Akış Avcısı & İndirme Kalkanı (13 Modül)',
+            titleEn: 'Browser Sniffer & Download Shield (13 Modules)',
+            keywordsTr: 'indirmeler akış avcısı kalkan reklam 403 hls dash modül',
+            keywordsEn: 'downloads sniffer shield adblock hls dash 403 modules',
+            accordionKey: 'downloads-shield',
+          },
+          {
+            id: 'permissions-card',
+            tab: 'permissions',
+            tabLabelTr: 'İzinler',
+            tabLabelEn: 'Permissions',
+            titleTr: 'Uygulama İzinleri (Depolama, Medya, Bildirim, Pano)',
+            titleEn: 'App Permissions (Storage, Media, Notifications, Clipboard)',
+            keywordsTr: 'izinler depolama medya galeri bildirim pano hızlı yapıştır',
+            keywordsEn: 'permissions storage media notifications clipboard paste',
+          },
+          ...(expUnlocked && expTabVisible
+            ? [
+                {
+                  id: 'experimental-ui',
+                  tab: 'experimental' as const,
+                  tabLabelTr: 'Deneysel',
+                  tabLabelEn: 'Experimental',
+                  titleTr: 'Arayüz Deneyleri & Ayarlarda Arama',
+                  titleEn: 'UI Experiments & Search in Settings',
+                  keywordsTr: 'deneysel arama dokunma sesleri aurora terminal sekme geçiş',
+                  keywordsEn: 'experimental search sounds aurora terminal tab transition',
+                  accordionKey: 'experimental-ui',
+                },
+                {
+                  id: 'experimental-downloader',
+                  tab: 'experimental' as const,
+                  tabLabelTr: 'Deneysel',
+                  tabLabelEn: 'Experimental',
+                  titleTr: 'Deneysel Bağlantı İndirici & Kapsül',
+                  titleEn: 'Experimental Link Downloader & Capsule',
+                  keywordsTr: 'deneysel bağlanti indirici kapsül akış avcısı hızlandırıcı',
+                  keywordsEn: 'experimental link downloader capsule sniffer metrics',
+                  accordionKey: 'experimental-downloader',
+                },
+              ]
+            : []),
+          {
+            id: 'system-updates',
+            tab: 'system',
+            tabLabelTr: 'Sistem',
+            tabLabelEn: 'System',
+            titleTr: 'Sürüm, Güncelleme & APK İndirme',
+            titleEn: 'Version, Updates & APK Download',
+            keywordsTr: 'sistem sürüm güncelleme apk github depo hakkında',
+            keywordsEn: 'system version update apk github repository about',
+          },
+          {
+            id: 'system-developer',
+            tab: 'system',
+            tabLabelTr: 'Sistem',
+            tabLabelEn: 'System',
+            titleTr: 'Geliştirici & İletişim (@ucanbizon)',
+            titleEn: 'Developer & Contact (@ucanbizon)',
+            keywordsTr: 'sistem geliştirici ucanbizon telegram',
+            keywordsEn: 'system developer ucanbizon telegram',
+          },
+        ];
+
+        const normQuery = normalizeSearchTr(settingsSearchQuery);
+        const isSearching = normQuery.length >= 2;
+        const matchedItems = isSearching
+          ? searchRegistry.filter((entry) => {
+              const hay = normalizeSearchTr(
+                `${entry.tabLabelTr} ${entry.tabLabelEn} ${entry.titleTr} ${entry.titleEn} ${entry.keywordsTr} ${entry.keywordsEn}`
+              );
+              return normQuery.split(/\s+/).every((part) => hay.includes(part));
+            })
+          : [];
+
+        const handleJumpToSearchHit = (entry: SettingsSearchItem) => {
+          selectCategory(entry.tab);
+          if (entry.accordionKey === 'appearance-wheel') {
+            setWheelExpanded(true);
+          }
+          if (entry.accordionKey) {
+            setAccordionSignals((prev) => ({
+              ...prev,
+              [entry.accordionKey!]: (prev[entry.accordionKey!] || 0) + 1,
+            }));
+          }
+          window.requestAnimationFrame(() => {
+            window.setTimeout(() => {
+              const targetEl = document.querySelector<HTMLElement>(
+                `[data-setting-id="${entry.id}"]`
+              );
+              if (targetEl) {
+                targetEl.scrollIntoView({behavior: 'smooth', block: 'center'});
+                setHighlightedSettingId(entry.id);
+                if (highlightTimerRef.current !== null) {
+                  window.clearTimeout(highlightTimerRef.current);
+                }
+                highlightTimerRef.current = window.setTimeout(() => {
+                  setHighlightedSettingId(null);
+                  highlightTimerRef.current = null;
+                }, 1600);
+              }
+            }, 90);
+          });
+        };
+
+        return (
+          <div className="mt-3.5 space-y-2">
+            <div className="flex min-h-[48px] items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 transition-colors focus-within:border-[var(--accent)]">
+              <Search className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+              <input
+                type="search"
+                value={settingsSearchQuery}
+                onChange={(e) => setSettingsSearchQuery(e.target.value)}
+                placeholder={lang === 'tr' ? 'Ayar ara…' : 'Search settings…'}
+                aria-label={lang === 'tr' ? 'Ayar ara…' : 'Search settings…'}
+                className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
+              />
+              {settingsSearchQuery.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSettingsSearchQuery('')}
+                  aria-label={t('Clear', lang)}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            {isSearching && (
+              <div className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] shadow-md">
+                {matchedItems.length === 0 ? (
+                  <p className="px-4 py-3 text-xs font-medium text-[var(--muted)]">
+                    {lang === 'tr'
+                      ? 'Sonuç yok — başka bir kelime dene'
+                      : 'No results — try another keyword'}
+                  </p>
+                ) : (
+                  matchedItems.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => handleJumpToSearchHit(entry)}
+                      className="flex min-h-[48px] w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-[var(--inset)]"
+                    >
+                      <span className="min-w-0 flex-1 break-normal text-xs font-semibold text-[var(--ink)]">
+                        <span className="font-bold text-[var(--accent-text)]">
+                          {lang === 'tr' ? entry.tabLabelTr : entry.tabLabelEn}
+                        </span>
+                        <span aria-hidden="true" className="mx-1.5 text-[var(--muted)]">
+                          ›
+                        </span>
+                        <span>{lang === 'tr' ? entry.titleTr : entry.titleEn}</span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Expanding Icon Tab Bar — active tab smoothly expands to fit its full label on mobile */}
       <MorphTabBar
         ariaLabel={t('Settings', lang)}
@@ -1377,6 +1729,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           onChangePrefs={onChangePrefs}
           onShowToast={onShowToast}
           onPinnedChanged={onPinnedChanged}
+          forceOpenSignals={accordionSignals}
         />
       )}
 
@@ -1418,18 +1771,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             {/* Simple Mode Compact Switch */}
             <button
               type="button"
+              data-setting-id="appearance-lang-mode"
               onClick={() => {
                 const next = !simpleMode;
                 onChangePrefs((p) => ({...p, simpleMode: next}));
-                onShowToast?.(
-                  next
-                    ? lang === 'tr'
-                      ? 'Basit Mod açıldı — arayüz sadeleştirildi.'
-                      : 'Simple Mode enabled — clean interface active.'
-                    : lang === 'tr'
-                      ? 'Basit Mod kapatıldı — tüm gelişmiş araçlar ve ayarların geri geldi.'
-                      : 'Simple Mode off — all advanced tools and preferences restored.'
-                );
               }}
               aria-pressed={simpleMode}
               data-active={simpleMode ? 'true' : 'false'}
@@ -1489,7 +1834,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           )}
 
           {/* 1. Theme Mode & Presets */}
-          <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5">
+          <section
+            data-setting-id="appearance-themes"
+            className={`rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 ${
+              highlightedSettingId === 'appearance-themes' ? 'morph-search-highlight' : ''
+            }`}
+          >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Palette className="h-4.5 w-4.5 text-[var(--accent-text)]" />
@@ -1679,7 +2029,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     .join(' ') || undefined;
 
             return (
-              <section className="overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
+              <section
+                data-setting-id="appearance-wheel"
+                className={`overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] ${
+                  highlightedSettingId === 'appearance-wheel' ? 'morph-search-highlight' : ''
+                }`}
+              >
                 {/* Collapsible Header with Live Combined Preview + Clean Inline Visibility Switch */}
                 <div className="flex items-center gap-2 px-4 py-3.5 sm:px-5">
                   <button
@@ -1994,8 +2349,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             wheelStyleHoldTimerRef.current = window.setTimeout(() => {
                               wheelStyleHoldTimerRef.current = null;
                               wheelStyleSuppressClickRef.current = true;
-                              setWheelStylePreview(styleItem.id);
-                            }, 240);
+                              setLiveWheelPreviewStyle(styleItem.id);
+                            }, 420);
                           }}
                           onPointerUp={clearHold}
                           onPointerLeave={clearHold}
@@ -2003,7 +2358,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           onContextMenu={(e) => {
                             e.preventDefault();
                             clearHold();
-                            setWheelStylePreview(styleItem.id);
+                            setLiveWheelPreviewStyle(styleItem.id);
                           }}
                           onClick={() => {
                             if (wheelStyleSuppressClickRef.current) {
@@ -2013,6 +2368,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             onChangePrefs((p) => ({
                               ...p,
                               wheelMenuStyle: styleItem.id,
+                              wheelConfig: p.wheelConfig
+                                ? {
+                                    ...p.wheelConfig,
+                                    styleConvert: undefined,
+                                    styleTools: undefined,
+                                    styleActions: undefined,
+                                    styleMain: undefined,
+                                  }
+                                : undefined,
                             }));
                           }}
                           className={`no-touch-callout touch-none flex min-h-[60px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center select-none transition-all active:scale-[0.96] ${
@@ -2086,12 +2450,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {/* 3. Interface Scale, Corner Radius & Grouped Interaction Toggles */}
           {!simpleMode && (
           <SettingsAccordionCard
+            settingId="appearance-interface"
+            forceOpenSignal={accordionSignals['appearance-interface'] || 0}
             icon={<SlidersHorizontal className="h-4.5 w-4.5" />}
             title={t('UiInterfaceSection', lang)}
             subtitle={
               lang === 'tr'
-                ? 'Ölçek, köşe yumuşaklığı, hareket azaltma, titreşim ve etiketler'
-                : 'UI scale, corner softness, reduced motion, haptics & labels'
+                ? 'Ölçek, köşe yumuşaklığı, ilerleme yerleşimi, titreşim ve etiketler'
+                : 'UI scale, corner softness, progress bar placement, haptics & labels'
             }
             badge={`${
               uiScale === 'compact'
@@ -2264,6 +2630,60 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               })()}
             </div>
 
+            {/* Progress Placement Segmented Bar (Ş9: Default Alt bar / Capsule) */}
+            <div
+              data-setting-id="appearance-progress-placement"
+              className={`mt-4 flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 ${
+                highlightedSettingId === 'appearance-progress-placement' ? 'morph-search-highlight' : ''
+              }`}
+            >
+              <div className="min-w-0 flex-1">
+                <p className="break-normal text-xs font-bold text-[var(--ink)]">
+                  {lang === 'tr' ? 'İlerleme yerleşimi' : 'Progress placement'}
+                </p>
+                <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                  {lang === 'tr'
+                    ? 'Alt bar (varsayılan) veya yüzen kapsül seçin'
+                    : 'Choose bottom slot bar (default) or floating capsule'}
+                </p>
+              </div>
+              <div
+                className="grid shrink-0 grid-cols-2 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1"
+                role="radiogroup"
+                aria-label={lang === 'tr' ? 'İlerleme yerleşimi' : 'Progress placement'}
+              >
+                {(
+                  [
+                    {id: 'bar' as const, labelTr: 'Alt bar', labelEn: 'Bottom bar', isFloating: false},
+                    {id: 'capsule' as const, labelTr: 'Kapsül', labelEn: 'Capsule', isFloating: true},
+                  ] as const
+                ).map((opt) => {
+                  const active = Boolean(prefs.expJobFloatingDefault) === opt.isFloating;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() =>
+                        onChangePrefs((p) => ({
+                          ...p,
+                          expJobFloatingDefault: opt.isFloating,
+                        }))
+                      }
+                      className={`min-h-[38px] rounded-lg border px-3 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                        active
+                          ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {lang === 'tr' ? opt.labelTr : opt.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Clean Hairline-Divided Toggles List with Tinted Icon Badges */}
             <div className="mt-4 divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
               <button
@@ -2399,6 +2819,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               prefs={prefs}
               lang={lang}
               onChangePrefs={onChangePrefs}
+              forceOpenSignal={accordionSignals['appearance-studio-layout'] || 0}
             />
           )}
         </div>
@@ -2408,7 +2829,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       {category === 'downloads' && (
         <div className="mt-5 space-y-5">
           {/* 1. Selectable & Installable Download Engines */}
-          <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5">
+          <section
+            data-setting-id="downloads-engines"
+            className={`rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 ${
+              highlightedSettingId === 'downloads-engines' ? 'morph-search-highlight' : ''
+            }`}
+          >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-start gap-3">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
@@ -2640,6 +3066,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
           {/* 2. Smart Download Preferences (Quality, Speed & Data Controls) */}
           <SettingsAccordionCard
+            settingId="downloads-prefs"
+            forceOpenSignal={accordionSignals['downloads-prefs'] || 0}
             icon={<Wifi className="h-4.5 w-4.5" />}
             title={t('DownloadPrefsSection', lang)}
             subtitle={t('DownloadPrefsDesc', lang)}
@@ -2864,10 +3292,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             lang={lang}
             onChangePrefs={onChangePrefs}
             onShowToast={onShowToast}
+            forceOpenSignals={accordionSignals}
           />
 
           {/* 4b. Browser Sniffer & Download Reliability Shield (13 Individually Toggleable Modules) */}
           <SettingsAccordionCard
+            settingId="downloads-shield"
+            forceOpenSignal={accordionSignals['downloads-shield'] || 0}
             icon={<ShieldCheck className="h-4.5 w-4.5" />}
             title={
               lang === 'tr'
@@ -3138,12 +3569,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </div>
       )}
 
-      {/* CATEGORY 3: PERMISSIONS (Dedicated tab; preserves 7-tap Shield Experimental unlock) */}
+      {/* CATEGORY 3: PERMISSIONS */}
       {category === 'permissions' && (
-        <div className="mt-4">
-          <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
+        <div className="mt-4 space-y-4">
+          <section
+            data-setting-id="permissions-card"
+            className={`space-y-4 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 ${
+              highlightedSettingId === 'permissions-card' ? 'morph-search-highlight' : ''
+            }`}
+          >
+            {/* Header matching Appearance / Updates / Downloads */}
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
                 <button
                   type="button"
                   tabIndex={-1}
@@ -3151,7 +3588,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   aria-label={t('PermissionsSection', lang)}
                   className="flex h-9 w-9 shrink-0 cursor-default items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)] focus:outline-none"
                 >
-                  <ShieldCheck className="h-5 w-5" />
+                  <ShieldCheck className="h-4.5 w-4.5" />
                 </button>
                 <div className="min-w-0">
                   <h2 className="text-base font-bold leading-snug text-[var(--ink)]">
@@ -3162,19 +3599,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </p>
                 </div>
               </div>
-
-              <button
-                type="button"
-                disabled={requestingPerms}
-                onClick={handleGrantAllPermissions}
-                className="morph-tonal-btn flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98] disabled:opacity-70"
-              >
-                <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                <span>{t('RequestPermissionsBtn', lang)}</span>
-              </button>
+              <span className="font-mono-num shrink-0 pt-0.5 text-xs font-bold text-[var(--accent-text)]">
+                {(['storage', 'media', 'notifications', 'clipboard'] as const).filter(
+                  (k) => perms[k] === 'granted' || perms[k] === 'ready'
+                ).length}
+                /4
+              </span>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--line)]/55 sm:grid-cols-2">
+            {/* Unified Inset List matching Settings rows */}
+            <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
               {(
                 [
                   {
@@ -3212,40 +3646,55 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     type="button"
                     disabled={requestingPerms}
                     onClick={() => handleSinglePermission(key)}
-                    className={`flex min-h-[64px] items-center justify-between gap-3 bg-[var(--inset)] p-3.5 text-left transition-colors hover:bg-[var(--surface)]/55 ${
-                      isGranted ? 'bg-[var(--inset)]' : ''
-                    }`}
+                    data-active={isGranted ? 'true' : 'false'}
+                    className="morph-setting-row flex min-h-[64px] w-full items-center justify-between gap-3 px-4 py-3 text-left disabled:opacity-70"
                   >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <div
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
                           isGranted
                             ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                             : 'bg-[var(--surface)] text-[var(--muted)]'
                         }`}
                       >
                         <Icon className="h-4 w-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">{title}</p>
-                        <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{desc}</p>
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                          {title}
+                        </p>
+                        <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
+                          {desc}
+                        </p>
                       </div>
                     </div>
                     <span
-                      className={`shrink-0 text-xs font-semibold whitespace-nowrap ${
+                      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-right text-xs font-semibold leading-tight break-normal ${
                         isGranted
-                          ? 'text-[var(--accent-end)]'
+                          ? 'text-[var(--accent-text)]'
                           : isActionable
-                            ? 'text-[var(--accent)]'
+                            ? 'text-[var(--ink)]'
                             : 'text-[var(--muted)]'
                       }`}
                     >
-                      {permBadgeLabel(state)}
+                      {isGranted && <Check className="h-3.5 w-3.5 shrink-0" />}
+                      <span>{permBadgeLabel(state)}</span>
+                      {!isGranted && <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />}
                     </span>
                   </button>
                 );
               })}
             </div>
+
+            <button
+              type="button"
+              disabled={requestingPerms}
+              onClick={handleGrantAllPermissions}
+              className="morph-tonal-btn flex h-12 w-full items-center justify-center gap-2 rounded-2xl px-4 text-xs font-semibold whitespace-nowrap transition-transform active:scale-[0.98] disabled:opacity-70"
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+              <span>{t('RequestPermissionsBtn', lang)}</span>
+            </button>
           </section>
         </div>
       )}
@@ -4847,11 +5296,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Restores duplicate range sliders above the segmented buttons for UI Scale and Corner Radius.',
               },
+              {
+                key: 'expSettingsSearch' as const,
+                Icon: Search,
+                titleTr: 'Ayarlarda Arama',
+                titleEn: 'Search in Settings',
+                descTr:
+                  'Ayarlar üstünde bir arama kutusu açar; tüm sekmelerdeki ayarları isimle bulur.',
+                descEn:
+                  'Opens a search box at the top of Settings to find any control across all tabs.',
+              },
             ] as const;
             const activeUiCount = uiExpItems.filter((it) => Boolean(prefs[it.key])).length;
             const activeSoundProfile: UiSoundProfilePref = prefs.expUiSoundProfile || 'mechanical';
             return (
               <SettingsAccordionCard
+                settingId="experimental-ui"
+                forceOpenSignal={accordionSignals['experimental-ui'] || 0}
                 icon={<SlidersHorizontal className="h-4.5 w-4.5" />}
                 title={lang === 'tr' ? 'Arayüz Deneyleri' : 'UI Experiments'}
                 subtitle={
@@ -5119,11 +5580,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               {
                 key: 'expJobFloatingDefault' as const,
                 Icon: PanelBottom,
-                defaultOn: true,
-                titleTr: 'Yüzen İndirme Kapsülü',
+                defaultOn: false,
+                titleTr: 'Yüzen İlerleme Kapsülü',
                 titleEn: 'Floating Progress Capsule',
-                descTr: 'Sürüklenebilir kapsül + üstte detay',
-                descEn: 'Draggable capsule + top detail card',
+                descTr: 'Varsayılan Alt bar yerine sürüklenebilir kapsül kullanır',
+                descEn: 'Use draggable floating capsule instead of default bottom bar',
               },
               {
                 key: 'expDlSmartDetect' as const,
@@ -5336,6 +5797,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
             return (
               <SettingsAccordionCard
+                settingId="experimental-downloader"
+                forceOpenSignal={accordionSignals['experimental-downloader'] || 0}
                 icon={<Download className="h-4.5 w-4.5" />}
                 title={lang === 'tr' ? 'Bağlantı İndirici' : 'Link Downloader'}
                 subtitle={
@@ -5440,6 +5903,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     ariaLabel={lang === 'tr' ? 'İndirici bölümleri' : 'Downloader sections'}
                     activeId={expDlBranch}
                     onChange={setExpDlBranch}
+                    alwaysShowLabels
+                    fullWidthOnDesktop
                     transitionMode={prefs.expTabTransition ?? 'instant'}
                     items={branches.map((br) => ({
                       id: br.id,
@@ -6444,7 +6909,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       {/* CATEGORY 5: SYSTEM (Updates, Storage & Cache, Permissions with 7-tap Experimental unlock, Developer) */}
       {category === 'system' && (
         <div className="mt-4 space-y-4">
-          <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5">
+          <section
+            data-setting-id="system-updates"
+            className={`rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 ${
+              highlightedSettingId === 'system-updates' ? 'morph-search-highlight' : ''
+            }`}
+          >
             <div className="flex items-center gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
                 <Smartphone className="h-4 w-4" />
@@ -6669,6 +7139,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
           {/* Equal-Width Developer Card with permanent 8s Cloud Easter Egg */}
           <div
+            data-setting-id="system-developer"
             onPointerDown={() => {
               if (!devCloudEasterEggEnabled) return;
               clearDevHoldTimer();
@@ -6712,7 +7183,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onPointerLeave={() => {
               clearDevHoldTimer();
             }}
-            className="relative w-full rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 select-none"
+            className={`relative w-full rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 select-none ${
+              highlightedSettingId === 'system-developer' ? 'morph-search-highlight' : ''
+            }`}
           >
             {isHoldingDev && (
               <div
@@ -6887,40 +7360,68 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         onShowToast={onShowToast}
       />
 
-      {/* Live Press-and-Hold Preview for Opened Radial Wheel Designs */}
-      {wheelStylePreview && (
-        <WheelMenu
-          open={true}
-          lang={lang}
-          menuStyle={wheelStylePreview}
-          title={(() => {
-            const meta = WHEEL_MENU_STYLES.find((s) => s.id === wheelStylePreview);
-            const name = meta ? (lang === 'tr' ? meta.titleTr : meta.titleEn) : '';
-            return lang === 'tr' ? `${name} · Önizleme` : `${name} · Preview`;
-          })()}
-          actions={[
-            {id: 'img', label: lang === 'tr' ? 'Görsel' : 'Image', icon: ImageIcon},
-            {id: 'vid', label: 'Video', icon: Film},
-            {id: 'aud', label: lang === 'tr' ? 'Ses' : 'Audio', icon: Music},
-            {id: 'pdf', label: 'PDF', icon: FileText},
-            {id: 'zip', label: 'ZIP', icon: Archive},
-            {id: 'dl', label: lang === 'tr' ? 'İndir' : 'Download', icon: Download},
-          ]}
-          onDismiss={() => setWheelStylePreview(null)}
-          onSelect={() => {
-            const chosen = wheelStylePreview;
-            onChangePrefs((p) => ({...p, wheelMenuStyle: chosen}));
-            setWheelStylePreview(null);
-          }}
-        />
-      )}
+      {/* Live Radial Wheel Preview (triggered by holding any Açılır Çark Tasarımı tile) */}
+      {liveWheelPreviewStyle && (() => {
+        const meta =
+          WHEEL_MENU_STYLES.find((m) => m.id === liveWheelPreviewStyle) ?? WHEEL_MENU_STYLES[0];
+        const previewStyleTitle = lang === 'tr' ? meta.titleTr : meta.titleEn;
+        const sampleActions: WheelActionItem[] = [
+          {id: 'studio', label: t('Studio', lang), icon: Sparkles},
+          {id: 'library', label: t('Library', lang), icon: FolderOpen},
+          {id: 'server', label: t('WheelCloud', lang), icon: Cloud},
+          {id: 'image', label: t('MainWheelImagePro', lang), icon: ImageIcon},
+          {id: 'doc', label: t('MainWheelDocViewer', lang), icon: FileText},
+          {id: 'video', label: t('MainWheelVideoEditor', lang), icon: Film},
+          ...(liveWheelPreviewStyle === 'eightgen'
+            ? [
+                {id: 'audio', label: t('MainWheelAudioStudio', lang), icon: Music},
+                {id: 'zip', label: t('MainWheelPdfArchive', lang), icon: Archive},
+              ]
+            : liveWheelPreviewStyle === 'cyber_hex'
+              ? [{id: 'audio', label: t('MainWheelAudioStudio', lang), icon: Music}]
+              : []),
+        ];
+        const applyPreviewStyle = () => {
+          const picked = liveWheelPreviewStyle;
+          onChangePrefs((p) => ({
+            ...p,
+            wheelMenuStyle: picked,
+            wheelConfig: p.wheelConfig
+              ? {
+                  ...p.wheelConfig,
+                  styleConvert: undefined,
+                  styleTools: undefined,
+                  styleActions: undefined,
+                  styleMain: undefined,
+                }
+              : undefined,
+          }));
+          setLiveWheelPreviewStyle(null);
+          onShowToast?.(
+            lang === 'tr'
+              ? `${previewStyleTitle} tasarımı uygulandı`
+              : `${previewStyleTitle} design applied`
+          );
+        };
+        return (
+          <WheelMenu
+            open={true}
+            title={`${previewStyleTitle} · ${lang === 'tr' ? 'Canlı Önizleme' : 'Live Preview'}`}
+            actions={sampleActions}
+            lang={lang}
+            menuStyle={liveWheelPreviewStyle}
+            onDismiss={() => setLiveWheelPreviewStyle(null)}
+            onSelect={applyPreviewStyle}
+          />
+        );
+      })()}
 
-      {/* Android-style bottom countdown toast for last 3 taps on Permissions shield */}
+      {/* Top countdown toast for last 3 taps on Permissions shield (Ş5: never overlaps bottom bars) */}
       {shieldCountdownToast && (
         <div
           role="status"
           aria-live="polite"
-          className={`morph-android-toast pointer-events-none fixed bottom-[calc(var(--morph-safe-bottom)+5.5rem)] left-1/2 z-[95] w-max max-w-[min(90vw,22rem)] rounded-full px-4 py-2.5 text-center text-xs font-medium tracking-[0.01em] shadow-xl backdrop-blur-md ${
+          className={`morph-android-toast pointer-events-none fixed top-[calc(var(--morph-safe-top)+3.75rem)] left-1/2 z-[95] w-max max-w-[min(90vw,22rem)] rounded-full px-4 py-2.5 text-center text-xs font-medium tracking-[0.01em] shadow-xl backdrop-blur-md ${
             isDark
               ? 'bg-[#F1F5F9]/95 text-[#0F172A]'
               : 'bg-[#181B22]/92 text-white'

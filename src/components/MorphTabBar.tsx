@@ -1,503 +1,261 @@
-import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
-import type {ExpTabTransitionPref} from '../data/models';
-
-const TAB_TRANSITION_EVENT = 'morph-tab-transition-change';
-const VALID_MODES = new Set<ExpTabTransitionPref>([
-  'instant',
-  'classic',
-  'glide',
-  'spring',
-  'liquid',
-  'soft',
-]);
-
-function normalizeMode(raw?: string | null): ExpTabTransitionPref {
-  if (raw && VALID_MODES.has(raw as ExpTabTransitionPref)) {
-    return raw as ExpTabTransitionPref;
-  }
-  return 'instant';
-}
-
-let currentGlobalTabTransition: ExpTabTransitionPref = 'instant';
-
-export function setGlobalTabTransition(mode: ExpTabTransitionPref): void {
-  const safe = normalizeMode(mode);
-  if (currentGlobalTabTransition === safe) return;
-  currentGlobalTabTransition = safe;
-  if (typeof document !== 'undefined') {
-    document.documentElement.dataset.morphTabTransition = safe;
-  }
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent<ExpTabTransitionPref>(TAB_TRANSITION_EVENT, {detail: safe}));
-  }
-}
-
-export function useGlobalTabTransition(override?: ExpTabTransitionPref): ExpTabTransitionPref {
-  const [mode, setMode] = useState<ExpTabTransitionPref>(() => {
-    if (override) return normalizeMode(override);
-    if (typeof document !== 'undefined') {
-      const fromDom = document.documentElement.dataset.morphTabTransition;
-      if (fromDom) return normalizeMode(fromDom);
-    }
-    return currentGlobalTabTransition;
-  });
-
-  useEffect(() => {
-    if (override) {
-      setMode(normalizeMode(override));
-      return;
-    }
-    setMode(currentGlobalTabTransition);
-    const handler = (ev: Event) => {
-      const detail = (ev as CustomEvent<ExpTabTransitionPref>).detail;
-      if (detail) setMode(normalizeMode(detail));
-    };
-    window.addEventListener(TAB_TRANSITION_EVENT, handler);
-    return () => window.removeEventListener(TAB_TRANSITION_EVENT, handler);
-  }, [override]);
-
-  return override ? normalizeMode(override) : mode;
-}
-
-function useIsWideViewport(): boolean {
-  const [wide, setWide] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return false;
-    return window.matchMedia('(min-width: 640px)').matches;
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia('(min-width: 640px)');
-    const sync = () => setWide(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
-  }, []);
-
-  return wide;
-}
+import React, {useEffect, useRef} from 'react';
+import {ExpTabTransitionPref} from '../data/models';
 
 export interface MorphTabItem<T extends string = string> {
   id: T;
   label: string;
   Icon: React.ComponentType<{className?: string}>;
-  /** Optional count shown next to inactive icon or inside active label */
-  count?: number;
+  badge?: string | number | null;
 }
 
-export interface MorphTabBarCustomTheme {
-  trackBg: string;
-  trackBorder: string;
-  accent: string;
+export interface MorphTabCustomTheme {
+  trackBg?: string;
+  trackBorder?: string;
+  accent?: string;
   accentGlow?: string;
-  muted: string;
+  muted?: string;
 }
 
-interface MorphTabBarProps<T extends string> {
+interface MorphTabBarProps<T extends string = string> {
   items: ReadonlyArray<MorphTabItem<T>>;
-  activeId: T | null;
+  activeId: T;
   onChange: (id: T) => void;
   ariaLabel: string;
   transitionMode?: ExpTabTransitionPref;
-  /** Visual surface of the outer track (defaults to 'surface') */
-  tone?: 'surface' | 'inset';
-  /** Extra classes on the outer track */
   className?: string;
-  /** Compact mode for dense 7-icon bars (e.g. Admin Panel) */
-  dense?: boolean;
-  /** Navigation semantics (uses aria-current="page" instead of role="tab") */
-  navMode?: boolean;
-  /** Expand all tab labels on landscape/wide viewports >= 640px (default true) */
   expandAllOnWide?: boolean;
-  /** Always keep all tab labels visible on every viewport including portrait mobile (default false) */
   alwaysShowLabels?: boolean;
-  /** Keep every tab at an equal fixed width with zero grow/shrink on selection (default false) */
-  equalWidth?: boolean;
-  /** Independent theme override (used by Admin Panel) */
-  customTheme?: MorphTabBarCustomTheme;
+  fullWidthOnDesktop?: boolean;
+  dense?: boolean;
+  customTheme?: MorphTabCustomTheme;
 }
 
-export function MorphTabBar<T extends string>({
+let globalTabTransitionMode: ExpTabTransitionPref = 'instant';
+
+export function setGlobalTabTransition(mode: ExpTabTransitionPref): void {
+  globalTabTransitionMode = mode;
+}
+
+export function getGlobalTabTransition(): ExpTabTransitionPref {
+  return globalTabTransitionMode;
+}
+
+function resolveTransitionTiming(mode: ExpTabTransitionPref): {
+  buttonTransition: string;
+  labelTransition: string;
+} {
+  switch (mode) {
+    case 'instant':
+      return {
+        buttonTransition: 'none',
+        labelTransition: 'none',
+      };
+    case 'glide':
+      return {
+        buttonTransition:
+          'background-color 260ms ease, border-color 260ms ease, color 260ms ease, box-shadow 260ms ease, padding 380ms cubic-bezier(0.22, 1, 0.36, 1), transform 280ms ease',
+        labelTransition:
+          'grid-template-columns 380ms cubic-bezier(0.22, 1, 0.36, 1), margin-left 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease',
+      };
+    case 'spring':
+      return {
+        buttonTransition:
+          'background-color 220ms ease, border-color 220ms ease, color 220ms ease, box-shadow 220ms ease, padding 420ms cubic-bezier(0.34, 1.45, 0.64, 1), transform 360ms cubic-bezier(0.34, 1.45, 0.64, 1)',
+        labelTransition:
+          'grid-template-columns 420ms cubic-bezier(0.34, 1.45, 0.64, 1), margin-left 420ms cubic-bezier(0.34, 1.45, 0.64, 1), opacity 220ms ease',
+      };
+    case 'liquid':
+      return {
+        buttonTransition:
+          'background-color 260ms ease, border-color 260ms ease, color 260ms ease, box-shadow 260ms ease, padding 440ms cubic-bezier(0.2, 0.9, 0.3, 1.08), transform 320ms cubic-bezier(0.2, 0.9, 0.3, 1.08)',
+        labelTransition:
+          'grid-template-columns 440ms cubic-bezier(0.2, 0.9, 0.3, 1.08), margin-left 440ms cubic-bezier(0.2, 0.9, 0.3, 1.08), opacity 260ms ease',
+      };
+    case 'soft':
+      return {
+        buttonTransition:
+          'background-color 240ms ease, border-color 240ms ease, color 240ms ease, box-shadow 240ms ease, padding 320ms cubic-bezier(0.4, 0, 0.2, 1), transform 240ms ease',
+        labelTransition:
+          'grid-template-columns 320ms cubic-bezier(0.4, 0, 0.2, 1), margin-left 320ms cubic-bezier(0.4, 0, 0.2, 1), opacity 260ms ease',
+      };
+    case 'classic':
+    default:
+      return {
+        buttonTransition:
+          'background-color 200ms ease, border-color 200ms ease, color 200ms ease, box-shadow 200ms ease, padding 260ms cubic-bezier(0.25, 0.8, 0.25, 1)',
+        labelTransition:
+          'grid-template-columns 260ms cubic-bezier(0.25, 0.8, 0.25, 1), margin-left 260ms cubic-bezier(0.25, 0.8, 0.25, 1), opacity 200ms ease',
+      };
+  }
+}
+
+/**
+ * Tap-to-Expand Accessible Tab Bar:
+ * - On mobile (or whenever `expandAllOnWide={false}`), inactive tabs collapse cleanly to their icon,
+ *   and tapping a tab smoothly expands it to reveal its FULL, UNTRUNCATED label (zero clipping / zero ellipsis).
+ * - Uses `grid-template-columns: 0fr -> 1fr` so the expanded label takes its exact natural width
+ *   regardless of word length ("İndirmeler", "Dönüştür", "Depolama & Veri Güvenliği", etc.).
+ * - Keeps horizontal scroll (`no-scrollbar overflow-x-auto`) if many tabs exceed narrow screens.
+ */
+export function MorphTabBar<T extends string = string>({
   items,
   activeId,
   onChange,
   ariaLabel,
   transitionMode,
-  tone = 'surface',
   className = '',
-  dense = false,
-  navMode = false,
   expandAllOnWide = true,
-  alwaysShowLabels,
-  equalWidth,
+  alwaysShowLabels = false,
+  fullWidthOnDesktop = false,
+  dense = false,
   customTheme,
 }: MorphTabBarProps<T>) {
-  const mode = useGlobalTabTransition(transitionMode);
-  const isWide = useIsWideViewport();
-  // C6 & C7: Persistent tab labels and equal weight=1 widths by default for 2–4 tabs
-  const effectiveAlwaysShowLabels = alwaysShowLabels ?? items.length <= 4;
-  const effectiveEqualWidth = equalWidth ?? items.length <= 4;
-  const showAllLabels = effectiveAlwaysShowLabels || (expandAllOnWide && isWide);
+  const effectiveTransitionMode = transitionMode ?? globalTabTransitionMode;
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const pillRef = useRef<HTMLSpanElement | null>(null);
-  const btnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const rafRef = useRef<number | null>(null);
-  const physRef = useRef({
-    x: 0,
-    w: 0,
-    vx: 0,
-    vw: 0,
-    lastTs: 0,
-    initialized: false,
-  });
+  const btnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const timing = resolveTransitionTiming(effectiveTransitionMode);
 
-  const useSlidingPill = mode === 'glide' || mode === 'liquid';
-  const compact = dense || items.length >= 6;
-
-  // Stutter-free 60/120fps direct-DOM rAF sliding pill (deliberate, slower, silky motion)
-  useLayoutEffect(() => {
-    if (!useSlidingPill) {
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
+  useEffect(() => {
+    const scrollHorizontally = () => {
+      const track = trackRef.current;
+      const activeBtn = btnRefs.current[activeId];
+      if (!track || !activeBtn) return;
+      const trackWidth = track.clientWidth;
+      if (track.scrollWidth <= trackWidth + 1) return;
+      const btnLeft = activeBtn.offsetLeft;
+      const btnRight = btnLeft + activeBtn.offsetWidth;
+      const pad = 12;
+      const viewLeft = track.scrollLeft;
+      const viewRight = viewLeft + trackWidth;
+      let nextLeft: number | null = null;
+      if (btnLeft - pad < viewLeft) {
+        nextLeft = Math.max(0, btnLeft - pad);
+      } else if (btnRight + pad > viewRight) {
+        nextLeft = Math.min(track.scrollWidth - trackWidth, btnRight + pad - trackWidth);
       }
-      physRef.current.initialized = false;
-      return;
-    }
-
-    const applyPill = (x: number, w: number, scaleY = 1) => {
-      const pill = pillRef.current;
-      if (!pill) return;
-      pill.style.opacity = '1';
-      pill.style.width = `${w.toFixed(2)}px`;
-      pill.style.transform =
-        Math.abs(scaleY - 1) > 0.002
-          ? `translate3d(${x.toFixed(2)}px, 0, 0) scaleY(${scaleY.toFixed(3)})`
-          : `translate3d(${x.toFixed(2)}px, 0, 0)`;
+      if (nextLeft !== null && Math.abs(nextLeft - viewLeft) > 1) {
+        track.scrollTo({
+          left: nextLeft,
+          behavior: effectiveTransitionMode === 'instant' ? 'auto' : 'smooth',
+        });
+      }
     };
 
-    const getTarget = () => {
-      const btn = activeId ? btnRefs.current.get(activeId) : undefined;
-      if (!btn || btn.offsetWidth <= 0) return null;
-      return {x: btn.offsetLeft, w: btn.offsetWidth};
-    };
-
-    const startLoop = () => {
-      if (rafRef.current !== null) return;
-      physRef.current.lastTs = performance.now();
-
-      const step = (now: number) => {
-        const target = getTarget();
-        const pill = pillRef.current;
-        if (!target || !pill) {
-          if (pill) pill.style.opacity = '0';
-          rafRef.current = null;
-          return;
-        }
-
-        const p = physRef.current;
-        if (!p.initialized) {
-          p.x = target.x;
-          p.w = target.w;
-          p.vx = 0;
-          p.vw = 0;
-          p.initialized = true;
-          applyPill(p.x, p.w, 1);
-          rafRef.current = null;
-          return;
-        }
-
-        const dt = Math.min(0.032, Math.max(0.004, (now - p.lastTs) / 1000));
-        p.lastTs = now;
-
-        if (mode === 'liquid') {
-          // Deliberate lush spring for fluid capsule glide
-          const k = 175;
-          const c = 19;
-          const ax = (target.x - p.x) * k - p.vx * c;
-          const aw = (target.w - p.w) * k - p.vw * c;
-          p.vx += ax * dt;
-          p.vw += aw * dt;
-          p.x += p.vx * dt;
-          p.w = Math.max(24, p.w + p.vw * dt);
-          const speedRatio = Math.min(1, Math.abs(p.vx) / 1300);
-          const scaleY = 1 - speedRatio * 0.05;
-          applyPill(p.x, p.w, scaleY);
-
-          const settled =
-            Math.abs(target.x - p.x) < 0.2 &&
-            Math.abs(target.w - p.w) < 0.2 &&
-            Math.abs(p.vx) < 1.2 &&
-            Math.abs(p.vw) < 1.2;
-
-          if (settled) {
-            p.x = target.x;
-            p.w = target.w;
-            p.vx = 0;
-            p.vw = 0;
-            applyPill(p.x, p.w, 1);
-            rafRef.current = null;
-            return;
-          }
-        } else {
-          // Deliberate silky glide (half previous speed for ultra-smooth perception)
-          const alpha = 1 - Math.exp(-dt * 11);
-          p.x += (target.x - p.x) * alpha;
-          p.w += (target.w - p.w) * alpha;
-          applyPill(p.x, p.w, 1);
-
-          if (Math.abs(target.x - p.x) < 0.2 && Math.abs(target.w - p.w) < 0.2) {
-            p.x = target.x;
-            p.w = target.w;
-            applyPill(p.x, p.w, 1);
-            rafRef.current = null;
-            return;
-          }
-        }
-
-        rafRef.current = window.requestAnimationFrame(step);
-      };
-
-      rafRef.current = window.requestAnimationFrame(step);
-    };
-
-    const initialTarget = getTarget();
-    if (!initialTarget) {
-      if (pillRef.current) pillRef.current.style.opacity = '0';
-      return;
-    }
-
-    if (!physRef.current.initialized) {
-      physRef.current.x = initialTarget.x;
-      physRef.current.w = initialTarget.w;
-      physRef.current.initialized = true;
-      applyPill(initialTarget.x, initialTarget.w, 1);
-    } else {
-      startLoop();
-    }
-
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined' && trackRef.current) {
-      ro = new ResizeObserver(() => {
-        startLoop();
-      });
-      ro.observe(trackRef.current);
-      btnRefs.current.forEach((el) => ro?.observe(el));
-    }
-
+    const raf = window.requestAnimationFrame(scrollHorizontally);
+    const settleTimer =
+      effectiveTransitionMode !== 'instant'
+        ? window.setTimeout(scrollHorizontally, 340)
+        : undefined;
     return () => {
-      ro?.disconnect();
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
+      window.cancelAnimationFrame(raf);
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
     };
-  }, [useSlidingPill, activeId, items.length, mode, showAllLabels]);
-
-  // Deliberate, slower, silky intrinsic label transitions
-  const labelTransition =
-    mode === 'instant'
-      ? 'none'
-      : mode === 'spring'
-        ? 'grid-template-columns 460ms cubic-bezier(0.34, 1.36, 0.64, 1), opacity 320ms ease-out, margin-left 420ms cubic-bezier(0.34, 1.36, 0.64, 1), transform 460ms cubic-bezier(0.34, 1.36, 0.64, 1)'
-        : mode === 'liquid'
-          ? 'grid-template-columns 420ms cubic-bezier(0.22, 1.16, 0.36, 1), opacity 300ms ease-out, margin-left 400ms ease-out'
-          : mode === 'soft'
-            ? 'grid-template-columns 480ms ease-out, opacity 420ms ease-out, margin-left 460ms ease-out'
-            : mode === 'glide'
-              ? 'grid-template-columns 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease-out, margin-left 380ms cubic-bezier(0.22, 1, 0.36, 1)'
-              : 'grid-template-columns 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 280ms ease-out, margin-left 340ms ease-out';
-
-  const buttonTransition =
-    mode === 'instant'
-      ? 'none'
-      : mode === 'spring'
-        ? 'padding 420ms cubic-bezier(0.34, 1.34, 0.64, 1), background-color 300ms ease-out, color 260ms ease-out'
-        : mode === 'soft'
-          ? 'padding 460ms ease-out, background-color 400ms ease-out, color 340ms ease-out'
-          : 'padding 340ms cubic-bezier(0.22, 1, 0.36, 1), background-color 280ms ease-out, color 240ms ease-out';
-
-  const trackPad = compact && !showAllLabels ? 'p-1 gap-0.5' : 'p-1.5 gap-1';
-  const pillInset = compact && !showAllLabels ? 'top-1 bottom-1' : 'top-1.5 bottom-1.5';
+  }, [activeId, effectiveTransitionMode]);
 
   const trackStyle: React.CSSProperties | undefined = customTheme
     ? {
         backgroundColor: customTheme.trackBg,
-        border: `1px solid ${customTheme.trackBorder}`,
+        borderColor: customTheme.trackBorder,
       }
     : undefined;
-
-  const trackBaseClasses = customTheme
-    ? `relative flex w-full items-center overflow-hidden rounded-2xl ${trackPad}`
-    : `relative flex w-full items-center overflow-hidden rounded-2xl border border-[var(--line)] ${
-        tone === 'inset' ? 'bg-[var(--inset)]' : 'bg-[var(--surface)]'
-      } ${trackPad}`;
 
   return (
     <div
       ref={trackRef}
-      role={navMode ? undefined : 'tablist'}
+      role="tablist"
       aria-label={ariaLabel}
       style={trackStyle}
-      className={`${trackBaseClasses} ${className}`}
+      className={`morph-tabbar-track no-scrollbar relative flex flex-nowrap items-center justify-between gap-1 overflow-x-auto rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1.5 ${
+        fullWidthOnDesktop || alwaysShowLabels ? 'w-full' : 'w-full sm:w-auto'
+      } ${className}`}
     >
-      {/* 120fps rAF Sliding Pill for 'glide' and 'liquid' modes */}
-      {useSlidingPill && (
-        <span
-          ref={pillRef}
-          aria-hidden="true"
-          className={`pointer-events-none absolute ${pillInset} left-0 z-0 rounded-xl shadow-sm will-change-transform ${
-            customTheme ? '' : 'morph-accent-solid'
-          }`}
-          style={{
-            opacity: 0,
-            ...(customTheme
-              ? {
-                  backgroundColor: customTheme.accent,
-                  boxShadow: customTheme.accentGlow
-                    ? `0 2px 12px ${customTheme.accentGlow}`
-                    : undefined,
-                }
-              : {}),
-          }}
-        />
-      )}
-
       {items.map((item) => {
         const active = activeId === item.id;
-        const labelExpanded = active || showAllLabels;
         const Icon = item.Icon;
-        const activePad = effectiveEqualWidth
-          ? 'px-2 py-1.5 sm:px-3'
-          : showAllLabels
-            ? dense
-              ? 'px-2.5'
-              : 'px-3.5'
-            : dense
-              ? 'px-2.5 sm:px-3.5'
-              : compact
-                ? 'px-2.5 sm:px-3.5'
-                : 'px-3.5 sm:px-4';
-        const inactivePad = effectiveEqualWidth
-          ? 'px-2 py-1.5 sm:px-3'
-          : showAllLabels
-            ? dense
-              ? 'px-2'
-              : 'px-3'
-            : compact
-              ? 'px-0.5'
-              : 'px-1.5';
-        const showSolidOnButton = active && !useSlidingPill;
-
-        const btnStyle: React.CSSProperties = {
-          flex: effectiveEqualWidth
-            ? '1 1 0%'
-            : showAllLabels
-              ? dense
-                ? '1 1 auto'
-                : '0 1 auto'
-              : active
-                ? '0 0 auto'
-                : '1 1 auto',
-          transition: effectiveEqualWidth ? 'background-color 240ms ease-out, color 200ms ease-out' : buttonTransition,
-          ...(customTheme
-            ? {
-                backgroundColor: showSolidOnButton ? customTheme.accent : 'transparent',
-                color: active ? '#ffffff' : customTheme.muted,
-                boxShadow:
-                  showSolidOnButton && customTheme.accentGlow
-                    ? `0 2px 12px ${customTheme.accentGlow}`
-                    : undefined,
-              }
-            : {}),
-        };
+        const badgePresent =
+          item.badge !== undefined && item.badge !== null && String(item.badge).length > 0;
+        const showLabelNow = active || alwaysShowLabels;
 
         return (
           <button
             key={item.id}
             ref={(el) => {
-              if (el) btnRefs.current.set(item.id, el);
-              else btnRefs.current.delete(item.id);
+              btnRefs.current[item.id] = el;
             }}
             type="button"
-            role={navMode ? undefined : 'tab'}
-            aria-selected={navMode ? undefined : active}
-            aria-current={navMode && active ? 'page' : undefined}
+            role="tab"
+            aria-selected={active}
             aria-label={item.label}
             title={item.label}
+            data-active={active ? 'true' : 'false'}
             onClick={() => onChange(item.id)}
-            style={btnStyle}
-            className={`relative z-10 flex ${
+            style={{
+              transition: timing.buttonTransition,
+              ...(customTheme
+                ? active
+                  ? {
+                      color: customTheme.accent,
+                      borderColor: customTheme.accent,
+                      backgroundColor: 'rgba(255,255,255,0.04)',
+                      boxShadow: customTheme.accentGlow ? `0 0 12px ${customTheme.accentGlow}` : undefined,
+                    }
+                  : {color: customTheme.muted}
+                : {}),
+            }}
+            className={`relative flex shrink-0 items-center justify-center rounded-xl py-2 text-xs font-semibold whitespace-nowrap break-normal [word-break:normal] [overflow-wrap:normal] [hyphens:none] focus:outline-none active:scale-[0.97] ${
               alwaysShowLabels
-                ? 'min-h-[46px] flex-col gap-1 sm:min-h-[44px] sm:flex-row sm:gap-1.5'
-                : 'min-h-[42px] sm:min-h-[44px]'
-            } min-w-0 items-center justify-center rounded-xl font-semibold whitespace-nowrap focus:outline-none active:scale-[0.97] ${
-              alwaysShowLabels
-                ? 'text-[11px] sm:text-xs'
+                ? 'min-h-[46px] flex-1 px-2.5 sm:px-3.5'
                 : dense
-                  ? 'text-[11px] sm:text-[11.5px]'
-                  : compact
-                    ? 'text-[11.5px] sm:text-xs'
-                    : 'text-xs'
-            } ${
+                  ? active
+                    ? 'min-h-[44px] px-3'
+                    : `min-h-[44px] min-w-[42px] px-2 ${expandAllOnWide ? 'sm:px-3' : ''}`
+                  : active
+                    ? 'min-h-[48px] px-3.5'
+                    : `min-h-[48px] min-w-[44px] px-2.5 ${expandAllOnWide ? 'sm:px-3.5' : ''}`
+            } ${!alwaysShowLabels && (items.length === 1 ? 'flex-1' : fullWidthOnDesktop ? 'sm:flex-1' : '')} ${
               active
-                ? `${
-                    customTheme
-                      ? ''
-                      : showSolidOnButton
-                        ? 'morph-accent-solid shadow-sm'
-                        : 'text-[var(--accent-single-ink)]'
-                  } ${activePad}`
-                : `${inactivePad} ${
-                    customTheme
-                      ? ''
-                      : tone === 'inset'
-                        ? 'text-[var(--muted)] hover:bg-[var(--surface)]/70 hover:text-[var(--ink)]'
-                        : 'text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]'
-                  }`
+                ? customTheme
+                  ? 'border shadow-sm'
+                  : 'border border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                : 'border border-transparent text-[var(--muted)] hover:bg-[var(--surface)]/45 hover:text-[var(--ink)]'
             }`}
           >
-            <Icon className="h-4 w-4 shrink-0" />
+            <Icon
+              className={`h-4 w-4 shrink-0 ${
+                active && !customTheme ? 'text-[var(--accent-text)]' : ''
+              }`}
+            />
 
-            {alwaysShowLabels ? (
-              <span className="max-w-full truncate leading-tight break-normal">
+            <span
+              className={`grid items-center [grid-template-columns:var(--tab-cols)] ml-[var(--tab-ml)] opacity-[var(--tab-op)] ${
+                expandAllOnWide && !alwaysShowLabels
+                  ? 'sm:[--tab-cols:1fr] sm:[--tab-ml:0.45rem] sm:[--tab-op:1]'
+                  : ''
+              }`}
+              style={{
+                '--tab-cols': showLabelNow ? '1fr' : '0fr',
+                '--tab-ml': showLabelNow ? '0.4rem' : '0px',
+                '--tab-op': showLabelNow ? 1 : 0,
+                transition: alwaysShowLabels ? 'none' : timing.labelTransition,
+              } as React.CSSProperties}
+            >
+              <span className="min-w-0 overflow-hidden whitespace-nowrap break-normal [word-break:normal] [overflow-wrap:normal] [hyphens:none]">
                 {item.label}
-                {item.count && item.count > 0 ? ` · ${item.count}` : ''}
               </span>
-            ) : (
-              <>
-                {/* Smooth Intrinsic Expanding Label Wrapper (0fr -> 1fr on portrait mobile; always 1fr on landscape/wide) */}
-                <span
-                  className="grid overflow-hidden"
-                  style={{
-                    gridTemplateColumns: labelExpanded ? '1fr' : '0fr',
-                    opacity: labelExpanded ? 1 : 0,
-                    marginLeft: labelExpanded ? (compact ? '5px' : '6px') : '0px',
-                    transform:
-                      !showAllLabels && mode === 'spring'
-                        ? active
-                          ? 'translateX(0)'
-                          : 'translateX(-4px)'
-                        : 'none',
-                    transition: showAllLabels ? 'none' : labelTransition,
-                  }}
-                >
-                  <span className="min-w-0 overflow-hidden whitespace-nowrap break-normal">
-                    {item.label}
-                    {item.count && item.count > 0 ? ` · ${item.count}` : ''}
-                  </span>
-                </span>
+            </span>
 
-                {!labelExpanded && item.count && item.count > 0 ? (
-                  <span
-                    className={`font-mono-num ml-1 text-[10.5px] font-bold ${
-                      customTheme ? '' : 'text-[var(--accent-text)]'
-                    }`}
-                  >
-                    {item.count}
-                  </span>
-                ) : null}
-              </>
+            {badgePresent && (
+              <span
+                className={`font-mono-num shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                  showLabelNow || expandAllOnWide ? 'ml-1.5' : 'ml-1'
+                } ${
+                  active
+                    ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                    : 'bg-[var(--surface)] text-[var(--muted)]'
+                }`}
+              >
+                {item.badge}
+              </span>
             )}
           </button>
         );

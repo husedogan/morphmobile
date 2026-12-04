@@ -111,6 +111,7 @@ import {NleProjectState} from '../engine/videoTimelineEngine';
 import {CropEditor} from './CropEditor';
 import {AudioEffectPreview, AudioEffectToolId} from './AudioEffectPreview';
 import {FileThumb} from './FileThumb';
+import {LongPressTruncatedText} from './LongPressFullName';
 import {MediaJoinTimeline} from './MediaJoinTimeline';
 import {MediaRangeMode, MediaRangeTrimmer} from './MediaRangeTrimmer';
 import {
@@ -126,6 +127,18 @@ import {
 import {PdfCanvasViewer, PdfReaderModal} from './PdfCanvasViewer';
 import type {VideoEditorState, VideoEditorTab} from './VideoEditor';
 import type {LinkDownloadFailureState} from './LinkDownloaderPro';
+
+export interface ToolFlowBottomJobBar {
+  status: 'running' | 'done';
+  pct: number;
+  elapsedSec: number;
+  indeterminate?: boolean;
+  onExpand: () => void;
+  onCancel: () => void;
+  onDownloadDone?: () => void;
+}
+
+const ConfigShellJobContext = React.createContext<ToolFlowBottomJobBar | null>(null);
 
 const AUDIO_EFFECT_TOOL_IDS = new Set<AudioEffectToolId>([
   'audio_normalize',
@@ -290,7 +303,11 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
           ) : (
             <Music className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
           )}
-          <span className="truncate text-xs font-bold text-[var(--ink)]">{activeFile.name}</span>
+          <LongPressTruncatedText
+            text={activeFile.name}
+            lang={lang}
+            className="truncate text-xs font-bold text-[var(--ink)]"
+          />
         </div>
         <span className="font-mono-num shrink-0 text-[11px] font-semibold text-[var(--muted)]">
           {formatBytes(activeFile.size)}
@@ -494,6 +511,7 @@ interface ToolFlowProps {
   onOpenDownloads?: () => void;
   onOpenDocumentPreview?: (file: PickedFile) => void;
   onOpenPdfPro?: (tab: 'pdf_organize' | 'pdf_sign', file?: PickedFile) => void;
+  bottomJobBar?: ToolFlowBottomJobBar | null;
 }
 
 const FRAME_SWATCHES = [
@@ -673,6 +691,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
   onOpenDownloads,
   onOpenDocumentPreview,
   onOpenPdfPro,
+  bottomJobBar = null,
 }) => {
   const [selectedTool, setSelectedTool] = useState<ToolId | null>(initialTool);
   const [convertFormat, setConvertFormat] = useState<string | null>(initialConvertFormat);
@@ -777,6 +796,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
 
   if (convertFormat) {
     return (
+      <ConfigShellJobContext.Provider value={bottomJobBar}>
       <ConvertConfig
         files={files}
         format={convertFormat}
@@ -849,6 +869,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           }
         }}
       />
+      </ConfigShellJobContext.Provider>
     );
   }
 
@@ -909,6 +930,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
 
   if (selectedServerTool) {
     return (
+      <ConfigShellJobContext.Provider value={bottomJobBar}>
       <ServerToolConfig
         tool={selectedServerTool}
         files={files}
@@ -923,6 +945,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         }
         onRun={(opts) => onRunServer(selectedServerTool, opts)}
       />
+      </ConfigShellJobContext.Provider>
     );
   }
 
@@ -964,6 +987,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
 
   if (selectedTool) {
     return (
+      <ConfigShellJobContext.Provider value={bottomJobBar}>
       <LocalToolConfig
         toolId={selectedTool}
         files={files}
@@ -978,6 +1002,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           onRunLocal(selectedTool, title, opts);
         }}
       />
+      </ConfigShellJobContext.Provider>
     );
   }
 
@@ -1381,6 +1406,7 @@ const ConfigShell: React.FC<{
 }) => {
   const [pdfReaderOpen, setPdfReaderOpen] = useState(false);
   const [exportPending, setExportPending] = useState(false);
+  const activeJobBar = React.useContext(ConfigShellJobContext);
 
   return (
     <div className="mx-auto w-full max-w-2xl px-4 pb-28 pt-4 sm:px-6">
@@ -1441,30 +1467,73 @@ const ConfigShell: React.FC<{
         }
       />
       <div className="mt-5 space-y-5">{children}</div>
-      {/* D·B1: Horizontal margin 24dp (px-6), 50dp height, rounded-2xl (never 0px glued to screen edge) */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/95 px-6 px-safe py-3 pb-safe backdrop-blur-md lg:static lg:mt-6 lg:border-0 lg:bg-transparent lg:p-0 [@media(max-height:500px)]:static [@media(max-height:500px)]:mt-4 [@media(max-height:500px)]:border-0 [@media(max-height:500px)]:bg-transparent [@media(max-height:500px)]:p-0">
+      {/* Ş8 & Ş9: Horizontal margin strictly >=16dp (48px), 50dp rounded-2xl single bottom slot (idle/running/done) */}
+      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/95 pl-[max(1rem,var(--morph-safe-left))] pr-[max(1rem,var(--morph-safe-right))] pt-3 pb-[max(0.75rem,var(--morph-safe-bottom))] backdrop-blur-md sm:px-6 lg:static lg:mt-6 lg:border-0 lg:bg-transparent lg:p-0 [@media(max-height:500px)]:static [@media(max-height:500px)]:mt-4 [@media(max-height:500px)]:border-0 [@media(max-height:500px)]:bg-transparent [@media(max-height:500px)]:p-0">
         <div className="mx-auto max-w-2xl">
-          <button
-            type="button"
-            disabled={exportPending}
-            onClick={() => {
-              if (exportPending) return;
-              setExportPending(true);
-              try {
-                onExport();
-              } finally {
-                window.setTimeout(() => setExportPending(false), 1200);
-              }
-            }}
-            className="morph-accent-btn flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl px-5 text-sm font-semibold shadow-lg transition-transform active:scale-[0.98] disabled:pointer-events-none disabled:opacity-60"
-          >
-            {exportPending ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Check className="h-4 w-4" />
-            )}
-            <span>{exportLabel ?? t('Export', lang)}</span>
-          </button>
+          {activeJobBar?.status === 'running' ? (
+            <div className="flex min-h-[50px] w-full items-center gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)] px-3 py-1.5 shadow-lg">
+              <button
+                type="button"
+                onClick={activeJobBar.onExpand}
+                aria-label={lang === 'tr' ? 'İlerleme ayrıntılarını aç' : 'Open progress details'}
+                className="flex min-h-[40px] min-w-0 flex-1 items-center gap-2.5 text-left"
+              >
+                <span className="font-mono-num shrink-0 whitespace-nowrap text-xs font-extrabold text-[var(--ink)]">
+                  {activeJobBar.indeterminate ? '—' : `%${activeJobBar.pct}`} · {activeJobBar.elapsedSec} {lang === 'tr' ? 'sn' : 's'}
+                </span>
+                <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--inset)]">
+                  {activeJobBar.indeterminate ? (
+                    <div className="morph-indeterminate-bar h-full rounded-full bg-[var(--accent)]" />
+                  ) : (
+                    <div
+                      className="morph-progress-fill h-full rounded-full transition-[width] duration-200"
+                      style={{width: `${activeJobBar.pct}%`}}
+                    />
+                  )}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={activeJobBar.onCancel}
+                aria-label={lang === 'tr' ? 'İptal' : 'Cancel'}
+                title={lang === 'tr' ? 'İptal' : 'Cancel'}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--danger)]/45 bg-[var(--danger)]/12 text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 active:scale-95"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ) : activeJobBar?.status === 'done' ? (
+            <button
+              type="button"
+              onClick={activeJobBar.onDownloadDone}
+              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 px-5 text-sm font-bold text-emerald-700 shadow-lg transition-transform active:scale-[0.98] dark:text-emerald-300"
+            >
+              <Check className="h-4 w-4 shrink-0" />
+              <span>{lang === 'tr' ? 'Tamamlandı · İndir' : 'Completed · Download'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={exportPending}
+              onClick={() => {
+                if (exportPending) return;
+                setExportPending(true);
+                try {
+                  onExport();
+                } finally {
+                  window.setTimeout(() => setExportPending(false), 1200);
+                }
+              }}
+              className="morph-accent-btn flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl px-5 text-sm font-semibold shadow-lg transition-transform active:scale-[0.98] disabled:pointer-events-none disabled:opacity-60"
+            >
+              {exportPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Check className="h-4 w-4" />
+              )}
+              <span>{exportLabel ?? t('Export', lang)}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1646,7 +1715,7 @@ const ConvertConfig: React.FC<{
             <div key={f.id} className="flex items-center gap-3 px-4 py-2.5">
               <span className="font-mono-num text-xs font-bold text-[var(--accent)]">{i + 1}.</span>
               <FileThumb previewUrl={f.previewUrl} kind={f.kind} alt={f.name} sizeClass="h-9 w-9" />
-              <span className="flex-1 truncate text-sm text-[var(--ink)]">{f.name}</span>
+              <LongPressTruncatedText text={f.name} lang={lang} className="flex-1 truncate text-sm text-[var(--ink)]" />
               <span className="font-mono-num text-xs font-semibold text-[var(--accent)]">
                 → {format.toUpperCase()}
               </span>
@@ -2796,7 +2865,7 @@ const LocalToolConfig: React.FC<{
             >
               <span className="font-mono-num text-xs font-bold text-[var(--accent-text)]">{i + 1}.</span>
               <FileThumb previewUrl={f.previewUrl} kind={f.kind} alt={f.name} sizeClass="h-9 w-9" />
-              <span className="min-w-0 flex-1 truncate text-sm text-[var(--ink)]">{f.name}</span>
+              <LongPressTruncatedText text={f.name} lang={lang} className="min-w-0 flex-1 truncate text-sm text-[var(--ink)]" />
             </button>
           ))}
         </div>
@@ -4000,7 +4069,7 @@ const LocalToolConfig: React.FC<{
             <div key={f.id} className="flex items-center gap-3 px-4 py-2.5">
               <span className="font-mono-num text-xs font-bold text-[var(--accent)]">{i + 1}.</span>
               <FileThumb previewUrl={f.previewUrl} kind={f.kind} alt={f.name} sizeClass="h-9 w-9" />
-              <span className="flex-1 truncate text-sm text-[var(--ink)]">{f.name}</span>
+              <LongPressTruncatedText text={f.name} lang={lang} className="flex-1 truncate text-sm text-[var(--ink)]" />
               <span className="font-mono-num text-xs text-[var(--muted)]">{formatBytes(f.size)}</span>
             </div>
           ))}
@@ -4035,7 +4104,7 @@ const LocalToolConfig: React.FC<{
           <div key={f.id} className="flex items-center gap-3 px-4 py-2.5">
             <span className="font-mono-num text-xs font-bold text-[var(--accent)]">{i + 1}.</span>
             <FileThumb previewUrl={f.previewUrl} kind={f.kind} alt={f.name} sizeClass="h-9 w-9" />
-            <span className="flex-1 truncate text-sm text-[var(--ink)]">{f.name}</span>
+            <LongPressTruncatedText text={f.name} lang={lang} className="flex-1 truncate text-sm text-[var(--ink)]" />
             <span className="font-mono-num text-xs text-[var(--muted)]">{formatBytes(f.size)}</span>
           </div>
         ))}

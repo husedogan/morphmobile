@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {LongPressTruncatedText} from './LongPressFullName';
 import {MorphTabBar} from './MorphTabBar';
 import {
   AlertTriangle,
@@ -1612,7 +1613,23 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           </h2>
         </div>
 
-        <div className="mt-5 space-y-4 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5">
+        <MorphTabBar
+          ariaLabel={isTr ? 'İndirici modları' : 'Downloader modes'}
+          activeId="single"
+          onChange={() => {}}
+          alwaysShowLabels
+          fullWidthOnDesktop
+          className="mt-3.5"
+          items={[
+            {
+              id: 'single',
+              label: isTr ? 'Hızlı İndir' : 'Quick Download',
+              Icon: Download,
+            },
+          ]}
+        />
+
+        <div className="mt-4 space-y-4 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5">
           <div>
             <label className="text-xs font-bold text-[var(--muted)]">
               {isTr ? 'Bağlantı' : 'Link'}
@@ -1984,13 +2001,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             activeId={activeTab}
             onChange={setActiveTab}
             alwaysShowLabels
-            equalWidth
+            fullWidthOnDesktop
             className="mt-3.5"
             items={modeTabs.map((tab) => ({
               id: tab.id,
               label: isTr ? tab.fullTr : tab.fullEn,
               Icon: tab.icon,
-              count: tab.count,
+              badge: tab.count > 0 ? tab.count : undefined,
             }))}
           />
         );
@@ -2241,17 +2258,24 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       </span>
                     </div>
 
-                    <p className="mt-0.5 line-clamp-1 text-xs font-medium text-[var(--ink)]">
-                      {meta?.title
-                        ? meta.title
-                        : metaLoading
+                    {meta?.title ? (
+                      <LongPressTruncatedText
+                        as="p"
+                        lang={lang}
+                        text={meta.title}
+                        className="mt-0.5 line-clamp-1 text-xs font-medium text-[var(--ink)]"
+                      />
+                    ) : (
+                      <p className="mt-0.5 line-clamp-1 text-xs font-medium text-[var(--ink)]">
+                        {metaLoading
                           ? isTr
                             ? 'İçerik bilgisi kontrol ediliyor…'
                             : 'Inspecting link metadata…'
                           : isTr
                             ? 'İçerik bilgisi alınamadı'
                             : 'Metadata unavailable'}
-                    </p>
+                      </p>
+                    )}
 
                     {(meta?.author || meta?.durationSec) && (
                       <p className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
@@ -2511,7 +2535,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-bold text-[var(--ink)]">{p.fileName}</p>
+                          <LongPressTruncatedText
+                            as="p"
+                            lang={lang}
+                            text={p.fileName}
+                            className="truncate text-xs font-bold text-[var(--ink)]"
+                          />
                           <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--muted)]">
                             {p.url}
                           </p>
@@ -3243,7 +3272,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         )}
                       </button>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-[var(--ink)]">{item.title || item.url}</p>
+                        <LongPressTruncatedText
+                          as="p"
+                          lang={lang}
+                          text={item.title || item.url}
+                          className="truncate text-xs font-semibold text-[var(--ink)]"
+                        />
                         <p className="truncate font-mono text-[10px] text-[var(--muted)]">{item.url}</p>
                         {item.status === 'error' && item.error && (
                           <p className="mt-0.5 truncate text-[10px] text-red-400">{item.error}</p>
@@ -3727,7 +3761,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             <span>{isHlsStream ? 'HLS' : s.ext}</span>
                           </div>
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-bold text-[var(--ink)]">{s.label}</p>
+                            <LongPressTruncatedText
+                              as="p"
+                              lang={lang}
+                              text={s.label}
+                              className="truncate text-xs font-bold text-[var(--ink)]"
+                            />
                             <div className="font-mono-num mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-[var(--muted)]">
                               {s.sourceFrame && (
                                 <span className="rounded-md bg-[var(--surface)] px-1.5 py-0.5">{s.sourceFrame}</span>

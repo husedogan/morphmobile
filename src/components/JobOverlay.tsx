@@ -5,12 +5,15 @@ import {
   ArrowUpRight,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronUp,
   Clock,
   Gauge,
   Hourglass,
   Layers,
   Minimize2,
+  Pause,
+  Play,
   Square,
   Terminal,
   WifiOff,
@@ -20,6 +23,7 @@ import {Lang} from '../data/i18n';
 import {ExpJobDetailLevel, ExportResult, JobState, JobTelemetryMeta, formatBytes} from '../data/models';
 import {sanitizeTelemetryStep} from '../engine/linkDownloader';
 import {isNativeApp} from '../engine/nativeBridge';
+import {LongPressTruncatedText} from './LongPressFullName';
 
 export interface JobDownloadReadyNotice {
   id: string;
@@ -46,17 +50,72 @@ interface JobOverlayProps {
   detailLevel?: ExpJobDetailLevel;
   technicalUnlocked?: boolean;
   collapseSignal?: number;
+  expandSignal?: number;
   bottomRaised?: boolean;
+  paused?: boolean;
   downloadReadyNotice?: JobDownloadReadyNotice | null;
   linkFailedNotice?: JobLinkFailedNotice | null;
   hideLinkFailNotice?: boolean;
   onChangeDetailLevel?: (level: ExpJobDetailLevel) => void;
   onExpandedChange?: (expanded: boolean) => void;
   onCancel: () => void;
+  onTogglePause?: () => void;
   onOpenDownloadResult?: () => void;
   onNavigateToErrorDetails?: () => void;
   onDismissTerminal?: () => void;
 }
+
+const FooterIconButton: React.FC<{
+  label: string;
+  longPressLabel?: string;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  className: string;
+  children: React.ReactNode;
+}> = ({label, longPressLabel, onClick, className, children}) => {
+  const [hintOpen, setHintOpen] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const clearTimer = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+  useEffect(() => clearTimer, []);
+  return (
+    <div className="relative flex flex-1 items-center justify-center">
+      {hintOpen && (
+        <span
+          role="tooltip"
+          className="pointer-events-none absolute -top-9 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--ink)] shadow-lg"
+        >
+          {longPressLabel || label}
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={(e) => {
+          setHintOpen(false);
+          onClick(e);
+        }}
+        onPointerDown={() => {
+          clearTimer();
+          timerRef.current = window.setTimeout(() => {
+            setHintOpen(true);
+            window.setTimeout(() => setHintOpen(false), 1600);
+          }, 420);
+        }}
+        onPointerUp={clearTimer}
+        onPointerCancel={clearTimer}
+        onPointerLeave={clearTimer}
+        aria-label={label}
+        title={longPressLabel || label}
+        className={`flex min-h-[48px] min-w-[48px] w-full items-center justify-center rounded-2xl border transition-colors active:scale-95 ${className}`}
+      >
+        {children}
+      </button>
+    </div>
+  );
+};
 
 const CAPSULE_FALLBACK_W = 248;
 const CAPSULE_FALLBACK_H = 56;
@@ -311,6 +370,7 @@ function detectStageKind(
       case 'finalizing':
         return 'finalize';
       case 'downloading':
+      case 'paused':
       case 'rate_limited':
       case 'offline_wait':
         return 'download';
@@ -711,13 +771,16 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   detailLevel,
   technicalUnlocked = false,
   collapseSignal = 0,
+  expandSignal = 0,
   bottomRaised = false,
+  paused = false,
   downloadReadyNotice = null,
   linkFailedNotice = null,
   hideLinkFailNotice = false,
   onChangeDetailLevel,
   onExpandedChange,
   onCancel,
+  onTogglePause,
   onOpenDownloadResult,
   onNavigateToErrorDetails,
   onDismissTerminal,
@@ -745,7 +808,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
   const [startedAt, setStartedAt] = useState<number>(() => Date.now());
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [expanded, setExpanded] = useState<boolean>(() => !floatingDefault);
+  const [expanded, setExpanded] = useState<boolean>(false);
+  const prevExpandSignalRef = useRef(expandSignal);
   const [capsulePos, setCapsulePos] = useState<{x: number; y: number}>(() =>
     getInitialCapsulePos(bottomRaised)
   );
@@ -809,6 +873,16 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     }
   }, [collapseSignal, isRunning, expanded]);
 
+  // Respond to external expand signal (tapping Alt bar)
+  useEffect(() => {
+    if (expandSignal !== prevExpandSignalRef.current) {
+      prevExpandSignalRef.current = expandSignal;
+      if (isRunning || hasVisibleTerminal) {
+        openExpanded();
+      }
+    }
+  }, [expandSignal, isRunning, hasVisibleTerminal, openExpanded]);
+
   // Escape collapses expanded modal
   useEffect(() => {
     if (!expanded || (!isRunning && !hasVisibleTerminal)) return;
@@ -826,7 +900,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     if (!isRunning) {
       wasRunningRef.current = false;
       if (!hasVisibleTerminal) {
-        setExpanded(!floatingDefault);
+        setExpanded(false);
       }
       setIsDragging(false);
       cleanupDragRef.current?.();
@@ -837,7 +911,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     }
     if (!wasRunningRef.current) {
       wasRunningRef.current = true;
-      setExpanded(!floatingDefault);
+      setExpanded(false);
       if (!hasStoredCapsulePos()) {
         setCapsulePos(getInitialCapsulePos(bottomRaised));
       } else {
@@ -1137,7 +1211,12 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                   {lang === 'tr' ? 'TAMAMLANDI' : 'COMPLETE'}
                 </p>
-                <h3 className="mt-0.5 truncate text-base font-extrabold leading-tight">{fileName}</h3>
+                <LongPressTruncatedText
+                  text={fileName}
+                  lang={lang}
+                  as="h3"
+                  className="mt-0.5 truncate text-base font-extrabold leading-tight"
+                />
                 <p className="mt-1 truncate text-xs text-[var(--muted)]">
                   {sizeLabel ? `${sizeLabel} · ${subText}` : subText}
                 </p>
@@ -1238,9 +1317,12 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                     </span>
                   )}
                 </div>
-                <h3 className="mt-0.5 truncate text-base font-extrabold leading-tight">
-                  {linkFailedNotice.title}
-                </h3>
+                <LongPressTruncatedText
+                  text={linkFailedNotice.title}
+                  lang={lang}
+                  as="h3"
+                  className="mt-0.5 truncate text-base font-extrabold leading-tight"
+                />
                 <p className="mt-1.5 line-clamp-3 break-words text-xs leading-relaxed text-[var(--muted)]">
                   {linkFailedNotice.message}
                 </p>
@@ -1423,6 +1505,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           (elapsedSec >= 1 ? formatDurationShort(elapsedSec, lang) : activeStageVisual.label));
 
   if (!expanded) {
+    if (!floatingDefault) return null;
     const showDirectCancel = Boolean(job?.canCancel !== false && onCancel);
     return (
       <div
@@ -1758,7 +1841,6 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               {onChangeDetailLevel && (
                 <button
                   type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     onChangeDetailLevel(nextDetailLevel);
@@ -1769,14 +1851,19 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                       : `View level: ${detailLevelLabel}`
                   }
                   title={lang === 'tr' ? 'Görünüm düzeyini değiştir' : 'Switch view level'}
-                  className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+                  className="flex min-h-[44px] min-w-[92px] shrink-0 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
                 >
                   <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                   <span>{detailLevelLabel}</span>
                 </button>
               )}
             </div>
-            <h3 className="mt-0.5 truncate text-base font-extrabold leading-tight">{primaryTitle}</h3>
+            <LongPressTruncatedText
+              text={primaryTitle}
+              lang={lang}
+              as="h3"
+              className="mt-0.5 truncate text-base font-extrabold leading-tight"
+            />
             {effectiveDetailLevel === 'standard' ? (
               <p className="mt-1 truncate text-xs leading-snug text-[var(--muted)]">
                 {safeDisplayStep}
@@ -2137,40 +2224,51 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           </div>
         )}
 
-        {/* Bottom CTA Bar (>=44px touch targets, unmistakable Minimize vs Stop/Cancel) */}
+        {/* Ş10: Icon-only 48dp action footer with 8dp gap (Cancel, Pause/Resume, Minimize) */}
         <div className="mt-3 flex items-center gap-2 border-t border-[var(--line)]/65 pt-3">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setExpanded(false);
-            }}
-            className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
-          >
-            <Minimize2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-            <span className="break-normal">{lang === 'tr' ? 'Kapsüle Küçült' : 'Minimize'}</span>
-          </button>
           {job.canCancel !== false && (
-            <button
-              type="button"
+            <FooterIconButton
+              label={lang === 'tr' ? 'İptal' : 'Cancel'}
+              longPressLabel={lang === 'tr' ? 'İptal et' : 'Cancel'}
               onClick={(e) => {
                 e.stopPropagation();
                 onCancel();
               }}
-              className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--danger)]/50 bg-[var(--danger)]/12 px-3 text-xs font-extrabold text-[var(--danger)] transition-colors hover:border-[var(--danger)] hover:bg-[var(--danger)]/20 active:scale-95"
+              className="border-[var(--danger)]/55 bg-[var(--danger)]/14 text-[var(--danger)] hover:border-[var(--danger)] hover:bg-[var(--danger)]/22"
             >
-              <Square className="h-3 w-3 shrink-0 fill-current" />
-              <span className="break-normal">
-                {isDlJob
-                  ? lang === 'tr'
-                    ? 'İndirmeyi İptal Et'
-                    : 'Stop Download'
-                  : lang === 'tr'
-                    ? 'İşlemi Durdur'
-                    : 'Cancel Process'}
-              </span>
-            </button>
+              <X className="h-5 w-5" />
+            </FooterIconButton>
           )}
+          {onTogglePause && (
+            <FooterIconButton
+              label={
+                paused
+                  ? lang === 'tr'
+                    ? 'Devam'
+                    : 'Resume'
+                  : lang === 'tr'
+                    ? 'Durdur'
+                    : 'Pause'
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePause();
+              }}
+              className="border-[var(--accent)]/55 bg-[var(--accent)]/16 text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent)]/24"
+            >
+              {paused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
+            </FooterIconButton>
+          )}
+          <FooterIconButton
+            label={lang === 'tr' ? 'Küçült' : 'Minimize'}
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded(false);
+            }}
+            className="border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]"
+          >
+            <ChevronDown className="h-5 w-5" />
+          </FooterIconButton>
         </div>
       </div>
     </div>

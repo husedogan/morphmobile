@@ -103,6 +103,7 @@ export interface ExportResult {
 export type JobPhase =
   | 'resolving'
   | 'downloading'
+  | 'paused'
   | 'analyzing'
   | 'merging'
   | 'finalizing'
@@ -161,7 +162,16 @@ export type VideoQualityPref = 'best' | '1080p' | '720p' | '480p' | '360p';
 
 export type WheelDisplayMode = 'smart' | 'pinned' | 'all';
 
+export const MIN_WHEEL_SLICES = 3;
 export const MAX_WHEEL_SLICES = 15;
+export const MAX_EIGHTGEN_WHEEL_SLICES = 16;
+export const MAX_HEX_WHEEL_SLICES = 14;
+
+export function getMaxWheelSlicesForStyle(style?: WheelMenuStylePref | null): number {
+  if (style === 'eightgen') return MAX_EIGHTGEN_WHEEL_SLICES;
+  if (style === 'cyber_hex') return MAX_HEX_WHEEL_SLICES;
+  return MAX_WHEEL_SLICES;
+}
 
 export interface WheelConfigPrefs {
   mode: WheelDisplayMode;
@@ -529,8 +539,8 @@ export const WHEEL_MENU_STYLES: readonly WheelMenuStyleMeta[] = [
   },
   {
     id: 'eightgen',
-    titleTr: '8gen',
-    titleEn: '8gen',
+    titleTr: 'Prizma',
+    titleEn: 'Prism',
     descTr: 'Sekizgen iç halka, düz kenar ve keskin açılı kılavuzlar',
     descEn: 'Octagonal inner ring with flat edges and crisp angled guides',
   },
@@ -552,8 +562,8 @@ export const WHEEL_MENU_STYLES: readonly WheelMenuStyleMeta[] = [
     id: 'cyber_hex',
     titleTr: 'Geometrik',
     titleEn: 'Geometric',
-    descTr: 'Yumuşak köşeli paralel çokgen halka',
-    descEn: 'Aligned soft-bevel polygonal ring and hub',
+    descTr: 'Yumuşak köşeli yedigen halka ve paralel göbek',
+    descEn: 'Soft-bevel heptagonal ring and matching hub',
   },
   {
     id: 'cinema_dial',
@@ -981,8 +991,10 @@ export interface Prefs {
   expDlQualitySheet?: boolean;
   /** Experimental (default true): Automatic engine fallback timeline & smart recovery advisor on download errors */
   expDlErrorAdvisor?: boolean;
-  /** Experimental (default true): Start downloads and background jobs in a compact floating capsule instead of a full modal */
+  /** Experimental (default false): Start downloads and background jobs in a compact floating capsule instead of bottom bar */
   expJobFloatingDefault?: boolean;
+  /** Experimental (default false): Show a live Turkish-tolerant search bar at the top of Settings */
+  expSettingsSearch?: boolean;
   /** Experimental (default false): Legacy boolean alias for detailed job metrics */
   expJobDetailedMetrics?: boolean;
   /** Experimental (default 'standard'): Stepped detail level in expanded job panel ('standard' | 'detailed' | 'technical') */

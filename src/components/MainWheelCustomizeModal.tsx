@@ -12,10 +12,11 @@ import {Lang, t} from '../data/i18n';
 import {
   ALL_MAIN_WHEEL_CATALOG,
   DEFAULT_MAIN_WHEEL_ITEMS,
-  MAX_WHEEL_SLICES,
+  MIN_WHEEL_SLICES,
   MainWheelCategory,
   WHEEL_MENU_STYLES,
   WheelMenuStylePref,
+  getMaxWheelSlicesForStyle,
 } from '../data/models';
 import {renderWheelMenuStylePreviewSvg} from './WheelMenu';
 
@@ -72,9 +73,11 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
     return map;
   }, []);
 
+  const maxWheelSlices = getMaxWheelSlicesForStyle(menuStyle);
+
   const activeItems = useMemo(
-    () => items.filter((id) => catalogById.has(id)).slice(0, MAX_WHEEL_SLICES),
-    [items, catalogById]
+    () => items.filter((id) => catalogById.has(id)).slice(0, maxWheelSlices),
+    [items, catalogById, maxWheelSlices]
   );
 
   const filteredCatalog = useMemo(() => {
@@ -93,7 +96,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
   const toggleItem = (itemId: string) => {
     const exists = activeItems.includes(itemId);
     if (exists) {
-      if (activeItems.length <= 1) {
+      if (activeItems.length <= MIN_WHEEL_SLICES) {
         const msg = t('MainWheelMinLimitToast', lang);
         setNotice(msg);
         onShowToast?.(msg);
@@ -104,8 +107,11 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
       return;
     }
 
-    if (activeItems.length >= MAX_WHEEL_SLICES) {
-      const msg = t('WheelMaxLimitToast', lang);
+    if (activeItems.length >= maxWheelSlices) {
+      const msg =
+        lang === 'tr'
+          ? `Çarka en fazla ${maxWheelSlices} seçenek eklenebilir.`
+          : `Maximum ${maxWheelSlices} items per wheel.`;
       setNotice(msg);
       onShowToast?.(msg);
       return;
@@ -255,7 +261,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                 {lang === 'tr' ? 'Çarkta Aktif Kısayollar' : 'Active Wheel Shortcuts'}
               </p>
               <span className="font-mono-num tabular-nums text-xs font-semibold text-[var(--ink)]">
-                {activeItems.length} / {MAX_WHEEL_SLICES} {t('PinnedCountSuffix', lang)}
+                {activeItems.length} / {maxWheelSlices} {t('PinnedCountSuffix', lang)}
               </span>
             </div>
 
