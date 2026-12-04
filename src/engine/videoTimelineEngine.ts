@@ -899,10 +899,12 @@ export function trimVideoClipHandle(
         fps
       );
       const deltaSrc = clampedStart - c.sourceStart;
-      const nextTimelineStart = Math.max(
-        0,
-        snapToFrame(c.timelineStart + deltaSrc / speed, fps)
-      );
+      // On V1's leading clip (timelineStart === 0), left-trimming must keep the clip anchored at 00:00
+      // so trimming 10s off the start of a 60s video genuinely produces a 50s timeline (not a 10s black gap + 50s = 60s).
+      const nextTimelineStart =
+        targetTrack === 0 && c.timelineStart <= 0.001
+          ? 0
+          : Math.max(0, snapToFrame(c.timelineStart + deltaSrc / speed, fps));
       return {...c, sourceStart: clampedStart, timelineStart: nextTimelineStart};
     } else {
       const safeMax = c.isFreezeFrame ? Math.max(maxSourceDuration, c.sourceStart + 30) : maxSourceDuration;

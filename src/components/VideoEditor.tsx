@@ -1571,11 +1571,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   // 10s ruler (ruler showed 00:00..00:10 while the video ended at 00:05), so every clip looked half
   // size and its right edge sat mid-screen, making over-drags very easy.
   const canvasDuration = useMemo(() => {
-    const contentSpan = Math.max(0.5, totalTimelineDur, duration || 0);
+    // Follow the real trimmed timeline duration (not raw un-trimmed file `duration`) once clips exist
+    const contentSpan =
+      project.videoClips.length > 0
+        ? Math.max(0.5, totalTimelineDur)
+        : Math.max(0.5, totalTimelineDur, duration || 0);
     // ~10% breathing room (min 0.5s) so the last clip edge stays grabbable at the right edge.
     const padding = Math.max(0.5, contentSpan * 0.1);
     return Math.max(2, Number((contentSpan + padding).toFixed(2)));
-  }, [duration, totalTimelineDur]);
+  }, [duration, totalTimelineDur, project.videoClips.length]);
 
   const selectedClip: TimelineVideoClip | undefined = useMemo(
     () =>
@@ -1736,10 +1740,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     // truth: pick any main clip whose [sourceStart, sourceEnd] contains currentTime.
     const srcNow = v.currentTime;
     const isInsideSource = (c: TimelineVideoClip) =>
-      srcNow >= c.sourceStart - 0.003 && srcNow <= c.sourceEnd + 0.003;
+      srcNow >= c.sourceStart - 0.05 && srcNow <= c.sourceEnd + 0.05;
     let currentClip = activeTimelineClip;
+    // CRITICAL FIX: HTML5 timeupdate fires every ~250ms, so when playback crosses a trimmed clip's
+    // sourceEnd (e.g. 10.00s -> 10.22s), srcNow > sourceEnd is EXPECTED — we MUST NOT return early
+    // or the video will keep playing all the way to the raw file's end (e.g. 60s)!
+    const passedActiveClipEnd =
+      Boolean(currentClip) &&
+      !currentClip!.isFreezeFrame &&
+      !currentClip!.reversed &&
+      srcNow >= currentClip!.sourceEnd - 0.035;
+
     if (currentClip?.isFreezeFrame || currentClip?.reversed) {
       // Special-clock clips do not advance the element; keep the original branch behaviour.
+    } else if (passedActiveClipEnd) {
+      // Keep currentClip = activeTimelineClip so the end-of-clip / seam-hop / pause branch below runs!
     } else if (!currentClip || !isInsideSource(currentClip)) {
       const srcMatches = project.videoClips
         .filter((c) => !isClipPipOverlay(c) && !c.isFreezeFrame && isInsideSource(c))
@@ -1747,12 +1762,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const mapped = timelineToSourceTime(project.videoClips, playhead, 0);
       currentClip =
         srcMatches.find((c) => c.id === mapped.clip?.id) ?? srcMatches[0] ?? mapped.clip ?? null;
-      if (
-        !currentClip ||
-        srcNow < currentClip.sourceStart - 0.003 ||
-        srcNow > currentClip.sourceEnd + 0.003
-      ) {
-        // Never rewrite currentTime from a clip the element is not sitting in.
+      if (!currentClip || srcNow < currentClip.sourceStart - 0.05) {
+        // Only guard against stale pre-start seeks; past-end must fall through to stop/hop!
         return;
       }
     }
@@ -1847,6 +1858,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
   };
 
+  const handleTimeUpdateRef = useRef(handleTimeUpdate);
+  handleTimeUpdateRef.current = handleTimeUpdate;
+
+  // Clamp playhead if trimming shortened totalTimelineDur below current playhead
+  useEffect(() => {
+    if (!isPlaying && playhead > totalTimelineDur + 0.001) {
+      setPlayhead(totalTimelineDur);
+    }
+  }, [isPlaying, playhead, totalTimelineDur]);
+
   // Real-time rAF clock for black gaps, Freeze Frames, Reversed clips, and Boomerang return phase
   const isSpecialClockActive = Boolean(
     isPlaying &&
@@ -1855,6 +1876,28 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         activeTimelineClip?.reversed ||
         (project.effectMode === 'boomerang' && boomerangPhaseRef.current === 'backward'))
   );
+
+  // Frame-accurate (~16ms) end-of-clip guard for normal playback so trimmed clips NEVER overshoot
+  // between HTML5 <video> timeupdate's 250ms ticks
+  useEffect(() => {
+    if (!isPlaying || isSpecialClockActive) return;
+    let rafId = 0;
+    const pollEnd = () => {
+      const v = videoRef.current;
+      if (v && !v.paused && !seamHopLockRef.current) {
+        const clip = activeTimelineClip;
+        if (clip && v.currentTime >= clip.sourceEnd - 0.025) {
+          handleTimeUpdateRef.current();
+          return;
+        }
+      }
+      rafId = window.requestAnimationFrame(pollEnd);
+    };
+    rafId = window.requestAnimationFrame(pollEnd);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, isSpecialClockActive, activeTimelineClip]);
 
   useEffect(() => {
     if (!isSpecialClockActive) return;
