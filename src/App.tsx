@@ -3088,7 +3088,13 @@ export default function App() {
       case 'nav:studio':
         clearTerminalJobState();
         resetNavigationFlow();
+        setShowTerminal(false);
+        setAudioStudioModal((p) => ({...p, open: false}));
+        setImageProModal((p) => ({...p, open: false}));
+        setPdfArchiveModal((p) => ({...p, open: false}));
+        setDocViewerModal((p) => ({...p, open: false}));
         setTab('studio');
+        window.scrollTo({top: 0});
         break;
       case 'nav:library':
         clearTerminalJobState();

@@ -4127,6 +4127,42 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (typeof nextState.videoClips[0]?.timelineStart === 'number') {
       setPlayhead(nextState.videoClips[0].timelineStart);
     }
+
+    // #3: Detect corrupted/short bundled source media (e.g. legacy 0.8s launch file saved over a 5s project)
+    const maxClipSourceEnd = nextState.videoClips.reduce(
+      (acc, c) => (!c.isFreezeFrame && (!c.mediaId || c.mediaId === PRIMARY_MEDIA_ID) ? Math.max(acc, c.sourceEnd) : acc),
+      0
+    );
+    if (loaded?.sourceVideoBlob && maxClipSourceEnd > 0.5 && typeof document !== 'undefined') {
+      const probeUrl = URL.createObjectURL(loaded.sourceVideoBlob);
+      const probeVid = document.createElement('video');
+      probeVid.preload = 'metadata';
+      probeVid.muted = true;
+      probeVid.src = probeUrl;
+      const cleanupProbe = () => {
+        probeVid.src = '';
+        URL.revokeObjectURL(probeUrl);
+      };
+      const probeTimer = window.setTimeout(cleanupProbe, 6000);
+      probeVid.onloadedmetadata = () => {
+        window.clearTimeout(probeTimer);
+        const realDur = Number.isFinite(probeVid.duration) ? probeVid.duration : 0;
+        cleanupProbe();
+        if (realDur > 0 && realDur + 0.5 < maxClipSourceEnd) {
+          notifyStatus(
+            tr(
+              `Uyarı: Proje medyası kısa (${realDur.toFixed(1)} sn < ${maxClipSourceEnd.toFixed(1)} sn). Projeler → Medya Bağla ile orijinal videoyu yeniden bağlayın.`,
+              `Warning: Project media is shorter than timeline (${realDur.toFixed(1)}s < ${maxClipSourceEnd.toFixed(1)}s). Use Projects → Relink Media.`
+            )
+          );
+        }
+      };
+      probeVid.onerror = () => {
+        window.clearTimeout(probeTimer);
+        cleanupProbe();
+      };
+    }
+
     notifyStatus(
       loaded && (loaded.restoredAudioCount > 0 || loaded.restoredVideoCount > 0)
         ? tr(
@@ -4467,7 +4503,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const track = timelineTrackRef.current;
       if (!scroller || !track || canvasDuration <= 0) return;
       const playheadPx = (playhead / Math.max(0.1, canvasDuration)) * track.scrollWidth;
-      const targetScroll = Math.max(0, playheadPx - scroller.clientWidth * 0.45);
+      // #6: Clamp scrollLeft strictly to [0, maxScroll] so 4x/8x zoom never pushes ruler off-screen
+      const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+      const targetScroll = Math.max(0, Math.min(maxScroll, playheadPx - scroller.clientWidth * 0.5));
       scroller.scrollTo({
         left: targetScroll,
         behavior: smooth ? 'smooth' : 'auto',
@@ -4489,10 +4527,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const track = timelineTrackRef.current;
     if (!scroller || !track || canvasDuration <= 0) return;
     const playheadPx = (playhead / Math.max(0.1, canvasDuration)) * track.scrollWidth;
+    const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
     const viewLeft = scroller.scrollLeft;
     const viewRight = viewLeft + scroller.clientWidth;
     if (playheadPx > viewRight - 36 || playheadPx < viewLeft + 16) {
-      scroller.scrollLeft = Math.max(0, playheadPx - scroller.clientWidth * 0.25);
+      scroller.scrollLeft = Math.max(0, Math.min(maxScroll, playheadPx - scroller.clientWidth * 0.25));
     }
   }, [isPlaying, playhead, canvasDuration, timelineZoom]);
 

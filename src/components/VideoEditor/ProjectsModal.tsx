@@ -193,31 +193,42 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                 {tr('Henüz kaydedilmiş proje yok.', 'No saved projects yet.')}
               </p>
             ) : (
-              <div className="space-y-2">
-                {savedProjects.map((p) => (
-                  <div
-                    key={p.projectId}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-[var(--ink)]">
-                        {p.projectName}
-                      </p>
-                      <p className="font-mono-num text-[10px] text-[var(--muted)]">
-                        {p.clipCount} {tr('Klip', 'Clips')} · {formatSecondsShort(p.durationSec)}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onLoadProject(p)}
-                        className="morph-accent-btn min-h-[var(--ve-btn-size,36px)] rounded-xl px-3 py-1.5 text-[11px] font-bold"
-                      >
-                        {tr('Aç', 'Load')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDuplicateProject(p.projectId)}
+              <div className="morph-nle-scroll max-h-[40dvh] space-y-2 overflow-y-auto overscroll-contain pr-0.5">
+                {savedProjects.map((p) => {
+                  const dateLabel =
+                    typeof p.updatedAt === 'number' && p.updatedAt > 0
+                      ? new Date(p.updatedAt).toLocaleString(isTr ? 'tr-TR' : 'en-US', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : '';
+                  return (
+                    <div
+                      key={p.projectId}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-[var(--ink)]">
+                          {p.projectName}
+                        </p>
+                        <p className="font-mono-num truncate text-[10px] text-[var(--muted)]">
+                          {p.clipCount} {tr('Klip', 'Clips')} · {formatSecondsShort(p.durationSec)}
+                          {dateLabel ? ` · ${dateLabel}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onLoadProject(p)}
+                          className="morph-accent-btn min-h-[var(--ve-btn-size,36px)] rounded-xl px-3 py-1.5 text-[11px] font-bold"
+                        >
+                          {tr('Aç', 'Load')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDuplicateProject(p.projectId)}
                         title={tr('Projeyi Kopyala', 'Duplicate Project')}
                         aria-label={tr('Projeyi Kopyala', 'Duplicate Project')}
                         className="flex h-[var(--ve-btn-size,36px)] w-[var(--ve-btn-size,36px)] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
@@ -233,9 +244,10 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
