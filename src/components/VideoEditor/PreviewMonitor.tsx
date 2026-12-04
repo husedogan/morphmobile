@@ -208,6 +208,18 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   const [isHoldingFloorLock, setIsHoldingFloorLock] = React.useState(false);
   const [holdCancelBumpTick, setHoldCancelBumpTick] = React.useState(0);
   const floorHoldCleanupRef = React.useRef<(() => void) | null>(null);
+  const prevFoldProgressRef = React.useRef<number>(armadilloFoldProgress);
+  const [isUnfoldingArmadillo, setIsUnfoldingArmadillo] = React.useState(false);
+
+  React.useEffect(() => {
+    const prev = prevFoldProgressRef.current;
+    if (armadilloFoldProgress < prev - 0.004) {
+      setIsUnfoldingArmadillo(true);
+    } else if (armadilloFoldProgress > prev + 0.004 || armadilloFoldProgress <= 0.015) {
+      setIsUnfoldingArmadillo(false);
+    }
+    prevFoldProgressRef.current = armadilloFoldProgress;
+  }, [armadilloFoldProgress]);
 
   React.useEffect(() => {
     return () => {
@@ -378,6 +390,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
 
   return (
     <div
+      data-preview-monitor-root="true"
       style={
         !isFullscreenPreview && isPortraitMode
           ? isInspectorOpen && !isExpandedWheelMode
@@ -1246,7 +1259,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     )
                   : tr('Önizleme yüksekliğini ayarlamak için sürükleyin', 'Drag to resize preview height')
               }
-              className={`group relative z-20 flex shrink-0 cursor-ns-resize touch-none select-none items-center justify-center gap-2 border-b border-white/[0.08] px-2 transition-[height,background-color] duration-150 after:absolute after:-top-3.5 after:-bottom-2.5 after:inset-x-4 after:content-[''] ${
+              className={`group relative z-20 flex shrink-0 cursor-ns-resize touch-none select-none items-center justify-center gap-2 border-b border-white/[0.08] px-2 transition-[height,background-color] duration-150 after:absolute after:-top-3.5 after:-bottom-3.5 after:inset-x-4 after:content-[''] ${
                 hasInlineControls ? 'h-8' : 'h-3.5'
               } ${
                 floorLockUnlocked
@@ -1277,7 +1290,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 >
                   {isExpandedWheelMode
                     ? tr('Sinema Çarkı · Geri aç', 'Cinema Wheel · Unroll')
-                    : tr('Çarka yuvarlanıyor…', 'Rolling into wheel…')}
+                    : isUnfoldingArmadillo
+                      ? tr('Çubuk açılıyor…', 'Unrolling dock…')
+                      : tr('Çarka yuvarlanıyor…', 'Rolling into wheel…')}
                 </button>
               )}
               {showFloorLockBtn && onUnlockPreviewFloor && (

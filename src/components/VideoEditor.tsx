@@ -646,6 +646,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(initialTab !== 'trim');
   const [previewHeightVh, setPreviewHeightVh] = useState<number>(50);
   const [isResizingPreview, setIsResizingPreview] = useState<boolean>(false);
+  const [isSnappingPreview, setIsSnappingPreview] = useState<boolean>(false);
   const [filterPreviewMode, setFilterPreviewMode] = useState<'sample' | 'video'>('sample');
   const [showGrid, setShowGrid] = useState(false);
   const [compareOriginal, setCompareOriginal] = useState(false);
@@ -831,12 +832,22 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     };
   }, []);
 
+  const prevTrackRowCountRef = useRef<number>(
+    extraTrackRows.audio + extraTrackRows.text + extraTrackRows.pip
+  );
+
   // Dynamically measure exact track-fit floor (maxFitVh) and Armadillo roll thresholds for ANY number of
-  // bars (2, 3, 4, 5+ tracks) whenever settled in flat OR rolled state (skipping mid-drag / mid-roll).
+  // bars (2, 3, 4, 5+ tracks) whenever settled in flat OR rolled state (skipping mid-drag / mid-snap / mid-CSS-transition).
   useEffect(() => {
     if (!isPortraitMode || isFullscreenPreview || isInspectorOpen || wheelMenuOpen) {
       return;
     }
+    let debounceTimer: number | null = null;
+    let retryTimer: number | null = null;
+    const currentTrackRowCount = extraTrackRows.audio + extraTrackRows.text + extraTrackRows.pip;
+    const tracksIncreased = currentTrackRowCount > prevTrackRowCountRef.current;
+    prevTrackRowCountRef.current = currentTrackRowCount;
+
     const measure = () => {
       if (isResizingPreviewRef.current || previewSnapRafRef.current !== null) {
         return;
@@ -845,16 +856,37 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       // If somehow stranded mid-roll while idle (not dragging), settle cleanly instead of freezing half-rolled
       if (effectiveArmadilloReel && foldNow > 0.005 && foldNow < 0.99) {
         const {rollStartVh, maxFitVh} = armadilloFoldRangeRef.current;
-        animatePreviewHeightTo(foldNow >= 0.4 ? maxFitVh : Math.max(22, Number((rollStartVh - 0.6).toFixed(1))));
+        animatePreviewHeightTo(
+          foldNow >= 0.4 ? maxFitVh : Math.max(22, Number((rollStartVh - 0.8).toFixed(1)))
+        );
         return;
       }
       const scroller = timelineScrollRef.current;
       const trackEl = timelineTrackRef.current;
       if (!scroller || !trackEl || typeof window === 'undefined') return;
-      const viewportH = Math.max(
+
+      const rootEl = scroller.closest<HTMLElement>('.morph-studio-dark');
+      const dvhBasePx = Math.max(
         360,
-        window.visualViewport?.height || document.documentElement.clientHeight || window.innerHeight
+        rootEl?.clientHeight ||
+          window.visualViewport?.height ||
+          document.documentElement.clientHeight ||
+          window.innerHeight
       );
+      const currentVh = previewHeightVhRef.current;
+
+      // Guard against measuring mid-CSS-transition (PreviewMonitor has 150ms height transition when idle)
+      const previewRootEl = rootEl?.querySelector<HTMLElement>('[data-preview-monitor-root="true"]');
+      if (previewRootEl) {
+        const actualPreviewPx = previewRootEl.getBoundingClientRect().height;
+        const expectedPreviewPx = Math.max(170, Math.min(dvhBasePx * 0.85, (currentVh / 100) * dvhBasePx));
+        if (Math.abs(actualPreviewPx - expectedPreviewPx) > 3.5) {
+          if (retryTimer !== null) window.clearTimeout(retryTimer);
+          retryTimer = window.setTimeout(measure, 160);
+          return;
+        }
+      }
+
       const scrollerRect = scroller.getBoundingClientRect();
       if (scrollerRect.height <= 0) return;
 
@@ -863,53 +895,50 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         ? Math.max(76, marker.getBoundingClientRect().bottom - scrollerRect.top + scroller.scrollTop)
         : Math.max(88, trackEl.scrollHeight - 44);
       // Protect up to ~44% of viewport height (comfortably fits 1–4 tracks unclipped while keeping 5+ track projects draggable!)
-      const desiredTracksH = Math.min(rawTracksH + 10, Math.round(viewportH * 0.44));
+      const desiredTracksH = Math.min(rawTracksH + 10, Math.round(dvhBasePx * 0.44));
       const slackPx = scrollerRect.height - desiredTracksH;
-      const currentVh = previewHeightVhRef.current;
-      const dockVh = (58 / viewportH) * 100;
+      const dockVh = (58 / dvhBasePx) * 100;
 
-      let touchVh: number;
       let exactFitVh: number;
       if (effectiveArmadilloReel && foldNow >= 0.99) {
         // Rolled up: 58px dock spacer is already 0px, so scrollerRect.height is full track space
-        exactFitVh = currentVh + (slackPx / viewportH) * 100;
-        touchVh = exactFitVh - dockVh;
+        exactFitVh = currentVh + (slackPx / dvhBasePx) * 100;
       } else if (effectiveArmadilloReel) {
         // Flat: 58px dock spacer is active; rolling into Cinema Wheel frees 58px (dockVh)
-        touchVh = currentVh + (slackPx / viewportH) * 100;
-        exactFitVh = touchVh + dockVh;
+        exactFitVh = currentVh + (slackPx / dvhBasePx) * 100 + dockVh;
       } else {
         // Flat StudioDock mode: dock stays 58px tall
-        touchVh = currentVh + (slackPx / viewportH) * 100;
-        exactFitVh = touchVh;
+        exactFitVh = currentVh + (slackPx / dvhBasePx) * 100;
       }
 
+      const nextMaxFit = Math.max(46, Math.min(78.5, Number(exactFitVh.toFixed(1))));
+      const rollSpan = Math.min(6.2, Math.max(4.4, Number((dockVh - 0.5).toFixed(1))));
+      const nextWheelEnd = effectiveArmadilloReel
+        ? Math.max(44, Number((nextMaxFit - 0.5).toFixed(1)))
+        : nextMaxFit;
+      const rawRollStart = Number((nextWheelEnd - rollSpan).toFixed(1));
       // While flat, NEVER let rollStart drop below currentVh + 0.8 (adding bars must never trigger an accidental half-roll!)
       const minSafeRollStart =
-        effectiveArmadilloReel && foldNow <= 0.005 ? Math.max(45.5, currentVh + 0.8) : 45.5;
-      const nextRollStart = Math.max(minSafeRollStart, Math.min(72.5, Number((touchVh - 0.5).toFixed(1))));
-      const nextWheelEnd = Math.min(78.5, Number((nextRollStart + 6.5).toFixed(1)));
-      const nextMaxFit = effectiveArmadilloReel
-        ? Math.max(
-            Number((nextWheelEnd + 1.0).toFixed(1)),
-            Math.min(78.5, Number(exactFitVh.toFixed(1)))
-          )
-        : Math.max(44, Math.min(78.5, Number(exactFitVh.toFixed(1))));
+        effectiveArmadilloReel && foldNow <= 0.005
+          ? Math.max(42, Math.min(nextWheelEnd - 4.0, currentVh + 0.8))
+          : 42;
+      const nextRollStart = Math.max(minSafeRollStart, Math.min(nextWheelEnd - 4.0, rawRollStart));
 
       const prevRange = armadilloFoldRangeRef.current;
       const changed =
-        Math.abs(prevRange.rollStartVh - nextRollStart) >= 0.5 ||
-        Math.abs(prevRange.wheelEndVh - nextWheelEnd) >= 0.5 ||
-        Math.abs(prevRange.maxFitVh - nextMaxFit) >= 0.5;
+        Math.abs(prevRange.rollStartVh - nextRollStart) >= 0.6 ||
+        Math.abs(prevRange.wheelEndVh - nextWheelEnd) >= 0.6 ||
+        Math.abs(prevRange.maxFitVh - nextMaxFit) >= 0.6;
       if (changed) {
         setArmadilloFoldRange({
           rollStartVh: nextRollStart,
           wheelEndVh: nextWheelEnd,
           maxFitVh: nextMaxFit,
         });
-        // If user added a new bar while sitting cleanly at the previous track-fit limit (not in full preview),
-        // gently raise the preview so the newly added bottom bar stays 100% unclipped (and still fully rolled)!
+        // ONLY when user actually added a new track bar while sitting at the previous track-fit limit,
+        // gently raise the preview so the newly added bottom bar stays 100% unclipped!
         if (
+          tracksIncreased &&
           nextMaxFit < prevRange.maxFitVh - 0.6 &&
           currentVh > nextMaxFit + 0.5 &&
           currentVh <= prevRange.maxFitVh + 1.5
@@ -919,21 +948,32 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
     };
 
+    const scheduleMeasure = (delayMs = 190) => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        measure();
+      }, delayMs);
+    };
+
     const rafId = window.requestAnimationFrame(measure);
     // Re-measure right after PreviewMonitor's 150ms height transition settles when inspector closes
-    const settleTimer = window.setTimeout(measure, 190);
+    const settleTimer = window.setTimeout(measure, 210);
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(measure);
+      ro = new ResizeObserver(() => scheduleMeasure(190));
       if (timelineScrollRef.current) ro.observe(timelineScrollRef.current);
       if (timelineTrackRef.current) ro.observe(timelineTrackRef.current);
     }
-    window.addEventListener('resize', measure);
+    const onResize = () => scheduleMeasure(120);
+    window.addEventListener('resize', onResize);
     return () => {
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(settleTimer);
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
       ro?.disconnect();
-      window.removeEventListener('resize', measure);
+      window.removeEventListener('resize', onResize);
     };
   }, [
     effectiveArmadilloReel,
@@ -2547,9 +2587,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
     const startVal = previewHeightVhRef.current;
     if (Math.abs(targetVh - startVal) < 0.2) {
+      setIsSnappingPreview(false);
       setPreviewHeightVh(targetVh);
       return;
     }
+    setIsSnappingPreview(true);
     const duration = 200;
     const startTime = performance.now();
     const tick = (now: number) => {
@@ -2561,6 +2603,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         previewSnapRafRef.current = window.requestAnimationFrame(tick);
       } else {
         previewSnapRafRef.current = null;
+        setIsSnappingPreview(false);
       }
     };
     previewSnapRafRef.current = window.requestAnimationFrame(tick);
@@ -2575,6 +2618,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (previewSnapRafRef.current) {
       window.cancelAnimationFrame(previewSnapRafRef.current);
       previewSnapRafRef.current = null;
+      setIsSnappingPreview(false);
     }
     if (captureEl && activePointerId !== undefined) {
       try {
@@ -2656,14 +2700,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
 
       // If released while partially curling in the overlap zone, settle cleanly either into
-      // full Cinema Wheel (>=36% curled, capped at maxFitVh) or back to the crisp flat boundary (<36%).
+      // full Cinema Wheel (>=36% curled, cleanly at maxFitVh) or back to the crisp flat boundary (<36%).
       if (effectiveArmadilloReel && isPortraitMode && !isFullscreenPreview) {
-        if (latestVh > rollStartVh && latestVh < wheelEndVh) {
+        if (latestVh > rollStartVh && latestVh < maxFitVh) {
           const ratio = (latestVh - rollStartVh) / Math.max(4, wheelEndVh - rollStartVh);
           const snapTarget =
             ratio >= 0.36
-              ? Math.min(maxFitVh, Number((wheelEndVh + 0.6).toFixed(1)))
-              : Math.max(22, Number((rollStartVh - 0.6).toFixed(1)));
+              ? maxFitVh
+              : Math.max(22, Number((rollStartVh - 0.8).toFixed(1)));
           animatePreviewHeightTo(snapTarget);
         }
       }
@@ -8871,14 +8915,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       armadilloFoldProgress={armadilloFold}
       isFullscreenPreview={isFullscreenPreview}
       previewHeightVh={previewHeightVh}
-      isResizingPreview={isResizingPreview}
+      isResizingPreview={isResizingPreview || isSnappingPreview}
       showFloorLock={
         isPortraitMode &&
         !isFullscreenPreview &&
         !isInspectorOpen &&
         (!effectiveArmadilloReel || isExpandedWheelMode) &&
         (floorLockVisible ||
-          (previewHeightVh >= armadilloFoldRange.maxFitVh - 0.6 &&
+          (previewHeightVh >= armadilloFoldRange.maxFitVh - 0.8 &&
             previewHeightVh <= armadilloFoldRange.maxFitVh + 0.8))
       }
       floorLockUnlocked={floorUnlockActive}
@@ -9316,7 +9360,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               isInspectorOpen={isInspectorOpen}
               previewHeightVh={previewHeightVh}
               foldProgress={armadilloFold}
-              isResizingPreview={isResizingPreview}
+              isResizingPreview={isResizingPreview || isSnappingPreview}
               hasActiveWatermark={hasActiveWatermark}
               timecodeText={formatSmpteTimecode(playhead, project.fps)}
               showExtraTimecodes={expVideoExtraTimecodes}

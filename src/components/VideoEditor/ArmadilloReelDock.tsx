@@ -339,7 +339,7 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
   // - For 'left': wheel forms at right tail (x = W - R) and rolls left -> targetCx
   // - For 'center': wheel emerges at center while both left & right ribbon halves reel inward simultaneously
   const wheelEmergence = smoothstep(fold / 0.16);
-  const rollTravelT = smoothstep((fold - 0.1) / 0.84);
+  const rollTravelT = smoothstep(fold / 0.94);
 
   const startCx =
     wheelSide === 'left'
@@ -519,8 +519,8 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
   // Center Y of the rolling wheel inside the stage box (sits flush on the bottom rail)
   const wheelCy = dockHeight - R;
 
-  // Collapse spacer right as the roll begins so the timeline fills cleanly underneath and the space behind the rolling wheel is truly transparent
-  const spacerKeep = 1 - smoothstep(fold / 0.12);
+  // Collapse spacer smoothly as the roll begins so the timeline fills cleanly underneath without an abrupt jump
+  const spacerKeep = 1 - smoothstep(fold / 0.25);
 
   return (
     <>
