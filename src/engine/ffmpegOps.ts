@@ -3,7 +3,7 @@ import {fetchFile, toBlobURL} from '@ffmpeg/util';
 import {PickedFile, mimeFromExt} from '../data/models';
 import {getAudioClipBlob} from './audioEngine';
 import {PRIMARY_MEDIA_ID, getMediaAssetBlob} from './mediaLibraryEngine';
-import {ASPECT_RATIO_VALUES} from './videoTimelineEngine';
+import {ASPECT_RATIO_VALUES, EXPORT_RESOLUTION_SHORT_EDGE, applyResolutionCap} from './videoTimelineEngine';
 
 let ffmpegInstance: FFmpeg | null = null;
 let ffmpegLoading: Promise<FFmpeg> | null = null;
@@ -851,25 +851,11 @@ async function runLocalFfmpegToolInternal(
       outW = makeEven(outW);
       outH = makeEven(outH);
 
-      const resCap =
-        resolution === '2160'
-          ? 2160
-          : resolution === '1440'
-            ? 1440
-            : resolution === '1080'
-              ? 1080
-              : resolution === '720'
-                ? 720
-                : resolution === '480'
-                  ? 480
-                  : 0;
+      const resCap = EXPORT_RESOLUTION_SHORT_EDGE[resolution] ?? 0;
       if (resCap > 0) {
-        const minEdge = Math.min(outW, outH);
-        if (minEdge > resCap) {
-          const scaleFactor = resCap / minEdge;
-          outW = Math.round(outW * scaleFactor);
-          outH = Math.round(outH * scaleFactor);
-        }
+        const capped = applyResolutionCap(outW, outH, resCap);
+        outW = capped.w;
+        outH = capped.h;
       }
       const isGifTarget = action === 'export' && targetFmt === 'gif';
       if (isGifTarget) {

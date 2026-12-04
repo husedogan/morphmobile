@@ -88,6 +88,8 @@ export function resolveOutputDimensions(params: {
   rotateDeg?: number;
   cropBox?: CropBoxRect | null;
   aspectRatio?: AspectRatioPreset;
+  /** Export resolution cap: limits the short edge (720 → 1280×720 etc). */
+  maxShortEdge?: number;
 }): {w: number; h: number; sourceW: number; sourceH: number} {
   const rot = params.rotateDeg ?? 0;
   const rot90 = rot === 90 || rot === 270;
@@ -117,7 +119,38 @@ export function resolveOutputDimensions(params: {
     }
   }
 
-  return {w: toEven(w), h: toEven(h), sourceW: toEven(srcW * cropW), sourceH: toEven(srcH * cropH)};
+  const capped = applyResolutionCap(toEven(w), toEven(h), params.maxShortEdge);
+  return {
+    w: capped.w,
+    h: capped.h,
+    sourceW: toEven(srcW * cropW),
+    sourceH: toEven(srcH * cropH),
+  };
+}
+
+/** Export resolution presets → short-edge cap (mirrors ffmpegOps `resolution`). */
+export const EXPORT_RESOLUTION_SHORT_EDGE: Record<string, number> = {
+  '2160': 2160,
+  '1440': 1440,
+  '1080': 1080,
+  '720': 720,
+  '480': 480,
+};
+
+/**
+ * Applies the export resolution cap while keeping the aspect ratio intact.
+ * Both preview and export must run this so the on-screen frame matches the file.
+ */
+export function applyResolutionCap(
+  w: number,
+  h: number,
+  maxShortEdge: number | undefined
+): {w: number; h: number} {
+  if (!maxShortEdge || maxShortEdge <= 0) return {w, h};
+  const minEdge = Math.min(w, h);
+  if (minEdge <= maxShortEdge) return {w, h};
+  const k = maxShortEdge / minEdge;
+  return {w: toEven(w * k), h: toEven(h * k)};
 }
 
 export type KeyframeEasingType = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut';

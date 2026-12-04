@@ -112,6 +112,7 @@ import {
   moveVideoClip2D,
   parseSrtSubtitles,
   resolveOutputDimensions,
+  EXPORT_RESOLUTION_SHORT_EDGE,
   setVideoClipLayerMode,
   snapToFrame,
   splitAudioClipAtPlayhead,
@@ -5257,9 +5258,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       rotateDeg: project.rotateDeg,
       cropBox: project.cropBox,
       aspectRatio: project.aspectRatio,
+      maxShortEdge: EXPORT_RESOLUTION_SHORT_EDGE[project.exportSettings.resolution] ?? 0,
     });
     return {w: dims.w, h: dims.h};
-  }, [videoMeta, project.rotateDeg, project.aspectRatio, project.cropBox]);
+  }, [videoMeta, project.rotateDeg, project.aspectRatio, project.cropBox, project.exportSettings.resolution]);
 
   const estimatedBytes = useMemo(
     () =>
