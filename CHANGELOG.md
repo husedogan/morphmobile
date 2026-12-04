@@ -1,5 +1,13 @@
 # Sürüm Geçmişi
 
+## [1.3.33] — Beta
+- **Video Editör QA Düzeltmeleri (qa9 → qa20, `VideoEditor.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `ffmpegOps.ts`, `textFonts.ts`, `App.tsx`):**
+  - **Geometri & Sündürme:** Kırp/uzat ve dışa aktarmada anamorf esneme giderildi (`scale=decrease + pad + setsar=1`, önizleme ve export ortak geometri/çözünürlük sınırı).
+  - **Zaman Çizelgesi & V2:** Trim sırasında süre büyümesi durduruldu (`canvasDuration` kuralı), V2 satır yüksekliği V1 ile eşitlendi (52 px) ve gerçek zaman ölçeği korundu.
+  - **Çevrimdışı Gömülü Fontlar & WYSIWYG Alt Yazı:** Google Fonts bağımlılığı kaldırılıp 16 `.woff2` font APK içine gömüldü (`public/fonts/`), alt yazı ölçek/dolgu/kontur oranları önizleme ve dışa aktarma ile eşitlendi.
+  - **Kadraj Karartma & Proje Medya Bağlama:** 9999 px gölge yerine 4 dikdörtgen kadraj karartması eklendi; kayıtlı proje açılınca export, snapshot ve autosave artık açılış dosyasını değil **açık projenin kendi medyasını** kullanıyor (`projectSourceFileRef`).
+  - **Kare Yakala (1080×1920 OOM) & Hata Sonrası Proje Koruma:** Snapshot için hafif geometri grafiği + sıfır wasm bellekli `<video>` → `<canvas>` yedeği eklendi; hata diyalogu kapatıldığında `<VideoEditor>` unmount edilmeden açık proje birebir korunur ve gerçek worker hata mesajı (`errorText()`) gösterilir.
+
 ## [1.3.31] — Beta
 - **Aşama A — Akıllı Bağlantı Türü, Post/Shorts Metadata & `.morphpart` Temizliği (`Y15`, `Y2`, `Y16`, `Y1`, `Y7`):**
   - `resolveLinkKind(url)` + `LinkKind` eklendi; bilinen sosyal/video platformları doğrudan dosya uzantısı kontrolünden önce tanınır (`Y2`), `youtube.com/post/*` bağlantıları **"Gönderi"** olarak algılanıp yalnız **Kapak Görseli** moduna kilitlenir (`Y15`), URL değişince eski metadata anında sıfırlanır.
