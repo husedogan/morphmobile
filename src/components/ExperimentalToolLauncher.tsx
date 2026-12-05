@@ -421,7 +421,6 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
 
   const [expandedCatId, setExpandedCatId] = useState<string | null>(null);
   const [commandCatId, setCommandCatId] = useState<string | null>(null);
-  const [fanPage, setFanPage] = useState(0);
   const [query, setQuery] = useState('');
   const [cmdHighlightIdx, setCmdHighlightIdx] = useState(0);
   const [hoveredCaption, setHoveredCaption] = useState<{label: string; desc?: string} | null>(null);
@@ -499,7 +498,6 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
     setQuery('');
     setCommandCatId(null);
     setHoveredCaption(null);
-    setFanPage(0);
     setCmdHighlightIdx(0);
     if (categories.length > 0) {
       setExpandedCatId(categories[0].id);
@@ -507,10 +505,6 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
       setExpandedCatId(null);
     }
   }, [open, categories]);
-
-  useEffect(() => {
-    setFanPage(0);
-  }, [expandedCatId]);
 
   useEffect(() => {
     setCmdHighlightIdx(0);
@@ -997,23 +991,23 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
   };
 
   // =========================================================================
-  // STYLE 2: ÇİFT KATMANLI YELPAZE (Dual-Arc Thumb Fan — Collision-Free Math)
+  // STYLE 2: ÇİFT KATMANLI YELPAZE (Dual-Arc Thumb Fan — Collision-Free, Zero Pagination)
   // =========================================================================
   const renderRadialFan = () => {
     const activeCat = activeCategory;
     const subItems = activeCat?.items ?? [];
-    const PAGE_SIZE = 6;
-    const totalPages = Math.max(1, Math.ceil(subItems.length / PAGE_SIZE));
-    const safePage = Math.min(fanPage, totalPages - 1);
-    const visibleOuter = subItems.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+    const MAX_ARC_ITEMS = 9;
+    const visibleOuter = subItems.slice(0, MAX_ARC_ITEMS);
+    const overflowOuter = subItems.slice(MAX_ARC_ITEMS);
     const visibleInner = categories.slice(0, 5);
 
-    const stageW = 396;
-    const stageH = labelsHidden ? 248 : isCloudMode ? 314 : 302;
-    const originY = labelsHidden ? 202 : isCloudMode ? 248 : 238;
+    const outerCount = visibleOuter.length;
+    const stageW = outerCount >= 7 ? 420 : 396;
+    const stageH = labelsHidden ? 248 : isCloudMode ? 318 : 306;
+    const originY = labelsHidden ? 202 : isCloudMode ? 252 : 242;
     const centerX = stageW / 2;
-    const outerRx = 152;
-    const outerRy = labelsHidden ? 132 : isCloudMode ? 168 : 162;
+    const outerRx = outerCount >= 8 ? 174 : outerCount >= 7 ? 166 : 152;
+    const outerRy = labelsHidden ? 132 : isCloudMode ? 172 : 166;
     const innerRx = 82;
     const innerRy = labelsHidden ? 68 : 74;
 
@@ -1052,7 +1046,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
               />
             </svg>
 
-            {/* Outer Arc: Up to 6 collision-free sub-tools */}
+            {/* Outer Arc: All sub-tools on one arc (up to 9, zero pagination) */}
             {visibleOuter.map((item, idx) => {
               const count = visibleOuter.length;
               const spanStart =
@@ -1066,7 +1060,13 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                         ? -152
                         : count === 5
                           ? -158
-                          : -164;
+                          : count === 6
+                            ? -164
+                            : count === 7
+                              ? -170
+                              : count === 8
+                                ? -174
+                                : -178;
               const spanEnd =
                 count === 1
                   ? -90
@@ -1078,7 +1078,13 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                         ? -28
                         : count === 5
                           ? -22
-                          : -16;
+                          : count === 6
+                            ? -16
+                            : count === 7
+                              ? -10
+                              : count === 8
+                                ? -6
+                                : -2;
               const t = count === 1 ? 0.5 : idx / (count - 1);
               const angleDeg = spanStart + t * (spanEnd - spanStart);
               const rad = (angleDeg * Math.PI) / 180;
@@ -1087,9 +1093,13 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
               const ItemIcon = item.icon;
               const col = item.accent || activeCat?.accent || '#E94F78';
               const tileW =
-                count >= 6
-                  ? 'w-[52px] min-[390px]:w-[60px]'
-                  : 'w-[58px] min-[390px]:w-[68px]';
+                count >= 8
+                  ? 'w-[46px] min-[390px]:w-[52px]'
+                  : count >= 7
+                    ? 'w-[48px] min-[390px]:w-[56px]'
+                    : count >= 6
+                      ? 'w-[52px] min-[390px]:w-[60px]'
+                      : 'w-[58px] min-[390px]:w-[68px]';
 
               if (isCloudMode) {
                 return (
@@ -1228,37 +1238,8 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
               );
             })}
 
-            {/* Bottom Center Anchor Hub + Inline Arc Pager (if >6 sub-tools) */}
+            {/* Bottom Center Anchor Hub (no page flipping) */}
             <div className="absolute bottom-0.5 left-1/2 flex w-[220px] -translate-x-1/2 flex-col items-center text-center">
-              {totalPages > 1 && (
-                <div className="mb-1 flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      hapticTap(6);
-                      setFanPage((p) => (p - 1 + totalPages) % totalPages);
-                    }}
-                    aria-label={tr('Önceki araçlar', 'Previous tools')}
-                    className={`flex h-6 w-6 items-center justify-center rounded-lg border ${subCardBg}`}
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <span className={`font-mono-num text-[10px] font-bold ${mutedTxt}`}>
-                    {safePage + 1}/{totalPages}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      hapticTap(6);
-                      setFanPage((p) => (p + 1) % totalPages);
-                    }}
-                    aria-label={tr('Sonraki araçlar', 'Next tools')}
-                    className={`flex h-6 w-6 items-center justify-center rounded-lg border ${subCardBg}`}
-                  >
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
               <div className="pointer-events-none w-full">
                 {isCloudMode ? (
                   <div className="flex flex-col items-center gap-0.5">
@@ -1305,6 +1286,35 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
               </div>
             </div>
           </div>
+
+          {/* Overflow sub-tools (>9 items) rendered directly inline — zero pagination */}
+          {overflowOuter.length > 0 && (
+            <div className="mt-2 flex w-full max-w-[420px] flex-wrap items-center justify-center gap-1.5">
+              {overflowOuter.map((item) => {
+                const ItemIcon = item.icon;
+                const col = item.accent || activeCat?.accent || '#E94F78';
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-label={item.label}
+                    title={item.label}
+                    onClick={() => triggerItem(item)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition-transform active:scale-95 ${
+                      item.disabled
+                        ? 'opacity-40'
+                        : item.active
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/20'
+                          : subCardBg
+                    }`}
+                  >
+                    <ItemIcon className="h-3.5 w-3.5 shrink-0" style={{color: col}} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Clean Category Quick Tabs Strip below stage */}
           {!labelsHidden && (
