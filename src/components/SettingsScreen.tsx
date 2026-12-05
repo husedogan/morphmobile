@@ -898,7 +898,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const wheelSide: WheelSidePref = prefs.wheelSide ?? 'right';
   const wheelIconStyle: WheelIconStylePref = prefs.wheelIconStyle ?? prefs.expWheelShape ?? 'wheel';
   const wheelInnerStyle: WheelInnerStylePref = prefs.wheelInnerStyle ?? 'auto';
-  const showIntegratedEngines = Boolean(prefs.showIntegratedEngines);
   const showToolLabels = Boolean(prefs.showToolLabels);
   const reducedMotion = Boolean(prefs.reducedMotion);
   const hapticsEnabled = prefs.hapticsEnabled !== false;
@@ -2917,36 +2916,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
                 </div>
                 <span className="morph-switch shrink-0" data-checked={prefs.expSettingsSearch !== false ? 'true' : 'false'}>
-                  <span className="morph-switch-thumb" />
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={showIntegratedEngines}
-                data-active={showIntegratedEngines ? 'true' : 'false'}
-                onClick={() =>
-                  onChangePrefs((p) => ({...p, showIntegratedEngines: !p.showIntegratedEngines}))
-                }
-                className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <span
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                      showIntegratedEngines
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'bg-[var(--surface)] text-[var(--muted)]'
-                    }`}
-                  >
-                    <Cpu className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="break-normal text-xs font-bold text-[var(--ink)]">{t('ShowIntegratedEnginesLabel', lang)}</p>
-                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">{t('ShowIntegratedEnginesDesc', lang)}</p>
-                  </div>
-                </div>
-                <span className="morph-switch shrink-0" data-checked={showIntegratedEngines ? 'true' : 'false'}>
                   <span className="morph-switch-thumb" />
                 </span>
               </button>
