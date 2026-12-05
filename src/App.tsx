@@ -1398,6 +1398,11 @@ export default function App() {
           );
         }
         prependLibraryItems(result.items);
+        if (tool.id === 'video_studio' && options.action === 'snapshot') {
+          showToast(
+            lang === 'tr' ? 'Kare yakalandı · Kitaplıkta' : 'Frame captured · In library'
+          );
+        }
         if (!prefs.expJobFloatingDefault && toolModeRef.current) {
           setJob({status: 'idle'});
           setAltBarDoneResult(result);
@@ -1425,6 +1430,7 @@ export default function App() {
       prefs.serverUrl,
       pollAndFinishServerJob,
       serverReady,
+      showToast,
     ]
   );
 
@@ -3908,19 +3914,30 @@ export default function App() {
                       </button>
                     </div>
                   ) : altBarDoneResult ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const res = altBarDoneResult;
-                        setAltBarDoneResult(null);
-                        setDownloadReadyNotice(null);
-                        setJob({status: 'done', result: res});
-                      }}
-                      className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 px-5 text-sm font-bold text-emerald-700 shadow-lg transition-transform active:scale-[0.98] dark:text-emerald-300"
-                    >
-                      <Check className="h-4 w-4 shrink-0" />
-                      <span>{lang === 'tr' ? 'Tamamlandı · İndir' : 'Completed · Download'}</span>
-                    </button>
+                    <div className="flex min-h-[50px] w-full items-stretch gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = altBarDoneResult;
+                          setAltBarDoneResult(null);
+                          setDownloadReadyNotice(null);
+                          setJob({status: 'done', result: res});
+                        }}
+                        className="flex min-h-[50px] min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 px-5 text-sm font-bold text-emerald-700 shadow-lg transition-transform active:scale-[0.98] dark:text-emerald-300"
+                      >
+                        <Check className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{lang === 'tr' ? 'Tamamlandı · İndir' : 'Completed · Download'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAltBarDoneResult(null)}
+                        aria-label={lang === 'tr' ? 'Tamamlandı çubuğunu kapat' : 'Dismiss completed bar'}
+                        title={lang === 'tr' ? 'Kapat' : 'Dismiss'}
+                        className="flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:text-[var(--ink)] active:scale-95"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
                   ) : null}
                 </div>
               </div>

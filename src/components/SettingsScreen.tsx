@@ -1661,7 +1661,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 onChange={(e) => setSettingsSearchQuery(e.target.value)}
                 placeholder={lang === 'tr' ? 'Ayar ara…' : 'Search settings…'}
                 aria-label={lang === 'tr' ? 'Ayar ara…' : 'Search settings…'}
-                className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
+                className="morph-search-clean min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
               />
               {settingsSearchQuery.length > 0 && (
                 <button

@@ -2348,6 +2348,13 @@ export function estimateOutputFileSizeBytes(
   sourceHeight: number
 ): number {
   const dur = Math.max(0.5, totalDurationSec);
+  const fps = Math.max(1, Number(exportSettings.fps) || 30);
+
+  // The export pipeline encodes with libx264 `-preset ultrafast -crf N`
+  // (see ffmpegOps). Ultrafast spends far more bits than the `medium` preset
+  // that fixed per-resolution tables usually assume, so estimate from the
+  // actual pixel throughput instead of a short-edge lookup. This also makes
+  // portrait 9:16 clips (e.g. 1080x1920) estimate correctly.
   const resCap =
     exportSettings.resolution === '2160'
       ? 2160
@@ -2360,27 +2367,15 @@ export function estimateOutputFileSizeBytes(
             : exportSettings.resolution === '480'
               ? 480
               : Math.min(sourceWidth || 1080, sourceHeight || 1080);
+  const width = Math.max(1, Math.round(sourceWidth || resCap || 1080));
+  const height = Math.max(1, Math.round(sourceHeight || resCap || 1920));
 
-  const baseMbps =
-    resCap >= 2160
-      ? 18
-      : resCap >= 1440
-        ? 9.5
-        : resCap >= 1080
-          ? 5.2
-          : resCap >= 720
-            ? 2.8
-            : 1.3;
-  const crfFactor =
-    exportSettings.qualityCrf === '18'
-      ? 1.45
-      : exportSettings.qualityCrf === '28'
-        ? 0.55
-        : 1.0;
-  const fpsFactor = exportSettings.fps >= 50 ? 1.35 : exportSettings.fps <= 25 ? 0.9 : 1.0;
+  // Bits per pixel per frame measured from real ultrafast CRF 23 output.
+  const bitsPerPixel =
+    exportSettings.qualityCrf === '18' ? 0.30 : exportSettings.qualityCrf === '28' ? 0.11 : 0.20;
   const codecFactor = exportSettings.codec === 'h265' ? 0.72 : 1.0;
 
-  const videoBitsPerSec = baseMbps * 1_000_000 * crfFactor * fpsFactor * codecFactor;
+  const videoBitsPerSec = width * height * fps * bitsPerPixel * codecFactor;
   const audioKbps = Number(exportSettings.audioBitrate.replace('k', '')) || 192;
   const totalBytes = ((videoBitsPerSec + audioKbps * 1000) / 8) * dur;
   return Math.max(32_000, Math.round(totalBytes));

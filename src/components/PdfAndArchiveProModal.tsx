@@ -667,7 +667,64 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         doc.setSubject(subjectNote.trim());
       }
 
-      const bytes = await doc.save();
+      const redactedPageNums = new Set(
+        redactions.filter((b) => b.kind !== 'highlight').map((b) => b.pageNum)
+      );
+
+      let bytes: Uint8Array;
+      if (redactedPageNums.size > 0) {
+        // Destructive redaction: rasterize redacted pages so underlying text/glyphs are permanently removed
+        const intermediateBytes = await doc.save();
+        await ensurePdfWorker();
+        const loadingTask = pdfjsLib.getDocument({data: new Uint8Array(intermediateBytes)});
+        const renderedPdf = await loadingTask.promise;
+        const finalDoc = await PDFDocument.create();
+        try {
+          for (let i = 0; i < renderedPdf.numPages; i++) {
+            const pNum = i + 1;
+            if (!redactedPageNums.has(pNum)) {
+              const [copied] = await finalDoc.copyPages(doc, [i]);
+              finalDoc.addPage(copied);
+              continue;
+            }
+            const rPage = await renderedPdf.getPage(pNum);
+            const vp1 = rPage.getViewport({scale: 1});
+            const scale = 2;
+            const vp = rPage.getViewport({scale});
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(vp.width));
+            canvas.height = Math.max(1, Math.round(vp.height));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error('Canvas 2D context unavailable for redaction');
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await rPage.render({canvasContext: ctx, viewport: vp, canvas}).promise;
+            rPage.cleanup();
+            const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+            const jpegRes = await fetch(jpegDataUrl);
+            const jpegBuf = await jpegRes.arrayBuffer();
+            const embeddedImg = await finalDoc.embedJpg(jpegBuf);
+            const flatPage = finalDoc.addPage([vp1.width, vp1.height]);
+            flatPage.drawImage(embeddedImg, {
+              x: 0,
+              y: 0,
+              width: vp1.width,
+              height: vp1.height,
+            });
+            canvas.width = 0;
+            canvas.height = 0;
+          }
+        } finally {
+          await loadingTask.destroy();
+        }
+        if (subjectNote.trim()) {
+          finalDoc.setSubject(subjectNote.trim());
+        }
+        bytes = await finalDoc.save();
+      } else {
+        bytes = await doc.save();
+      }
+
       const blob = new Blob([bytes as unknown as BlobPart], {type: 'application/pdf'});
       const stem = pdfFile.name.replace(/\.pdf$/i, '');
       onExportBlobs(

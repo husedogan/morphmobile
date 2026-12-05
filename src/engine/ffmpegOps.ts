@@ -3150,23 +3150,31 @@ async function runLocalFfmpegToolInternal(
         break;
       }
       case 'video_compress': {
-        const crf = options.quality || '28';
+        const crf = options.crf || options.quality || '28';
+        const preset = options.preset || 'ultrafast';
+        const resNum = Number(String(options.resolution || '').replace(/[^\d]/g, ''));
+        const scaleFilter =
+          Number.isFinite(resNum) && resNum >= 240 && resNum <= 2160
+            ? `scale='if(gte(iw,ih),-2,min(iw,${resNum}))':'if(gte(iw,ih),min(ih,${resNum}),-2)',scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1`
+            : 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
         outName = `${curFile.baseName}-compressed.mp4`;
         args = [
           '-i',
           curInName,
           '-vf',
-          'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+          scaleFilter,
           '-pix_fmt',
           'yuv420p',
           '-c:v',
           'libx264',
           '-preset',
-          'ultrafast',
+          preset,
           '-crf',
           crf,
           '-c:a',
           'aac',
+          '-movflags',
+          '+faststart',
           '-y',
           outName,
         ];
@@ -3505,6 +3513,57 @@ async function runLocalFfmpegToolInternal(
           '-y',
           outName,
         ];
+        break;
+      }
+      case 'convert': {
+        const targetFmt = (options.format || options.targetFormat || 'mp4').toLowerCase();
+        outName = `${curFile.baseName}.${targetFmt}`;
+        if (['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'].includes(targetFmt)) {
+          args = buildAudioEncodeArgs(curInName, targetFmt, outName);
+        } else if (targetFmt === 'webm') {
+          args = [
+            '-i',
+            curInName,
+            '-map',
+            '0:v:0',
+            '-map',
+            '0:a:0?',
+            '-c:v',
+            'libvpx',
+            '-b:v',
+            '1M',
+            '-crf',
+            options.crf || options.quality || '28',
+            '-c:a',
+            'libvorbis',
+            '-y',
+            outName,
+          ];
+        } else {
+          args = [
+            '-i',
+            curInName,
+            '-map',
+            '0:v:0',
+            '-map',
+            '0:a:0?',
+            '-vf',
+            'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+            '-pix_fmt',
+            'yuv420p',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-crf',
+            options.crf || options.quality || '26',
+            '-c:a',
+            'aac',
+            ...(targetFmt === 'mov' || targetFmt === 'mp4' ? ['-movflags', '+faststart'] : []),
+            '-y',
+            outName,
+          ];
+        }
         break;
       }
       default:

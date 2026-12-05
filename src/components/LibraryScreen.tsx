@@ -1098,7 +1098,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={lang === 'tr' ? 'Dosya ara…' : 'Search files…'}
-                className="min-h-[40px] w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-9 pr-8 text-xs text-[var(--ink)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
+                className="morph-search-clean min-h-[40px] w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-9 pr-8 text-xs text-[var(--ink)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
               />
               {searchQuery && (
                 <button

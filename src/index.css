@@ -216,6 +216,16 @@ html[data-corners="soft"] .rounded-xl {
   }
 }
 
+/* Android WebView draws its own ::-webkit-search-cancel-button for type="search".
+   Screens that already render a custom clear button opt out with this class so the
+   user only sees one × instead of two overlapping ones. */
+.morph-search-clean::-webkit-search-cancel-button,
+.morph-search-clean::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
 .morph-bg {
   background: linear-gradient(180deg, var(--paper) 0%, var(--sidebar) 100%);
 }

@@ -403,7 +403,7 @@ export async function nUpPdfBlob(
 
   const outDoc = await PDFDocument.create();
   const allIndices = Array.from({length: total}, (_, i) => i);
-  const embeddedPages = await outDoc.embedPdf(srcBytes, allIndices);
+  const embeddedPages = await outDoc.embedPdf(src, allIndices);
 
   // For 2-up: use A4 Landscape (841.89 x 595.28) side-by-side; for 4-up: use A4 Portrait (595.28 x 841.89) 2x2 grid
   const sheetW = pagesPerSheet === 2 ? 841.89 : 595.28;
@@ -678,10 +678,28 @@ export async function extractPdfTextPages(
       onProgress?.((pageNum - 1) / pdf.numPages);
       const page = await pdf.getPage(pageNum);
       const tc = await page.getTextContent();
-      const strings = tc.items
-        .map((item) => ('str' in item ? item.str : ''))
-        .filter((s) => s.trim().length > 0);
-      pages.push(strings.join(' ').trim());
+      const lines: string[] = [];
+      let curLine = '';
+      let lastY: number | null = null;
+      for (const item of tc.items) {
+        if (!('str' in item)) continue;
+        const y = Array.isArray(item.transform) ? Math.round(item.transform[5]) : null;
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 3) {
+          if (curLine.trim()) lines.push(curLine.trim());
+          curLine = '';
+        }
+        if (item.str) {
+          curLine +=
+            (curLine && !curLine.endsWith(' ') && !item.str.startsWith(' ') ? ' ' : '') + item.str;
+        }
+        if ('hasEOL' in item && item.hasEOL) {
+          if (curLine.trim()) lines.push(curLine.trim());
+          curLine = '';
+        }
+        if (y !== null) lastY = y;
+      }
+      if (curLine.trim()) lines.push(curLine.trim());
+      pages.push(lines.join('\n').trim());
       page.cleanup();
     }
   } finally {

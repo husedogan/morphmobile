@@ -5949,6 +5949,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
       const payload = buildPayload(action, wmPng || undefined);
       setShowExportConfirm(false);
+      if (action === 'snapshot') {
+        notifyStatus(tr('Kare yakalanıyor…', 'Capturing frame…'));
+      }
       onExport(payload, projectSourceFileRef.current ?? undefined);
     } finally {
       setIsPreparingExport(false);
@@ -8688,7 +8691,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       labelEn: 'GIF Loop',
                       sub: '480p · 15fps · GIF',
                       aspect: null,
-                      res: '720' as ExportResolution,
+                      res: '480' as ExportResolution,
                       fps: 15,
                       crf: '28' as ExportQualityCrf,
                       bitrate: '128k' as const,
@@ -8959,32 +8962,38 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
                 <div>
                   <p className="mb-1.5 text-[11px] font-bold text-[var(--muted)]">Video Codec</p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        {id: 'h264', label: 'H.264 (AVC)'},
-                        {id: 'h265', label: 'H.265 (HEVC)'},
-                      ] as {id: ExportCodec; label: string}[]
-                    ).map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() =>
-                          commitProject((prev) => ({
-                            ...prev,
-                            exportSettings: {...prev.exportSettings, codec: c.id},
-                          }))
-                        }
-                        className={`rounded-lg border py-1.5 text-[11px] font-bold ${
-                          project.exportSettings.codec === c.id
-                            ? 'morph-accent-solid border-transparent'
-                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                        }`}
-                      >
-                        {c.label}
-                      </button>
-                    ))}
-                  </div>
+                  {project.exportSettings.format === 'gif' ? (
+                    <div className="rounded-lg border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-[11px] font-bold text-[var(--muted)]">
+                      GIF (Palette)
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          {id: 'h264', label: 'H.264 (AVC)'},
+                          {id: 'h265', label: 'H.265 (HEVC)'},
+                        ] as {id: ExportCodec; label: string}[]
+                      ).map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() =>
+                            commitProject((prev) => ({
+                              ...prev,
+                              exportSettings: {...prev.exportSettings, codec: c.id},
+                            }))
+                          }
+                          className={`rounded-lg border py-1.5 text-[11px] font-bold ${
+                            project.exportSettings.codec === c.id
+                              ? 'morph-accent-solid border-transparent'
+                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                          }`}
+                        >
+                          {c.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 

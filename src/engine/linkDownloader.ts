@@ -2376,7 +2376,7 @@ async function downloadAndMuxHlsStream(
     const outputs = await runLocalFfmpegTool(
       'convert',
       [buildPickedFile(audioFile)],
-      {targetFormat: 'mp3'},
+      {format: 'mp3', targetFormat: 'mp3'},
       (r, s) => onProgress(0.78 + r * 0.2, s, {isDownload: true, phase: 'merging'}),
       signal
     );
@@ -2490,7 +2490,7 @@ async function downloadAndMuxHlsStream(
   const outputs = await runLocalFfmpegTool(
     'convert',
     [picked],
-    {targetFormat: targetFmt},
+    {format: targetFmt, targetFormat: targetFmt},
     (r, s) => onProgress(0.78 + r * 0.2, s),
     signal
   );
