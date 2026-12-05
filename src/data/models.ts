@@ -325,6 +325,7 @@ export type WheelIconStylePref =
   | 'blade_hex'
   | 'star_prism'
   | 'shield_crest'
+  | 'clover_badge'
   | 'chamfer_box'
   | 'penta_crest'
   | 'seal_badge'
@@ -350,6 +351,7 @@ export type WheelInnerStylePref =
   | 'atom_core'
   | 'compass_core'
   | 'vortex_core'
+  | 'halo_core'
   | 'pulse_core'
   | 'sparkles_core'
   | 'polar_star'
@@ -587,13 +589,11 @@ export interface WheelInnerStyleMeta {
 }
 
 export const WHEEL_INNER_STYLES: readonly WheelInnerStyleMeta[] = [
-  {id: 'auto', titleTr: 'Otomatik', titleEn: 'Auto'},
-  {id: 'vortex_core', titleTr: 'Girdap', titleEn: 'Vortex'},
+  {id: 'halo_core', titleTr: 'Halka', titleEn: 'Halo'},
   {id: 'morph_m', titleTr: 'Morph', titleEn: 'Morph'},
   {id: 'wheel_spokes', titleTr: 'Çark', titleEn: 'Spokes'},
   {id: 'turbine', titleTr: 'Türbin', titleEn: 'Turbine'},
   {id: 'orbit', titleTr: 'Yörünge', titleEn: 'Orbit'},
-  {id: 'compass_core', titleTr: 'Pusula', titleEn: 'Compass'},
   {id: 'polar_star', titleTr: 'Yıldız', titleEn: 'Spark'},
   {id: 'pulse_core', titleTr: 'Dalga', titleEn: 'Pulse'},
   {id: 'diamond_core', titleTr: 'Elmas', titleEn: 'Gem'},
@@ -652,11 +652,11 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     descEn: '4-wing star',
   },
   {
-    id: 'shield_crest',
-    titleTr: 'Kalkan',
-    titleEn: 'Shield',
-    descTr: 'Armalı',
-    descEn: 'Shield crest',
+    id: 'clover_badge',
+    titleTr: 'Yonca',
+    titleEn: 'Clover',
+    descTr: '4 yapraklı',
+    descEn: '4-lobe clover',
   },
   {
     id: 'seal_badge',
@@ -669,22 +669,8 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     id: 'hex_tall',
     titleTr: 'Prizma',
     titleEn: 'Prism',
-    descTr: 'Dikey altıgen',
-    descEn: 'Vertical hex',
-  },
-  {
-    id: 'star_five',
-    titleTr: 'Beş Uç',
-    titleEn: 'Star',
-    descTr: '5 uçlu yıldız',
-    descEn: '5-point star',
-  },
-  {
-    id: 'star_six',
-    titleTr: 'Altı Uç',
-    titleEn: 'Hexagram',
-    descTr: '6 uçlu yıldız',
-    descEn: '6-point star',
+    descTr: 'Köşeli sekizgen',
+    descEn: 'Faceted octagon',
   },
 ] as const;
 

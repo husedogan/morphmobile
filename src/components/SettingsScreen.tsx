@@ -2219,7 +2219,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       {activeOuterMeta ? (lang === 'tr' ? activeOuterMeta.titleTr : activeOuterMeta.titleEn) : ''}
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5">
+                  <div className="grid grid-cols-5 gap-1.5">
                     {WHEEL_OUTER_SHAPES.map((shape) => {
                       const selected = activeOuterId === shape.id;
                       const shapeTitle = lang === 'tr' ? shape.titleTr : shape.titleEn;
@@ -2262,52 +2262,108 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Inner Design (16 — 4x4 grid across all viewports) */}
-                <div className="mt-3.5 border-t border-[var(--line)]/70 pt-3.5">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[var(--ink)]">
-                      {lang === 'tr' ? 'İç Tasarım' : 'Inner Icon'}
-                    </span>
-                    <span className="text-[11px] font-bold text-[var(--accent-text)]">
-                      {activeInnerMeta ? (lang === 'tr' ? activeInnerMeta.titleTr : activeInnerMeta.titleEn) : ''}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {WHEEL_INNER_STYLES.map((core) => {
-                      const selected = effectiveInner === core.id;
-                      const coreTitle = lang === 'tr' ? core.titleTr : core.titleEn;
-                      return (
+                {/* Inner Design (10 — 5x2 grid across all viewports; Auto toggle outside in header) */}
+                {(() => {
+                  const isAutoInner = effectiveInner === 'auto';
+                  const autoCoreMeta = WHEEL_INNER_STYLES.find((m) => m.id === effectivePreviewCore);
+                  const activeDisplayLabel = isAutoInner
+                    ? autoCoreMeta
+                      ? lang === 'tr'
+                        ? autoCoreMeta.titleTr
+                        : autoCoreMeta.titleEn
+                      : ''
+                    : activeInnerMeta
+                      ? lang === 'tr'
+                        ? activeInnerMeta.titleTr
+                        : activeInnerMeta.titleEn
+                      : '';
+                  return (
+                    <div className="mt-3.5 border-t border-[var(--line)]/70 pt-3.5">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-[var(--ink)]">
+                            {lang === 'tr' ? 'İç Tasarım' : 'Inner Icon'}
+                          </span>
+                          {activeDisplayLabel && (
+                            <span
+                              className={`text-[11px] font-bold ${
+                                isAutoInner ? 'text-sky-400' : 'text-[var(--accent-text)]'
+                              }`}
+                            >
+                              {activeDisplayLabel}
+                            </span>
+                          )}
+                        </div>
                         <button
-                          key={core.id}
                           type="button"
-                          title={coreTitle}
-                          aria-label={coreTitle}
+                          aria-pressed={isAutoInner}
                           onClick={() =>
                             onChangePrefs((p) => ({
                               ...p,
                               wheelIconStyle: activeOuterId,
-                              wheelInnerStyle: core.id,
+                              wheelInnerStyle: 'auto',
                               expWheelShape: null,
                             }))
                           }
-                          className={`flex min-h-[44px] items-center justify-center rounded-xl border p-2 transition-colors active:scale-[0.95] ${
-                            selected
-                              ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                              : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors active:scale-[0.96] ${
+                            isAutoInner
+                              ? 'border-sky-400/80 bg-sky-400/15 text-sky-400 shadow-xs'
+                              : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-sky-400/45 hover:text-[var(--ink)]'
                           }`}
                         >
-                          <svg
-                            viewBox="0 0 28 28"
-                            fill="none"
-                            className="h-5.5 w-5.5"
-                          >
-                            {renderInnerSvg(core.id)}
-                          </svg>
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isAutoInner ? 'bg-sky-400' : 'bg-current opacity-45'
+                            }`}
+                          />
+                          <span>{lang === 'tr' ? 'Otomatik' : 'Auto'}</span>
                         </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {WHEEL_INNER_STYLES.map((core) => {
+                          const isManualSelected = !isAutoInner && effectiveInner === core.id;
+                          const isAutoMatched = isAutoInner && effectivePreviewCore === core.id;
+                          const coreTitle = lang === 'tr' ? core.titleTr : core.titleEn;
+                          return (
+                            <button
+                              key={core.id}
+                              type="button"
+                              title={
+                                isAutoMatched
+                                  ? `${coreTitle} (${lang === 'tr' ? 'Otomatik' : 'Auto'})`
+                                  : coreTitle
+                              }
+                              aria-label={coreTitle}
+                              onClick={() =>
+                                onChangePrefs((p) => ({
+                                  ...p,
+                                  wheelIconStyle: activeOuterId,
+                                  wheelInnerStyle: core.id,
+                                  expWheelShape: null,
+                                }))
+                              }
+                              className={`flex min-h-[44px] items-center justify-center rounded-xl border p-2 transition-colors active:scale-[0.95] ${
+                                isManualSelected
+                                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                                  : isAutoMatched
+                                    ? 'border-sky-400/85 bg-sky-400/15 text-sky-400 ring-1 ring-sky-400/30'
+                                    : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                              }`}
+                            >
+                              <svg
+                                viewBox="0 0 28 28"
+                                fill="none"
+                                className="h-5.5 w-5.5"
+                              >
+                                {renderInnerSvg(core.id)}
+                              </svg>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Opened Pop-up Radial Wheel Design (6 — 3x2 grid across all viewports; hold to live preview) */}
                 <div className="mt-3.5 border-t border-[var(--line)]/70 pt-3.5">

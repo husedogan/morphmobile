@@ -44,7 +44,7 @@ export function resolveAutoWheelInnerCore(
     case 'morph':
       return 'morph_m';
     case 'gear':
-      return 'compass_core';
+      return 'halo_core';
     case 'compass':
       return 'polar_star';
     case 'hex':
@@ -63,13 +63,15 @@ export function resolveAutoWheelInnerCore(
     case 'pill_dock':
       return 'wheel_spokes';
     case 'octa_shield':
-      return 'vortex_core';
+      return 'halo_core';
     case 'blade_hex':
       return 'turbine';
     case 'star_prism':
       return 'orbit';
     case 'shield_crest':
       return 'diamond_core';
+    case 'clover_badge':
+      return 'sparkles_core';
     case 'chamfer_box':
       return 'pulse_core';
     case 'penta_crest':
@@ -77,11 +79,11 @@ export function resolveAutoWheelInnerCore(
     case 'seal_badge':
       return 'pulse_core';
     case 'hex_tall':
-      return 'sparkles_core';
+      return 'infinity_loop';
     case 'octa_star':
       return 'polar_star';
     case 'star_five':
-      return 'compass_core';
+      return 'polar_star';
     case 'star_six':
       return 'infinity_loop';
     case 'plus_cross':
@@ -100,6 +102,7 @@ export function isPolygonOuterShape(shape: WheelIconStylePref): boolean {
     s === 'blade_hex' ||
     s === 'star_prism' ||
     s === 'shield_crest' ||
+    s === 'clover_badge' ||
     s === 'chamfer_box' ||
     s === 'penta_crest' ||
     s === 'seal_badge' ||
@@ -186,10 +189,28 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         innerScale: 0.86,
         innerOffsetY: 3.5,
       };
+    case 'clover_badge': {
+      const verts = Array.from({length: 32}, (_, i) => {
+        const rad = (i * 11.25 * Math.PI) / 180;
+        const r = 39 + 9 * Math.cos(4 * rad);
+        return [
+          Number((50 + r * Math.cos(rad)).toFixed(1)),
+          Number((50 + r * Math.sin(rad)).toFixed(1)),
+        ] as const;
+      });
+      return {
+        clipPath: `polygon(${verts.map(([x, y]) => `${x}% ${y}%`).join(', ')})`,
+        polygonPoints: verts.map(([x, y]) => `${x},${y}`).join(' '),
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+        innerScale: 0.86,
+        innerOffsetY: 0,
+      };
+    }
     case 'hex_tall':
       return {
-        clipPath: 'polygon(50% 2%, 90% 26%, 90% 74%, 50% 98%, 10% 74%, 10% 26%)',
-        polygonPoints: '50,2 90,26 90,74 50,98 10,74 10,26',
+        clipPath: 'polygon(50% 2%, 84% 16%, 98% 50%, 84% 84%, 50% 98%, 16% 84%, 2% 50%, 16% 16%)',
+        polygonPoints: '50,2 84,16 98,50 84,84 50,98 16,84 2,50 16,16',
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
         innerScale: 0.88,
@@ -407,6 +428,22 @@ export function renderWheelInnerCoreSvg(
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+        </>
+      );
+    case 'halo_core':
+      return (
+        <>
+          <circle
+            cx="14"
+            cy="14"
+            r="8.6"
+            stroke={tone}
+            strokeWidth="1.75"
+            strokeDasharray="18 6"
+            strokeLinecap="round"
+          />
+          <circle cx="14" cy="14" r="4.6" stroke={tone} strokeWidth="1.65" strokeOpacity="0.75" />
+          <circle cx="14" cy="14" r={1.6 + toothReveal * 0.4} fill={tone} />
         </>
       );
     case 'vortex_core':
