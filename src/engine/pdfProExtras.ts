@@ -143,7 +143,9 @@ export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string)
   const pageW = 595.28;
   const pageH = 841.89;
 
-  // Render via high-DPI Canvas in browser/WebView so Turkish & Unicode characters (ğ, ş, ı, İ, ö, ü, ç) are preserved faithfully
+  // Render via high-DPI Canvas in browser/WebView so Turkish & Unicode characters (ğ, ş, ı, İ, ö, ü, ç) are preserved faithfully.
+  // Each page is embedded as soon as it is finished and its canvas released, so long documents never keep
+  // every page bitmap in memory at once (prevents WASM/heap OOM on device).
   if (typeof document !== 'undefined') {
     const scale = 2;
     const cw = Math.round(pageW * scale);
@@ -152,29 +154,42 @@ export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string)
     const maxW = cw - margin * 2;
     const fontFamily = 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif';
 
-    const canvases: HTMLCanvasElement[] = [];
-    const newPageCanvas = (): {canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D} => {
-      const canvas = document.createElement('canvas');
+    // Always assigned by beginPage() before first use; non-null types keep TS from narrowing to `never`.
+    let canvas!: HTMLCanvasElement;
+    let ctx!: CanvasRenderingContext2D;
+    let y = margin;
+
+    const beginPage = () => {
+      canvas = document.createElement('canvas');
       canvas.width = cw;
       canvas.height = ch;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('PDF sayfa tuvali oluşturulamadı.');
+      const c = canvas.getContext('2d');
+      if (!c) throw new Error('PDF sayfa tuvali oluşturulamadı.');
+      ctx = c;
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, cw, ch);
       ctx.textBaseline = 'top';
-      canvases.push(canvas);
-      return {canvas, ctx};
+      y = margin;
     };
 
-    let {ctx} = newPageCanvas();
-    let y = margin;
+    const embedCurrentPage = async () => {
+      const pngBytes = await fetch(canvas.toDataURL('image/png')).then((r) => r.arrayBuffer());
+      const img = await doc.embedPng(pngBytes);
+      const p = doc.addPage([pageW, pageH]);
+      p.drawImage(img, {x: 0, y: 0, width: pageW, height: pageH});
+      // Release the bitmap immediately once it has been embedded.
+      canvas.width = 0;
+      canvas.height = 0;
+    };
 
-    const ensureSpace = (needed: number) => {
+    const ensureSpace = async (needed: number) => {
       if (y + needed > ch - margin) {
-        ({ctx} = newPageCanvas());
-        y = margin;
+        await embedCurrentPage();
+        beginPage();
       }
     };
+
+    beginPage();
 
     const lines = rawText.replace(/\r\n/g, '\n').split('\n');
     for (const rawLine of lines) {
@@ -197,18 +212,20 @@ export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string)
       const sizePt = isH1 ? 18 : isH2 ? 14 : isH3 ? 12 : 10.5;
       const sizePx = Math.round(sizePt * scale);
       const lineHeight = Math.round(sizePx * 1.45);
+      const fontSpec = `${isHeading ? '700' : '400'} ${sizePx}px ${fontFamily}`;
+      const fillColor = isH1 || isH2 ? '#0F141F' : '#242933';
 
-      ctx.font = `${isHeading ? '700' : '400'} ${sizePx}px ${fontFamily}`;
-      ctx.fillStyle = isH1 || isH2 ? '#0F141F' : '#242933';
+      ctx.font = fontSpec;
+      ctx.fillStyle = fillColor;
 
       const words = (isBullet ? `• ${clean.slice(2)}` : clean).split(/\s+/);
       let current = '';
       for (const word of words) {
         const candidate = current ? `${current} ${word}` : word;
         if (ctx.measureText(candidate).width > maxW && current) {
-          ensureSpace(lineHeight);
-          ctx.font = `${isHeading ? '700' : '400'} ${sizePx}px ${fontFamily}`;
-          ctx.fillStyle = isH1 || isH2 ? '#0F141F' : '#242933';
+          await ensureSpace(lineHeight);
+          ctx.font = fontSpec;
+          ctx.fillStyle = fillColor;
           ctx.fillText(current, margin, y);
           y += lineHeight;
           current = word;
@@ -217,21 +234,15 @@ export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string)
         }
       }
       if (current) {
-        ensureSpace(lineHeight);
-        ctx.font = `${isHeading ? '700' : '400'} ${sizePx}px ${fontFamily}`;
-        ctx.fillStyle = isH1 || isH2 ? '#0F141F' : '#242933';
+        await ensureSpace(lineHeight);
+        ctx.font = fontSpec;
+        ctx.fillStyle = fillColor;
         ctx.fillText(current, margin, y);
         y += lineHeight + Math.round((isH1 ? 6 : isH2 ? 4 : 1) * scale);
       }
     }
 
-    for (const c of canvases) {
-      const pngDataUrl = c.toDataURL('image/png');
-      const pngBytes = await fetch(pngDataUrl).then((r) => r.arrayBuffer());
-      const img = await doc.embedPng(pngBytes);
-      const p = doc.addPage([pageW, pageH]);
-      p.drawImage(img, {x: 0, y: 0, width: pageW, height: pageH});
-    }
+    await embedCurrentPage();
 
     const saved = await doc.save();
     return new Blob([saved.buffer as ArrayBuffer], {type: 'application/pdf'});

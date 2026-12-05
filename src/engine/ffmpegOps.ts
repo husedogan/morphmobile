@@ -3515,7 +3515,12 @@ async function runLocalFfmpegToolInternal(
         }
         // Guard against WASM OOM: ffmpeg's reverse filter buffers decoded frames in RAM
         const maxReverseSec = 20;
-        const capArgs = durationSec > maxReverseSec ? ['-t', String(maxReverseSec)] : [];
+        const willTruncate = durationSec > maxReverseSec;
+        if (willTruncate) {
+          // Surface the safety cap in the output name instead of silently shortening the clip
+          outName = `${curFile.baseName}-reversed-${maxReverseSec}s.mp4`;
+        }
+        const capArgs = willTruncate ? ['-t', String(maxReverseSec)] : [];
         args = [
           '-i',
           curInName,

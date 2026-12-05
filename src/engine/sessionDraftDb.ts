@@ -4,8 +4,8 @@ const DRAFT_DB_NAME = 'morph_session_draft_v1';
 const DRAFT_DB_VERSION = 1;
 const DRAFT_STORE = 'draft';
 const ACTIVE_KEY = 'active';
-const MAX_SINGLE_FILE_BYTES = 120 * 1024 * 1024;
-const MAX_TOTAL_DRAFT_BYTES = 150 * 1024 * 1024;
+const MAX_SINGLE_FILE_BYTES = 500 * 1024 * 1024;
+const MAX_TOTAL_DRAFT_BYTES = 1024 * 1024 * 1024;
 
 interface PersistedDraftFile {
   id: string;
@@ -57,6 +57,18 @@ export async function clearSessionDraft(): Promise<void> {
   }
 }
 
+let persistRequested = false;
+
+async function requestPersistentStorageOnce(): Promise<void> {
+  if (persistRequested) return;
+  persistRequested = true;
+  try {
+    await navigator.storage?.persist?.();
+  } catch {
+    // Ignore unsupported browsers / WebViews
+  }
+}
+
 export async function saveSessionDraft(files: PickedFile[]): Promise<void> {
   if (!files || files.length === 0) {
     await clearSessionDraft();
@@ -67,7 +79,7 @@ export async function saveSessionDraft(files: PickedFile[]): Promise<void> {
   for (const item of files) {
     const size = item.file?.size ?? item.size ?? 0;
     if (!item.file || size <= 0 || size > MAX_SINGLE_FILE_BYTES) continue;
-    if (runningBytes + size > MAX_TOTAL_DRAFT_BYTES) break;
+    if (runningBytes + size > MAX_TOTAL_DRAFT_BYTES) continue;
     runningBytes += size;
     eligible.push({
       id: item.id,
@@ -84,6 +96,8 @@ export async function saveSessionDraft(files: PickedFile[]): Promise<void> {
     await clearSessionDraft();
     return;
   }
+
+  await requestPersistentStorageOnce();
 
   try {
     const db = await openDraftDb();

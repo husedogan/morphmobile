@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [Unreleased] — QA regresyon sağlamlaştırma
+- **Oturum taslağı genişletme (`C-1` · `sessionDraftDb.ts`):** Taslak boyut sınırları büyütüldü (tekil 120 MB → 500 MB, toplam 150 MB → 1 GB); boyutu sınırı aşan bir dosya atlandığında kalan küçük dosyalar da kaydediliyor (`break` → `continue`); ilk kayıtta `navigator.storage.persist()` ile kalıcı depolama talep ediliyor.
+- **Markdown→PDF bellek güvenliği (`L-5` · `pdfProExtras.ts`):** Sayfalar artık tek tek yakınıp gömülüyor ve tuval belleği hemen serbest bırakılıyor; uzun belgelerde tüm sayfa görüntüleri aynı anda bellekte tutulmuyor. Türkçe/Unicode karakter sadakati korunur (metin raster olduğu için seçilemez; seçilebilir metin için gömülü Unicode TTF gerekir).
+- **Video ters çevirme (`L-13` · `ffmpegOps.ts`):** 20 sn üzerindeki kliplerde sessiz kırpma yerine çıktı adı `-reversed-20s.mp4` olarak işaretleniyor.
+- **Not (`H-1`):** `@ffmpeg/core-mt` yalnızca `crossOriginIsolated` + `SharedArrayBuffer` ortamında etkinleşir; Android WebView yerel sunucusu COOP/COEP göndermediğinden cihazda çok iş parçacıklı yol pasiftir ve gerçek hızlanma native katman işi gerektirir.
+
 ## [1.3.37] — Beta
 - **Kalıcı Oturum Taslağı & Bellek Koruması (`C-1` · `sessionDraftDb.ts`, `App.tsx`, `filmstripEngine.ts`, `ffmpegOps.ts`):**
   - Seçili dosyalar IndexedDB (`morph_session_draft_v1`) üzerine otomatik kaydedilip arka plana geçişte (`visibilitychange`/`pagehide`) anında flush edilir; süreç öldürülüp yeniden açıldığında seçili dosyalar geri yüklenir ve *"Kurtarılan taslak yüklendi"* bildirimi gösterilir.
