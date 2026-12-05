@@ -1173,19 +1173,6 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
             <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
               <ToggleRow
                 icon={<Film className="h-3.5 w-3.5" />}
-                title={isTr ? 'PiP Ses Miksajı (V2–V5)' : 'PiP Audio Mix (V2–V5)'}
-                desc={
-                  isTr
-                    ? 'Susturulmamış V2–V5 PiP kliplerinin seslerini zaman çizelgesi konumuna göre ana sese miksler.'
-                    : 'Mixes audio from unmuted V2–V5 PiP clips into the final export at their exact timeline offsets.'
-                }
-                checked={prefs.expExportPipAudio !== false}
-                onToggle={() =>
-                  onChangePrefs((p) => ({...p, expExportPipAudio: p.expExportPipAudio === false}))
-                }
-              />
-              <ToggleRow
-                icon={<Film className="h-3.5 w-3.5" />}
                 title={isTr ? 'Katlanan Armadillo Sinema Çarkı' : 'Armadillo Fold Cinema Wheel'}
                 desc={
                   isTr
