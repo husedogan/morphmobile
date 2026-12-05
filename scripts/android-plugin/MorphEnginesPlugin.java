@@ -188,7 +188,13 @@ public class MorphEnginesPlugin extends Plugin {
                 == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 return;
             }
+            android.content.SharedPreferences sp = act.getApplicationContext()
+                .getSharedPreferences("morph_engine_prefs", Context.MODE_PRIVATE);
+            if (sp.getBoolean("notif_perm_prompted", false)) {
+                return;
+            }
             if (notifPermissionRequested.compareAndSet(false, true)) {
+                sp.edit().putBoolean("notif_perm_prompted", true).apply();
                 act.runOnUiThread(() -> {
                     try {
                         act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7409);

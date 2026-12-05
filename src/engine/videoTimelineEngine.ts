@@ -2367,8 +2367,12 @@ export function estimateOutputFileSizeBytes(
             : exportSettings.resolution === '480'
               ? 480
               : Math.min(sourceWidth || 1080, sourceHeight || 1080);
-  const width = Math.max(1, Math.round(sourceWidth || resCap || 1080));
-  const height = Math.max(1, Math.round(sourceHeight || resCap || 1920));
+  const rawW = Math.max(1, sourceWidth || 1080);
+  const rawH = Math.max(1, sourceHeight || 1920);
+  const shortEdge = Math.min(rawW, rawH);
+  const scale = resCap > 0 && shortEdge > resCap ? resCap / shortEdge : 1;
+  const width = Math.max(2, Math.round((rawW * scale) / 2) * 2);
+  const height = Math.max(2, Math.round((rawH * scale) / 2) * 2);
 
   // Bits per pixel per frame measured from real ultrafast CRF 23 output.
   const bitsPerPixel =

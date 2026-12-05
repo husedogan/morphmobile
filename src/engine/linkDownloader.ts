@@ -549,9 +549,14 @@ async function streamNativeUrlToDisk(
   await ensureStoragePermission(true);
 
   const safeName = sanitizeNativeFilename(destFilename);
+  const dotIdx = safeName.lastIndexOf('.');
+  const nameStem = dotIdx > 0 ? safeName.slice(0, dotIdx) : safeName;
+  const nameExt = dotIdx > 0 ? safeName.slice(dotIdx) : '';
+  const uniqueFallbackName = `${nameStem}-${Date.now().toString(36).slice(-4)}${nameExt}`;
   const targetCandidates: Array<{dir: Directory; path: string}> = [
     {dir: Directory.ExternalStorage, path: `Download/Morph/${safeName}`},
-    {dir: Directory.ExternalStorage, path: `Download/Morph/${Date.now().toString(36).slice(-4)}-${safeName}`},
+    {dir: Directory.ExternalStorage, path: `Download/Morph/${nameStem} (2)${nameExt}`},
+    {dir: Directory.ExternalStorage, path: `Download/Morph/${uniqueFallbackName}`},
     {dir: Directory.Documents, path: `Morph/${safeName}`},
     {dir: Directory.External, path: `Morph/${safeName}`},
     {dir: Directory.Cache, path: safeName},

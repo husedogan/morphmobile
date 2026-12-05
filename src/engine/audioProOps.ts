@@ -919,6 +919,9 @@ export async function readId3Tags(blob: Blob, fallbackName = ''): Promise<Id3Tag
       if (i < payload.length) {
         const imgBytes = payload.subarray(i);
         const safeMime = mime || 'image/jpeg';
+        if (result.coverDataUrl && result.coverDataUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(result.coverDataUrl);
+        }
         result.coverBytes = new Uint8Array(imgBytes);
         result.coverMime = safeMime;
         result.coverDataUrl = URL.createObjectURL(

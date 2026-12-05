@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
-import {PDFDocument} from 'pdf-lib';
+import {PDFDocument, degrees} from 'pdf-lib';
 import {
   BookOpen,
   Check,
@@ -964,28 +964,81 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
 
       const outDoc = await PDFDocument.load(bytes, {ignoreEncryption: true});
       const pdfPages = outDoc.getPages();
+      let burnedPages = 0;
+      let expectedPages = 0;
 
       for (const [pageNum, items] of annotationsByPage.entries()) {
         const page = pdfPages[pageNum - 1];
         if (!page || items.length === 0) continue;
+        expectedPages += 1;
         const {width: ptW, height: ptH} = page.getSize();
-        const scale = Math.min(2.4, 1600 / Math.max(1, ptW));
+        const rot = ((page.getRotation().angle % 360) + 360) % 360;
+        const isRotatedQuarter = rot === 90 || rot === 270;
+        const visW = isRotatedQuarter ? ptH : ptW;
+        const visH = isRotatedQuarter ? ptW : ptH;
+        const scale = Math.min(2.4, 1600 / Math.max(1, visW));
         const off = document.createElement('canvas');
-        off.width = Math.max(1, Math.round(ptW * scale));
-        off.height = Math.max(1, Math.round(ptH * scale));
+        off.width = Math.max(1, Math.round(visW * scale));
+        off.height = Math.max(1, Math.round(visH * scale));
         const ctx = off.getContext('2d');
-        if (!ctx) continue;
+        if (!ctx) {
+          throw new Error(
+            isTr
+              ? `Sayfa ${pageNum} için çizim bağlamı oluşturulamadı.`
+              : `Could not create drawing context for page ${pageNum}.`
+          );
+        }
 
         drawAnnotationsOnContext(ctx, off.width, off.height, items, null, null);
         const pngDataUrl = off.toDataURL('image/png');
         const pngBytes = await fetch(pngDataUrl).then((r) => r.arrayBuffer());
         const pngImage = await outDoc.embedPng(pngBytes);
-        page.drawImage(pngImage, {
-          x: 0,
-          y: 0,
-          width: ptW,
-          height: ptH,
-        });
+        if (rot === 90) {
+          page.drawImage(pngImage, {
+            x: ptW,
+            y: 0,
+            width: ptH,
+            height: ptW,
+            rotate: degrees(90),
+          });
+        } else if (rot === 180) {
+          page.drawImage(pngImage, {
+            x: ptW,
+            y: ptH,
+            width: ptW,
+            height: ptH,
+            rotate: degrees(180),
+          });
+        } else if (rot === 270) {
+          page.drawImage(pngImage, {
+            x: 0,
+            y: ptH,
+            width: ptH,
+            height: ptW,
+            rotate: degrees(270),
+          });
+        } else {
+          page.drawImage(pngImage, {
+            x: 0,
+            y: 0,
+            width: ptW,
+            height: ptH,
+          });
+        }
+        burnedPages += 1;
+      }
+
+      if (expectedPages > 0 && burnedPages !== expectedPages) {
+        throw new Error(
+          isTr
+            ? 'Bazı sayfalardaki işaretlemeler PDF üzerine işlenemedi.'
+            : 'Some page annotations could not be burned into the PDF.'
+        );
+      }
+      if (burnedPages === 0) {
+        throw new Error(
+          isTr ? 'İşlenecek geçerli işaretleme bulunamadı.' : 'No valid annotations to burn.'
+        );
       }
 
       const outBytes = await outDoc.save();
@@ -1005,9 +1058,12 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
       }
       setSavedToast(isTr ? 'İşaretli PDF kaydedildi' : 'Annotated PDF saved');
       window.setTimeout(() => setSavedToast(null), 2400);
-    } catch {
-      setSavedToast(isTr ? 'PDF kaydedilemedi' : 'Could not save PDF');
-      window.setTimeout(() => setSavedToast(null), 2400);
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? err.message : '';
+      setSavedToast(
+        detail || (isTr ? 'PDF kaydedilemedi' : 'Could not save PDF')
+      );
+      window.setTimeout(() => setSavedToast(null), 3200);
     } finally {
       setExportingPdf(false);
     }

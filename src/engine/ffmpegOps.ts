@@ -55,13 +55,32 @@ async function fetchLocalAssetAsBlobUrl(url: string, mime: string): Promise<stri
 
 const MAX_LOCAL_FFMPEG_FILE_BYTES = 350 * 1024 * 1024;
 
+function isEnglishUi(): boolean {
+  try {
+    const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('morph_lang') : null;
+    if (stored === 'en') return true;
+    if (stored === 'tr') return false;
+    const htmlLang = typeof document !== 'undefined' ? document.documentElement?.lang : '';
+    return htmlLang.toLowerCase().startsWith('en');
+  } catch {
+    return false;
+  }
+}
+
+function ffMsg(tr: string, en: string): string {
+  return isEnglishUi() ? en : tr;
+}
+
 function assertLocalFfmpegFileSize(blob: Blob, label?: string): void {
   if (blob.size > MAX_LOCAL_FFMPEG_FILE_BYTES) {
     const sizeMb = Math.round(blob.size / (1024 * 1024));
     const maxMb = Math.round(MAX_LOCAL_FFMPEG_FILE_BYTES / (1024 * 1024));
     const namePart = label ? ` (${label})` : '';
     throw new Error(
-      `Dosya cihaz içi FFmpeg bellek sınırını aşıyor${namePart}: ${sizeMb} MB (üst sınır ${maxMb} MB). Daha küçük bir klip veya harici sunucu modu kullanın.`
+      ffMsg(
+        `Dosya cihaz içi FFmpeg bellek sınırını aşıyor${namePart}: ${sizeMb} MB (üst sınır ${maxMb} MB). Daha küçük bir klip veya harici sunucu modu kullanın.`,
+        `File exceeds on-device FFmpeg memory limit${namePart}: ${sizeMb} MB (max ${maxMb} MB). Try a smaller clip or external server mode.`
+      )
     );
   }
 }
@@ -69,16 +88,28 @@ function assertLocalFfmpegFileSize(blob: Blob, label?: string): void {
 function describeFfmpegFailure(logs: string[], fallback: string): string {
   const joined = logs.slice(-24).join('\n');
   if (/out of memory|cannot allocate memory|memory access out of bounds|abort\(/i.test(joined)) {
-    return 'FFmpeg bellek sınırına ulaştı. Çözünürlüğü düşürün veya daha kısa bir video parçası deneyin.';
+    return ffMsg(
+      'FFmpeg bellek sınırına ulaştı. Çözünürlüğü düşürün veya daha kısa bir video parçası deneyin.',
+      'FFmpeg hit its memory limit. Lower the resolution or try a shorter video segment.'
+    );
   }
   if (/moov atom not found|invalid data found when processing input|end of file/i.test(joined)) {
-    return 'Medya dosyası bozuk veya eksik görünüyor (başlık/moov verisi okunamadı).';
+    return ffMsg(
+      'Medya dosyası bozuk veya eksik görünüyor (başlık/moov verisi okunamadı).',
+      'Media file appears corrupted or incomplete (header/moov atom could not be read).'
+    );
   }
   if (/unknown decoder|unknown encoder|unsupported codec|could not find codec|decoder .* not found|encoder .* not found/i.test(joined)) {
-    return 'Dosyadaki video veya ses kodeği cihaz içi FFmpeg motoru tarafından desteklenmiyor.';
+    return ffMsg(
+      'Dosyadaki video veya ses kodeği cihaz içi FFmpeg motoru tarafından desteklenmiyor.',
+      'The video or audio codec in this file is not supported by the on-device FFmpeg engine.'
+    );
   }
   if (/no such file or directory/i.test(joined)) {
-    return 'İşlem sırasında geçici medya dosyasına erişilemedi. Lütfen yeniden deneyin.';
+    return ffMsg(
+      'İşlem sırasında geçici medya dosyasına erişilemedi. Lütfen yeniden deneyin.',
+      'Temporary media file could not be accessed during processing. Please try again.'
+    );
   }
   return fallback;
 }
@@ -89,7 +120,7 @@ async function getFFmpeg(onStatus?: (msg: string) => void): Promise<FFmpeg> {
 
   ffmpegLoading = (async () => {
     const ffmpeg = new FFmpeg();
-    onStatus?.('FFmpeg motoru yükleniyor…');
+    onStatus?.(ffMsg('FFmpeg motoru yükleniyor…', 'Loading FFmpeg engine…'));
 
     const localBase = `${window.location.origin}/ffmpeg`;
     const cdnBase = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
@@ -236,11 +267,12 @@ async function execSingle(
 async function probeStreamInfo(
   ffmpeg: FFmpeg,
   inputName: string
-): Promise<{durationSec: number; hasAudio: boolean; width: number; height: number}> {
+): Promise<{durationSec: number; hasAudio: boolean; width: number; height: number; sampleRate: number}> {
   let durationSec = 0;
   let hasAudio = false;
   let width = 0;
   let height = 0;
+  let sampleRate = 44100;
   const logHandler = ({message}: {message: string}) => {
     const m = message.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
     if (m) {
@@ -248,6 +280,13 @@ async function probeStreamInfo(
     }
     if (/Stream\s+#\d+:\d+.*Audio:/i.test(message)) {
       hasAudio = true;
+      const srMatch = message.match(/,\s*(\d{4,6})\s*Hz\b/i);
+      if (srMatch) {
+        const parsed = Number(srMatch[1]);
+        if (Number.isFinite(parsed) && parsed >= 8000 && parsed <= 192000) {
+          sampleRate = parsed;
+        }
+      }
     }
     if (/Stream\s+#\d+:\d+.*Video:/i.test(message)) {
       const dm = message.match(/,\s*(\d{2,5})x(\d{2,5})\b/);
@@ -263,7 +302,7 @@ async function probeStreamInfo(
   } finally {
     ffmpeg.off('log', logHandler);
   }
-  return {durationSec, hasAudio, width, height};
+  return {durationSec, hasAudio, width, height, sampleRate};
 }
 
 function dataUrlToUint8Array(dataUrl: string): Uint8Array | null {
@@ -283,26 +322,37 @@ function makeEven(n: number): number {
   return Math.max(2, Math.round(n / 2) * 2);
 }
 
-function buildAudioEncodeArgs(inName: string, targetFmt: string, outName: string): string[] {
+const PRESERVABLE_AUDIO_EXTS = ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'opus'] as const;
+
+function resolveAudioOutExt(curExt: string): string {
+  return (PRESERVABLE_AUDIO_EXTS as readonly string[]).includes(curExt) ? curExt : 'mp3';
+}
+
+function buildAudioEncodeArgs(
+  inName: string,
+  targetFmt: string,
+  outName: string,
+  extraArgs: string[] = []
+): string[] {
   if (targetFmt === 'mp3') {
-    return ['-i', inName, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
+    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
   }
   if (targetFmt === 'm4a') {
-    return ['-i', inName, '-vn', '-c:a', 'aac', '-b:a', '192k', '-y', outName];
+    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'aac', '-b:a', '192k', '-y', outName];
   }
   if (targetFmt === 'wav') {
-    return ['-i', inName, '-vn', '-c:a', 'pcm_s16le', '-y', outName];
+    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'pcm_s16le', '-y', outName];
   }
   if (targetFmt === 'flac') {
-    return ['-i', inName, '-vn', '-c:a', 'flac', '-y', outName];
+    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'flac', '-y', outName];
   }
   if (targetFmt === 'ogg') {
-    return ['-i', inName, '-vn', '-c:a', 'libvorbis', '-q:a', '4', '-y', outName];
+    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'libvorbis', '-q:a', '4', '-y', outName];
   }
   if (targetFmt === 'opus') {
-    return ['-i', inName, '-vn', '-c:a', 'libopus', '-b:a', '128k', '-y', outName];
+    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'libopus', '-b:a', '128k', '-y', outName];
   }
-  return ['-i', inName, '-vn', '-y', outName];
+  return ['-i', inName, '-vn', ...extraArgs, '-y', outName];
 }
 
 export async function transcodeAudioBlob(
@@ -496,48 +546,102 @@ async function runLocalFfmpegToolInternal(
     const normalizedNames: string[] = [];
     signal?.addEventListener('abort', onAbortSpecial, {once: true});
     try {
+      let targetW = 0;
+      let targetH = 0;
       for (let i = 0; i < orderedFiles.length; i++) {
         if (signal?.aborted) throw new Error('Cancelled');
-        onProgress((i / orderedFiles.length) * 0.4, orderedFiles[i].name);
+        onProgress((i / orderedFiles.length) * 0.5, orderedFiles[i].name);
         const fExt = safeExt(orderedFiles[i], 'mp4');
         const src = `join_in_${i}.${fExt}`;
         const ts = `join_part_${i}.ts`;
         assertLocalFfmpegFileSize(orderedFiles[i].file, orderedFiles[i].name);
         inputs.push({name: src, blob: orderedFiles[i].file});
         await ffmpeg.writeFile(src, await fetchFile(orderedFiles[i].file));
-        const rc = await ffmpeg.exec([
-          '-i',
-          src,
-          '-vf',
-          'scale=trunc(iw/2)*2:trunc(ih/2)*2',
-          '-pix_fmt',
-          'yuv420p',
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-c:a',
-          'aac',
-          '-f',
-          'mpegts',
-          '-y',
-          ts,
-        ]);
+        const info = await probeStreamInfo(ffmpeg, src);
+        if (targetW === 0 || targetH === 0) {
+          targetW = makeEven(info.width || 1280);
+          targetH = makeEven(info.height || 720);
+        }
+        const vf = `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30`;
+        const normArgs = info.hasAudio
+          ? [
+              '-i',
+              src,
+              '-vf',
+              vf,
+              '-pix_fmt',
+              'yuv420p',
+              '-c:v',
+              'libx264',
+              '-preset',
+              'ultrafast',
+              '-c:a',
+              'aac',
+              '-ar',
+              '44100',
+              '-ac',
+              '2',
+              '-f',
+              'mpegts',
+              '-y',
+              ts,
+            ]
+          : [
+              '-i',
+              src,
+              '-f',
+              'lavfi',
+              '-i',
+              'anullsrc=channel_layout=stereo:sample_rate=44100',
+              '-map',
+              '0:v:0',
+              '-map',
+              '1:a:0',
+              '-vf',
+              vf,
+              '-pix_fmt',
+              'yuv420p',
+              '-c:v',
+              'libx264',
+              '-preset',
+              'ultrafast',
+              '-c:a',
+              'aac',
+              '-ar',
+              '44100',
+              '-ac',
+              '2',
+              '-shortest',
+              '-f',
+              'mpegts',
+              '-y',
+              ts,
+            ];
+        const rc = await ffmpeg.exec(normArgs);
         if (signal?.aborted) throw new Error('Cancelled');
-        if (rc !== 0) throw new Error('Video birleştirme başarısız.');
+        if (rc !== 0) {
+          throw new Error(ffMsg('Video birleştirme başarısız.', 'Video join failed.'));
+        }
         normalizedNames.push(ts);
       }
       const outName = `${orderedFiles[0].baseName}-joined.mp4`;
       const concatArg = `concat:${normalizedNames.join('|')}`;
-      onProgress(0.65, outName);
-      const rc = await ffmpeg.exec(['-i', concatArg, '-c', 'copy', '-y', outName]);
+      onProgress(0.7, outName);
+      const rc = await ffmpeg.exec(['-i', concatArg, '-c', 'copy', '-movflags', '+faststart', '-y', outName]);
       if (signal?.aborted) throw new Error('Cancelled');
-      if (rc !== 0) throw new Error('Video birleştirme başarısız.');
+      if (rc !== 0) {
+        throw new Error(ffMsg('Video birleştirme başarısız.', 'Video join failed.'));
+      }
       const data = await ffmpeg.readFile(outName);
       const uint8 = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array();
       await ffmpeg.deleteFile(outName).catch(() => {});
       if (uint8.byteLength === 0) {
-        throw new Error('Birleştirilen video dosyası boş (0 bayt) oluşturuldu.');
+        throw new Error(
+          ffMsg(
+            'Birleştirilen video dosyası boş (0 bayt) oluşturuldu.',
+            'Joined video file is empty (0 bytes).'
+          )
+        );
       }
       return [{name: outName, blob: new Blob([uint8], {type: 'video/mp4'})}];
     } finally {
@@ -554,7 +658,8 @@ async function runLocalFfmpegToolInternal(
     const targetFmt = (options.format || 'mp3').toLowerCase();
     const outName = `${orderedFiles[0].baseName}-joined.${targetFmt}`;
     const inputArgs: string[] = [];
-    const filterInputs: string[] = [];
+    const normChains: string[] = [];
+    const concatPads: string[] = [];
     const writtenNames: string[] = [];
     signal?.addEventListener('abort', onAbortSpecial, {once: true});
 
@@ -568,7 +673,8 @@ async function runLocalFfmpegToolInternal(
         writtenNames.push(src);
         await ffmpeg.writeFile(src, await fetchFile(orderedFiles[i].file));
         inputArgs.push('-i', src);
-        filterInputs.push(`[${i}:a]`);
+        normChains.push(`[${i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a${i}]`);
+        concatPads.push(`[a${i}]`);
       }
 
       const codecArgs =
@@ -582,7 +688,7 @@ async function runLocalFfmpegToolInternal(
       const rc = await ffmpeg.exec([
         ...inputArgs,
         '-filter_complex',
-        `${filterInputs.join('')}concat=n=${orderedFiles.length}:v=0:a=1[outa]`,
+        `${normChains.join(';')};${concatPads.join('')}concat=n=${orderedFiles.length}:v=0:a=1[outa]`,
         '-map',
         '[outa]',
         ...codecArgs,
@@ -590,12 +696,19 @@ async function runLocalFfmpegToolInternal(
         outName,
       ]);
       if (signal?.aborted) throw new Error('Cancelled');
-      if (rc !== 0) throw new Error('Ses birleştirme tamamlanamadı.');
+      if (rc !== 0) {
+        throw new Error(ffMsg('Ses birleştirme tamamlanamadı.', 'Audio join could not be completed.'));
+      }
       const data = await ffmpeg.readFile(outName);
       const uint8 = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array();
       await ffmpeg.deleteFile(outName).catch(() => {});
       if (uint8.byteLength === 0) {
-        throw new Error('Birleştirilen ses dosyası boş (0 bayt) oluşturuldu.');
+        throw new Error(
+          ffMsg(
+            'Birleştirilen ses dosyası boş (0 bayt) oluşturuldu.',
+            'Joined audio file is empty (0 bytes).'
+          )
+        );
       }
       return [{name: outName, blob: new Blob([uint8], {type: mimeFromExt(targetFmt)})}];
     } finally {
@@ -3181,8 +3294,27 @@ async function runLocalFfmpegToolInternal(
         break;
       }
       case 'video_mute': {
+        const canCopy = curExt === 'mp4' || curExt === 'mov' || curExt === 'm4v' || curExt === 'webm';
         outName = `${curFile.baseName}-muted.${curExt === 'webm' ? 'webm' : 'mp4'}`;
-        args = ['-i', curInName, '-c:v', 'copy', '-an', '-y', outName];
+        args = canCopy
+          ? ['-i', curInName, '-c:v', 'copy', '-an', '-y', outName]
+          : [
+              '-i',
+              curInName,
+              '-vf',
+              'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+              '-pix_fmt',
+              'yuv420p',
+              '-c:v',
+              'libx264',
+              '-preset',
+              'ultrafast',
+              '-an',
+              '-movflags',
+              '+faststart',
+              '-y',
+              outName,
+            ];
         break;
       }
       case 'video_trim': {
@@ -3299,15 +3431,21 @@ async function runLocalFfmpegToolInternal(
         assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
         await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
         let hasAudio = false;
+        let durationSec = 0;
         try {
           const info = await probeStreamInfo(ffmpeg, curInName);
           hasAudio = info.hasAudio;
+          durationSec = info.durationSec;
         } finally {
           await ffmpeg.deleteFile(curInName).catch(() => {});
         }
+        // Guard against WASM OOM: ffmpeg's reverse filter buffers decoded frames in RAM
+        const maxReverseSec = 20;
+        const capArgs = durationSec > maxReverseSec ? ['-t', String(maxReverseSec)] : [];
         args = [
           '-i',
           curInName,
+          ...capArgs,
           '-vf',
           'reverse,scale=trunc(iw/2)*2:trunc(ih/2)*2',
           ...(hasAudio ? ['-af', 'areverse', '-c:a', 'aac'] : ['-an']),
@@ -3324,11 +3462,12 @@ async function runLocalFfmpegToolInternal(
       }
       case 'video_boomerang': {
         outName = `${curFile.baseName}-boomerang.mp4`;
+        const boomSec = Math.min(20, Math.max(2, Number(options.duration) || 8));
         args = [
           '-i',
           curInName,
           '-t',
-          '8',
+          String(boomSec),
           '-filter_complex',
           '[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2,split[f][r];[r]reverse[rv];[f][rv]concat=n=2:v=1:a=0[outv]',
           '-map',
@@ -3402,12 +3541,13 @@ async function runLocalFfmpegToolInternal(
         break;
       }
       case 'audio_normalize': {
-        outName = `${curFile.baseName}-normalized.mp3`;
-        args = ['-i', curInName, '-vn', '-af', 'loudnorm', '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
+        const outExt = resolveAudioOutExt(curExt);
+        outName = `${curFile.baseName}-normalized.${outExt}`;
+        args = buildAudioEncodeArgs(curInName, outExt, outName, ['-af', 'loudnorm=I=-14:TP=-1.5:LRA=11']);
         break;
       }
       case 'audio_trim': {
-        const outExt = ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'opus'].includes(curExt) ? curExt : 'mp3';
+        const outExt = resolveAudioOutExt(curExt);
         outName = `${curFile.baseName}-trimmed.${outExt}`;
         const startRaw = options.start?.trim() || '0';
         const endRaw = options.end?.trim();
@@ -3428,14 +3568,26 @@ async function runLocalFfmpegToolInternal(
       }
       case 'audio_speed': {
         const mode = options.audioSpeedMode || '1.25';
-        outName = `${curFile.baseName}-${mode === 'slowed' ? 'slowed' : mode === 'nightcore' ? 'nightcore' : 'tempo'}.mp3`;
+        const outExt = resolveAudioOutExt(curExt);
+        outName = `${curFile.baseName}-${mode === 'slowed' ? 'slowed' : mode === 'nightcore' ? 'nightcore' : 'tempo'}.${outExt}`;
         let af = 'atempo=1.25';
         if (mode === '0.75') af = 'atempo=0.75';
         else if (mode === '1.5') af = 'atempo=1.5';
         else if (mode === '2') af = 'atempo=2.0';
-        else if (mode === 'slowed') af = 'asetrate=44100*0.86,aresample=44100';
-        else if (mode === 'nightcore') af = 'asetrate=44100*1.22,aresample=44100';
-        args = ['-i', curInName, '-vn', '-af', af, '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
+        else if (mode === 'slowed' || mode === 'nightcore') {
+          assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
+          await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
+          let sr = 44100;
+          try {
+            const info = await probeStreamInfo(ffmpeg, curInName);
+            sr = info.sampleRate || 44100;
+          } finally {
+            await ffmpeg.deleteFile(curInName).catch(() => {});
+          }
+          const factor = mode === 'slowed' ? 0.86 : 1.22;
+          af = `asetrate=${sr}*${factor},aresample=${sr}`;
+        }
+        args = buildAudioEncodeArgs(curInName, outExt, outName, ['-af', af]);
         break;
       }
       case 'audio_fade': {
@@ -3464,9 +3616,23 @@ async function runLocalFfmpegToolInternal(
         break;
       }
       case 'audio_channels': {
-        const ch = options.channels === 'stereo' ? '2' : '1';
-        outName = `${curFile.baseName}-${ch === '1' ? 'mono' : 'stereo'}.mp3`;
-        args = ['-i', curInName, '-vn', '-ac', ch, '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
+        const rawCh = (options.channels || 'mono').toString().trim().toLowerCase();
+        let ch: '1' | '2';
+        if (rawCh === 'stereo' || rawCh === '2') {
+          ch = '2';
+        } else if (rawCh === 'mono' || rawCh === '1') {
+          ch = '1';
+        } else {
+          throw new Error(
+            ffMsg(
+              `Geçersiz kanal değeri: "${options.channels}". Yalnızca "mono" veya "stereo" desteklenir.`,
+              `Invalid channel value: "${options.channels}". Only "mono" or "stereo" is supported.`
+            )
+          );
+        }
+        const outExt = resolveAudioOutExt(curExt);
+        outName = `${curFile.baseName}-${ch === '1' ? 'mono' : 'stereo'}.${outExt}`;
+        args = buildAudioEncodeArgs(curInName, outExt, outName, ['-ac', ch]);
         break;
       }
       case 'audio_to_video': {
@@ -3567,7 +3733,7 @@ async function runLocalFfmpegToolInternal(
         break;
       }
       default:
-        throw new Error(`Desteklenmeyen araç: ${toolId}`);
+        throw new Error(ffMsg(`Desteklenmeyen araç: ${toolId}`, `Unsupported tool: ${toolId}`));
     }
 
     // Deduplicate output filename when batching multiple files with identical basenames

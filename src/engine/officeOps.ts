@@ -153,7 +153,10 @@ async function extractXlsxRows(file: Blob): Promise<string[][]> {
             if (cellType === 's') {
               const idx = parseInt(rawVal, 10);
               cellVal = Number.isFinite(idx) ? (sharedStrings[idx] ?? rawVal).trim() : rawVal;
+            } else if (cellType === 'b') {
+              cellVal = rawVal === '1' || rawVal.toLowerCase() === 'true' ? 'TRUE' : 'FALSE';
             } else {
+              // Preserves numeric values, formula strings ('str'), and error codes ('e' e.g. #N/A, #DIV/0!)
               cellVal = rawVal;
             }
           }
@@ -213,10 +216,11 @@ export async function extractStructuredRows(file: PickedFile): Promise<string[][
   if (ext === 'xlsx') {
     const rows = await extractXlsxRows(file.file);
     if (rows.length > 0) return rows;
+    return [];
   }
   if (ext === 'ods') {
     const rows = await extractOdsRows(file.file);
-    if (rows.length > 0) return rows;
+    return rows;
   }
   if (ext === 'xls') {
     const headBytes = new Uint8Array(await file.file.slice(0, 8).arrayBuffer());
@@ -310,6 +314,7 @@ export async function extractDocumentText(file: PickedFile): Promise<string> {
     if (rows.length > 0) {
       return rows.map((r) => r.join(' \t ')).join('\n');
     }
+    throw new Error('Bu ODS dosyasında çıkarılabilir metin bulunamadı.');
   }
 
   if (ext === 'doc' || ext === 'xls' || ext === 'ppt') {
@@ -335,6 +340,7 @@ export async function extractDocumentText(file: PickedFile): Promise<string> {
       if (rows.length > 0) {
         return rows.map((r) => r.join(' \t ')).join('\n');
       }
+      throw new Error('Bu XLSX dosyasında çıkarılabilir metin bulunamadı.');
     }
     if (ext === 'pptx') {
       const zip = await JSZip.loadAsync(await file.file.arrayBuffer());
@@ -353,7 +359,19 @@ export async function extractDocumentText(file: PickedFile): Promise<string> {
         }
       }
       if (blocks.length > 0) return blocks.join('\n\n');
+      throw new Error('Bu PPTX dosyasında çıkarılabilir metin bulunamadı (yalnızca görsel içeriyor olabilir).');
     }
+  }
+
+  const headCheck = new Uint8Array(await file.file.slice(0, 4).arrayBuffer());
+  if (
+    headCheck.length >= 4 &&
+    headCheck[0] === 0x50 &&
+    headCheck[1] === 0x4b &&
+    headCheck[2] === 0x03 &&
+    headCheck[3] === 0x04
+  ) {
+    throw new Error('Bu dosyada çıkarılabilir metin bulunamadı.');
   }
 
   const raw = await file.file.text();
@@ -561,7 +579,7 @@ function buildHtmlTablePage(title: string, rows: string[][]): string {
 
 export async function documentToHtmlBlob(file: PickedFile): Promise<Blob> {
   const ext = file.ext.toLowerCase();
-  if (['csv', 'tsv', 'xlsx', 'json'].includes(ext)) {
+  if (['csv', 'tsv', 'xlsx', 'ods', 'xls', 'json'].includes(ext)) {
     const rows = await extractStructuredRows(file);
     if (rows.length > 0) {
       return new Blob([buildHtmlTablePage(file.baseName, rows)], {type: 'text/html;charset=utf-8'});
@@ -635,11 +653,16 @@ export async function convertTableDataBlob(
       const obj: Record<string, string | number | boolean | null> = {};
       headers.forEach((key, idx) => {
         const raw = (r[idx] ?? '').trim();
+        const lowerRaw = raw.toLowerCase();
         if (raw === '') {
           obj[key] = null;
-        } else if (raw === 'true' || raw === 'false') {
-          obj[key] = raw === 'true';
-        } else if (/^-?\d+(\.\d+)?$/.test(raw) && raw.length < 15) {
+        } else if (lowerRaw === 'true' || lowerRaw === 'false') {
+          obj[key] = lowerRaw === 'true';
+        } else if (
+          /^-?\d+(\.\d+)?$/.test(raw) &&
+          raw.replace(/^-/, '').split('.')[0].length < 15 &&
+          !/^-?0\d/.test(raw)
+        ) {
           obj[key] = Number(raw);
         } else {
           obj[key] = r[idx] ?? '';

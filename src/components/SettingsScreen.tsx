@@ -1659,6 +1659,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="search"
                 value={settingsSearchQuery}
                 onChange={(e) => setSettingsSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && matchedItems.length > 0) {
+                    e.preventDefault();
+                    handleJumpToSearchHit(matchedItems[0]);
+                  }
+                }}
                 placeholder={lang === 'tr' ? 'Ayar ara…' : 'Search settings…'}
                 aria-label={lang === 'tr' ? 'Ayar ara…' : 'Search settings…'}
                 className="morph-search-clean min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
@@ -1668,7 +1674,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="button"
                   onClick={() => setSettingsSearchQuery('')}
                   aria-label={t('Clear', lang)}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1684,25 +1690,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       : 'No results — try another keyword'}
                   </p>
                 ) : (
-                  matchedItems.map((entry) => (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      onClick={() => handleJumpToSearchHit(entry)}
-                      className="flex min-h-[48px] w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-[var(--inset)]"
-                    >
-                      <span className="min-w-0 flex-1 break-normal text-xs font-semibold text-[var(--ink)]">
-                        <span className="font-bold text-[var(--accent-text)]">
-                          {lang === 'tr' ? entry.tabLabelTr : entry.tabLabelEn}
-                        </span>
-                        <span aria-hidden="true" className="mx-1.5 text-[var(--muted)]">
-                          ›
-                        </span>
-                        <span>{lang === 'tr' ? entry.titleTr : entry.titleEn}</span>
+                  <>
+                    <div className="flex items-center justify-between bg-[var(--inset)]/70 px-4 py-2 text-[11px] font-semibold text-[var(--muted)]">
+                      <span>
+                        {lang === 'tr'
+                          ? `${matchedItems.length} eşleşen ayar`
+                          : `${matchedItems.length} matching settings`}
                       </span>
-                      <ChevronRight className="h-4 w-4 shrink-0 text-[var(--muted)]" />
-                    </button>
-                  ))
+                      <span>{lang === 'tr' ? 'Gitmek için dokun' : 'Tap to jump'}</span>
+                    </div>
+                    {matchedItems.map((entry) => (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        onClick={() => handleJumpToSearchHit(entry)}
+                        className="flex min-h-[48px] w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-[var(--inset)]"
+                      >
+                        <span className="min-w-0 flex-1 break-normal text-xs font-semibold text-[var(--ink)]">
+                          <span className="font-bold text-[var(--accent-text)]">
+                            {lang === 'tr' ? entry.tabLabelTr : entry.tabLabelEn}
+                          </span>
+                          <span aria-hidden="true" className="mx-1.5 text-[var(--muted)]">
+                            ›
+                          </span>
+                          <span>{lang === 'tr' ? entry.titleTr : entry.titleEn}</span>
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-[var(--accent-soft)] px-2 py-1 text-[11px] font-bold text-[var(--accent-text)]">
+                          {lang === 'tr' ? 'Git' : 'Go'}
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </span>
+                      </button>
+                    ))}
+                  </>
                 )}
               </div>
             )}

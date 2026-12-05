@@ -1098,16 +1098,17 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={lang === 'tr' ? 'Dosya ara…' : 'Search files…'}
-                className="morph-search-clean min-h-[40px] w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-9 pr-8 text-xs text-[var(--ink)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
+                aria-label={lang === 'tr' ? 'Dosya ara…' : 'Search files…'}
+                className="morph-search-clean min-h-[44px] w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-9 pr-11 text-xs text-[var(--ink)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label={t('Clear', lang)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-[var(--muted)] hover:text-[var(--ink)]"
+                  className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-[var(--muted)] hover:text-[var(--ink)]"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4" />
                 </button>
               )}
             </div>
@@ -1116,7 +1117,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKind)}
               aria-label={lang === 'tr' ? 'Sırala' : 'Sort'}
-              className="min-h-[40px] shrink-0 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              className="min-h-[44px] shrink-0 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             >
               <option value="newest">{lang === 'tr' ? 'En Yeni' : 'Newest'}</option>
               <option value="oldest">{lang === 'tr' ? 'En Eski' : 'Oldest'}</option>

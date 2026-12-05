@@ -197,8 +197,13 @@ export async function runLocalTool(
         for (let i = 0; i < files.length; i++) {
           checkAbort();
           onProgress(i / files.length, files[i].name);
-          const blob = await optimizeOrStripPdfBlob(files[i].file);
-          outputs.push({name: `${files[i].baseName}-optimized.pdf`, blob});
+          const optimized = await optimizeOrStripPdfBlob(files[i].file);
+          const didShrink = files[i].size > 0 && optimized.size < files[i].size;
+          const blob = didShrink ? optimized : files[i].file;
+          outputs.push({
+            name: `${files[i].baseName}${didShrink ? '-optimized' : '-unchanged'}.pdf`,
+            blob,
+          });
         }
       } else {
         const opts = options.kind === 'compress' ? options : {kind: 'compress' as const, quality: 82};
@@ -212,7 +217,13 @@ export async function runLocalTool(
             opts.maxDim,
             opts.targetPercent
           );
-          outputs.push({name: `${files[i].baseName}-compressed.${format}`, blob});
+          const sameFmt = format.toLowerCase() === files[i].ext.toLowerCase();
+          const didShrink = files[i].size > 0 && blob.size < files[i].size;
+          const finalBlob = sameFmt && !didShrink ? files[i].file : blob;
+          outputs.push({
+            name: `${files[i].baseName}${sameFmt && !didShrink ? '-unchanged' : '-compressed'}.${format}`,
+            blob: finalBlob,
+          });
         }
       }
       break;
@@ -585,9 +596,12 @@ export async function runLocalTool(
     case 'PDF_OPTIMIZE': {
       onProgress(0.35, files[0].name);
       const optimized = await optimizeOrStripPdfBlob(files[0].file);
-      const blob =
-        files[0].size > 0 && optimized.size >= files[0].size ? files[0].file : optimized;
-      outputs.push({name: `${files[0].baseName}-optimized.pdf`, blob});
+      const didShrink = files[0].size > 0 && optimized.size < files[0].size;
+      const blob = didShrink ? optimized : files[0].file;
+      outputs.push({
+        name: `${files[0].baseName}${didShrink ? '-optimized' : '-unchanged'}.pdf`,
+        blob,
+      });
       break;
     }
 

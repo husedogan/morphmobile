@@ -190,7 +190,12 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
           decodeAudioBlob(file),
           readId3Tags(file, file.name),
         ]);
-        if (cancelled) return;
+        if (cancelled) {
+          if (tags.coverDataUrl && tags.coverDataUrl.startsWith('blob:')) {
+            URL.revokeObjectURL(tags.coverDataUrl);
+          }
+          return;
+        }
         setBuffer(decoded);
         setPeaks(extractWaveformPeaks(decoded, 1040));
         setWaveZoom(1);
@@ -199,7 +204,12 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         setMuteStart(decoded.duration * 0.35);
         setMuteEnd(decoded.duration * 0.5);
         setPlayhead(0);
-        setId3(tags);
+        setId3((prev) => {
+          if (prev.coverDataUrl && prev.coverDataUrl !== tags.coverDataUrl && prev.coverDataUrl.startsWith('blob:')) {
+            URL.revokeObjectURL(prev.coverDataUrl);
+          }
+          return tags;
+        });
       } catch (e) {
         if (!cancelled) {
           setErrorMsg(
@@ -711,10 +721,24 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     }
   };
 
+  useEffect(() => {
+    const currentUrl = id3.coverDataUrl;
+    return () => {
+      if (currentUrl && currentUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(currentUrl);
+      }
+    };
+  }, [id3.coverDataUrl]);
+
   const handlePickCover = async (f: File) => {
     const bytes = new Uint8Array(await f.arrayBuffer());
     const url = URL.createObjectURL(f);
-    setId3((prev) => ({...prev, coverBytes: bytes, coverMime: f.type || 'image/jpeg', coverDataUrl: url}));
+    setId3((prev) => {
+      if (prev.coverDataUrl && prev.coverDataUrl !== url && prev.coverDataUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(prev.coverDataUrl);
+      }
+      return {...prev, coverBytes: bytes, coverMime: f.type || 'image/jpeg', coverDataUrl: url};
+    });
   };
 
   if (!open) return null;

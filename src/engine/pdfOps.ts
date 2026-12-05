@@ -164,23 +164,26 @@ export async function splitPdfBlobs(
     }
   }
 
+  const validChunks = chunks
+    .map((group) => group.filter((p) => p >= 1 && p <= total).map((p) => p - 1))
+    .filter((indices) => indices.length > 0);
+  if (validChunks.length === 0) throw new Error('No pages matched those ranges.');
+
   const outputs: Array<{name: string; blob: Blob}> = [];
-  for (let idx = 0; idx < chunks.length; idx++) {
-    const validIndices = chunks[idx].filter((p) => p >= 1 && p <= total).map((p) => p - 1);
-    if (validIndices.length === 0) continue;
+  for (let idx = 0; idx < validChunks.length; idx++) {
+    const validIndices = validChunks[idx];
     const partDoc = await PDFDocument.create();
     const pages = await partDoc.copyPages(src, validIndices);
     pages.forEach((p) => partDoc.addPage(p));
     const bytes = await partDoc.save();
-    const suffix = chunks.length === 1 ? 'part' : `part-${idx + 1}`;
+    const suffix = validChunks.length === 1 ? 'part' : `part-${idx + 1}`;
     outputs.push({
       name: `${baseName}-${suffix}.pdf`,
       blob: new Blob([new Uint8Array(bytes)], {type: 'application/pdf'}),
     });
-    onProgress?.((idx + 1) / chunks.length);
+    onProgress?.((idx + 1) / validChunks.length);
   }
 
-  if (outputs.length === 0) throw new Error('No pages matched those ranges.');
   return outputs;
 }
 
