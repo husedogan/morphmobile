@@ -180,6 +180,7 @@ async function getFFmpeg(onStatus?: (msg: string) => void): Promise<FFmpeg> {
             return [c, w, wk];
           });
           await ffmpeg.load({coreURL, wasmURL, workerURL});
+          console.info('[QA-DIAG] ffmpeg-mt loaded (crossOriginIsolated=true)');
           ffmpegInstance = ffmpeg;
           return ffmpeg;
         } catch {

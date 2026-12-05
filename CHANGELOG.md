@@ -1,10 +1,16 @@
 # Sürüm Geçmişi
 
-## [Unreleased] — QA regresyon sağlamlaştırma
-- **Oturum taslağı genişletme (`C-1` · `sessionDraftDb.ts`):** Taslak boyut sınırları büyütüldü (tekil 120 MB → 500 MB, toplam 150 MB → 1 GB); boyutu sınırı aşan bir dosya atlandığında kalan küçük dosyalar da kaydediliyor (`break` → `continue`); ilk kayıtta `navigator.storage.persist()` ile kalıcı depolama talep ediliyor.
-- **Markdown→PDF bellek güvenliği (`L-5` · `pdfProExtras.ts`):** Sayfalar artık tek tek yakınıp gömülüyor ve tuval belleği hemen serbest bırakılıyor; uzun belgelerde tüm sayfa görüntüleri aynı anda bellekte tutulmuyor. Türkçe/Unicode karakter sadakati korunur (metin raster olduğu için seçilemez; seçilebilir metin için gömülü Unicode TTF gerekir).
-- **Video ters çevirme (`L-13` · `ffmpegOps.ts`):** 20 sn üzerindeki kliplerde sessiz kırpma yerine çıktı adı `-reversed-20s.mp4` olarak işaretleniyor.
-- **Not (`H-1`):** `@ffmpeg/core-mt` yalnızca `crossOriginIsolated` + `SharedArrayBuffer` ortamında etkinleşir; Android WebView yerel sunucusu COOP/COEP göndermediğinden cihazda çok iş parçacıklı yol pasiftir ve gerçek hızlanma native katman işi gerektirir.
+## [1.3.39] — Beta
+- **Android WebView & Web COOP/COEP + Çok İş Parçacıklı FFmpeg (`R-1 / H-1` · `prepare-android.mjs`, `server.ts`, `ffmpegOps.ts`):**
+  - Android `MainActivity` `BridgeWebViewClient` katmanında `https://localhost` yanıtlarına `Cross-Origin-Opener-Policy: same-origin` ve `Cross-Origin-Embedder-Policy: credentialless` başlıkları enjekte edilerek cihaz WebView'ında `crossOriginIsolated` + `SharedArrayBuffer` → `@ffmpeg/core-mt` etkinleştirildi.
+  - Express SPA sunucusunda (`/api/*` hariç) aynı COOP/COEP başlıkları eklendi.
+- **Markdown→PDF Seçilebilir Türkçe Unicode Metin (`L-5` · `pdfProExtras.ts`, `DocumentViewerModal.tsx`, `public/fonts/DejaVuSans.ttf`, `vite.config.ts`):**
+  - Gömülü OFL `DejaVuSans.ttf` + `@pdf-lib/fontkit` ile Markdown→PDF çıktıları artık gerçek **seçilebilir ve aranabilir vektörel metin** (`ğ, Ğ, ü, Ü, ş, Ş, ı, İ, ö, Ö, ç, Ç` tam destekli) olarak üretiliyor; yükleme hatası durumunda bellek sınırlı sayfa-sayfa tuval yedeği korunuyor.
+- **Oturum & NLE Taslağı Sağlamlaştırma (`C-1` · `sessionDraftDb.ts`, `VideoEditor.tsx`):**
+  - Taslak boyut sınırları 500 MB tekil / 1 GB toplam olarak genişletildi, `break` → `continue` ve `navigator.storage.persist()` eklendi.
+  - Aktif NLE zaman çizelgesi taslağı IndexedDB'ye 1.5 sn debounce + `visibilitychange`/`pagehide` flush ile kaydedilip soğuk başlangıçta geri yükleniyor; kullanıcı *"Kaydetmeden Çık"* veya *"Kaydet & Çık"* seçtiğinde taslak temizleniyor.
+- **Video Ters Çevirme (`L-13` · `ffmpegOps.ts`):** 20 sn üzerindeki kliplerde sessiz kırpma yerine çıktı adı `-reversed-20s.mp4` olarak işaretleniyor.
+- **Depo Temizliği:** Birleştirilmiş 4 eski uzak dal (`fix/qa-regressions-v1.3.37`, `feat/c1-nle-draft-recovery`, `fix/qa-open-findings`, `qa/video-fixes`) temizlendi.
 
 ## [1.3.37] — Beta
 - **Kalıcı Oturum Taslağı & Bellek Koruması (`C-1` · `sessionDraftDb.ts`, `App.tsx`, `filmstripEngine.ts`, `ffmpegOps.ts`):**

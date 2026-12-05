@@ -1,3 +1,4 @@
+import fontkit from '@pdf-lib/fontkit';
 import {
   PDFCheckBox,
   PDFDocument,
@@ -7,6 +8,27 @@ import {
   StandardFonts,
   rgb,
 } from 'pdf-lib';
+
+let cachedUnicodeTtfBytes: Uint8Array | null = null;
+
+async function loadBundledUnicodeTtf(): Promise<Uint8Array | null> {
+  if (cachedUnicodeTtfBytes) return cachedUnicodeTtfBytes;
+  if (typeof fetch === 'undefined') return null;
+  try {
+    const base =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : '';
+    const resp = await fetch(`${base}/fonts/DejaVuSans.ttf`);
+    if (!resp.ok) return null;
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    if (buf.byteLength < 10_000) return null;
+    cachedUnicodeTtfBytes = buf;
+    return buf;
+  } catch {
+    return null;
+  }
+}
 
 export interface PdfSpaceAuditResult {
   pageCount: number;
@@ -143,9 +165,85 @@ export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string)
   const pageW = 595.28;
   const pageH = 841.89;
 
-  // Render via high-DPI Canvas in browser/WebView so Turkish & Unicode characters (ğ, ş, ı, İ, ö, ü, ç) are preserved faithfully.
-  // Each page is embedded as soon as it is finished and its canvas released, so long documents never keep
-  // every page bitmap in memory at once (prevents WASM/heap OOM on device).
+  // Primary path: real selectable & searchable vector Unicode text using bundled OFL TTF + @pdf-lib/fontkit
+  const ttfBytes = await loadBundledUnicodeTtf();
+  if (ttfBytes) {
+    try {
+      doc.registerFontkit(fontkit);
+      const unicodeFont = await doc.embedFont(ttfBytes, {subset: false});
+      const margin = 48;
+      const maxWidth = pageW - margin * 2;
+      let page = doc.addPage([pageW, pageH]);
+      let y = pageH - margin;
+
+      const ensureSpace = (needed: number) => {
+        if (y - needed < margin) {
+          page = doc.addPage([pageW, pageH]);
+          y = pageH - margin;
+        }
+      };
+
+      const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+      for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed) {
+          y -= 10;
+          continue;
+        }
+        const isH1 = trimmed.startsWith('# ');
+        const isH2 = trimmed.startsWith('## ');
+        const isH3 = trimmed.startsWith('### ');
+        const isBullet = trimmed.startsWith('- ') || trimmed.startsWith('* ');
+
+        const clean = trimmed
+          .replace(/^#{1,3}\s+/, '')
+          .replace(/\*\*(.*?)\*\*/g, '$1')
+          .replace(/`(.*?)`/g, '$1');
+
+        const size = isH1 ? 18 : isH2 ? 14 : isH3 ? 12 : 10.5;
+        const lineHeight = size * 1.45;
+        const color = isH1 || isH2 ? rgb(0.06, 0.08, 0.12) : rgb(0.14, 0.16, 0.2);
+
+        const words = (isBullet ? `• ${clean.slice(2)}` : clean).split(/\s+/);
+        let current = '';
+        for (const word of words) {
+          const candidate = current ? `${current} ${word}` : word;
+          if (unicodeFont.widthOfTextAtSize(candidate, size) > maxWidth && current) {
+            ensureSpace(lineHeight);
+            page.drawText(current, {
+              x: margin,
+              y,
+              size,
+              font: unicodeFont,
+              color,
+            });
+            y -= lineHeight;
+            current = word;
+          } else {
+            current = candidate;
+          }
+        }
+        if (current) {
+          ensureSpace(lineHeight);
+          page.drawText(current, {
+            x: margin,
+            y,
+            size,
+            font: unicodeFont,
+            color,
+          });
+          y -= lineHeight + (isH1 ? 6 : isH2 ? 4 : 1);
+        }
+      }
+
+      const saved = await doc.save();
+      return new Blob([saved.buffer as ArrayBuffer], {type: 'application/pdf'});
+    } catch {
+      // Fall back to memory-bounded Canvas rasterization below if fontkit/TTF fails
+    }
+  }
+
+  // Fallback path: page-by-page high-DPI Canvas rasterization (releases each canvas immediately after embed)
   if (typeof document !== 'undefined') {
     const scale = 2;
     const cw = Math.round(pageW * scale);

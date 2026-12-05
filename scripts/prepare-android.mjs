@@ -655,19 +655,25 @@ public class MorphDownloadService extends Service {
 `;
   fs.writeFileSync(proguardRulesPath, proguardContent, 'utf8');
 
-  // Patch MainActivity.java to register MorphEnginesPlugin, disable native scrollbars, and forward hardware Back to SPA
+  // Patch MainActivity.java to register MorphEnginesPlugin, enable COOP/COEP for @ffmpeg/core-mt, disable native scrollbars, and forward hardware Back to SPA
   if (
     !mainActivityContent.includes('MorphEnginesPlugin') ||
     !mainActivityContent.includes('setVerticalScrollBarEnabled') ||
-    !mainActivityContent.includes('morphNativeBack')
+    !mainActivityContent.includes('morphNativeBack') ||
+    !mainActivityContent.includes('Cross-Origin-Opener-Policy')
   ) {
     const updatedMain = `package ${appPkg};
 
 import android.os.Bundle;
 import android.view.View;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
+import java.util.HashMap;
+import java.util.Map;
 
 public class MainActivity extends BridgeActivity {
     @Override
@@ -679,6 +685,26 @@ public class MainActivity extends BridgeActivity {
             wv.setVerticalScrollBarEnabled(false);
             wv.setHorizontalScrollBarEnabled(false);
             wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            wv.setWebViewClient(new BridgeWebViewClient(this.bridge) {
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    WebResourceResponse resp = super.shouldInterceptRequest(view, request);
+                    if (resp != null && request != null && request.getUrl() != null) {
+                        String host = request.getUrl().getHost();
+                        if ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host)) {
+                            Map<String, String> headers = new HashMap<>();
+                            if (resp.getResponseHeaders() != null) {
+                                headers.putAll(resp.getResponseHeaders());
+                            }
+                            headers.put("Cross-Origin-Opener-Policy", "same-origin");
+                            headers.put("Cross-Origin-Embedder-Policy", "credentialless");
+                            headers.put("Cross-Origin-Resource-Policy", "cross-origin");
+                            resp.setResponseHeaders(headers);
+                        }
+                    }
+                    return resp;
+                }
+            });
         }
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
