@@ -2284,40 +2284,40 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           <span className="text-xs font-semibold text-[var(--ink)]">
                             {lang === 'tr' ? 'İç Tasarım' : 'Inner Icon'}
                           </span>
-                          {activeDisplayLabel && (
-                            <span
-                              className={`text-[11px] font-bold ${
-                                isAutoInner ? 'text-sky-400' : 'text-[var(--accent-text)]'
-                              }`}
-                            >
-                              {activeDisplayLabel}
-                            </span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          aria-pressed={isAutoInner}
-                          onClick={() =>
-                            onChangePrefs((p) => ({
-                              ...p,
-                              wheelIconStyle: activeOuterId,
-                              wheelInnerStyle: 'auto',
-                              expWheelShape: null,
-                            }))
-                          }
-                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors active:scale-[0.96] ${
-                            isAutoInner
-                              ? 'border-sky-400/80 bg-sky-400/15 text-sky-400 shadow-xs'
-                              : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-sky-400/45 hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              isAutoInner ? 'bg-sky-400' : 'bg-current opacity-45'
+                          <button
+                            type="button"
+                            aria-pressed={isAutoInner}
+                            onClick={() =>
+                              onChangePrefs((p) => ({
+                                ...p,
+                                wheelIconStyle: activeOuterId,
+                                wheelInnerStyle: 'auto',
+                                expWheelShape: null,
+                              }))
+                            }
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[10.5px] font-bold transition-colors active:scale-[0.96] ${
+                              isAutoInner
+                                ? 'border-sky-400/80 bg-sky-400/15 text-sky-400 shadow-xs'
+                                : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-sky-400/45 hover:text-[var(--ink)]'
                             }`}
-                          />
-                          <span>{lang === 'tr' ? 'Otomatik' : 'Auto'}</span>
-                        </button>
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                isAutoInner ? 'bg-sky-400' : 'bg-current opacity-45'
+                              }`}
+                            />
+                            <span>{lang === 'tr' ? 'Otomatik' : 'Auto'}</span>
+                          </button>
+                        </div>
+                        {activeDisplayLabel && (
+                          <span
+                            className={`text-[11px] font-bold ${
+                              isAutoInner ? 'text-sky-400' : 'text-[var(--accent-text)]'
+                            }`}
+                          >
+                            {activeDisplayLabel}
+                          </span>
+                        )}
                       </div>
                       <div className="grid grid-cols-5 gap-1.5">
                         {WHEEL_INNER_STYLES.map((core) => {

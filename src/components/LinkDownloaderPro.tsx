@@ -1994,7 +1994,6 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               ]
             : []),
         ];
-        if (modeTabs.length <= 1) return null;
         return (
           <MorphTabBar
             ariaLabel={isTr ? 'İndirici modları' : 'Downloader modes'}
