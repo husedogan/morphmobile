@@ -3282,6 +3282,48 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <span className="morph-switch-thumb" />
                 </span>
               </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefs.expDlErrorAdvisor !== false}
+                data-active={prefs.expDlErrorAdvisor !== false ? 'true' : 'false'}
+                onClick={() =>
+                  onChangePrefs((p) => ({
+                    ...p,
+                    expDlErrorAdvisor: p.expDlErrorAdvisor === false,
+                  }))
+                }
+                className="morph-setting-row flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      prefs.expDlErrorAdvisor !== false
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="break-normal text-xs font-bold text-[var(--ink)]">
+                      {lang === 'tr' ? 'Hata & Yedek Motor Danışmanı' : 'Engine Error Advisor'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                      {lang === 'tr'
+                        ? 'İndirme motoru hata verdiğinde nedeni açıklayıp yedek motor önerir.'
+                        : 'Explains errors and suggests fallback engines when a download fails.'}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className="morph-switch shrink-0"
+                  data-checked={prefs.expDlErrorAdvisor !== false ? 'true' : 'false'}
+                >
+                  <span className="morph-switch-thumb" />
+                </span>
+              </button>
             </div>
 
             <div className="mt-3 grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--line)]/55 sm:grid-cols-3">
@@ -3429,51 +3471,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
                 );
               })()}
-
-              {/* Engine Error Advisor (moved from Experimental) */}
-              <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={prefs.expDlErrorAdvisor !== false}
-                  data-active={prefs.expDlErrorAdvisor !== false ? 'true' : 'false'}
-                  onClick={() =>
-                    onChangePrefs((p) => ({
-                      ...p,
-                      expDlErrorAdvisor: p.expDlErrorAdvisor === false,
-                    }))
-                  }
-                  className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <span
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                        prefs.expDlErrorAdvisor !== false
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'bg-[var(--surface)] text-[var(--muted)]'
-                      }`}
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="break-normal text-xs font-bold text-[var(--ink)]">
-                        {lang === 'tr' ? 'Hata & Yedek Motor Danışmanı' : 'Engine Error Advisor'}
-                      </p>
-                      <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                        {lang === 'tr'
-                          ? 'İndirme motoru hata verdiğinde nedeni açıklayıp yedek motor önerir.'
-                          : 'Explains errors and suggests fallback engines when a download fails.'}
-                      </p>
-                    </div>
-                  </div>
-                  <span
-                    className="morph-switch shrink-0"
-                    data-checked={prefs.expDlErrorAdvisor !== false ? 'true' : 'false'}
-                  >
-                    <span className="morph-switch-thumb" />
-                  </span>
-                </button>
-              </div>
             </div>
           </SettingsAccordionCard>
 
