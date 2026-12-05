@@ -1,5 +1,17 @@
 # Sürüm Geçmişi
 
+## [1.3.37] — Beta
+- **Kalıcı Oturum Taslağı & Bellek Koruması (`C-1` · `sessionDraftDb.ts`, `App.tsx`, `filmstripEngine.ts`, `ffmpegOps.ts`):**
+  - Seçili dosyalar IndexedDB (`morph_session_draft_v1`) üzerine otomatik kaydedilip arka plana geçişte (`visibilitychange`/`pagehide`) anında flush edilir; süreç öldürülüp yeniden açıldığında seçili dosyalar geri yüklenir ve *"Kurtarılan taslak yüklendi"* bildirimi gösterilir.
+  - Filmstrip önbellek sınırı (`260 → 120`) ve ölçeği düşürüldü; FFmpeg WASM işçisi 45 sn boşta kaldığında otomatik sonlandırılarak RAM serbest bırakılır.
+- **FFmpeg Çok İş Parçacıklı Yükseltme & Hızlı Ses Ayıklama (`H-1` · `ffmpegOps.ts`, `vite.config.ts`):**
+  - `SharedArrayBuffer` + `crossOriginIsolated` ortamlarında `@ffmpeg/core-mt` otomatik yüklenir (`COOP/COEP credentialless` başlıkları eklendi).
+  - Video→ses çıkarımında `-discard:v all` ile video karelerinin gereksiz çözülmesi atlanır.
+- **QA Audit Kapanışları (`M-2..M-12`, `L-2..L-13`, `O-1`/`O-2`):**
+  - **Ses & Video:** `audio_join` sample-rate/kanal normalizasyonu, `video_join` ortak çözünürlük/fps + sessiz klip ses kanalı, `audio_normalize` `loudnorm=I=-14` + giriş biçimini koruma, `audio_speed` gerçek örnekleme hızı tespiti, `audio_channels` geçersiz değer reddi, ID3 kapak `URL.revokeObjectURL` sızıntı temizliği, TR/EN FFmpeg hata mesajları, `video_mute` güvenli kodlama, `video_reverse` bellek koruması, `video_boomerang` özel süre desteği, `estimateOutputFileSizeBytes` çözünürlük ölçekleme düzeltmesi.
+  - **PDF & Ofis:** Döndürülmüş PDF sayfalarında doğru açılı annotasyon yakımı + gerçek hata raporlama, Markdown→PDF Türkçe karakter (`ğ, ş, ı, İ, ö, ü, ç`) koruması, `PDF_SPLIT` ardışık numaralandırma, PDF form dropdown/radio + `flatten` hata raporlama, metinsiz XLSX/ODS/PPTX mojibake koruması, `doc_to_html` ODS/XLS tablo desteği, XLSX boolean/error hücre koruması, 15+ haneli kimliklerin string korunması, küçülmeyen çıktılarda `-unchanged` etiketleme.
+  - **UI & Native:** Tüm arama alanlarında tek `×`, Ayarlar aramasında sonuç sayısı + `"Git"` CTA + `Enter` desteği, `44×44 px` erişilebilir dokunma hedefleri, `POST_NOTIFICATIONS` isteminin oturumlar arası kalıcı tek seferlik kontrolü ve çakışan indirmelerde okunabilir `(2)` adlandırması.
+
 ## [1.3.35] — Beta
 - **Video Editör Gerçek Kırpma Kilidi, Bağlı Ses & Akıcı Zaman Çizelgesi Zoom (`VideoEditor.tsx`, `MultiTrackTimeline.tsx`, `videoTimelineEngine.ts`):**
   - Bölünen/kırpılan kliplerin sınırları kilitlenerek dışa sürüklemede kesilen sahnelerin geri gelmesi tamamen önlendi; oynatma kırpılmış klip bitiminde 60fps `rAF` korumasıyla tam duruyor ve ses klibi ayrıca seçilmediği sürece video ile senkron kırpılıyor.
