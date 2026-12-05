@@ -1884,8 +1884,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   className="min-h-[40px] rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]/60 whitespace-nowrap"
                 >
                   {showAllThemes
-                    ? lang === 'tr' ? 'Daralt' : 'Less'
-                    : lang === 'tr' ? `Tümü (${THEME_PRESETS.length})` : `All (${THEME_PRESETS.length})`}
+                    ? lang === 'tr' ? 'Daralt' : 'Collapse'
+                    : lang === 'tr' ? 'Genişlet' : 'Expand'}
                 </button>
               </div>
             </div>
@@ -2346,7 +2346,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 isManualSelected
                                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                                   : isAutoMatched
-                                    ? 'border-sky-400/85 bg-sky-400/15 text-sky-400 ring-1 ring-sky-400/30'
+                                    ? 'border-dashed border-sky-400/90 bg-sky-400/15 text-sky-400 ring-1 ring-sky-400/25'
                                     : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                               }`}
                             >
@@ -3594,38 +3594,73 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </div>
               </div>
 
-              <div className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
-                {DOWNLOAD_SHIELD_MODULES.map((mod) => {
-                  const enabled = isDownloadShieldOn(prefs, mod.key);
-                  return (
-                    <button
-                      key={mod.key}
-                      type="button"
-                      role="switch"
-                      aria-checked={enabled}
-                      onClick={() =>
-                        onChangePrefs((p) => ({
-                          ...p,
-                          [mod.key]: !isDownloadShieldOn(p, mod.key),
-                        }))
-                      }
-                      className="flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface)]/50"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold leading-snug text-[var(--ink)]">
-                          {lang === 'tr' ? mod.titleTr : mod.titleEn}
-                        </p>
-                        <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                          {lang === 'tr' ? mod.descTr : mod.descEn}
-                        </p>
-                      </div>
-                      <span className="morph-switch shrink-0" data-checked={enabled ? 'true' : 'false'}>
-                        <span className="morph-switch-thumb" />
+              {(
+                [
+                  {
+                    phase: 1 as const,
+                    titleTr: 'Koruma & Erişim',
+                    titleEn: 'Protection & Access',
+                  },
+                  {
+                    phase: 2 as const,
+                    titleTr: 'Yakalama & Birleştirme',
+                    titleEn: 'Capture & Muxing',
+                  },
+                  {
+                    phase: 3 as const,
+                    titleTr: 'Kararlılık & Kurtarma',
+                    titleEn: 'Reliability & Recovery',
+                  },
+                ] as const
+              ).map((group) => {
+                const items = DOWNLOAD_SHIELD_MODULES.filter((m) => m.phase === group.phase);
+                if (items.length === 0) return null;
+                const onCount = items.filter((m) => isDownloadShieldOn(prefs, m.key)).length;
+                return (
+                  <div key={group.phase} className="space-y-1.5">
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-[11px] font-bold text-[var(--muted)]">
+                        {lang === 'tr' ? group.titleTr : group.titleEn}
                       </span>
-                    </button>
-                  );
-                })}
-              </div>
+                      <span className="font-mono-num text-[10px] font-semibold text-[var(--muted)]">
+                        {onCount}/{items.length}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                      {items.map((mod) => {
+                        const enabled = isDownloadShieldOn(prefs, mod.key);
+                        return (
+                          <button
+                            key={mod.key}
+                            type="button"
+                            role="switch"
+                            aria-checked={enabled}
+                            onClick={() =>
+                              onChangePrefs((p) => ({
+                                ...p,
+                                [mod.key]: !isDownloadShieldOn(p, mod.key),
+                              }))
+                            }
+                            className="flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface)]/50"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-bold leading-snug text-[var(--ink)]">
+                                {lang === 'tr' ? mod.titleTr : mod.titleEn}
+                              </p>
+                              <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                                {lang === 'tr' ? mod.descTr : mod.descEn}
+                              </p>
+                            </div>
+                            <span className="morph-switch shrink-0" data-checked={enabled ? 'true' : 'false'}>
+                              <span className="morph-switch-thumb" />
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </SettingsAccordionCard>
 
