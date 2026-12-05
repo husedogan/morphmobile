@@ -93,7 +93,7 @@ export const DEFAULT_PREFS: Prefs = {
   expDlQualitySheet: true,
   expDlErrorAdvisor: true,
   expJobFloatingDefault: false,
-  expSettingsSearch: false,
+  expSettingsSearch: true,
   expJobDetailedMetrics: false,
   expJobDetailLevel: 'standard',
   expProDownloader: false,
@@ -144,7 +144,7 @@ export function loadPrefs(): Prefs {
     const expJobFloatingDefault = parsed.jobFloatingDefaultOffV1
       ? Boolean(parsed.expJobFloatingDefault)
       : false;
-    const expSettingsSearch = Boolean(parsed.expSettingsSearch);
+    const expSettingsSearch = parsed.expSettingsSearch !== false;
     const isAccidental8 =
       Array.isArray(parsed.mainWheelItems) &&
       parsed.mainWheelItems.length === ACCIDENTAL_8_SLICE_DEFAULT.length &&

@@ -519,6 +519,13 @@ export const SettingsDownloadsExtra: React.FC<{
         <div className="space-y-3">
           <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
             <ToggleRow
+              icon={<Sparkles className="h-3.5 w-3.5" />}
+              title={isTr ? 'Platform Tanıma' : 'Platform Detect'}
+              desc={isTr ? 'Yapıştırılan bağlantının platformunu ve türünü simgeyle otomatik göster' : 'Automatically detect platform and media type with icon'}
+              checked={prefs.expDlSmartDetect !== false}
+              onToggle={() => onChangePrefs((p) => ({...p, expDlSmartDetect: p.expDlSmartDetect === false}))}
+            />
+            <ToggleRow
               icon={<Eye className="h-3.5 w-3.5" />}
               title={isTr ? 'Otomatik Canlı Önizleme Kartı' : 'Auto Live Preview Card'}
               desc={isTr ? 'Link yapıştırıldığında kapak, başlık ve tahmini boyutu otomatik getir' : 'Fetch cover, title & size estimate automatically on URL paste'}
@@ -1164,6 +1171,19 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               {isTr ? 'Mobil Arayüz & Sinema Çarkı' : 'Mobile UI & Cinema Wheel'}
             </p>
             <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+              <ToggleRow
+                icon={<Film className="h-3.5 w-3.5" />}
+                title={isTr ? 'PiP Ses Miksajı (V2–V5)' : 'PiP Audio Mix (V2–V5)'}
+                desc={
+                  isTr
+                    ? 'Susturulmamış V2–V5 PiP kliplerinin seslerini zaman çizelgesi konumuna göre ana sese miksler.'
+                    : 'Mixes audio from unmuted V2–V5 PiP clips into the final export at their exact timeline offsets.'
+                }
+                checked={prefs.expExportPipAudio !== false}
+                onToggle={() =>
+                  onChangePrefs((p) => ({...p, expExportPipAudio: p.expExportPipAudio === false}))
+                }
+              />
               <ToggleRow
                 icon={<Film className="h-3.5 w-3.5" />}
                 title={isTr ? 'Katlanan Armadillo Sinema Çarkı' : 'Armadillo Fold Cinema Wheel'}

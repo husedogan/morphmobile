@@ -1387,8 +1387,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </button>
       </div>
 
-      {/* Optional Experimental Settings Search Bar (Ş12) */}
-      {prefs.expSettingsSearch && (() => {
+      {/* Settings Search Bar (enabled by default; toggleable in Appearance -> Interface) */}
+      {prefs.expSettingsSearch !== false && (() => {
         const searchRegistry: SettingsSearchItem[] = [
           {
             id: 'appearance-lang-mode',
@@ -1426,10 +1426,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             tab: 'appearance',
             tabLabelTr: 'Görünüm',
             tabLabelEn: 'Appearance',
-            titleTr: 'Arayüz Ölçeği, Köşe Yumuşaklığı & Titreşim',
-            titleEn: 'UI Scale, Corner Softness & Haptics',
-            keywordsTr: 'ölçek yazı boyutu köşe yumuşaklığı hareket azaltma titreşim görünüm',
-            keywordsEn: 'scale font size corner softness reduced motion haptics appearance',
+            titleTr: 'Arayüz Ölçeği, Sesler, Aurora & Arama',
+            titleEn: 'UI Scale, Sounds, Aurora & Search',
+            keywordsTr: 'ölçek yazı boyutu köşe yumuşaklığı hareket azaltma titreşim dokunma sesleri aurora ortam ışığı arama sekme geçiş basılı tut görünüm',
+            keywordsEn: 'scale font size corner softness reduced motion haptics touch sounds aurora search tab transition hold customize appearance',
             accordionKey: 'appearance-interface',
           },
           {
@@ -2684,6 +2684,188 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </div>
             </div>
 
+            {/* Stepped Expanded Job Detail Selector (Standart / Ayrıntılı; Teknik unlocked via 070420 Admin Panel) */}
+            {(() => {
+              const technicalUnlocked = Boolean(prefs.devJobTechnicalMode);
+              const rawJobDetailLevel = prefs.expJobDetailLevel as string | undefined;
+              const activeJobDetailLevel: ExpJobDetailLevel =
+                technicalUnlocked && rawJobDetailLevel === 'technical'
+                  ? 'technical'
+                  : rawJobDetailLevel === 'detailed' ||
+                      rawJobDetailLevel === 'technical' ||
+                      (!rawJobDetailLevel && prefs.expJobDetailedMetrics)
+                    ? 'detailed'
+                    : 'standard';
+              return (
+                <div className="mt-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Activity className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                      <span className="text-[11px] font-bold text-[var(--ink)]">
+                        {lang === 'tr' ? 'İşlem Penceresi Detayı' : 'Progress Card Detail'}
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-medium text-[var(--muted)]">
+                      {lang === 'tr' ? 'Kademeli görünüm' : 'Stepped display'}
+                    </span>
+                  </div>
+                  <div
+                    className={`grid gap-1.5 ${
+                      technicalUnlocked ? 'grid-cols-3' : 'grid-cols-2'
+                    }`}
+                  >
+                    {(
+                      [
+                        {
+                          id: 'standard' as const,
+                          labelTr: 'Standart',
+                          labelEn: 'Standard',
+                          descTr: 'Sade yüzde',
+                          descEn: 'Clean %',
+                          Icon: Gauge,
+                        },
+                        {
+                          id: 'detailed' as const,
+                          labelTr: 'Ayrıntılı',
+                          labelEn: 'Detailed',
+                          descTr: 'Aşama, hız & süre',
+                          descEn: 'Stages, speed & ETA',
+                          Icon: BarChart3,
+                        },
+                        ...(technicalUnlocked
+                          ? [
+                              {
+                                id: 'technical' as const,
+                                labelTr: 'Teknik',
+                                labelEn: 'Technical',
+                                descTr: 'Kod & Motor',
+                                descEn: 'Code & Trace',
+                                Icon: Terminal,
+                              },
+                            ]
+                          : []),
+                      ] as const
+                    ).map((lvl) => {
+                      const active = activeJobDetailLevel === lvl.id;
+                      const LevelIcon = lvl.Icon;
+                      return (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            onChangePrefs((p) => ({
+                              ...p,
+                              expJobDetailLevel: lvl.id,
+                              expJobDetailedMetrics: lvl.id !== 'standard',
+                            }))
+                          }
+                          className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-1.5 text-center transition-all active:scale-[0.98] ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                              : 'border-[var(--line)] bg-[var(--surface)]/70 text-[var(--ink)] hover:border-[var(--accent)]/40'
+                          }`}
+                        >
+                          <LevelIcon
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                            }`}
+                          />
+                          <span className="break-normal text-[11px] font-bold leading-tight">
+                            {lang === 'tr' ? lvl.labelTr : lvl.labelEn}
+                          </span>
+                          <span
+                            className={`text-[10px] leading-tight ${
+                              active ? 'text-[var(--ink)]/75' : 'text-[var(--muted)]'
+                            }`}
+                          >
+                            {lang === 'tr' ? lvl.descTr : lvl.descEn}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Tab Bar Expanding Transition Design Picker + Live Interactive Preview */}
+            {(() => {
+              const activeTabTr: ExpTabTransitionPref = prefs.expTabTransition ?? 'instant';
+              const activeTabTrMeta =
+                EXP_TAB_TRANSITIONS.find((it) => it.id === activeTabTr) ?? EXP_TAB_TRANSITIONS[0];
+              const previewOrder = ['appearance', 'studio', 'downloads', 'system'] as const;
+              return (
+                <div className="mt-3 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+                      <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      {lang === 'tr' ? 'Sekme Geçiş Tasarımı' : 'Tab Transition Design'}
+                    </span>
+                    <span className="text-[11px] font-semibold text-[var(--accent-text)]">
+                      {lang === 'tr' ? activeTabTrMeta.labelTr : activeTabTrMeta.labelEn}
+                    </span>
+                  </div>
+                  <p className="mb-2.5 text-[10.5px] leading-snug text-[var(--muted)]">
+                    {lang === 'tr'
+                      ? 'Ayarlar, Kitaplık ve panel sekme çubuklarındaki genişleme animasyonunu seç.'
+                      : 'Choose the expanding animation for Settings, Library, and panel tab bars.'}
+                  </p>
+                  <div className="mb-2.5 rounded-xl border border-[var(--line)]/70 bg-[var(--paper)]/55 p-2">
+                    <MorphTabBar
+                      expandAllOnWide={false}
+                      ariaLabel={lang === 'tr' ? 'Sekme geçiş önizlemesi' : 'Tab transition preview'}
+                      transitionMode={activeTabTr}
+                      activeId={expTabPreviewId}
+                      onChange={setExpTabPreviewId}
+                      items={[
+                        {id: 'appearance', label: lang === 'tr' ? 'Görünüm' : 'Look', Icon: Palette},
+                        {id: 'studio', label: lang === 'tr' ? 'Stüdyo' : 'Studio', Icon: Layers},
+                        {id: 'downloads', label: lang === 'tr' ? 'İndirme' : 'Downloads', Icon: Download},
+                        {id: 'system', label: lang === 'tr' ? 'Sistem' : 'System', Icon: Smartphone},
+                      ]}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                    {EXP_TAB_TRANSITIONS.map((trOpt) => {
+                      const isSel = activeTabTr === trOpt.id;
+                      return (
+                        <button
+                          key={trOpt.id}
+                          type="button"
+                          aria-pressed={isSel}
+                          onClick={() => {
+                            onChangePrefs((p) => ({
+                              ...p,
+                              expTabTransition: trOpt.id,
+                            }));
+                            const idx = previewOrder.indexOf(expTabPreviewId);
+                            setExpTabPreviewId(previewOrder[(idx + 1) % previewOrder.length]);
+                          }}
+                          className={`flex min-h-[48px] flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left transition active:scale-[0.98] ${
+                            isSel
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                              : 'border-[var(--line)] bg-[var(--surface)]/65 text-[var(--ink)] hover:border-[var(--accent)]/40'
+                          }`}
+                        >
+                          <span className="break-normal text-[11px] font-bold leading-tight">
+                            {lang === 'tr' ? trOpt.labelTr : trOpt.labelEn}
+                          </span>
+                          <span
+                            className={`mt-0.5 text-[10px] leading-tight ${
+                              isSel ? 'text-[var(--ink)]/75' : 'text-[var(--muted)]'
+                            }`}
+                          >
+                            {lang === 'tr' ? trOpt.tagTr : trOpt.tagEn}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Clean Hairline-Divided Toggles List with Tinted Icon Badges */}
             <div className="mt-4 divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
               <button
@@ -2740,6 +2922,217 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
                 </div>
                 <span className="morph-switch shrink-0" data-checked={hapticsEnabled ? 'true' : 'false'}>
+                  <span className="morph-switch-thumb" />
+                </span>
+              </button>
+
+              {(() => {
+                const soundsOn = Boolean(prefs.expUiSounds);
+                const activeSoundProfile: UiSoundProfilePref = prefs.expUiSoundProfile || 'mechanical';
+                return (
+                  <div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={soundsOn}
+                      data-active={soundsOn ? 'true' : 'false'}
+                      onClick={() =>
+                        onChangePrefs((p) => {
+                          const next = !Boolean(p.expUiSounds);
+                          if (next) previewUiTouchSound(p.expUiSoundProfile || 'mechanical');
+                          return {...p, expUiSounds: next};
+                        })
+                      }
+                      className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                            soundsOn
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'bg-[var(--surface)] text-[var(--muted)]'
+                          }`}
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="break-normal text-xs font-bold text-[var(--ink)]">
+                            {lang === 'tr' ? 'Dokunma Sesleri' : 'Tactile Touch Sounds'}
+                          </p>
+                          <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                            {lang === 'tr'
+                              ? 'Düğmelere, sekmelere ve anahtarlara dokunduğunda çevrimdışı ses verir.'
+                              : 'Synthesizes offline touch feedback sounds on taps and switches.'}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="morph-switch shrink-0" data-checked={soundsOn ? 'true' : 'false'}>
+                        <span className="morph-switch-thumb" />
+                      </span>
+                    </button>
+                    {soundsOn && (
+                      <div className="border-t border-[var(--line)]/45 bg-[var(--paper)]/45 px-3.5 py-3">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+                            <Volume2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                            {lang === 'tr' ? 'Ses Modeli' : 'Sound Model'}
+                          </span>
+                          <span className="text-[10px] font-medium text-[var(--muted)]">
+                            {lang === 'tr' ? 'Dokunarak dinle' : 'Tap to preview'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                          {UI_SOUND_PROFILES.map((model) => {
+                            const isSel = activeSoundProfile === model.id;
+                            return (
+                              <button
+                                key={model.id}
+                                type="button"
+                                data-sound-preview="true"
+                                aria-pressed={isSel}
+                                onClick={() => {
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    expUiSoundProfile: model.id,
+                                  }));
+                                  previewUiTouchSound(model.id);
+                                }}
+                                className={`flex min-h-[48px] flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left transition active:scale-[0.98] ${
+                                  isSel
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                                    : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
+                                }`}
+                              >
+                                <span className="break-normal text-[11px] font-bold leading-tight">
+                                  {lang === 'tr' ? model.labelTr : model.labelEn}
+                                </span>
+                                <span
+                                  className={`mt-0.5 text-[10px] leading-tight ${
+                                    isSel ? 'text-[var(--ink)]/75' : 'text-[var(--muted)]'
+                                  }`}
+                                >
+                                  {lang === 'tr' ? model.tagTr : model.tagEn}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(prefs.expAmbientAurora)}
+                data-active={prefs.expAmbientAurora ? 'true' : 'false'}
+                onClick={() =>
+                  onChangePrefs((p) => ({...p, expAmbientAurora: !p.expAmbientAurora}))
+                }
+                className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      prefs.expAmbientAurora
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="break-normal text-xs font-bold text-[var(--ink)]">
+                      {lang === 'tr' ? 'Ortam Işığı (Aurora)' : 'Ambient Aurora Glow'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                      {lang === 'tr'
+                        ? 'Arka planda seçili Morph temanın renkleriyle süzülen yumuşak ortam ışığı ekler.'
+                        : 'Adds a gentle ambient glow in the background tinted to your active Morph theme.'}
+                    </p>
+                  </div>
+                </div>
+                <span className="morph-switch shrink-0" data-checked={prefs.expAmbientAurora ? 'true' : 'false'}>
+                  <span className="morph-switch-thumb" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefs.expSettingsSearch !== false}
+                data-active={prefs.expSettingsSearch !== false ? 'true' : 'false'}
+                onClick={() =>
+                  onChangePrefs((p) => ({...p, expSettingsSearch: p.expSettingsSearch === false}))
+                }
+                className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      prefs.expSettingsSearch !== false
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="break-normal text-xs font-bold text-[var(--ink)]">
+                      {lang === 'tr' ? 'Ayarlarda Arama' : 'Search in Settings'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                      {lang === 'tr'
+                        ? 'Ayarlar üstünde arama kutusu gösterir; tüm sekmelerdeki ayarları isimle bulur.'
+                        : 'Shows a search box at the top of Settings to find any control across all tabs.'}
+                    </p>
+                  </div>
+                </div>
+                <span className="morph-switch shrink-0" data-checked={prefs.expSettingsSearch !== false ? 'true' : 'false'}>
+                  <span className="morph-switch-thumb" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(prefs.expWheelCenterHoldCustomize)}
+                data-active={prefs.expWheelCenterHoldCustomize ? 'true' : 'false'}
+                onClick={() =>
+                  onChangePrefs((p) => ({
+                    ...p,
+                    expWheelCenterHoldCustomize: !p.expWheelCenterHoldCustomize,
+                  }))
+                }
+                className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      prefs.expWheelCenterHoldCustomize
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="break-normal text-xs font-bold text-[var(--ink)]">
+                      {lang === 'tr' ? 'Basılı Tutarak Özelleştir' : '3s Hold to Customize'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                      {lang === 'tr'
+                        ? 'Özelleştir butonunu gizler; çarkın ortasına 3 sn basılı tutarak özelleştirirsin.'
+                        : 'Hides the Customize button; hold the center Morph hub for 3 seconds to customize.'}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className="morph-switch shrink-0"
+                  data-checked={prefs.expWheelCenterHoldCustomize ? 'true' : 'false'}
+                >
                   <span className="morph-switch-thumb" />
                 </span>
               </button>
@@ -3283,6 +3676,51 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
                 );
               })()}
+
+              {/* Engine Error Advisor (moved from Experimental) */}
+              <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.expDlErrorAdvisor !== false}
+                  data-active={prefs.expDlErrorAdvisor !== false ? 'true' : 'false'}
+                  onClick={() =>
+                    onChangePrefs((p) => ({
+                      ...p,
+                      expDlErrorAdvisor: p.expDlErrorAdvisor === false,
+                    }))
+                  }
+                  className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                        prefs.expDlErrorAdvisor !== false
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'bg-[var(--surface)] text-[var(--muted)]'
+                      }`}
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="break-normal text-xs font-bold text-[var(--ink)]">
+                        {lang === 'tr' ? 'Hata & Yedek Motor Danışmanı' : 'Engine Error Advisor'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                        {lang === 'tr'
+                          ? 'İndirme motoru hata verdiğinde nedeni açıklayıp yedek motor önerir.'
+                          : 'Explains errors and suggests fallback engines when a download fails.'}
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className="morph-switch shrink-0"
+                    data-checked={prefs.expDlErrorAdvisor !== false ? 'true' : 'false'}
+                  >
+                    <span className="morph-switch-thumb" />
+                  </span>
+                </button>
+              </div>
             </div>
           </SettingsAccordionCard>
 
@@ -4164,17 +4602,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {/* 1. NEW BETA ENGINE FEATURES */}
           {(() => {
             const engineBetaItems = [
-              {
-                key: 'expExportPipAudio' as const,
-                Icon: Film,
-                defaultOn: true,
-                titleTr: 'PiP Ses Miksajı (V2–V5)',
-                titleEn: 'PiP Audio Mix (V2–V5)',
-                descTr:
-                  'Susturulmamış V2–V5 PiP kliplerinin seslerini zaman çizelgesi konumuna göre ana sese miksler.',
-                descEn:
-                  'Mixes audio from unmuted V2–V5 PiP clips into the final export at their exact timeline offsets.',
-              },
               {
                 key: 'expExportOverlapNormalVideo' as const,
                 Icon: Layers,
@@ -5209,16 +5636,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   'Shows folder names next to folder icons in the Library folder bar instead of icon-only.',
               },
               {
-                key: 'expAmbientAurora' as const,
-                Icon: Sparkles,
-                titleTr: 'Ortam Işığı (Aurora)',
-                titleEn: 'Ambient Aurora Glow',
-                descTr:
-                  'Arka planda seçili Morph temanın renkleriyle yavaşça nefes alıp süzülen yumuşak ortam ışığı katmanı ekler.',
-                descEn:
-                  'Adds a gentle, slow-drifting ambient glow in the background tinted dynamically to your active Morph theme.',
-              },
-              {
                 key: 'expTerminal' as const,
                 Icon: Terminal,
                 titleTr: 'Morph Terminali',
@@ -5227,16 +5644,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   'Üst çubuğa etkileşimli komut satırı (ve Ctrl+` kısayolu) ekler. Komutlarla uygulamayı doğrudan kontrol edebilirsin.',
                 descEn:
                   'Adds an interactive command shell to the top bar (and Ctrl+` shortcut) to control tools, themes, and downloads via CLI.',
-              },
-              {
-                key: 'expUiSounds' as const,
-                Icon: Volume2,
-                titleTr: 'Dokunma Sesleri',
-                titleEn: 'Tactile Touch Sounds',
-                descTr:
-                  'Düğmelere, sekmelere ve anahtarlara dokunduğunda çevrimdışı ses verir. 6 farklı ses modeli seçebilirsin.',
-                descEn:
-                  'Synthesizes offline touch feedback sounds on taps and switches with 6 selectable sound models.',
               },
               {
                 key: 'expVideoExtraTimecodes' as const,
@@ -5267,16 +5674,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn: 'Keeps the top-bar Settings gear continuously rotating.',
               },
               {
-                key: 'expWheelCenterHoldCustomize' as const,
-                Icon: SlidersHorizontal,
-                titleTr: 'Basılı Tutarak Özelleştir',
-                titleEn: '3s Hold to Customize',
-                descTr:
-                  'Özelleştir butonunu gizler; çarkın ortasına veya başlatıcıda m amblemine 3 saniye basılı tutarak özelleştirirsin.',
-                descEn:
-                  'Hides the Customize button; hold the center Morph hub for 3 seconds to customize.',
-              },
-              {
                 key: 'expBottomNavSettings' as const,
                 Icon: Settings,
                 titleTr: 'Alt Çubukta Ayarlar',
@@ -5296,19 +5693,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Restores duplicate range sliders above the segmented buttons for UI Scale and Corner Radius.',
               },
-              {
-                key: 'expSettingsSearch' as const,
-                Icon: Search,
-                titleTr: 'Ayarlarda Arama',
-                titleEn: 'Search in Settings',
-                descTr:
-                  'Ayarlar üstünde bir arama kutusu açar; tüm sekmelerdeki ayarları isimle bulur.',
-                descEn:
-                  'Opens a search box at the top of Settings to find any control across all tabs.',
-              },
             ] as const;
             const activeUiCount = uiExpItems.filter((it) => Boolean(prefs[it.key])).length;
-            const activeSoundProfile: UiSoundProfilePref = prefs.expUiSoundProfile || 'mechanical';
             return (
               <SettingsAccordionCard
                 settingId="experimental-ui"
@@ -5346,9 +5732,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               ...p,
                               [item.key]: nextVal,
                             }));
-                            if (item.key === 'expUiSounds' && nextVal) {
-                              previewUiTouchSound(activeSoundProfile);
-                            }
                             if (item.key === 'expDedicatedStorageTab') {
                               onShowToast?.(
                                 nextVal
@@ -5387,140 +5770,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           </span>
                         </button>
 
-                        {item.key === 'expUiSounds' && checked && (
-                          <div className="border-t border-[var(--line)]/45 bg-[var(--paper)]/45 px-3.5 py-3">
-                            <div className="mb-2 flex items-center justify-between gap-2">
-                              <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
-                                <Volume2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                                {lang === 'tr' ? 'Ses Modeli' : 'Sound Model'}
-                              </span>
-                              <span className="text-[10px] font-medium text-[var(--muted)]">
-                                {lang === 'tr' ? 'Dokunarak dinle' : 'Tap to preview'}
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                              {UI_SOUND_PROFILES.map((model) => {
-                                const isSel = activeSoundProfile === model.id;
-                                return (
-                                  <button
-                                    key={model.id}
-                                    type="button"
-                                    data-sound-preview="true"
-                                    aria-pressed={isSel}
-                                    onClick={() => {
-                                      onChangePrefs((p) => ({
-                                        ...p,
-                                        expUiSoundProfile: model.id,
-                                      }));
-                                      previewUiTouchSound(model.id);
-                                    }}
-                                    className={`flex min-h-[48px] flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left transition active:scale-[0.98] ${
-                                      isSel
-                                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
-                                    }`}
-                                  >
-                                    <span className="break-normal text-[11px] font-bold leading-tight">
-                                      {lang === 'tr' ? model.labelTr : model.labelEn}
-                                    </span>
-                                    <span
-                                      className={`mt-0.5 text-[10px] leading-tight ${
-                                        isSel ? 'text-[var(--ink)]/75' : 'text-[var(--muted)]'
-                                      }`}
-                                    >
-                                      {lang === 'tr' ? model.tagTr : model.tagEn}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
                       </div>
                     );
                   })}
                 </div>
-
-                {/* Tab Bar Expanding Transition Design Picker + Live Interactive Preview */}
-                {(() => {
-                  const activeTabTr: ExpTabTransitionPref = prefs.expTabTransition ?? 'instant';
-                  const activeTabTrMeta =
-                    EXP_TAB_TRANSITIONS.find((it) => it.id === activeTabTr) ?? EXP_TAB_TRANSITIONS[0];
-                  const previewOrder = ['appearance', 'studio', 'downloads', 'system'] as const;
-                  return (
-                    <div className="mt-3 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
-                          <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-                          {lang === 'tr' ? 'Sekme Geçiş Tasarımı' : 'Tab Transition Design'}
-                        </span>
-                        <span className="text-[11px] font-semibold text-[var(--accent-text)]">
-                          {lang === 'tr' ? activeTabTrMeta.labelTr : activeTabTrMeta.labelEn}
-                        </span>
-                      </div>
-
-                      <p className="mb-2.5 text-[10.5px] leading-snug text-[var(--muted)]">
-                        {lang === 'tr'
-                          ? 'Ayarlar, Kitaplık ve panel sekme çubuklarındaki genişleme animasyonunu seç.'
-                          : 'Choose the expanding animation for Settings, Library, and panel tab bars.'}
-                      </p>
-
-                      {/* Live Interactive Preview Bar (always previews mobile expand animation) */}
-                      <div className="mb-2.5 rounded-xl border border-[var(--line)]/70 bg-[var(--paper)]/55 p-2">
-                        <MorphTabBar
-                          expandAllOnWide={false}
-                          ariaLabel={lang === 'tr' ? 'Sekme geçiş önizlemesi' : 'Tab transition preview'}
-                          transitionMode={activeTabTr}
-                          activeId={expTabPreviewId}
-                          onChange={setExpTabPreviewId}
-                          items={[
-                            {id: 'appearance', label: lang === 'tr' ? 'Görünüm' : 'Look', Icon: Palette},
-                            {id: 'studio', label: lang === 'tr' ? 'Stüdyo' : 'Studio', Icon: Layers},
-                            {id: 'downloads', label: lang === 'tr' ? 'İndirme' : 'Downloads', Icon: Download},
-                            {id: 'system', label: lang === 'tr' ? 'Sistem' : 'System', Icon: Smartphone},
-                          ]}
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                        {EXP_TAB_TRANSITIONS.map((trOpt) => {
-                          const isSel = activeTabTr === trOpt.id;
-                          return (
-                            <button
-                              key={trOpt.id}
-                              type="button"
-                              aria-pressed={isSel}
-                              onClick={() => {
-                                onChangePrefs((p) => ({
-                                  ...p,
-                                  expTabTransition: trOpt.id,
-                                }));
-                                const idx = previewOrder.indexOf(expTabPreviewId);
-                                setExpTabPreviewId(previewOrder[(idx + 1) % previewOrder.length]);
-                              }}
-                              className={`flex min-h-[48px] flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left transition active:scale-[0.98] ${
-                                isSel
-                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                                  : 'border-[var(--line)] bg-[var(--surface)]/65 text-[var(--ink)] hover:border-[var(--accent)]/40'
-                              }`}
-                            >
-                              <span className="break-normal text-[11px] font-bold leading-tight">
-                                {lang === 'tr' ? trOpt.labelTr : trOpt.labelEn}
-                              </span>
-                              <span
-                                className={`mt-0.5 text-[10px] leading-tight ${
-                                  isSel ? 'text-[var(--ink)]/75' : 'text-[var(--muted)]'
-                                }`}
-                              >
-                                {lang === 'tr' ? trOpt.tagTr : trOpt.tagEn}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })()}
               </SettingsAccordionCard>
             );
           })()}
@@ -5575,47 +5828,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               modSponsorBlock,
               modSubCookie,
             ].filter(Boolean).length;
-
-            const uiLayoutSwitches = [
-              {
-                key: 'expJobFloatingDefault' as const,
-                Icon: PanelBottom,
-                defaultOn: false,
-                titleTr: 'Yüzen İlerleme Kapsülü',
-                titleEn: 'Floating Progress Capsule',
-                descTr: 'Varsayılan Alt bar yerine sürüklenebilir kapsül kullanır',
-                descEn: 'Use draggable floating capsule instead of default bottom bar',
-              },
-              {
-                key: 'expDlSmartDetect' as const,
-                Icon: Sparkles,
-                defaultOn: true,
-                titleTr: 'Platform Tanıma',
-                titleEn: 'Platform Detect',
-                descTr: 'Platform ve türü simgeyle göster',
-                descEn: 'Show platform & format icon',
-              },
-              {
-                key: 'expDlErrorAdvisor' as const,
-                Icon: ShieldCheck,
-                defaultOn: true,
-                titleTr: 'Hata & Yedek Motor',
-                titleEn: 'Engine Error Advisor',
-                descTr: 'Hata durumunda yedek motor öner',
-                descEn: 'Suggest fallback engines on error',
-              },
-            ] as const;
-
-            const technicalUnlocked = Boolean(prefs.devJobTechnicalMode);
-            const rawJobDetailLevel = prefs.expJobDetailLevel as string | undefined;
-            const activeJobDetailLevel: ExpJobDetailLevel =
-              technicalUnlocked && rawJobDetailLevel === 'technical'
-                ? 'technical'
-                : rawJobDetailLevel === 'detailed' ||
-                    rawJobDetailLevel === 'technical' ||
-                    (!rawJobDetailLevel && prefs.expJobDetailedMetrics)
-                  ? 'detailed'
-                  : 'standard';
 
             const allUiModules = [
               {
@@ -5913,151 +6125,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     }))}
                   />
 
-                  {/* SECTION 1: GÖRÜNÜM & MODÜLLER (Progress Bar, Smart Detect, 8-Module Icon Grid) */}
+                  {/* SECTION 1: GÖRÜNÜM & MODÜLLER (8-Module Icon Grid) */}
                   {expDlBranch === 'layout' && (
                     <div className="space-y-3">
-                      <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
-                        {uiLayoutSwitches.map((item) => {
-                          const checked = item.defaultOn
-                            ? prefs[item.key] !== false
-                            : Boolean(prefs[item.key]);
-                          const CoreIcon = item.Icon;
-                          return (
-                            <button
-                              key={item.key}
-                              type="button"
-                              role="switch"
-                              aria-checked={checked}
-                              data-active={checked ? 'true' : 'false'}
-                              onClick={() =>
-                                onChangePrefs((p) => ({
-                                  ...p,
-                                  [item.key]: !checked,
-                                }))
-                              }
-                              className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
-                            >
-                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                <span
-                                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                                    checked
-                                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                                      : 'bg-[var(--surface)] text-[var(--muted)]'
-                                  }`}
-                                >
-                                  <CoreIcon className="h-4 w-4" />
-                                </span>
-                                <div className="min-w-0">
-                                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
-                                    {lang === 'tr' ? item.titleTr : item.titleEn}
-                                  </p>
-                                  <p className="mt-0.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
-                                    {lang === 'tr' ? item.descTr : item.descEn}
-                                  </p>
-                                </div>
-                              </div>
-                              <span
-                                className="morph-switch shrink-0"
-                                data-checked={checked ? 'true' : 'false'}
-                              >
-                                <span className="morph-switch-thumb" />
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Stepped Expanded Job Detail Selector (Standart / Ayrıntılı; Teknik unlocked via 070420 Admin Panel) */}
-                      <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
-                        <div className="mb-2 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <Activity className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                            <span className="text-[11px] font-bold text-[var(--ink)]">
-                              {lang === 'tr' ? 'İşlem Penceresi Detayı' : 'Progress Card Detail'}
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-medium text-[var(--muted)]">
-                            {lang === 'tr' ? 'Kademeli görünüm' : 'Stepped display'}
-                          </span>
-                        </div>
-                        <div
-                          className={`grid gap-1.5 ${
-                            technicalUnlocked ? 'grid-cols-3' : 'grid-cols-2'
-                          }`}
-                        >
-                          {(
-                            [
-                              {
-                                id: 'standard' as const,
-                                labelTr: 'Standart',
-                                labelEn: 'Standard',
-                                descTr: 'Sade yüzde',
-                                descEn: 'Clean %',
-                                Icon: Gauge,
-                              },
-                              {
-                                id: 'detailed' as const,
-                                labelTr: 'Ayrıntılı',
-                                labelEn: 'Detailed',
-                                descTr: 'Aşama, hız & süre',
-                                descEn: 'Stages, speed & ETA',
-                                Icon: BarChart3,
-                              },
-                              ...(technicalUnlocked
-                                ? [
-                                    {
-                                      id: 'technical' as const,
-                                      labelTr: 'Teknik',
-                                      labelEn: 'Technical',
-                                      descTr: 'Kod & Motor',
-                                      descEn: 'Code & Trace',
-                                      Icon: Terminal,
-                                    },
-                                  ]
-                                : []),
-                            ] as const
-                          ).map((lvl) => {
-                            const active = activeJobDetailLevel === lvl.id;
-                            const LevelIcon = lvl.Icon;
-                            return (
-                              <button
-                                key={lvl.id}
-                                type="button"
-                                aria-pressed={active}
-                                onClick={() =>
-                                  onChangePrefs((p) => ({
-                                    ...p,
-                                    expJobDetailLevel: lvl.id,
-                                    expJobDetailedMetrics: lvl.id !== 'standard',
-                                  }))
-                                }
-                                className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-1.5 text-center transition-all active:scale-[0.98] ${
-                                  active
-                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                                    : 'border-[var(--line)] bg-[var(--surface)]/70 text-[var(--ink)] hover:border-[var(--accent)]/40'
-                                }`}
-                              >
-                                <LevelIcon
-                                  className={`h-3.5 w-3.5 shrink-0 ${
-                                    active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                                  }`}
-                                />
-                                <span className="break-normal text-[11px] font-bold leading-tight">
-                                  {lang === 'tr' ? lvl.labelTr : lvl.labelEn}
-                                </span>
-                                <span
-                                  className={`text-[10px] leading-tight ${
-                                    active ? 'text-[var(--ink)]/75' : 'text-[var(--muted)]'
-                                  }`}
-                                >
-                                  {lang === 'tr' ? lvl.descTr : lvl.descEn}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
                       {/* 8-Tile Icon-First Modules Grid */}
                       <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
                         <div className="mb-2.5 flex items-center justify-between gap-2">
