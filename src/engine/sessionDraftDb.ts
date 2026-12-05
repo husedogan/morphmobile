@@ -1,11 +1,21 @@
 import {FileKind, PickedFile} from '../data/models';
+import {NleProjectState} from './videoTimelineEngine';
 
 const DRAFT_DB_NAME = 'morph_session_draft_v1';
 const DRAFT_DB_VERSION = 1;
 const DRAFT_STORE = 'draft';
 const ACTIVE_KEY = 'active';
+const ACTIVE_NLE_KEY = 'active_nle';
 const MAX_SINGLE_FILE_BYTES = 500 * 1024 * 1024;
 const MAX_TOTAL_DRAFT_BYTES = 1024 * 1024 * 1024;
+const NLE_DRAFT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+interface PersistedNleDraft {
+  key: string;
+  sourceKey: string;
+  savedAt: number;
+  state: NleProjectState;
+}
 
 interface PersistedDraftFile {
   id: string;
@@ -157,5 +167,67 @@ export async function loadSessionDraft(): Promise<{savedAt: number; files: Picke
     return {savedAt: record.savedAt, files: restored};
   } catch {
     return null;
+  }
+}
+
+export async function saveActiveNleDraft(
+  sourceKey: string,
+  state: NleProjectState
+): Promise<void> {
+  if (!sourceKey) return;
+  await requestPersistentStorageOnce();
+  try {
+    const db = await openDraftDb();
+    const record: PersistedNleDraft = {
+      key: ACTIVE_NLE_KEY,
+      sourceKey,
+      savedAt: Date.now(),
+      state,
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(DRAFT_STORE, 'readwrite');
+      tx.objectStore(DRAFT_STORE).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore quota or transient IDB errors
+  }
+}
+
+export async function loadActiveNleDraft(
+  sourceKey: string
+): Promise<{savedAt: number; state: NleProjectState} | null> {
+  if (!sourceKey) return null;
+  try {
+    const db = await openDraftDb();
+    const record = await new Promise<PersistedNleDraft | undefined>((resolve, reject) => {
+      const tx = db.transaction(DRAFT_STORE, 'readonly');
+      const req = tx.objectStore(DRAFT_STORE).get(ACTIVE_NLE_KEY);
+      req.onsuccess = () => resolve(req.result as PersistedNleDraft | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (!record || record.sourceKey !== sourceKey || !record.state) return null;
+    if (Date.now() - (record.savedAt || 0) > NLE_DRAFT_MAX_AGE_MS) return null;
+    return {savedAt: record.savedAt, state: record.state};
+  } catch {
+    return null;
+  }
+}
+
+export async function clearActiveNleDraft(): Promise<void> {
+  try {
+    const db = await openDraftDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(DRAFT_STORE, 'readwrite');
+      tx.objectStore(DRAFT_STORE).delete(ACTIVE_NLE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore storage errors
   }
 }
