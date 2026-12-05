@@ -652,18 +652,18 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     descEn: '4-wing star',
   },
   {
-    id: 'clover_badge',
-    titleTr: 'Yonca',
-    titleEn: 'Clover',
-    descTr: '4 yapraklı',
-    descEn: '4-lobe clover',
-  },
-  {
     id: 'seal_badge',
     titleTr: 'Mühür',
     titleEn: 'Seal',
     descTr: 'Dalgalı rozet',
     descEn: 'Scalloped badge',
+  },
+  {
+    id: 'clover_badge',
+    titleTr: 'Yonca',
+    titleEn: 'Clover',
+    descTr: '4 yapraklı',
+    descEn: '4-lobe clover',
   },
   {
     id: 'hex_tall',

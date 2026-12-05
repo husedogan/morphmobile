@@ -61,7 +61,7 @@ export function resolveAutoWheelInnerCore(
     case 'diamond':
       return 'diamond_core';
     case 'pill_dock':
-      return 'wheel_spokes';
+      return 'morph_m';
     case 'octa_shield':
       return 'halo_core';
     case 'blade_hex':
@@ -77,7 +77,7 @@ export function resolveAutoWheelInnerCore(
     case 'penta_crest':
       return 'polar_star';
     case 'seal_badge':
-      return 'pulse_core';
+      return 'polar_star';
     case 'hex_tall':
       return 'infinity_loop';
     case 'octa_star':
@@ -190,12 +190,25 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         innerOffsetY: 3.5,
       };
     case 'clover_badge': {
-      const verts = Array.from({length: 32}, (_, i) => {
-        const rad = (i * 11.25 * Math.PI) / 180;
-        const r = 39 + 9 * Math.cos(4 * rad);
+      // Exact outer envelope of 4 plump circular petals at 0°, 90°, 180°, 270°
+      const d = 22.5;
+      const rc = 24.5;
+      const lobes = [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2];
+      const verts = Array.from({length: 48}, (_, i) => {
+        const theta = (i * 7.5 * Math.PI) / 180;
+        let maxR = 0;
+        for (const phi of lobes) {
+          const diff = theta - phi;
+          const sinD = Math.sin(diff);
+          const disc = rc * rc - d * d * sinD * sinD;
+          if (disc >= 0) {
+            const r = d * Math.cos(diff) + Math.sqrt(disc);
+            if (r > maxR) maxR = r;
+          }
+        }
         return [
-          Number((50 + r * Math.cos(rad)).toFixed(1)),
-          Number((50 + r * Math.sin(rad)).toFixed(1)),
+          Number((50 + maxR * Math.cos(theta)).toFixed(1)),
+          Number((50 + maxR * Math.sin(theta)).toFixed(1)),
         ] as const;
       });
       return {
@@ -203,7 +216,7 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         polygonPoints: verts.map(([x, y]) => `${x},${y}`).join(' '),
         baseRotationDeg: 0,
         defaultBorderRadius: '0%',
-        innerScale: 0.86,
+        innerScale: 0.88,
         innerOffsetY: 0,
       };
     }
