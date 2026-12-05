@@ -48,7 +48,7 @@ export function resolveAutoWheelInnerCore(
     case 'compass':
       return 'polar_star';
     case 'hex':
-      return 'hex_core';
+      return 'pulse_core';
     default:
       break;
   }
@@ -57,13 +57,13 @@ export function resolveAutoWheelInnerCore(
     case 'wheel':
       return 'wheel_spokes';
     case 'squircle':
-      return 'grid_quad';
+      return 'pulse_core';
     case 'diamond':
       return 'diamond_core';
     case 'pill_dock':
       return 'wheel_spokes';
     case 'octa_shield':
-      return 'minimal_dot';
+      return 'vortex_core';
     case 'blade_hex':
       return 'turbine';
     case 'star_prism':
@@ -71,11 +71,13 @@ export function resolveAutoWheelInnerCore(
     case 'shield_crest':
       return 'diamond_core';
     case 'chamfer_box':
-      return 'grid_quad';
+      return 'pulse_core';
     case 'penta_crest':
       return 'polar_star';
+    case 'seal_badge':
+      return 'pulse_core';
     case 'hex_tall':
-      return 'hex_core';
+      return 'sparkles_core';
     case 'octa_star':
       return 'polar_star';
     case 'star_five':
@@ -83,11 +85,11 @@ export function resolveAutoWheelInnerCore(
     case 'star_six':
       return 'infinity_loop';
     case 'plus_cross':
-      return 'grid_quad';
+      return 'sparkles_core';
     case 'delta_tri':
       return 'diamond_core';
     default:
-      return 'minimal_dot';
+      return 'wheel_spokes';
   }
 }
 
@@ -100,6 +102,7 @@ export function isPolygonOuterShape(shape: WheelIconStylePref): boolean {
     s === 'shield_crest' ||
     s === 'chamfer_box' ||
     s === 'penta_crest' ||
+    s === 'seal_badge' ||
     s === 'hex_tall' ||
     s === 'octa_star' ||
     s === 'star_five' ||
@@ -156,6 +159,24 @@ export function getWheelOuterShapeGeometry(shape: WheelIconStylePref): WheelOute
         innerScale: 0.94,
         innerOffsetY: 0,
       };
+    case 'seal_badge': {
+      const verts = Array.from({length: 32}, (_, i) => {
+        const rad = (i * 11.25 * Math.PI) / 180;
+        const r = 42.5 + 5.5 * Math.cos(8 * rad);
+        return [
+          Number((50 + r * Math.cos(rad)).toFixed(1)),
+          Number((50 + r * Math.sin(rad)).toFixed(1)),
+        ] as const;
+      });
+      return {
+        clipPath: `polygon(${verts.map(([x, y]) => `${x}% ${y}%`).join(', ')})`,
+        polygonPoints: verts.map(([x, y]) => `${x},${y}`).join(' '),
+        baseRotationDeg: 0,
+        defaultBorderRadius: '0%',
+        innerScale: 0.88,
+        innerOffsetY: 0,
+      };
+    }
     case 'penta_crest':
       return {
         clipPath: 'polygon(50% 4%, 96% 37%, 78% 94%, 22% 94%, 4% 37%)',
@@ -386,6 +407,47 @@ export function renderWheelInnerCoreSvg(
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+        </>
+      );
+    case 'vortex_core':
+      return (
+        <>
+          {[0, 90, 180, 270].map((deg) => (
+            <path
+              key={deg}
+              d="M14 14 C 14 9.6, 17.6 7.4, 21.2 9.2"
+              stroke={tone}
+              strokeWidth="1.85"
+              strokeLinecap="round"
+              transform={`rotate(${deg} 14 14)`}
+            />
+          ))}
+          <circle cx="14" cy="14" r={2.0 + toothReveal * 0.4} fill={tone} />
+        </>
+      );
+    case 'pulse_core':
+      return (
+        <>
+          <line x1="6.4" y1="11.5" x2="6.4" y2="16.5" stroke={tone} strokeWidth="2.0" strokeLinecap="round" strokeOpacity="0.65" />
+          <line x1="10.2" y1="8.8" x2="10.2" y2="19.2" stroke={tone} strokeWidth="2.1" strokeLinecap="round" />
+          <line x1="14" y1="6.2" x2="14" y2="21.8" stroke={tone} strokeWidth="2.2" strokeLinecap="round" />
+          <line x1="17.8" y1="8.8" x2="17.8" y2="19.2" stroke={tone} strokeWidth="2.1" strokeLinecap="round" />
+          <line x1="21.6" y1="11.5" x2="21.6" y2="16.5" stroke={tone} strokeWidth="2.0" strokeLinecap="round" strokeOpacity="0.65" />
+        </>
+      );
+    case 'sparkles_core':
+      return (
+        <>
+          <path
+            d="M11.6 6.8 L13.2 11.8 L18.2 13.4 L13.2 15.0 L11.6 20.0 L10.0 15.0 L5.0 13.4 L10.0 11.8 Z"
+            fill={tone}
+          />
+          <path
+            d="M19.4 6.2 L20.2 8.4 L22.4 9.2 L20.2 10.0 L19.4 12.2 L18.6 10.0 L16.4 9.2 L18.6 8.4 Z"
+            fill={tone}
+            fillOpacity="0.88"
+          />
+          <circle cx="19.2" cy="18.6" r="1.3" fill={tone} fillOpacity="0.72" />
         </>
       );
     case 'compass_core':

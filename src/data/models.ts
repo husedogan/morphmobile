@@ -327,6 +327,7 @@ export type WheelIconStylePref =
   | 'shield_crest'
   | 'chamfer_box'
   | 'penta_crest'
+  | 'seal_badge'
   | 'hex_tall'
   | 'octa_star'
   | 'star_five'
@@ -348,6 +349,9 @@ export type WheelInnerStylePref =
   | 'gear_hub'
   | 'atom_core'
   | 'compass_core'
+  | 'vortex_core'
+  | 'pulse_core'
+  | 'sparkles_core'
   | 'polar_star'
   | 'hex_core'
   | 'diamond_core'
@@ -584,17 +588,17 @@ export interface WheelInnerStyleMeta {
 
 export const WHEEL_INNER_STYLES: readonly WheelInnerStyleMeta[] = [
   {id: 'auto', titleTr: 'Otomatik', titleEn: 'Auto'},
-  {id: 'minimal_dot', titleTr: 'Nokta', titleEn: 'Dot'},
+  {id: 'vortex_core', titleTr: 'Girdap', titleEn: 'Vortex'},
   {id: 'morph_m', titleTr: 'Morph', titleEn: 'Morph'},
   {id: 'wheel_spokes', titleTr: 'Çark', titleEn: 'Spokes'},
   {id: 'turbine', titleTr: 'Türbin', titleEn: 'Turbine'},
   {id: 'orbit', titleTr: 'Yörünge', titleEn: 'Orbit'},
   {id: 'compass_core', titleTr: 'Pusula', titleEn: 'Compass'},
   {id: 'polar_star', titleTr: 'Yıldız', titleEn: 'Spark'},
-  {id: 'hex_core', titleTr: 'Altıgen', titleEn: 'Hex'},
+  {id: 'pulse_core', titleTr: 'Dalga', titleEn: 'Pulse'},
   {id: 'diamond_core', titleTr: 'Elmas', titleEn: 'Gem'},
   {id: 'infinity_loop', titleTr: 'Sonsuz', titleEn: 'Loop'},
-  {id: 'grid_quad', titleTr: 'Kareler', titleEn: 'Grid'},
+  {id: 'sparkles_core', titleTr: 'Kıvılcım', titleEn: 'Sparkles'},
 ] as const;
 
 export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
@@ -655,11 +659,11 @@ export const WHEEL_OUTER_SHAPES: readonly WheelShapeMeta[] = [
     descEn: 'Shield crest',
   },
   {
-    id: 'penta_crest',
-    titleTr: 'Beşgen',
-    titleEn: 'Pentagon',
-    descTr: '5 köşeli',
-    descEn: '5-sided',
+    id: 'seal_badge',
+    titleTr: 'Mühür',
+    titleEn: 'Seal',
+    descTr: 'Dalgalı rozet',
+    descEn: 'Scalloped badge',
   },
   {
     id: 'hex_tall',
