@@ -1,5 +1,17 @@
 # Sürüm Geçmişi
 
+## [1.3.35] — Beta
+- **Video Editör Gerçek Kırpma Kilidi, Bağlı Ses & Akıcı Zaman Çizelgesi Zoom (`VideoEditor.tsx`, `MultiTrackTimeline.tsx`, `videoTimelineEngine.ts`):**
+  - Bölünen/kırpılan kliplerin sınırları kilitlenerek dışa sürüklemede kesilen sahnelerin geri gelmesi tamamen önlendi; oynatma kırpılmış klip bitiminde 60fps `rAF` korumasıyla tam duruyor ve ses klibi ayrıca seçilmediği sürece video ile senkron kırpılıyor.
+  - Video klibin sol/sağ tutamaçları kırpma yerine **`%25 – %800` (`0.25×`–`8×`)** akıcı zaman çizelgesi yakınlaştırma/uzaklaştırma kontrolüne bağlandı; üst süre cetveli uzaklaştırmada dahi ekranın tam genişliğinde ve sabit (`sticky`) kalarak mevcut zoom'a göre `HH:MM:SS` → `MM:SS` → salise → milisaniye (`MM:SS.mmm`) hassasiyetinde güncelleniyor.
+- **Teknik Telemetri Yeniden Tasarımı (`JobOverlay.tsx`):**
+  - Yönetici panelinden açılan teknik telemetri görünümü sadeleştirildi: hız, veri boyutu, geçen süre ve kalan süre tek düzenli özet kartında; motor, aşama kodu, HTTP durumu ve işlem kayıtları ise varsayılan kapalı, isteğe bağlı açılır **Teknik Ayrıntılar** bölümünde sunuluyor.
+- **Çift Katmanlı Yelpaze & Çark/Ayarlar Cilalaması (`ExperimentalToolLauncher.tsx`, `SettingsScreen.tsx`, `SettingsProTab.tsx`, `StudioScreen.tsx`, `wheelShapeGeometry.tsx`, `models.ts`):**
+  - Çift Katmanlı Yelpaze başlatıcıdaki `< 1/2 >` ikinci sayfa bölünmesi kaldırıldı; tüm alt araçlar tek yay üzerinde çakışmadan gösteriliyor.
+  - Dil seçici `TR / EN` olarak kısaltıldı; çark dış/iç ızgaraları 12 dengeli seçeneğe indirildi, yeni **Pusula** iç tasarımı eklendi ve Auto eşleşmeleri aktif ikonlarla güncellendi.
+  - **Ayarlarda Arama** varsayılan açık yapıldı; *Ortam Işığı (Aurora)*, *İşlem Penceresi Detayı*, *Platform Tanıma* ve *Hata & Yedek Motor Danışmanı* ilgili sekmelere taşındı, Deneysel'deki çift kapsül kopyası ile ana ekrandaki yedek Entegre Motorlar kartı kaldırıldı.
+- **Dokümantasyon:** `README.md` güncel İngilizce sürüme yenilendi, Türkçe `README.tr.md` eklendi ve geçici `GITHUB_AKTARIM.md` kaldırıldı.
+
 ## [1.3.33] — Beta
 - **Video Editör QA Düzeltmeleri (qa9 → qa20, `VideoEditor.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `ffmpegOps.ts`, `textFonts.ts`, `App.tsx`):**
   - **Geometri & Sündürme:** Kırp/uzat ve dışa aktarmada anamorf esneme giderildi (`scale=decrease + pad + setsar=1`, önizleme ve export ortak geometri/çözünürlük sınırı).

@@ -42,7 +42,6 @@ interface StudioScreenProps {
   updateInfo?: GithubUpdateInfo | null;
   checkingUpdate?: boolean;
   apkReadyOnDevice?: boolean;
-  showIntegratedEngines?: boolean;
   activeEngineAction?: 'update' | 'manage';
   activeEngineSegment?: 'ffmpeg' | 'office' | 'link' | null;
   onChangeEngineAction?: (action: 'update' | 'manage') => void;
@@ -81,7 +80,6 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
   updateInfo = null,
   checkingUpdate = false,
   apkReadyOnDevice = false,
-  showIntegratedEngines = false,
   activeEngineAction = 'update',
   activeEngineSegment = null,
   onChangeEngineAction,

@@ -3629,7 +3629,6 @@ export default function App() {
               updateInfo={updateInfo}
               checkingUpdate={checkingUpdate}
               apkReadyOnDevice={apkReadyOnDevice}
-              showIntegratedEngines={!isSimpleMode && Boolean(prefs.showIntegratedEngines)}
               activeEngineAction={prefs.lastEngineAction ?? 'update'}
               activeEngineSegment={prefs.lastEngineSegment ?? null}
               onChangeEngineAction={(action) =>
