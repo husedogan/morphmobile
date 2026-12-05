@@ -1487,9 +1487,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       )}
 
       {!simpleMode && (
-        <p className="mt-4 flex items-center gap-1.5 text-[11px] text-[var(--muted)] sm:text-xs">
-          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-          <span className="truncate">{t('OriginalSafeNote', lang)}</span>
+        <p className="mt-4 flex items-start gap-1.5 text-[11px] leading-snug text-[var(--muted)] sm:text-xs">
+          <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <span>{t('OriginalSafeNote', lang)}</span>
         </p>
       )}
 

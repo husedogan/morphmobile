@@ -2230,7 +2230,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             {rulerTicks.map((tk, idx) => (
               <span
                 key={idx}
-                className="pointer-events-none flex flex-col items-center gap-0.5 whitespace-nowrap"
+                className={`pointer-events-none flex flex-col items-center gap-0.5 whitespace-nowrap ${
+                  idx === 0 ? 'pl-3' : ''
+                }`}
               >
                 <span>{tk.label}</span>
                 <span className="h-1 w-px bg-white/25" />

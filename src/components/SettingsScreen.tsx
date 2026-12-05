@@ -2085,13 +2085,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         {t('WheelFabSectionTitle', lang)}
                       </h2>
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[10.5px] font-medium leading-snug text-[var(--muted)]">
-                        {[
-                          activeOuterMeta ? (lang === 'tr' ? activeOuterMeta.titleTr : activeOuterMeta.titleEn) : '',
-                          activeInnerMeta ? (lang === 'tr' ? activeInnerMeta.titleTr : activeInnerMeta.titleEn) : '',
-                          lang === 'tr' ? activeMenuStyleMeta.titleTr : activeMenuStyleMeta.titleEn,
-                        ]
-                          .filter(Boolean)
-                          .map((part, idx) => (
+                        {Array.from(
+                          new Set(
+                            [
+                              activeOuterMeta ? (lang === 'tr' ? activeOuterMeta.titleTr : activeOuterMeta.titleEn) : '',
+                              activeInnerMeta ? (lang === 'tr' ? activeInnerMeta.titleTr : activeInnerMeta.titleEn) : '',
+                              lang === 'tr' ? activeMenuStyleMeta.titleTr : activeMenuStyleMeta.titleEn,
+                            ].filter(Boolean)
+                          )
+                        ).map((part, idx) => (
                             <span key={`${part}-${idx}`} className="inline-flex items-center gap-1 whitespace-nowrap">
                               {idx > 0 && <span aria-hidden="true" className="opacity-55">·</span>}
                               <span>{part}</span>

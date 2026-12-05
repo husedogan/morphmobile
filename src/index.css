@@ -88,10 +88,11 @@ html.morph-studio-active .morph-app-header {
   border-color: transparent !important;
 }
 
-/* Lock background scroll while full-screen overlays or WheelMenu are open */
+/* Lock background scroll while full-screen overlays or WheelMenu are open without breaking sticky header */
 html.morph-overlay-active,
 html.morph-overlay-active body {
-  overflow: hidden !important;
+  overflow: clip !important;
+  overscroll-behavior: none !important;
 }
 
 html[data-ui-scale="compact"] {

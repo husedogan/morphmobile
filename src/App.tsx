@@ -714,6 +714,12 @@ export default function App() {
     };
   }, [hasDimmedOverlay]);
 
+  // Always start top-level tabs cleanly at scrollY=0 so sticky header never clips screen titles
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.scrollTo(0, 0);
+  }, [tab]);
+
   // Android / browser hardware Back button steps back layer-by-layer instead of exiting early (U-10, A-9)
   const overlayDepth =
     (tab !== 'studio' ? 1 : 0) +
