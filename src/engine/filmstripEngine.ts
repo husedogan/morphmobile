@@ -45,8 +45,8 @@ export interface FilmstripClipSpan {
   reversed?: boolean;
 }
 
-const MAX_CACHE_ENTRIES = 260;
-const THUMB_BASE_HEIGHT_PX = 64;
+const MAX_CACHE_ENTRIES = 120;
+const THUMB_BASE_HEIGHT_PX = 56;
 const NOTIFY_DEBOUNCE_MS = 65;
 const MAX_RETRY_ATTEMPTS = 2;
 
@@ -70,7 +70,7 @@ function getTargetThumbHeightPx(): number {
   const dpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
     ? window.devicePixelRatio
     : 2;
-  const scale = Math.min(2.5, Math.max(1.5, dpr));
+  const scale = Math.min(1.75, Math.max(1.25, dpr));
   return Math.round(THUMB_BASE_HEIGHT_PX * scale);
 }
 

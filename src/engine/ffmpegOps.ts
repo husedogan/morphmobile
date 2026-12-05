@@ -8,9 +8,39 @@ import {ASPECT_RATIO_VALUES, EXPORT_RESOLUTION_SHORT_EDGE, applyResolutionCap} f
 let ffmpegInstance: FFmpeg | null = null;
 let ffmpegLoading: Promise<FFmpeg> | null = null;
 let ffmpegJobQueue: Promise<unknown> = Promise.resolve();
+let ffmpegActiveJobs = 0;
+let ffmpegIdleTimer: ReturnType<typeof setTimeout> | null = null;
+const FFMPEG_IDLE_RELEASE_MS = 45_000;
+
+function scheduleFfmpegIdleRelease(): void {
+  if (ffmpegIdleTimer !== null) {
+    clearTimeout(ffmpegIdleTimer);
+    ffmpegIdleTimer = null;
+  }
+  if (ffmpegActiveJobs > 0) return;
+  ffmpegIdleTimer = setTimeout(() => {
+    ffmpegIdleTimer = null;
+    if (ffmpegActiveJobs === 0 && ffmpegInstance) {
+      terminateFFmpegInstance();
+    }
+  }, FFMPEG_IDLE_RELEASE_MS);
+}
 
 function enqueueFfmpegJob<T>(task: () => Promise<T>): Promise<T> {
-  const next = ffmpegJobQueue.then(task, task);
+  if (ffmpegIdleTimer !== null) {
+    clearTimeout(ffmpegIdleTimer);
+    ffmpegIdleTimer = null;
+  }
+  const wrapped = async (): Promise<T> => {
+    ffmpegActiveJobs += 1;
+    try {
+      return await task();
+    } finally {
+      ffmpegActiveJobs = Math.max(0, ffmpegActiveJobs - 1);
+      scheduleFfmpegIdleRelease();
+    }
+  };
+  const next = ffmpegJobQueue.then(wrapped, wrapped);
   ffmpegJobQueue = next.then(
     () => undefined,
     () => undefined

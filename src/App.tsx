@@ -74,6 +74,7 @@ import {
 } from './engine/linkMetadata';
 import {fileExtLower, isRichDocumentExt} from './engine/previewParsers';
 import {importMorphPackage} from './engine/projectStorage';
+import {loadSessionDraft, saveSessionDraft} from './engine/sessionDraftDb';
 import {NleProjectState} from './engine/videoTimelineEngine';
 import {
   QuickToolEntry,
@@ -275,6 +276,9 @@ export default function App() {
   const [directFormat, setDirectFormat] = useState<string | null>(null);
   const [directServerTool, setDirectServerTool] = useState<ServerToolDef | null>(null);
   const [files, setFiles] = useState<PickedFile[]>([]);
+  const filesRef = useRef<PickedFile[]>(files);
+  filesRef.current = files;
+  const draftHydratedRef = useRef(false);
   const [library, setLibrary] = useState<ExportItem[]>([]);
   const [job, setJob] = useState<JobState>({status: 'idle'});
   const [jobOverlayExpanded, setJobOverlayExpanded] = useState(false);
@@ -427,6 +431,57 @@ export default function App() {
       });
       return next;
     });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadSessionDraft()
+      .then((draft) => {
+        if (cancelled) return;
+        draftHydratedRef.current = true;
+        if (draft && draft.files.length > 0 && filesRef.current.length === 0) {
+          setFiles(draft.files);
+          const curLang = loadPrefs().lang;
+          const count = draft.files.length;
+          window.setTimeout(() => {
+            showToast(
+              curLang === 'tr'
+                ? `Kurtarılan taslak yüklendi (${count} dosya)`
+                : `Recovered draft restored (${count} ${count === 1 ? 'file' : 'files'})`
+            );
+          }, 450);
+        }
+      })
+      .catch(() => {
+        draftHydratedRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draftHydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      saveSessionDraft(files).catch(() => {});
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [files]);
+
+  useEffect(() => {
+    const flushDraft = () => {
+      if (!draftHydratedRef.current) return;
+      saveSessionDraft(filesRef.current).catch(() => {});
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') flushDraft();
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('pagehide', flushDraft);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('pagehide', flushDraft);
+    };
   }, []);
 
   useEffect(() => {
