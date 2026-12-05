@@ -64,7 +64,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           skipWaiting: true,
           clientsClaim: true,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mjs}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf,mjs}'],
           globIgnores: ['ffmpeg/**', 'android-icons/**', 'ic_launcher*.png'],
           navigateFallbackDenylist: [/^\/api\//, /^\/ffmpeg\//],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
