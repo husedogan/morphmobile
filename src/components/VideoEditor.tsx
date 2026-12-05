@@ -154,6 +154,11 @@ import {
   saveNleProjectIdb,
 } from '../engine/projectStorage';
 import {
+  clearActiveNleDraft,
+  loadActiveNleDraft,
+  saveActiveNleDraft,
+} from '../engine/sessionDraftDb';
+import {
   VISUAL_FX_PRESETS,
   buildVisualFxCssFilter,
   evaluateClipTransition,
@@ -4110,7 +4115,61 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     );
   }, [project, file.file, notifyStatus, tr]);
 
-  // Background debounced IndexedDB autosave (12s after edits) so progress is never lost
+  // Background debounced IndexedDB autosave (12s for full project + 1.5s fast draft + immediate background flush)
+  const nleDraftKey = `${file.name}:${file.size}`;
+  const nleDraftHydratedRef = useRef(false);
+
+  // Restore active NLE timeline draft on cold restart (C-1)
+  useEffect(() => {
+    let cancelled = false;
+    loadActiveNleDraft(nleDraftKey)
+      .then((draft) => {
+        if (cancelled) return;
+        nleDraftHydratedRef.current = true;
+        if (draft && draft.state && Array.isArray(draft.state.videoClips) && draft.state.videoClips.length > 0) {
+          setProject(draft.state);
+          notifyStatus(
+            tr(
+              'Kurtarılan zaman çizelgesi taslağı yüklendi.',
+              'Recovered timeline draft restored.'
+            )
+          );
+        }
+      })
+      .catch(() => {
+        nleDraftHydratedRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nleDraftKey]);
+
+  // Fast 1.5s debounced NLE timeline draft persistence
+  useEffect(() => {
+    if (!nleDraftHydratedRef.current || !hasUnsavedChanges) return;
+    const timer = window.setTimeout(() => {
+      void saveActiveNleDraft(nleDraftKey, project);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [hasUnsavedChanges, project, nleDraftKey]);
+
+  // Immediate flush when app goes to background or is evicted by OEM fast-kill
+  useEffect(() => {
+    const flushNleDraft = () => {
+      if (!nleDraftHydratedRef.current) return;
+      void saveActiveNleDraft(nleDraftKey, projectRef.current);
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushNleDraft();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', flushNleDraft);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', flushNleDraft);
+    };
+  }, [nleDraftKey]);
+
   useEffect(() => {
     if (!hasUnsavedChanges) return;
     const timer = window.setTimeout(() => {
@@ -4118,6 +4177,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         if (res.savedInIdb) {
           setSavedProjects(res.projects);
           setHasUnsavedChanges(false);
+          void clearActiveNleDraft();
         }
       });
     }, 12000);
