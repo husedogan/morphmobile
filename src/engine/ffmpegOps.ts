@@ -154,10 +154,50 @@ async function getFFmpeg(onStatus?: (msg: string) => void): Promise<FFmpeg> {
 
     const localBase = `${window.location.origin}/ffmpeg`;
     const cdnBase = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
+    const cdnMtBase = 'https://unpkg.com/@ffmpeg/core-mt@0.12.10/dist/esm';
+    const canUseMt =
+      typeof SharedArrayBuffer !== 'undefined' &&
+      typeof self !== 'undefined' &&
+      Boolean((self as unknown as {crossOriginIsolated?: boolean}).crossOriginIsolated);
 
     let coreURL = '';
     let wasmURL = '';
+    let workerURL = '';
     try {
+      // Prefer multi-threaded @ffmpeg/core-mt when Cross-Origin Isolation + SharedArrayBuffer are available (3-5x faster)
+      if (canUseMt) {
+        try {
+          [coreURL, wasmURL, workerURL] = await Promise.all([
+            fetchLocalAssetAsBlobUrl(`${localBase}/ffmpeg-core-mt.js`, 'text/javascript'),
+            fetchLocalAssetAsBlobUrl(`${localBase}/ffmpeg-core-mt.wasm`, 'application/wasm'),
+            fetchLocalAssetAsBlobUrl(`${localBase}/ffmpeg-core-mt.worker.js`, 'text/javascript'),
+          ]).catch(async () => {
+            const [c, w, wk] = await Promise.all([
+              toBlobURL(`${cdnMtBase}/ffmpeg-core.js`, 'text/javascript'),
+              toBlobURL(`${cdnMtBase}/ffmpeg-core.wasm`, 'application/wasm'),
+              toBlobURL(`${cdnMtBase}/ffmpeg-core.worker.js`, 'text/javascript'),
+            ]);
+            return [c, w, wk];
+          });
+          await ffmpeg.load({coreURL, wasmURL, workerURL});
+          ffmpegInstance = ffmpeg;
+          return ffmpeg;
+        } catch {
+          if (coreURL) {
+            URL.revokeObjectURL(coreURL);
+            coreURL = '';
+          }
+          if (wasmURL) {
+            URL.revokeObjectURL(wasmURL);
+            wasmURL = '';
+          }
+          if (workerURL) {
+            URL.revokeObjectURL(workerURL);
+            workerURL = '';
+          }
+        }
+      }
+
       try {
         [coreURL, wasmURL] = await Promise.all([
           fetchLocalAssetAsBlobUrl(`${localBase}/ffmpeg-core.js`, 'text/javascript'),
@@ -182,6 +222,7 @@ async function getFFmpeg(onStatus?: (msg: string) => void): Promise<FFmpeg> {
     } finally {
       if (coreURL) URL.revokeObjectURL(coreURL);
       if (wasmURL) URL.revokeObjectURL(wasmURL);
+      if (workerURL) URL.revokeObjectURL(workerURL);
     }
   })();
 
@@ -364,25 +405,26 @@ function buildAudioEncodeArgs(
   outName: string,
   extraArgs: string[] = []
 ): string[] {
+  const pre = ['-discard:v', 'all', '-i', inName, '-vn', ...extraArgs];
   if (targetFmt === 'mp3') {
-    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
+    return [...pre, '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
   }
   if (targetFmt === 'm4a') {
-    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'aac', '-b:a', '192k', '-y', outName];
+    return [...pre, '-c:a', 'aac', '-b:a', '192k', '-y', outName];
   }
   if (targetFmt === 'wav') {
-    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'pcm_s16le', '-y', outName];
+    return [...pre, '-c:a', 'pcm_s16le', '-y', outName];
   }
   if (targetFmt === 'flac') {
-    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'flac', '-y', outName];
+    return [...pre, '-c:a', 'flac', '-y', outName];
   }
   if (targetFmt === 'ogg') {
-    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'libvorbis', '-q:a', '4', '-y', outName];
+    return [...pre, '-c:a', 'libvorbis', '-q:a', '4', '-y', outName];
   }
   if (targetFmt === 'opus') {
-    return ['-i', inName, '-vn', ...extraArgs, '-c:a', 'libopus', '-b:a', '128k', '-y', outName];
+    return [...pre, '-c:a', 'libopus', '-b:a', '128k', '-y', outName];
   }
-  return ['-i', inName, '-vn', ...extraArgs, '-y', outName];
+  return [...pre, '-y', outName];
 }
 
 export async function transcodeAudioBlob(
@@ -1710,6 +1752,8 @@ async function runLocalFfmpegToolInternal(
         const seekArgs = [
           ...(hasTrimStart ? ['-ss', String(startSec)] : []),
           ...(hasTrimEnd && trimDur > 0 ? ['-t', String(trimDur)] : []),
+          '-discard:v',
+          'all',
           '-i',
           inName,
         ];
@@ -3584,16 +3628,13 @@ async function runLocalFfmpegToolInternal(
         const startSecNum = parseTimestampToSeconds(startRaw);
         const endSecNum = endRaw ? parseTimestampToSeconds(endRaw) : 0;
         const durationSec = endRaw && endSecNum > startSecNum ? Number((endSecNum - startSecNum).toFixed(3)) : 0;
-        const baseEncode = buildAudioEncodeArgs(curInName, outExt, outName);
-        // Splice -ss before -i and -t right after -i curInName
-        args = [
-          '-ss',
-          String(startSecNum),
-          baseEncode[0],
-          baseEncode[1],
-          ...(durationSec > 0 ? ['-t', String(durationSec)] : []),
-          ...baseEncode.slice(2),
-        ];
+        const baseEncode = buildAudioEncodeArgs(
+          curInName,
+          outExt,
+          outName,
+          durationSec > 0 ? ['-t', String(durationSec)] : []
+        );
+        args = ['-ss', String(startSecNum), ...baseEncode];
         break;
       }
       case 'audio_speed': {
