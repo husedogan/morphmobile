@@ -669,7 +669,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                       a.click();
                       document.body.removeChild(a);
                       setTimeout(() => URL.revokeObjectURL(url), 1500);
-                      onShowToast?.(isTr ? 'PDF olarak indirildi' : 'Exported as PDF');
+                      onShowToast?.(isTr ? 'Seçilebilir PDF olarak indirildi' : 'Exported as selectable PDF');
                     } catch {
                       onShowToast?.(isTr ? 'PDF dönüştürme başarısız' : 'PDF export failed');
                     }
