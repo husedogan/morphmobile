@@ -2823,7 +2823,7 @@ export default function App() {
     if (wheelKind === 'convert') {
       const compatible = convertTargetsForSelection(files);
       const imageFmts = compatible.filter((f) => ['jpg', 'png', 'webp', 'gif', 'bmp', 'ico', 'avif', 'svg'].includes(f));
-      const avFmts = compatible.filter((f) => ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'mp4', 'webm', 'mkv', 'mov'].includes(f));
+      const avFmts = compatible.filter((f) => ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'mp4', 'webm', 'mkv', 'mov', 'avi'].includes(f));
       const docFmts = compatible.filter((f) => !imageFmts.includes(f) && !avFmts.includes(f));
       const toFmtItem = (fmt: string, accent: string): LauncherToolItem => ({
         id: `fmt:${fmt}`,
@@ -2862,7 +2862,7 @@ export default function App() {
       }
       categories.push({
         id: 'fmt-more',
-        label: tr('Tüm Seçenekler', 'All Options'),
+        label: tr('Diğer', 'Other'),
         icon: SlidersHorizontal,
         accent: '#A78BFA',
         items: [

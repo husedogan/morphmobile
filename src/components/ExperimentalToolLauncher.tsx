@@ -1238,53 +1238,55 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
               );
             })}
 
-            {/* Bottom Center Anchor Hub (no page flipping) */}
-            <div className="absolute bottom-0.5 left-1/2 flex w-[220px] -translate-x-1/2 flex-col items-center text-center">
-              <div className="pointer-events-none w-full">
-                {isCloudMode ? (
-                  <div className="flex flex-col items-center gap-0.5">
-                    <LauncherLabel
-                      text={hoveredCaption?.label || activeCat?.label || ''}
-                      mode="cloud"
-                      align="center"
-                      isStudio={isStudio}
-                      accent={activeCat?.accent}
-                      maxLines={1}
-                      className="text-[11px] font-extrabold"
-                    />
-                    {effectiveShowDesc && (
-                      <LauncherDesc
-                        text={hoveredCaption?.desc || `${subItems.length} ${tr('alt araç', 'sub-tools')}`}
+            {/* Bottom Center Anchor Hub (only shows hovered tool caption, or active category when bottom strip is hidden) */}
+            {(hoveredCaption || labelsHidden) && (
+              <div className="absolute bottom-0.5 left-1/2 flex w-[220px] -translate-x-1/2 flex-col items-center text-center">
+                <div className="pointer-events-none w-full">
+                  {isCloudMode ? (
+                    <div className="flex flex-col items-center gap-0.5">
+                      <LauncherLabel
+                        text={hoveredCaption?.label || activeCat?.label || ''}
+                        mode="cloud"
+                        align="center"
+                        isStudio={isStudio}
+                        accent={activeCat?.accent}
+                        maxLines={1}
+                        className="text-[11px] font-extrabold"
+                      />
+                      {effectiveShowDesc && (hoveredCaption?.desc || labelsHidden) && (
+                        <LauncherDesc
+                          text={hoveredCaption?.desc || `${subItems.length} ${tr('alt araç', 'sub-tools')}`}
+                          mode={labelMode}
+                          align="center"
+                          maxLines={1}
+                          className={`text-[10px] font-medium ${mutedTxt}`}
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <LauncherLabel
+                        text={hoveredCaption?.label || activeCat?.label || ''}
                         mode={labelMode}
                         align="center"
+                        isStudio={isStudio}
                         maxLines={1}
-                        className={`text-[10px] font-medium ${mutedTxt}`}
+                        className="text-xs font-extrabold tracking-tight"
                       />
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    <LauncherLabel
-                      text={hoveredCaption?.label || activeCat?.label || ''}
-                      mode={labelMode}
-                      align="center"
-                      isStudio={isStudio}
-                      maxLines={1}
-                      className="text-xs font-extrabold tracking-tight"
-                    />
-                    {effectiveShowDesc && (
-                      <LauncherDesc
-                        text={hoveredCaption?.desc || `${subItems.length} ${tr('alt araç', 'sub-tools')}`}
-                        mode={labelMode}
-                        align="center"
-                        maxLines={1}
-                        className={`mt-0.5 text-[10px] font-medium ${mutedTxt}`}
-                      />
-                    )}
-                  </>
-                )}
+                      {effectiveShowDesc && (hoveredCaption?.desc || labelsHidden) && (
+                        <LauncherDesc
+                          text={hoveredCaption?.desc || `${subItems.length} ${tr('alt araç', 'sub-tools')}`}
+                          mode={labelMode}
+                          align="center"
+                          maxLines={1}
+                          className={`mt-0.5 text-[10px] font-medium ${mutedTxt}`}
+                        />
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Overflow sub-tools (>9 items) rendered directly inline — zero pagination */}
