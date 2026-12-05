@@ -10192,6 +10192,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 onClick={() => {
                   setShowUnsavedExitDialog(false);
                   setHasUnsavedChanges(false);
+                  void clearActiveNleDraft();
                   onBack();
                 }}
                 className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/25"
@@ -10202,6 +10203,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 type="button"
                 onClick={() => {
                   void handleSaveProject().then(() => {
+                    void clearActiveNleDraft();
                     setShowUnsavedExitDialog(false);
                     onBack();
                   });
