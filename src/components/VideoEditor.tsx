@@ -4774,16 +4774,20 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const initZoom = timelineZoom;
     const pointerType = e.pointerType;
 
-    // Resolve targetId (auto-detaching original audio on immediate trim!)
+    // Keep video-bound original audio (`orig:`) synced to its video clip: never silently detach on trim!
     let targetId = rawTargetId;
     if (
       (mode === 'trim-audio-left' || mode === 'trim-audio-right') &&
       targetId &&
       targetId.startsWith('orig:')
     ) {
-      const detached = detachOriginalAudioClip(targetId.slice(5), true);
-      if (!detached) return;
-      targetId = detached;
+      notifyStatus(
+        tr(
+          'Video Sesi videoya bağlıdır. Bağımsız kırpmak için "Sesi Ayır" kullanın.',
+          'Video Audio stays synced with video. Use "Detach Audio" to trim independently.'
+        )
+      );
+      return;
     }
 
     if (!isMoveMode) {
@@ -5146,14 +5150,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         dragActivated = true;
         pausePlayback();
 
-        // Auto-detach original audio right as the user begins dragging it!
+        // Never silently detach video-bound original audio when dragged: keep it synced with its video clip!
         if (mode === 'move-audio' && targetId && targetId.startsWith('orig:')) {
-          const detached = detachOriginalAudioClip(targetId.slice(5), true);
-          if (!detached) {
-            cleanup();
-            return;
-          }
-          targetId = detached;
+          cleanup();
+          notifyStatus(
+            tr(
+              'Video Sesi videoya bağlıdır. Bağımsız taşımak için "Sesi Ayır" kullanın.',
+              'Video Audio is linked to video. Use "Detach Audio" to move independently.'
+            )
+          );
+          return;
         }
 
         if (mode === 'move-video' && targetId) {
@@ -9386,15 +9392,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           setSelectedLayerType('text');
           setItemPopup({type: 'text', id});
         } else {
-          let resolvedId = id;
           if (id.startsWith('orig:')) {
-            const detached = detachOriginalAudioClip(id.slice(5), true);
-            if (!detached) return;
-            resolvedId = detached;
+            const linkedVideoId = id.slice(5);
+            setSelectedClipId(linkedVideoId);
+            setSelectedLayerType('video');
+            setItemPopup({type: 'video', id: linkedVideoId});
+            return;
           }
-          setSelectedAudioId(resolvedId);
+          setSelectedAudioId(id);
           setSelectedLayerType('audio');
-          setItemPopup({type: 'audio', id: resolvedId});
+          setItemPopup({type: 'audio', id});
         }
       }}
       onOpenSeamTransition={(type, id) => {
