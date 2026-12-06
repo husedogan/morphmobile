@@ -4783,8 +4783,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     ) {
       notifyStatus(
         tr(
-          'Video Sesi videoya bağlıdır. Bağımsız kırpmak için "Sesi Ayır" kullanın.',
-          'Video Audio stays synced with video. Use "Detach Audio" to trim independently.'
+          'Video Sesi bağlı — ayırmak için ··· → Sesi Ayır',
+          'Video Audio is linked — tap ··· → Detach Audio'
         )
       );
       return;
@@ -5155,8 +5155,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           cleanup();
           notifyStatus(
             tr(
-              'Video Sesi videoya bağlıdır. Bağımsız taşımak için "Sesi Ayır" kullanın.',
-              'Video Audio is linked to video. Use "Detach Audio" to move independently.'
+              'Video Sesi bağlı — ayırmak için ··· → Sesi Ayır',
+              'Video Audio is linked — tap ··· → Detach Audio'
             )
           );
           return;
@@ -10090,6 +10090,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           }));
         }}
         onToggleLayer={handleToggleSelectedClipLayer}
+        onDetachAudio={
+          popupVideoClip && !popupVideoClip.audioDetached
+            ? () => {
+                detachOriginalAudioClip(popupVideoClip.id, false);
+              }
+            : undefined
+        }
         onTogglePipMode={
           popupVideoClip && getClipTrackIndex(popupVideoClip) >= 1
             ? () =>

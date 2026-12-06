@@ -79,6 +79,7 @@ interface ClipQuickActionPopupProps {
   onSplit: () => void;
   onDuplicate: () => void;
   onToggleMute: () => void;
+  onDetachAudio?: () => void;
   onToggleLayer: () => void;
   onTogglePipMode?: () => void;
   onOpenFx: () => void;
@@ -100,6 +101,7 @@ export const ClipQuickActionPopup: React.FC<ClipQuickActionPopupProps> = ({
   onSplit,
   onDuplicate,
   onToggleMute,
+  onDetachAudio,
   onToggleLayer,
   onTogglePipMode,
   onOpenFx,
@@ -220,6 +222,20 @@ export const ClipQuickActionPopup: React.FC<ClipQuickActionPopupProps> = ({
                   ? tr('Normal Tam Ekran Videoya Çevir', 'Switch to Normal Full Video')
                   : tr('PiP (Küçük Pencere) Moduna Çevir', 'Switch to PiP Overlay Mode')}
               </span>
+            </button>
+          )}
+
+          {onDetachAudio && !clip.audioDetached && (
+            <button
+              type="button"
+              onClick={() => {
+                onDetachAudio();
+                onClose();
+              }}
+              className="col-span-2 flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#34D399]/35 bg-[#34D399]/12 px-3 py-2 text-xs font-bold text-[#6EE7B7] hover:bg-[#34D399]/20"
+            >
+              <AudioLines className="h-4 w-4 shrink-0 text-[#34D399]" />
+              <span>{tr('Sesi Ayır (Bağımsız Ses Kartı)', 'Detach Audio (Independent Track)')}</span>
             </button>
           )}
 

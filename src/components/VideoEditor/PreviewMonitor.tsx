@@ -1036,7 +1036,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
 
         {/* Transient Action Toast */}
         {statusBanner && (
-          <div className="pointer-events-none absolute left-1/2 top-2.5 z-30 max-w-[92%] -translate-x-1/2 truncate rounded-lg border border-white/15 bg-[#141418]/95 px-3 py-1 text-[11px] font-semibold text-white shadow-xl backdrop-blur-md">
+          <div className="pointer-events-none absolute left-1/2 top-2.5 z-30 max-w-[92%] -translate-x-1/2 whitespace-normal rounded-lg border border-white/15 bg-[#141418]/95 px-3 py-1.5 text-center text-[11px] font-semibold leading-snug text-white shadow-xl backdrop-blur-md">
             {statusBanner}
           </div>
         )}
