@@ -2400,22 +2400,35 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   </div>
 
                   {/* Interactive Cut Seam Transition Marker between touching V1 clips.
-                      Hidden on very short clips: a 20px marker would cover the trim handles. */}
-                  {isTouchingPrev && renderedWidthPx >= 40 && (
+                      Rendered at z-40 strictly above z-30 clip trim handles with an expanded touch hit area. */}
+                  {isTouchingPrev && renderedWidthPx >= 28 && (
                     <button
                       type="button"
-                      onPointerDown={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                      }}
+                      onTouchStart={(e) => {
+                        e.stopPropagation();
+                      }}
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                      }}
                       onClick={(e) => {
                         e.stopPropagation();
                         onOpenSeamTransition('video', clip.id);
                       }}
                       style={{left: `${Math.min(98, Math.max(2, leftPct))}%`}}
+                      aria-label={
+                        clip.transitionIn !== 'none'
+                          ? `${clip.transitionIn.toUpperCase()} (${clip.transitionDurationSec.toFixed(1)}s)`
+                          : tr('Video Geçiş Efekti Ekle', 'Add Video Cut Transition')
+                      }
                       title={
                         clip.transitionIn !== 'none'
                           ? `${clip.transitionIn.toUpperCase()} (${clip.transitionDurationSec.toFixed(1)}s)`
                           : tr('Video Geçiş Efekti Ekle', 'Add Video Cut Transition')
                       }
-                      className={`absolute top-1/2 z-10 flex h-5.5 w-5.5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md transition-transform active:scale-90 ${
+                      className={`absolute top-1/2 z-40 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md transition-transform active:scale-90 after:absolute after:-inset-2.5 after:content-[''] ${
                         clip.transitionIn !== 'none'
                           ? 'border-[#F43F5E] bg-[#281018] text-[#FB7185]'
                           : 'border-white/40 bg-[#141418] text-white/90 hover:border-[#F43F5E] hover:text-[#FB7185]'
@@ -2626,16 +2639,29 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         </div>
                       </div>
 
-                      {isTouchingPrev && renderedWidthPx >= 40 && (
+                      {isTouchingPrev && renderedWidthPx >= 28 && (
                         <button
                           type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                          }}
+                          onTouchStart={(e) => {
+                            e.stopPropagation();
+                          }}
+                          onMouseDown={(e) => {
+                            e.stopPropagation();
+                          }}
                           onClick={(e) => {
                             e.stopPropagation();
                             onOpenSeamTransition('video', clip.id);
                           }}
                           style={{left: `${Math.min(98, Math.max(2, leftPct))}%`}}
-                          className={`absolute top-1/2 z-10 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md ${
+                          aria-label={
+                            clip.transitionIn !== 'none'
+                              ? `${clip.transitionIn.toUpperCase()} (${clip.transitionDurationSec.toFixed(1)}s)`
+                              : tr('Video Geçiş Efekti Ekle', 'Add Video Cut Transition')
+                          }
+                          className={`absolute top-1/2 z-40 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md after:absolute after:-inset-2.5 after:content-[''] ${
                             clip.transitionIn !== 'none'
                               ? 'border-[#C084FC] bg-[#24123D] text-[#E9D5FF]'
                               : 'border-white/35 bg-[#141418] text-white/85 hover:border-[#C084FC]'
