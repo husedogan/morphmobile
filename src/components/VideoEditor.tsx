@@ -56,7 +56,7 @@ import {
   LauncherCategoryNode,
   resolveLauncherLabelPrefs,
 } from './ExperimentalToolLauncher';
-import {isNativeApp} from '../engine/nativeBridge';
+import {isNativeApp, saveOrDownloadBlob} from '../engine/nativeBridge';
 import {CAPTION_FONTS, resolveCaptionFont} from '../engine/textFonts';
 import {applyScreenOrientationPref} from '../engine/morphEnginesBridge';
 import {loadPrefs} from '../engine/libraryDb';
@@ -3695,16 +3695,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       vid.currentTime = savedTime;
       const zipBlob = await zip.generateAsync({type: 'blob'});
       const base = (file.file.name || 'morph-video').replace(/\.[^/.]+$/, '');
-      const url = URL.createObjectURL(zipBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${base}_frames_png.zip`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      const saveRes = await saveOrDownloadBlob(zipBlob, `${base}_frames_png.zip`);
       notifyStatus(
-        tr(`${frameCount} kare PNG ZIP olarak indirildi.`, `Exported ${frameCount} PNG frames as ZIP.`)
+        saveRes === 'saved'
+          ? tr(`${frameCount} kare PNG ZIP olarak kaydedildi.`, `Saved ${frameCount} PNG frames as ZIP.`)
+          : tr(`${frameCount} kare PNG ZIP olarak indirildi.`, `Exported ${frameCount} PNG frames as ZIP.`)
       );
     } catch {
       notifyStatus(tr('PNG kare dizisi oluşturulamadı.', 'Failed to export PNG sequence.'));
@@ -4292,18 +4287,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     setIsBusyPackage(true);
     try {
       const pkg = await exportMorphPackage(project, getActiveSourceFile());
-      const dlUrl = URL.createObjectURL(pkg.blob);
-      const a = document.createElement('a');
-      a.href = dlUrl;
-      a.download = pkg.fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(dlUrl), 1500);
+      const saveRes = await saveOrDownloadBlob(pkg.blob, pkg.fileName);
       notifyStatus(
         tr(
-          `${pkg.fileName} dışa aktarıldı (${pkg.includedAudioCount} ses${pkg.includesVideo ? ' + video' : ''}).`,
-          `Exported ${pkg.fileName} (${pkg.includedAudioCount} audio${pkg.includesVideo ? ' + video' : ''}).`
+          `${pkg.fileName} ${saveRes === 'saved' ? 'kaydedildi' : 'dışa aktarıldı'} (${pkg.includedAudioCount} ses${pkg.includesVideo ? ' + video' : ''}).`,
+          `${saveRes === 'saved' ? 'Saved' : 'Exported'} ${pkg.fileName} (${pkg.includedAudioCount} audio${pkg.includesVideo ? ' + video' : ''}).`
         )
       );
     } catch {

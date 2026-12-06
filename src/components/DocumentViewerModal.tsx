@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import lutReferencePhotoUrl from '../assets/images/lut_reference_scene_1795636727554.jpg';
 import {Lang} from '../data/i18n';
+import {saveOrDownloadBlob} from '../engine/nativeBridge';
 import {exportMarkdownToPdfBlob} from '../engine/pdfProExtras';
 import {PickedFile, formatBytes} from '../data/models';
 import {extractDocumentText, extractStructuredRows, parseCsvRows} from '../engine/officeOps';
@@ -661,17 +662,18 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                     try {
                       const pdfBlob = await exportMarkdownToPdfBlob(draftText || rawText, fileName);
                       const base = fileName.replace(/\.[^/.]+$/, '') || 'morph-doc';
-                      const url = URL.createObjectURL(pdfBlob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = `${base}.pdf`;
-                      document.body.appendChild(a);
-                      a.click();
-                      document.body.removeChild(a);
-                      setTimeout(() => URL.revokeObjectURL(url), 1500);
-                      onShowToast?.(isTr ? 'Seçilebilir PDF olarak indirildi' : 'Exported as selectable PDF');
+                      const res = await saveOrDownloadBlob(pdfBlob, `${base}.pdf`);
+                      onShowToast?.(
+                        res === 'saved'
+                          ? isTr
+                            ? 'Seçilebilir PDF kaydedildi (Download/Morph)'
+                            : 'Selectable PDF saved (Download/Morph)'
+                          : isTr
+                            ? 'Seçilebilir PDF olarak indirildi'
+                            : 'Exported as selectable PDF'
+                      );
                     } catch {
-                      onShowToast?.(isTr ? 'PDF dönüştürme başarısız' : 'PDF export failed');
+                      onShowToast?.(isTr ? 'PDF kaydedilemedi' : 'PDF save failed');
                     }
                   }}
                   className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-text)] hover:border-[var(--accent)]"

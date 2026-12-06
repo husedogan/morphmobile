@@ -55,7 +55,7 @@ import {Lang} from '../data/i18n';
 import {DevColorVisionMode, Prefs} from '../data/models';
 import {clearFilmstripCache, getFilmstripCacheStats} from '../engine/filmstripEngine';
 import {DEFAULT_PREFS} from '../engine/libraryDb';
-import {isNativeApp} from '../engine/nativeBridge';
+import {isNativeApp, saveOrDownloadBlob} from '../engine/nativeBridge';
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
 import {ServerHealth, checkServerHealth} from '../engine/serverApi';
 
@@ -1277,19 +1277,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
-  const handleDownloadPrefsJson = () => {
+  const handleDownloadPrefsJson = async () => {
     const safePrefs = {
       ...prefs,
       serverToken: prefs.serverToken ? '***' : '',
       cobaltApiKey: prefs.cobaltApiKey ? '***' : '',
     };
     const blob = new Blob([JSON.stringify(safePrefs, null, 2)], {type: 'application/json'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `morph-prefs-v${appVersion}.json`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    try {
+      const res = await saveOrDownloadBlob(blob, `morph-prefs-v${appVersion}.json`);
+      onShowToast?.(
+        res === 'saved'
+          ? tr('Ayarlar JSON olarak kaydedildi.', 'Preferences saved as JSON.')
+          : tr('Ayarlar JSON olarak indirildi.', 'Preferences downloaded as JSON.')
+      );
+    } catch {
+      onShowToast?.(tr('Ayarlar dışa aktarılamadı.', 'Could not export preferences.'));
+    }
   };
 
   const handleImportPrefs = () => {

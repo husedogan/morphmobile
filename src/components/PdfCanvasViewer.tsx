@@ -31,6 +31,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
+import {saveOrDownloadBlob} from '../engine/nativeBridge';
 import {ensurePdfWorker} from '../engine/pdfOps';
 
 export type PdfReadingTheme = 'light' | 'sepia' | 'dark';
@@ -1049,12 +1050,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
       if (onExportAnnotatedPdf) {
         onExportAnnotatedPdf(outBlob, outName);
       } else {
-        const dlUrl = URL.createObjectURL(outBlob);
-        const a = document.createElement('a');
-        a.href = dlUrl;
-        a.download = outName;
-        a.click();
-        window.setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+        await saveOrDownloadBlob(outBlob, outName);
       }
       setSavedToast(isTr ? 'İşaretli PDF kaydedildi' : 'Annotated PDF saved');
       window.setTimeout(() => setSavedToast(null), 2400);
