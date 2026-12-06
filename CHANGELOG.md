@@ -1,5 +1,13 @@
 # Sürüm Geçmişi
 
+## [1.3.41] — Beta
+- **Seçilebilir PDF & Tüm Blob İndirmeleri İçin Native Kayıt (`L-5` · `DocumentViewerModal.tsx`, `PdfCanvasViewer.tsx`, `VideoEditor.tsx`, `AdminPanel.tsx`):**
+  - Android WebView'da sessizce dosya yazmayan ham `<a download>` + `blob:` indirmeleri kaldırılıp tüm çıkışlar `saveOrDownloadBlob` (native `Download/Morph` → `Documents/Morph` → app-External yazıcı) yoluna bağlandı; başarı bildirimi yalnızca gerçek disk yazımı tamamlandığında gösteriliyor.
+- **NLE Zaman Çizelgesi Taslak Ezilme Düzeltmesi (`C-1` · `VideoEditor.tsx`):**
+  - `handleLoadedMetadata` içinde `<video>` metadata yüklendiğinde geri yüklenmiş IndexedDB taslağının `createInitialNleProject` ile tek klibe ezilmesini engelleyen `draftRestoredRef` koruması eklendi; bölünmüş klipler ve V2/PiP katmanları `force-stop` sonrası korunuyor.
+- **Android WebView COOP/COEP Zamanlama Düzeltmesi & Tanı Telemetrisi (`H-1` · `prepare-android.mjs`, `AdminPanel.tsx`):**
+  - `MainActivity.onCreate` içinde `this.bridge.setWebViewClient(isolatedClient)` sonrası ilk `https://localhost` yüklemesi durdurulup izole istemci üzerinden yeniden yüklenerek top-level dokümanın COOP/COEP başlıklarıyla gelmesi hedeflendi; Yönetici Paneli Tanı çıktısına canlı `COI` / `SAB` bayrakları eklendi. *(Not: Gerçek cihaz ölçümü yapılana kadar kesin hızlanma katsayısı iddia edilmez.)*
+
 ## [1.3.39] — Beta
 - **Android WebView & Web COOP/COEP + Çok İş Parçacıklı FFmpeg (`R-1 / H-1` · `prepare-android.mjs`, `server.ts`, `ffmpegOps.ts`):**
   - Android `MainActivity` `BridgeWebViewClient` katmanında `https://localhost` yanıtlarına `Cross-Origin-Opener-Policy: same-origin` ve `Cross-Origin-Embedder-Policy: credentialless` başlıkları enjekte edilerek cihaz WebView'ında `crossOriginIsolated` + `SharedArrayBuffer` → `@ffmpeg/core-mt` etkinleştirildi.
