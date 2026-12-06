@@ -253,6 +253,19 @@ export async function validateDownloadedMediaBlob(
     lowerMime.includes('text/xml') ||
     lowerMime.includes('application/xml');
 
+  if (
+    isIg &&
+    (mode === 'video' || mode === 'audio') &&
+    /\/(?:reel|reels)\//i.test(url) &&
+    lowerMime.startsWith('image/')
+  ) {
+    throw new Error(
+      lang === 'tr'
+        ? 'Instagram Reels video yerine yalnızca kapak görseli döndürdü; yedek motor deneniyor.'
+        : 'Instagram Reels returned only a cover image instead of video; trying backup engine.'
+    );
+  }
+
   if (isHtmlMime || ((isSocial || mode === 'video' || mode === 'audio' || mode === 'thumbnail') && isDocOrXmlMime)) {
     throw new Error(
       isIg
@@ -1413,6 +1426,18 @@ async function runSingleEngineAttempt(
         });
       });
 
+      let effectiveYtDlpCookie = extraOptions?.cookie?.trim() || '';
+      if (!effectiveYtDlpCookie && isNativeApp() && isInstagramUrl(normalized)) {
+        try {
+          const cookieRes = await MorphEnginesNative.getWebViewCookie({url: normalized});
+          if (cookieRes?.cookie?.trim()) {
+            effectiveYtDlpCookie = cookieRes.cookie.trim();
+          }
+        } catch {
+          // Ignore cookie lookup failure; never log cookie values
+        }
+      }
+
       const res = await MorphEnginesNative.downloadWithYtDlp({
         url: normalized,
         mode,
@@ -1421,7 +1446,7 @@ async function runSingleEngineAttempt(
         processId: procId,
         referer: extraOptions?.referer?.trim() || undefined,
         origin: extraOptions?.origin?.trim() || undefined,
-        cookie: extraOptions?.cookie?.trim() || undefined,
+        cookie: effectiveYtDlpCookie || undefined,
         userAgent: extraOptions?.userAgent?.trim() || undefined,
         extraHeaders: prefs.dlFullHeaders !== false ? extraOptions?.extraHeaders : undefined,
         integrityGuard: prefs.dlIntegrityGuard !== false,
@@ -1702,6 +1727,31 @@ async function runSingleEngineAttempt(
           cookie: nativeSessionCookie || undefined,
         });
     if (signal?.aborted) throw new Error('Cancelled');
+
+    // Reels are video-only. If the built-in resolver only managed to find the cover
+    // image (display_url) while the user asked for video/audio, do NOT save a .jpg. Throwing
+    // here makes the engine chain fall through to native yt-dlp, which resolves the real video stream.
+    if (
+      resolvedPlatform &&
+      (mode === 'video' || mode === 'audio') &&
+      isInstagramUrl(normalized) &&
+      /\/(?:reel|reels)\//i.test(normalized)
+    ) {
+      const looksLikeCoverImage =
+        /\.(?:jpe?g|webp|png|gif)(?:[?#\s]|$)/i.test(resolvedPlatform.url) ||
+        /\.(?:jpe?g|webp|png|gif)(?:[?#\s]|$)/i.test(resolvedPlatform.suggestedName || '');
+      if (looksLikeCoverImage) {
+        diag.step(
+          'builtin',
+          'Reels için yalnızca kapak görseli bulundu; yedek motora (yt-dlp) geçiliyor'
+        );
+        throw new Error(
+          lang === 'tr'
+            ? 'Instagram Reels medyası video olarak çözülemedi (yalnızca kapak görseli). Yedek motor (yt-dlp) deneniyor.'
+            : 'Instagram Reels could not be resolved as video (cover image only). Trying backup engine (yt-dlp).'
+        );
+      }
+    }
 
     if (resolvedPlatform?.debridError) {
       throw new Error(resolvedPlatform.debridError);
@@ -2964,10 +3014,17 @@ export async function downloadBuiltInLink(
   }
 
   // Build ordered engine chain (primary engine first, then smart fallbacks if autoFallback is enabled)
-  const chain: DownloadEngineId[] = [selectedEngine];
+  const isIgTarget = isInstagramUrl(normalized);
+  const chain: DownloadEngineId[] =
+    isNativeApp() && isIgTarget && autoFallback && selectedEngine === 'builtin'
+      ? ['ytdlp_native', 'builtin']
+      : [selectedEngine];
   if (autoFallback) {
     if (isNativeApp()) {
-      for (const candidate of ['newpipe', 'builtin', 'ytdlp_native'] as DownloadEngineId[]) {
+      const candidates: DownloadEngineId[] = isIgTarget
+        ? ['ytdlp_native', 'builtin']
+        : ['newpipe', 'builtin', 'ytdlp_native'];
+      for (const candidate of candidates) {
         if (!chain.includes(candidate)) chain.push(candidate);
       }
       if ((effectivePrefs.cobaltUrl || '').trim() && !chain.includes('cobalt')) {

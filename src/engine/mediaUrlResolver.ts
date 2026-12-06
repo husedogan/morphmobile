@@ -818,6 +818,13 @@ export async function resolvePlatformMedia(
 
   // 4. Instagram Reels / Posts / Share links (multi-strategy extraction, never returns placeholder/empty)
   if (isInstagramUrl(normalizedUrl)) {
+    // Reels are always video content. When the caller asks for video/audio, never fall
+    // back to the cover image (display_url / image_versions2) — that is what made reels
+    // download as a .jpg. Skipping the image fallback lets the engine chain (native yt-dlp)
+    // resolve the real video stream instead.
+    const igIsReel =
+      /\/(?:reel|reels)\//i.test(normalizedUrl) || /\/share\/reel\//i.test(normalizedUrl);
+    const igVideoOrAudio = mode === 'video' || mode === 'audio';
     let igCode = extractInstagramShortcode(normalizedUrl);
 
     // Resolve /share/reel/... or /share/p/... redirect links to obtain the real shortcode
@@ -879,7 +886,7 @@ export async function resolvePlatformMedia(
           /"image_versions2"\s*:\s*\{\s*"candidates"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"/,
         ];
         const hasVideoIndicator = /"is_video"\s*:\s*true|"video_url"\s*:|"video_versions"\s*:/i.test(rawText);
-        if (mode === 'thumbnail' || !hasVideoIndicator) {
+        if (mode === 'thumbnail' || (!hasVideoIndicator && !(igIsReel && igVideoOrAudio))) {
           for (const pat of imgPatterns) {
             const m = rawText.match(pat);
             if (m?.[1]) {
@@ -923,7 +930,7 @@ export async function resolvePlatformMedia(
         if (
           typeof media.display_url === 'string' &&
           isValidIgMediaUrl(media.display_url) &&
-          (mode === 'thumbnail' || !media.is_video)
+          (mode === 'thumbnail' || (!media.is_video && !(igIsReel && igVideoOrAudio)))
         ) {
           return {url: media.display_url, suggestedName: `${base}.jpg`};
         }
