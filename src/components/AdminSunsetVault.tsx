@@ -32,6 +32,7 @@ interface AdminSunsetVaultModalProps {
   lang: Lang;
   onClose: () => void;
   onReturnToFirstGate: () => void;
+  onUnlocked?: () => void;
   onShowToast?: (msg: string) => void;
 }
 
@@ -40,6 +41,7 @@ export const AdminSunsetVaultModal: React.FC<AdminSunsetVaultModalProps> = ({
   lang,
   onClose,
   onReturnToFirstGate,
+  onUnlocked,
   onShowToast,
 }) => {
   const [secondaryInput, setSecondaryInput] = useState('');
@@ -79,10 +81,15 @@ export const AdminSunsetVaultModal: React.FC<AdminSunsetVaultModalProps> = ({
     e.preventDefault();
     if (verifySunsetSecondaryKey(secondaryInput)) {
       resetSunsetFailedAttempts();
-      markSunsetTokenIssued();
-      setToken(getCurrentSunsetToken());
       setErrorText(null);
       setSecondaryInput('');
+      if (onUnlocked) {
+        onClose();
+        onUnlocked();
+        return;
+      }
+      markSunsetTokenIssued();
+      setToken(getCurrentSunsetToken());
       setVaultUnlocked(true);
       return;
     }

@@ -7438,7 +7438,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </div>
       )}
 
-      {/* [SUNSET] Stage 2 AdminPanel-styled Verification Modal (070420 -> u3pym8sz -> 16-char rotating code) */}
+      {/* Stage 2 Admin Verification Modal (070420 -> secondary key -> direct AdminPanel unlock) */}
       <AdminSunsetVaultModal
         open={sunsetVaultOpen}
         lang={lang}
@@ -7449,6 +7449,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           setExpPassError(false);
           setExpPassVisible(false);
           setExpGateOpen(true);
+        }}
+        onUnlocked={() => {
+          setSunsetVaultOpen(false);
+          setExpPassFailCount(0);
+          openAdminPanelFromGate();
         }}
         onShowToast={onShowToast}
       />
@@ -7514,10 +7519,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className={`morph-android-toast pointer-events-none fixed top-[calc(var(--morph-safe-top)+3.75rem)] left-1/2 z-[95] w-max max-w-[min(90vw,22rem)] rounded-full px-4 py-2.5 text-center text-xs font-medium tracking-[0.01em] shadow-xl backdrop-blur-md ${
+          className={`morph-android-toast pointer-events-none fixed top-[calc(var(--morph-safe-top)+3.75rem)] left-1/2 z-[95] w-max max-w-[min(90vw,22rem)] rounded-full border px-4 py-2.5 text-center text-xs font-medium tracking-[0.01em] shadow-xl backdrop-blur-md ${
             isDark
-              ? 'bg-[#F1F5F9]/95 text-[#0F172A]'
-              : 'bg-[#181B22]/92 text-white'
+              ? 'border-white/15 bg-[#161E2B]/95 text-[#F1F5F9]'
+              : 'border-black/10 bg-[#181B22]/92 text-white'
           }`}
         >
           {shieldCountdownToast}
