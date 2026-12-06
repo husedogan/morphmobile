@@ -500,6 +500,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const permShieldTapCountRef = useRef(0);
   const permShieldLastTapRef = useRef(0);
   const shieldToastTimerRef = useRef<number | null>(null);
+  const versionHoldTimerRef = useRef<number | null>(null);
   const [shieldCountdownToast, setShieldCountdownToast] = useState<string | null>(null);
   const expGateInputRef = useRef<HTMLInputElement | null>(null);
   const [expGateOpen, setExpGateOpen] = useState(false);
@@ -7116,8 +7117,46 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </div>
               )}
 
-              {/* Single clean version & status row */}
-              <div className="flex min-h-[48px] w-full flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 py-2 text-xs">
+              {/* Single clean version & status row (2s long-press opens Admin verification gate) */}
+              <div
+                onPointerDown={() => {
+                  if (versionHoldTimerRef.current !== null) {
+                    window.clearTimeout(versionHoldTimerRef.current);
+                  }
+                  versionHoldTimerRef.current = window.setTimeout(() => {
+                    versionHoldTimerRef.current = null;
+                    if (readSunsetLockoutState().lockedUntil > Date.now()) return;
+                    try {
+                      navigator.vibrate?.(18);
+                    } catch {
+                      // Ignore unsupported vibration
+                    }
+                    setExpPassInput('');
+                    setExpPassError(false);
+                    setExpPassVisible(false);
+                    setExpGateOpen(true);
+                  }, 2000);
+                }}
+                onPointerUp={() => {
+                  if (versionHoldTimerRef.current !== null) {
+                    window.clearTimeout(versionHoldTimerRef.current);
+                    versionHoldTimerRef.current = null;
+                  }
+                }}
+                onPointerLeave={() => {
+                  if (versionHoldTimerRef.current !== null) {
+                    window.clearTimeout(versionHoldTimerRef.current);
+                    versionHoldTimerRef.current = null;
+                  }
+                }}
+                onPointerCancel={() => {
+                  if (versionHoldTimerRef.current !== null) {
+                    window.clearTimeout(versionHoldTimerRef.current);
+                    versionHoldTimerRef.current = null;
+                  }
+                }}
+                className="flex min-h-[48px] w-full select-none flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 py-2 text-xs"
+              >
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                   <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                   <span className="font-mono-num tabular-nums font-bold text-[var(--ink)]">
@@ -7519,11 +7558,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className={`morph-android-toast pointer-events-none fixed top-[calc(var(--morph-safe-top)+3.75rem)] left-1/2 z-[95] w-max max-w-[min(90vw,22rem)] rounded-full border px-4 py-2.5 text-center text-xs font-medium tracking-[0.01em] shadow-xl backdrop-blur-md ${
-            isDark
-              ? 'border-white/15 bg-[#161E2B]/95 text-[#F1F5F9]'
-              : 'border-black/10 bg-[#181B22]/92 text-white'
-          }`}
+          className="morph-android-toast pointer-events-none fixed top-[calc(var(--morph-safe-top)+3.75rem)] left-1/2 z-[95] w-max max-w-[min(90vw,22rem)] rounded-full border border-[var(--line)] bg-[var(--surface)]/95 px-4 py-2.5 text-center text-xs font-medium tracking-[0.01em] text-[var(--ink)] shadow-xl backdrop-blur-md"
         >
           {shieldCountdownToast}
         </div>
