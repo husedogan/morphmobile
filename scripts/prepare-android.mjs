@@ -368,14 +368,20 @@ if (fs.existsSync(pkgPath) && fs.existsSync(gradlePath)) {
     );
   }
 
-  // Inject native download engine dependencies inside dependencies { ... }
-  if (!gradle.includes('youtubedl-android')) {
+  // Inject native download & FFmpeg engine dependencies inside dependencies { ... }
+  if (!gradle.includes('youtubedl-android:library')) {
     const engineDeps = `    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs_nio:2.1.5"
     compileOnly "com.google.code.findbugs:jsr305:3.0.2"
     implementation "io.github.junkfood02.youtubedl-android:library:0.18.1"
+    implementation "io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1"
     implementation "com.github.teamnewpipe:NewPipeExtractor:v0.27.1"
 `;
     gradle = gradle.replace(/dependencies\s*\{\s*\n/, `dependencies {\n${engineDeps}`);
+  } else if (!gradle.includes('youtubedl-android:ffmpeg')) {
+    gradle = gradle.replace(
+      /implementation\s+"io\.github\.junkfood02\.youtubedl-android:library:[^"]+"/,
+      (m) => `${m}\n    implementation "io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1"`
+    );
   }
 
   fs.writeFileSync(gradlePath, gradle, 'utf8');
@@ -652,6 +658,8 @@ public class MorphDownloadService extends Service {
 -dontwarn org.schabi.newpipe.**
 -keep class com.yausername.youtubedl_android.** { *; }
 -dontwarn com.yausername.youtubedl_android.**
+-keep class com.yausername.ffmpeg.** { *; }
+-dontwarn com.yausername.ffmpeg.**
 `;
   fs.writeFileSync(proguardRulesPath, proguardContent, 'utf8');
 

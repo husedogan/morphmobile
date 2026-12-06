@@ -61,6 +61,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.yausername.ffmpeg.FFmpeg;
 import com.yausername.youtubedl_android.YoutubeDL;
 import com.yausername.youtubedl_android.YoutubeDLRequest;
 import com.yausername.youtubedl_android.YoutubeDLResponse;
@@ -531,9 +532,38 @@ public class MorphEnginesPlugin extends Plugin {
         }
     }
 
+    private volatile boolean nativeFfmpegInitialized = false;
+    private final java.util.concurrent.ConcurrentHashMap<String, Process> activeFfmpegProcs =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    private synchronized File ensureNativeFfmpegReady(Context appCtx) throws Exception {
+        if (!nativeFfmpegInitialized) {
+            FFmpeg.getInstance().init(appCtx);
+            nativeFfmpegInitialized = true;
+        }
+        File pkgBin = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/ffmpeg/usr/bin/ffmpeg");
+        if (pkgBin.exists() && pkgBin.length() > 0) {
+            if (!pkgBin.canExecute()) pkgBin.setExecutable(true, false);
+            return pkgBin;
+        }
+        String nativeLibDir = appCtx.getApplicationInfo() != null ? appCtx.getApplicationInfo().nativeLibraryDir : null;
+        if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
+            File libBin = new File(nativeLibDir, "libffmpeg.so");
+            if (libBin.exists() && libBin.length() > 0) {
+                return libBin;
+            }
+        }
+        throw new IOException("Native ffmpeg binary not found after init");
+    }
+
     private synchronized void ensureYtDlpReady(Context appCtx) throws Exception {
         if (!ytDlpInitialized) {
             YoutubeDL.getInstance().init(appCtx);
+            try {
+                FFmpeg.getInstance().init(appCtx);
+                nativeFfmpegInitialized = true;
+            } catch (Throwable ignored) {
+            }
             ytDlpInitialized = true;
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
@@ -7513,6 +7543,161 @@ public class MorphEnginesPlugin extends Plugin {
                 deleteDirRecursive(stageDir);
                 releaseWakeLockSafe(wakeLock);
                 stopDownloadServiceSafe(appCtx);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void getNativeFfmpegStatus(PluginCall call) {
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx == null) {
+            JSObject ret = new JSObject();
+            ret.put("available", false);
+            ret.put("binaryPath", "");
+            call.resolve(ret);
+            return;
+        }
+        executor.execute(() -> {
+            JSObject ret = new JSObject();
+            try {
+                File bin = ensureNativeFfmpegReady(appCtx);
+                ret.put("available", bin != null && bin.exists() && bin.canExecute());
+                ret.put("binaryPath", bin != null ? bin.getAbsolutePath() : "");
+            } catch (Throwable t) {
+                ret.put("available", false);
+                ret.put("binaryPath", "");
+                ret.put("error", t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());
+            }
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void ffmpegCancel(PluginCall call) {
+        final String jobId = call.getString("jobId", "");
+        boolean killed = false;
+        if (jobId != null && !jobId.isEmpty()) {
+            Process p = activeFfmpegProcs.remove(jobId);
+            if (p != null) {
+                try {
+                    p.destroyForcibly();
+                    killed = true;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("cancelled", killed);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void ffmpegRun(PluginCall call) {
+        final String jobId = call.getString("jobId", "ff-" + System.currentTimeMillis());
+        final String workDirRel = call.getString("workDirRel", "");
+        final JSArray argsArr = call.getArray("args");
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx == null) {
+            call.reject("Uygulama bağlamı hazır değil.");
+            return;
+        }
+        if (workDirRel == null || workDirRel.isEmpty() || workDirRel.contains("..") || workDirRel.startsWith("/") || workDirRel.contains("\\")) {
+            call.reject("Geçersiz çalışma dizini.");
+            return;
+        }
+        if (argsArr == null || argsArr.length() == 0) {
+            call.reject("FFmpeg argümanları boş.");
+            return;
+        }
+
+        final List<String> argList = new ArrayList<>();
+        try {
+            for (int i = 0; i < argsArr.length(); i++) {
+                String a = argsArr.getString(i);
+                if (a != null) argList.add(a);
+            }
+        } catch (Throwable t) {
+            call.reject("FFmpeg argümanları okunamadı.");
+            return;
+        }
+
+        executor.execute(() -> {
+            Process proc = null;
+            try {
+                File bin = ensureNativeFfmpegReady(appCtx);
+                File cacheRoot = appCtx.getCacheDir().getCanonicalFile();
+                File workDir = new File(cacheRoot, workDirRel).getCanonicalFile();
+                if (!workDir.getPath().startsWith(cacheRoot.getPath() + File.separator)) {
+                    call.reject("Çalışma dizini cache dışına çıkamaz.");
+                    return;
+                }
+                if (!workDir.exists()) workDir.mkdirs();
+
+                List<String> cmd = new ArrayList<>(argList.size() + 1);
+                cmd.add(bin.getAbsolutePath());
+                cmd.addAll(argList);
+
+                ProcessBuilder pb = new ProcessBuilder(cmd);
+                pb.directory(workDir);
+                pb.redirectErrorStream(true);
+
+                Map<String, String> env = pb.environment();
+                StringBuilder ldPath = new StringBuilder();
+                File ffLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/ffmpeg/usr/lib");
+                if (ffLib.exists()) ldPath.append(ffLib.getAbsolutePath());
+                File pyLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/python/usr/lib");
+                if (pyLib.exists()) {
+                    if (ldPath.length() > 0) ldPath.append(':');
+                    ldPath.append(pyLib.getAbsolutePath());
+                }
+                String nativeLibDir = appCtx.getApplicationInfo() != null ? appCtx.getApplicationInfo().nativeLibraryDir : null;
+                if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
+                    if (ldPath.length() > 0) ldPath.append(':');
+                    ldPath.append(nativeLibDir);
+                }
+                String existingLd = env.get("LD_LIBRARY_PATH");
+                if (existingLd != null && !existingLd.isEmpty()) {
+                    if (ldPath.length() > 0) ldPath.append(':');
+                    ldPath.append(existingLd);
+                }
+                if (ldPath.length() > 0) {
+                    env.put("LD_LIBRARY_PATH", ldPath.toString());
+                }
+
+                proc = pb.start();
+                activeFfmpegProcs.put(jobId, proc);
+
+                List<String> logTail = new ArrayList<>();
+                try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8)
+                )) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        if (logTail.size() >= 40) logTail.remove(0);
+                        logTail.add(line);
+                        JSObject ev = new JSObject();
+                        ev.put("jobId", jobId);
+                        ev.put("line", line);
+                        notifyListeners("ffmpegProgress", ev);
+                    }
+                }
+                int rc = proc.waitFor();
+                JSObject ret = new JSObject();
+                ret.put("rc", rc);
+                ret.put("logTail", TextUtils.join("\n", logTail));
+                call.resolve(ret);
+            } catch (InterruptedException ie) {
+                call.reject("Cancelled", ie);
+            } catch (Throwable t) {
+                call.reject("Native FFmpeg hatası: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            } finally {
+                activeFfmpegProcs.remove(jobId);
+                if (proc != null) {
+                    try {
+                        proc.destroy();
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         });
     }

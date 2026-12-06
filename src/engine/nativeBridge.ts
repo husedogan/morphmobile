@@ -416,3 +416,148 @@ export async function shareExportItem(
   }
   return shareNativeOrWebBlob(item.blob, item.name, item.mime);
 }
+
+interface NativeFfmpegPluginLike {
+  getNativeFfmpegStatus?: () => Promise<{available: boolean; binaryPath: string; error?: string}>;
+  ffmpegRun?: (options: {
+    jobId: string;
+    workDirRel: string;
+    args: string[];
+  }) => Promise<{rc: number; logTail?: string}>;
+  ffmpegCancel?: (options: {jobId: string}) => Promise<{cancelled: boolean}>;
+  addListener?: (
+    eventName: 'ffmpegProgress',
+    cb: (ev: {jobId?: string; line?: string}) => void
+  ) => Promise<{remove: () => Promise<void>}>;
+}
+
+function getNativeFfmpegPlugin(): NativeFfmpegPluginLike | null {
+  if (!isNativeApp()) return null;
+  try {
+    const cap = (window as unknown as {Capacitor?: {Plugins?: {MorphEngines?: NativeFfmpegPluginLike}}})
+      .Capacitor;
+    const plugin = cap?.Plugins?.MorphEngines;
+    if (plugin && typeof plugin.ffmpegRun === 'function') return plugin;
+  } catch {
+    // Ignore on web
+  }
+  return null;
+}
+
+let cachedNativeFfmpegProbe: boolean | null = null;
+
+export function hasNativeFfmpeg(): boolean {
+  if (cachedNativeFfmpegProbe === false) return false;
+  return Boolean(getNativeFfmpegPlugin());
+}
+
+export async function probeNativeFfmpegAvailable(): Promise<{available: boolean; binaryPath: string}> {
+  const plugin = getNativeFfmpegPlugin();
+  if (!plugin || typeof plugin.getNativeFfmpegStatus !== 'function') {
+    cachedNativeFfmpegProbe = false;
+    return {available: false, binaryPath: ''};
+  }
+  try {
+    const res = await plugin.getNativeFfmpegStatus();
+    const ok = Boolean(res?.available);
+    cachedNativeFfmpegProbe = ok;
+    return {available: ok, binaryPath: res?.binaryPath || ''};
+  } catch {
+    cachedNativeFfmpegProbe = false;
+    return {available: false, binaryPath: ''};
+  }
+}
+
+export async function runNativeFfmpeg(options: {
+  args: string[];
+  inputFiles: Array<{name: string; blob: Blob}>;
+  outputNames: string[];
+  onProgress?: (ratio: number) => void;
+  onLine?: (line: string) => void;
+  signal?: AbortSignal;
+}): Promise<Array<{name: string; blob: Blob}>> {
+  const plugin = getNativeFfmpegPlugin();
+  if (!plugin || typeof plugin.ffmpegRun !== 'function') {
+    throw new Error('Native FFmpeg plugin unavailable');
+  }
+  if (options.signal?.aborted) throw new Error('Cancelled');
+
+  const jobId = `ff_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const workDirRel = `morph-ff-${jobId}`;
+  let listenerHandle: {remove: () => Promise<void>} | null = null;
+
+  const onAbort = () => {
+    void plugin.ffmpegCancel?.({jobId}).catch(() => {});
+  };
+  options.signal?.addEventListener('abort', onAbort, {once: true});
+
+  try {
+    await Filesystem.mkdir({
+      path: workDirRel,
+      directory: Directory.Cache,
+      recursive: true,
+    }).catch(() => {});
+
+    for (const f of options.inputFiles) {
+      if (options.signal?.aborted) throw new Error('Cancelled');
+      await writeBlobToNativeChunked(f.blob, `${workDirRel}/${f.name}`, Directory.Cache);
+    }
+    if (options.signal?.aborted) throw new Error('Cancelled');
+
+    let durationSec = 0;
+    if (typeof plugin.addListener === 'function') {
+      listenerHandle = await plugin
+        .addListener('ffmpegProgress', (ev) => {
+          if (ev.jobId && ev.jobId !== jobId) return;
+          const line = ev.line || '';
+          options.onLine?.(line);
+          const dm = line.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+          if (dm) {
+            durationSec = Number(dm[1]) * 3600 + Number(dm[2]) * 60 + Number(dm[3]);
+          }
+          const tm = line.match(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/);
+          if (tm && durationSec > 0) {
+            const cur = Number(tm[1]) * 3600 + Number(tm[2]) * 60 + Number(tm[3]);
+            options.onProgress?.(Math.min(0.98, Math.max(0.05, cur / durationSec)));
+          }
+        })
+        .catch(() => null);
+    }
+
+    const res = await plugin.ffmpegRun({
+      jobId,
+      workDirRel,
+      args: options.args,
+    });
+    if (options.signal?.aborted) throw new Error('Cancelled');
+    if (!res || res.rc !== 0) {
+      throw new Error(res?.logTail ? `Native FFmpeg rc=${res?.rc}: ${res.logTail.slice(-300)}` : `Native FFmpeg failed (rc=${res?.rc})`);
+    }
+
+    const outputs: Array<{name: string; blob: Blob}> = [];
+    for (const outName of options.outputNames) {
+      const uriRes = await Filesystem.getUri({
+        path: `${workDirRel}/${outName}`,
+        directory: Directory.Cache,
+      });
+      const webUrl = Capacitor.convertFileSrc(uriRes.uri);
+      const resp = await fetch(webUrl);
+      if (!resp.ok) throw new Error(`Failed to read native FFmpeg output: ${outName}`);
+      const blob = await resp.blob();
+      if (blob.size === 0) throw new Error(`Native FFmpeg produced empty output: ${outName}`);
+      outputs.push({name: outName, blob});
+    }
+    cachedNativeFfmpegProbe = true;
+    return outputs;
+  } finally {
+    options.signal?.removeEventListener('abort', onAbort);
+    if (listenerHandle) {
+      await listenerHandle.remove().catch(() => {});
+    }
+    await Filesystem.rmdir({
+      path: workDirRel,
+      directory: Directory.Cache,
+      recursive: true,
+    }).catch(() => {});
+  }
+}

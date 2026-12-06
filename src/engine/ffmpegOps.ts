@@ -3,6 +3,7 @@ import {fetchFile, toBlobURL} from '@ffmpeg/util';
 import {PickedFile, mimeFromExt} from '../data/models';
 import {getAudioClipBlob} from './audioEngine';
 import {PRIMARY_MEDIA_ID, getMediaAssetBlob} from './mediaLibraryEngine';
+import {hasNativeFfmpeg, runNativeFfmpeg} from './nativeBridge';
 import {ASPECT_RATIO_VALUES, EXPORT_RESOLUTION_SHORT_EDGE, applyResolutionCap} from './videoTimelineEngine';
 
 let ffmpegInstance: FFmpeg | null = null;
@@ -102,6 +103,8 @@ function ffMsg(tr: string, en: string): string {
 }
 
 function assertLocalFfmpegFileSize(blob: Blob, label?: string): void {
+  // Native FFmpeg runs in a separate OS process without WASM linear-memory caps
+  if (hasNativeFfmpeg()) return;
   if (blob.size > MAX_LOCAL_FFMPEG_FILE_BYTES) {
     const sizeMb = Math.round(blob.size / (1024 * 1024));
     const maxMb = Math.round(MAX_LOCAL_FFMPEG_FILE_BYTES / (1024 * 1024));
@@ -260,6 +263,26 @@ async function execSingle(
   signal?: AbortSignal
 ): Promise<Array<{name: string; blob: Blob}>> {
   if (signal?.aborted) throw new Error('Cancelled');
+
+  // Prefer native multi-core Android FFmpeg process when available; fall back seamlessly to WASM ST
+  if (hasNativeFfmpeg()) {
+    try {
+      const nativeOutputs = await runNativeFfmpeg({
+        args,
+        inputFiles,
+        outputNames,
+        onProgress,
+        signal,
+      });
+      console.info(`[QA-DIAG] native ffmpeg rc=0 outs=${nativeOutputs.length}`);
+      return nativeOutputs;
+    } catch (nativeErr) {
+      if (signal?.aborted || (nativeErr instanceof Error && nativeErr.message === 'Cancelled')) {
+        throw new Error('Cancelled');
+      }
+      console.warn('[QA-DIAG] native ffmpeg fallback to WASM:', nativeErr);
+    }
+  }
 
   const logTail: string[] = [];
   const logHandler = ({message}: {message: string}) => {

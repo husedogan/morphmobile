@@ -212,6 +212,13 @@ export interface MorphEnginesPlugin {
     processId: string;
   }): Promise<NativeNewPipeDownloadResult>;
   cancelYtDlp(options: {processId: string}): Promise<{cancelled: boolean}>;
+  getNativeFfmpegStatus(): Promise<{available: boolean; binaryPath: string; error?: string}>;
+  ffmpegRun(options: {
+    jobId: string;
+    workDirRel: string;
+    args: string[];
+  }): Promise<{rc: number; logTail?: string}>;
+  ffmpegCancel(options: {jobId: string}): Promise<{cancelled: boolean}>;
   downloadUrlToDisk(options: {
     url: string;
     fileName?: string;

@@ -55,7 +55,7 @@ import {Lang} from '../data/i18n';
 import {DevColorVisionMode, Prefs} from '../data/models';
 import {clearFilmstripCache, getFilmstripCacheStats} from '../engine/filmstripEngine';
 import {DEFAULT_PREFS} from '../engine/libraryDb';
-import {isNativeApp, saveOrDownloadBlob} from '../engine/nativeBridge';
+import {isNativeApp, probeNativeFfmpegAvailable, saveOrDownloadBlob} from '../engine/nativeBridge';
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
 import {ServerHealth, checkServerHealth} from '../engine/serverApi';
 
@@ -884,6 +884,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const deviceMemoryGb = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null;
     const wasm = typeof WebAssembly === 'object';
     const crossOriginIsolated = Boolean(window.crossOriginIsolated);
+    const nativeFfmpegProbe = await probeNativeFfmpegAvailable();
+    const nativeFfmpegActive = nativeFfmpegProbe.available;
 
     let webgl2 = false;
     let gpuRenderer = tr('Bilinmiyor', 'Unknown');
@@ -956,15 +958,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {
         id: 'video',
         title: tr('Video Düzenleyici & FFmpeg', 'Video Editor & FFmpeg'),
-        status: !wasm ? 'unsupported' : wasmValidated ? 'passed' : 'fail',
-        summary: wasmValidated
-          ? crossOriginIsolated
-            ? tr('WASM çekirdek doğrulaması başarılı (çoklu iş parçacığı).', 'WASM binary validation passed (multi-thread).')
-            : tr('WASM çekirdek doğrulaması başarılı (tek iş parçacığı).', 'WASM binary validation passed (single-thread).')
-          : tr('WebAssembly desteği doğrulanamadı.', 'WebAssembly validation failed.'),
-        advice: !wasm
+        status: !wasm && !nativeFfmpegActive ? 'unsupported' : nativeFfmpegActive || wasmValidated ? 'passed' : 'fail',
+        summary: nativeFfmpegActive
+          ? tr('Native FFmpeg motoru hazır (çok çekirdekli).', 'Native FFmpeg engine ready (multi-core).')
+          : wasmValidated
+            ? crossOriginIsolated
+              ? tr('WASM çekirdek doğrulaması başarılı (çoklu iş parçacığı).', 'WASM binary validation passed (multi-thread).')
+              : tr('WASM çekirdek doğrulaması başarılı (tek iş parçacığı).', 'WASM binary validation passed (single-thread).')
+            : tr('WebAssembly desteği doğrulanamadı.', 'WebAssembly validation failed.'),
+        advice: !wasm && !nativeFfmpegActive
           ? tr('Cihaz/WebView WebAssembly desteklemiyor.', 'Device/WebView lacks WebAssembly.')
-          : `${tr('Video düzenleme motoru hazır; FFmpeg çekirdeği dışa aktarımda yüklenir.', 'Video engine ready; FFmpeg core loads on export.')} (COI=${crossOriginIsolated ? 'true' : 'false'} · SAB=${typeof SharedArrayBuffer !== 'undefined' ? 'true' : 'false'})`,
+          : `${tr('native hızlandırma', 'native acceleration')}: ${nativeFfmpegActive ? tr('aktif', 'active') : tr('pasif', 'inactive')} · COI=${crossOriginIsolated ? 'true' : 'false'} · SAB=${typeof SharedArrayBuffer !== 'undefined' ? 'true' : 'false'}`,
       },
       {
         id: 'image_pdf',
