@@ -1,5 +1,19 @@
 # Sürüm Geçmişi
 
+## [1.3.43] — Beta
+- **Native FFmpeg Köprüsü (`H-1` · `prepare-android.mjs`, `MorphEnginesPlugin.java`, `morphEnginesBridge.ts`, `nativeBridge.ts`, `ffmpegOps.ts`, `AdminPanel.tsx`):**
+  - `io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1` + ProGuard keep kuralları Android yapısına eklendi; `MorphEnginesPlugin` içine `getNativeFfmpegStatus`, `ffmpegRun` (gerçek OS süreci `ProcessBuilder`, `LD_LIBRARY_PATH`, satır satır `ffmpegProgress` akışı) ve `ffmpegCancel` eklendi.
+  - `execSingle` Android cihazda native FFmpeg köprüsünü önceliklendiriyor, web/desteklenmeyen durumlarda WASM yedeğine sorunsuz düşüyor; native yolda 350 MB WASM bellek sınırı kaldırıldı.
+  - Yönetici Paneli → Tanı kartına canlı **`native hızlandırma: aktif/pasif`** göstergesi eklendi.
+- **Instagram Reels Video Çözümleme (`U-1` · `mediaUrlResolver.ts`, `linkDownloader.ts`):**
+  - Reels + video/ses modunda kapak görseline (`.jpg` / `display_url`) düşülmesi engellendi; dahili motor yalnızca kapak bulursa yerel `yt-dlp` motoruna devrediyor.
+  - Android'de Instagram bağlantıları için motor sırası `ytdlp_native → builtin` olarak önceliklendirildi ve `getWebViewCookie` çerezi `downloadWithYtDlp`'ye güvenli biçimde (loglamadan) aktarılıyor.
+- **Timeline Dikiş Geçiş Rozeti (`U-2` · `MultiTrackTimeline.tsx`):**
+  - V1/V2 klip dikişlerindeki geçiş rozetleri `z-30` trim tutamaçlarının üstüne (`z-40`) çıkarıldı, `onPointerDown`/`onTouchStart` izolasyonu ve `44×44 px` genişletilmiş dokunma alanı eklendi.
+- **Bağlı Video Sesi Senkronu & Dar Ses Kartı Sürükleme Koruması (`U-3`, `U-4` · `VideoEditor.tsx`, `MultiTrackTimeline.tsx`):**
+  - `orig:` bağlı video sesi üzerindeki trim/taşıma/menü etkileşimlerinde sessiz otomatik koparma (auto-detach) kaldırıldı; ses yalnızca bilinçli **"Sesi Ayır"** aksiyonuyla ayrılıyor.
+  - Dar ses kliplerinde (`< 96 px`) trim tutamaçları daraltılıp `< 64 px` seçili olmayan kartlarda gizlenerek gövde sürüklemesinin her zaman kırpma yerine taşıma yapması sağlandı.
+
 ## [1.3.41] — Beta
 - **Seçilebilir PDF & Tüm Blob İndirmeleri İçin Native Kayıt (`L-5` · `DocumentViewerModal.tsx`, `PdfCanvasViewer.tsx`, `VideoEditor.tsx`, `AdminPanel.tsx`):**
   - Android WebView'da sessizce dosya yazmayan ham `<a download>` + `blob:` indirmeleri kaldırılıp tüm çıkışlar `saveOrDownloadBlob` (native `Download/Morph` → `Documents/Morph` → app-External yazıcı) yoluna bağlandı; başarı bildirimi yalnızca gerçek disk yazımı tamamlandığında gösteriliyor.

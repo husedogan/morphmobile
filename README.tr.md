@@ -2,7 +2,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.41--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.43--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Derleme Durumu](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -43,7 +43,7 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.41` (Beta) Yenilikleri
+## `v1.3.43` (Beta) Yenilikleri
 
 - **Gerçek Kırpma Kilidi & Bağlı Ses Kırpma:** Bölünen/kırpılan sahneler dışa çekmede geri gelmez, oynatma kırpılmış klip bitiminde tam durur ve ses seçilmediği sürece video ile senkron kırpılır.
 - **Akıcı Zaman Çizelgesi Zoom (%25–%800) & Sabit Süre Cetveli:** Video kenar tutamaçları kırpma yerine zaman çizelgesini akıcı şekilde büyütüp küçültür; üst süre cetveli `%25` uzaklaştırmada dahi tam genişlikte sabit kalır ve `HH:MM:SS` → `MM:SS.mmm` milisaniye hassasiyetine geçer.
