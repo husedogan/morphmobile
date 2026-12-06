@@ -1704,6 +1704,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       return;
     }
 
+    if (draftRestoredRef.current) {
+      setPlayhead(0);
+      try {
+        v.currentTime = 0.001;
+      } catch {
+        // Ignore initial seek errors
+      }
+      return;
+    }
+
     const initialProj = createInitialNleProject(file.name, d, 30);
     if (initialProj.mediaAssets?.[0]) {
       initialProj.mediaAssets[0].size = file.size;
@@ -4113,16 +4123,23 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   // Background debounced IndexedDB autosave (12s for full project + 1.5s fast draft + immediate background flush)
   const nleDraftKey = `${file.name}:${file.size}`;
   const nleDraftHydratedRef = useRef(false);
+  const draftRestoredRef = useRef(false);
 
   // Restore active NLE timeline draft on cold restart (C-1)
   useEffect(() => {
     let cancelled = false;
+    draftRestoredRef.current = false;
     loadActiveNleDraft(nleDraftKey)
       .then((draft) => {
         if (cancelled) return;
         nleDraftHydratedRef.current = true;
         if (draft && draft.state && Array.isArray(draft.state.videoClips) && draft.state.videoClips.length > 0) {
+          draftRestoredRef.current = true;
           setProject(draft.state);
+          setHistory([draft.state]);
+          setHistoryIdx(0);
+          setSelectedClipId(draft.state.videoClips[0]?.id || 'clip-main-1');
+          setHasUnsavedChanges(true);
           notifyStatus(
             tr(
               'Kurtarılan zaman çizelgesi taslağı yüklendi.',
