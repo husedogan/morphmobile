@@ -1133,6 +1133,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       const waveSlice = isDetachedVideoAudio
         ? getClipWaveformSlice(aItem.sourceStart, aItem.sourceEnd)
         : [];
+      const clampedWidthPct = Math.min(100 - Math.max(0, leftPct), widthPct);
+      const renderedAudioWidthPx = (clampedWidthPct / 100) * Math.max(1, trackWidthPx);
+      const isNarrowAudio = renderedAudioWidthPx < 96;
+      const showAudioTrimHandles = isSelected || renderedAudioWidthPx >= 64;
+      const audioHandleWidthPx = isNarrowAudio ? 10 : 16;
 
       return (
         <React.Fragment key={aItem.id}>
@@ -1144,7 +1149,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             }}
             style={{
               left: `${Math.min(94, Math.max(0, leftPct))}%`,
-              width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
+              width: `${clampedWidthPct}%`,
             }}
             className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md text-[10px] font-bold ${themeClasses}`}
           >
@@ -1163,18 +1168,24 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               </div>
             )}
 
-            {/* Left Trim Handle */}
-            <div
-              onPointerDown={(e) => onStartTimelineDrag(e, 'trim-audio-left', aItem.id)}
-              className={`absolute inset-y-0 left-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${handleColor}`}
-            >
-              <ChevronLeft className="h-2.5 w-2.5 stroke-[3]" />
-            </div>
+            {/* Left Trim Handle — narrow-clip guard keeps card body draggable */}
+            {showAudioTrimHandles && (
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onStartTimelineDrag(e, 'trim-audio-left', aItem.id);
+                }}
+                style={{width: `${audioHandleWidthPx}px`}}
+                className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${isNarrowAudio ? 'after:inset-x-0' : 'after:-inset-x-1'} ${handleColor}`}
+              >
+                <ChevronLeft className="h-2.5 w-2.5 stroke-[3]" />
+              </div>
+            )}
 
             {/* Inner-Left Audio Icon + Label */}
             <div
-              className={`pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1 overflow-hidden pl-5 ${
-                isSelected && widthPct >= 20 ? 'pr-10' : 'pr-5'
+              className={`pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1 overflow-hidden ${isNarrowAudio ? 'pl-3' : 'pl-5'} ${
+                isSelected && widthPct >= 20 ? 'pr-10' : isNarrowAudio ? 'pr-3' : 'pr-5'
               }`}
             >
               <span
@@ -1218,13 +1229,19 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               </button>
             )}
 
-            {/* Right Trim Handle */}
-            <div
-              onPointerDown={(e) => onStartTimelineDrag(e, 'trim-audio-right', aItem.id)}
-              className={`absolute inset-y-0 right-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${handleColor}`}
-            >
-              <ChevronRight className="h-2.5 w-2.5 stroke-[3]" />
-            </div>
+            {/* Right Trim Handle — narrow-clip guard keeps card body draggable */}
+            {showAudioTrimHandles && (
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onStartTimelineDrag(e, 'trim-audio-right', aItem.id);
+                }}
+                style={{width: `${audioHandleWidthPx}px`}}
+                className={`absolute inset-y-0 right-0 z-20 flex cursor-ew-resize touch-none items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${isNarrowAudio ? 'after:inset-x-0' : 'after:-inset-x-1'} ${handleColor}`}
+              >
+                <ChevronRight className="h-2.5 w-2.5 stroke-[3]" />
+              </div>
+            )}
           </div>
 
           {/* Cut-Seam Audio Transition / Crossfade Button */}
@@ -2810,20 +2827,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     )}
                   </div>
 
-                  {/* Left Trim Handle (Auto-Detaches & Trims Independently!) */}
-                  <div
-                    onPointerDown={(e) => onStartTimelineDrag(e, 'trim-audio-left', origVirtualId)}
-                    className={`absolute inset-y-0 left-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${
-                      isSelected ? 'bg-[#34D399] text-black' : 'bg-black/30 text-[#6EE7B7]'
-                    }`}
-                  >
-                    <ChevronLeft className="h-2.5 w-2.5 stroke-[3]" />
-                  </div>
+                  {/* Bound Video Audio stays synced to its video clip; no auto-detach trim handles */}
 
                   {/* Inner-Left Audio Icon + Label */}
                   <div
-                    className={`pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1 overflow-hidden pl-5 text-[9.5px] font-bold text-[#A7F3D0] ${
-                      isSelected && widthPct >= 20 ? 'pr-10' : 'pr-5'
+                    className={`pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1 overflow-hidden pl-2.5 text-[9.5px] font-bold text-[#A7F3D0] ${
+                      isSelected && widthPct >= 20 ? 'pr-8' : 'pr-2.5'
                     }`}
                   >
                     <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-[#34D399]/22 text-[#34D399]">
@@ -2853,21 +2862,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         onOpenItemPopup('audio', origVirtualId);
                       }}
                       title={tr('Ses İşlemleri', 'Audio Actions')}
-                      className="absolute right-4.5 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/80 text-[#34D399] hover:bg-black"
+                      className="absolute right-2 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/80 text-[#34D399] hover:bg-black"
                     >
                       <MoreHorizontal className="h-2.5 w-2.5" />
                     </button>
                   )}
-
-                  {/* Right Trim Handle (Auto-Detaches & Trims Independently!) */}
-                  <div
-                    onPointerDown={(e) => onStartTimelineDrag(e, 'trim-audio-right', origVirtualId)}
-                    className={`absolute inset-y-0 right-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${
-                      isSelected ? 'bg-[#34D399] text-black' : 'bg-black/30 text-[#6EE7B7]'
-                    }`}
-                  >
-                    <ChevronRight className="h-2.5 w-2.5 stroke-[3]" />
-                  </div>
                 </div>
               );
             })}
