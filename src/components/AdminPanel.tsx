@@ -964,7 +964,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           : tr('WebAssembly desteği doğrulanamadı.', 'WebAssembly validation failed.'),
         advice: !wasm
           ? tr('Cihaz/WebView WebAssembly desteklemiyor.', 'Device/WebView lacks WebAssembly.')
-          : tr('Video düzenleme motoru hazır; FFmpeg çekirdeği dışa aktarımda yüklenir.', 'Video engine ready; FFmpeg core loads on export.'),
+          : `${tr('Video düzenleme motoru hazır; FFmpeg çekirdeği dışa aktarımda yüklenir.', 'Video engine ready; FFmpeg core loads on export.')} (COI=${crossOriginIsolated ? 'true' : 'false'} · SAB=${typeof SharedArrayBuffer !== 'undefined' ? 'true' : 'false'})`,
       },
       {
         id: 'image_pdf',

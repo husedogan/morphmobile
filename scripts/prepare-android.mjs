@@ -660,7 +660,7 @@ public class MorphDownloadService extends Service {
     !mainActivityContent.includes('MorphEnginesPlugin') ||
     !mainActivityContent.includes('setVerticalScrollBarEnabled') ||
     !mainActivityContent.includes('morphNativeBack') ||
-    !mainActivityContent.includes('Cross-Origin-Opener-Policy')
+    !mainActivityContent.includes('this.bridge.setWebViewClient')
   ) {
     const updatedMain = `package ${appPkg};
 
@@ -685,7 +685,7 @@ public class MainActivity extends BridgeActivity {
             wv.setVerticalScrollBarEnabled(false);
             wv.setHorizontalScrollBarEnabled(false);
             wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-            wv.setWebViewClient(new BridgeWebViewClient(this.bridge) {
+            BridgeWebViewClient isolatedClient = new BridgeWebViewClient(this.bridge) {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     WebResourceResponse resp = super.shouldInterceptRequest(view, request);
@@ -704,7 +704,13 @@ public class MainActivity extends BridgeActivity {
                     }
                     return resp;
                 }
-            });
+            };
+            this.bridge.setWebViewClient(isolatedClient);
+            String serverUrl = this.bridge.getServerUrl();
+            if (serverUrl != null && !serverUrl.isEmpty()) {
+                wv.stopLoading();
+                wv.loadUrl(serverUrl);
+            }
         }
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
