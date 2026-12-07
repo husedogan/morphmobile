@@ -751,11 +751,12 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
       role="dialog"
       aria-modal="true"
       onClick={onClose}
-      className="morph-studio-dark fixed inset-0 z-[92] flex items-end justify-center bg-black/72 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="morph-studio-dark fixed inset-0 z-[110] flex items-end justify-center bg-black/72 p-0 backdrop-blur-sm sm:items-center sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-white/[0.12] bg-[#121216] shadow-2xl sm:rounded-2xl"
+        onPointerDown={(e) => e.stopPropagation()}
+        className="flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-white/[0.12] bg-[#121216] pb-[calc(var(--morph-safe-bottom)+0.75rem)] shadow-2xl sm:rounded-2xl sm:pb-0"
       >
         <div className="flex shrink-0 flex-col border-b border-white/[0.08] bg-[#18181E] px-4 pt-2 pb-3 sm:py-3">
           <div

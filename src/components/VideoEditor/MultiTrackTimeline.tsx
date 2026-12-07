@@ -1135,9 +1135,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         : [];
       const clampedWidthPct = Math.min(100 - Math.max(0, leftPct), widthPct);
       const renderedAudioWidthPx = (clampedWidthPct / 100) * Math.max(1, trackWidthPx);
-      const isNarrowAudio = renderedAudioWidthPx < 96;
-      const showAudioTrimHandles = isSelected || renderedAudioWidthPx >= 64;
-      const audioHandleWidthPx = isNarrowAudio ? 10 : 16;
+      const isNarrowAudio = renderedAudioWidthPx < 104;
+      const showAudioTrimHandles =
+        renderedAudioWidthPx >= 48 && (isSelected || renderedAudioWidthPx >= 72);
+      const audioHandleWidthPx = isNarrowAudio ? 6 : 14;
 
       return (
         <React.Fragment key={aItem.id}>
@@ -1214,7 +1215,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             </div>
 
             {/* Quick Action Popup Trigger on Selected Audio */}
-            {isSelected && widthPct >= 20 && (
+            {isSelected && renderedAudioWidthPx >= 84 && (
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
