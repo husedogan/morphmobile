@@ -250,7 +250,7 @@ export const AdminSunsetVaultModal: React.FC<AdminSunsetVaultModalProps> = ({
               className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-purple-400/50 bg-purple-600 px-4 text-xs font-bold text-white shadow-lg transition hover:bg-purple-500 active:scale-[0.98]"
             >
               <Lock className="h-3.5 w-3.5" />
-              <span>{lang === 'tr' ? '16 Haneli Şifre Üret' : 'Generate 16-Char Code'}</span>
+              <span>{lang === 'tr' ? 'Yönetici Panelini Aç' : 'Open Admin Panel'}</span>
             </button>
           </form>
         ) : (

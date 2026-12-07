@@ -210,6 +210,7 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
   const safeIdx = Math.min(activeIdx, Math.max(0, files.length - 1));
   const activeFile = files[safeIdx];
   const [mediaUrl, setMediaUrl] = useState('');
+  const [videoPosterUrl, setVideoPosterUrl] = useState('');
   const [audioDur, setAudioDur] = useState(0);
   const [audioPos, setAudioPos] = useState(0);
   const [audioPlaying, setAudioPlaying] = useState(false);
@@ -228,11 +229,77 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
     }
     const url = URL.createObjectURL(activeFile.file);
     setMediaUrl(url);
+    setVideoPosterUrl('');
     setAudioDur(0);
     setAudioPos(0);
     setAudioPlaying(false);
     return () => URL.revokeObjectURL(url);
   }, [activeFile]);
+
+  // Extract a crisp real video cover frame so Android WebView never shows its stretched grey default play icon
+  useEffect(() => {
+    if (!activeFile || activeFile.kind !== 'video' || !mediaUrl) {
+      setVideoPosterUrl('');
+      return;
+    }
+    let cancelled = false;
+    const probe = document.createElement('video');
+    probe.muted = true;
+    probe.playsInline = true;
+    probe.preload = 'auto';
+    probe.src = mediaUrl;
+    const captureFrame = () => {
+      if (cancelled) return;
+      try {
+        const vw = probe.videoWidth || 0;
+        const vh = probe.videoHeight || 0;
+        if (vw > 0 && vh > 0) {
+          const maxSide = 720;
+          const scale = Math.min(1, maxSide / Math.max(vw, vh));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(vw * scale));
+          canvas.height = Math.max(1, Math.round(vh * scale));
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(probe, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+            if (!cancelled && dataUrl.startsWith('data:image/')) {
+              setVideoPosterUrl(dataUrl);
+            }
+          }
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      } catch {
+        // Keep dark poster fallback
+      } finally {
+        probe.removeAttribute('src');
+        probe.load();
+      }
+    };
+    const onLoaded = () => {
+      if (cancelled) return;
+      try {
+        const targetTime = Number.isFinite(probe.duration) && probe.duration > 0.25 ? 0.15 : 0;
+        if (targetTime > 0) {
+          probe.currentTime = targetTime;
+        } else {
+          captureFrame();
+        }
+      } catch {
+        captureFrame();
+      }
+    };
+    probe.addEventListener('loadeddata', onLoaded, {once: true});
+    probe.addEventListener('seeked', captureFrame, {once: true});
+    return () => {
+      cancelled = true;
+      probe.removeEventListener('loadeddata', onLoaded);
+      probe.removeEventListener('seeked', captureFrame);
+      probe.removeAttribute('src');
+      probe.load();
+    };
+  }, [activeFile, mediaUrl]);
 
   useEffect(() => {
     if (!activeFile || activeFile.kind !== 'audio') return;
@@ -338,6 +405,10 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
           <video
             key={mediaUrl}
             src={mediaUrl}
+            poster={
+              videoPosterUrl ||
+              'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2216%22 height=%229%22><rect width=%22100%25%22 height=%22100%25%22 fill=%22%230b111b%22/></svg>'
+            }
             controls
             playsInline
             preload="metadata"

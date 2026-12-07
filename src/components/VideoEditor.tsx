@@ -768,6 +768,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       (isCoarsePointer && viewportWidth < 1024));
   const isCompactLandscape = !isPortraitMode && viewportHeight < 560;
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [sideHandleTrimMode, setSideHandleTrimMode] = useState(false);
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
   const [showProjectsModal, setShowProjectsModal] = useState(false);
   const [savedProjects, setSavedProjects] = useState<SavedNleProjectSummary[]>(() =>
@@ -5040,15 +5041,33 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       didMutate = true;
 
       if ((mode === 'trim-left' || mode === 'trim-right') && targetId) {
-        // Side-handle drag controls smooth Timeline Zoom & Time Ruler Precision (0.25x..8x) without cutting/altering duration!
-        // Real cutting/trimming is performed via the dedicated Böl / Sol Kes / Sağ Kes toolbar controls.
-        const dxPx = clientX - startClientX;
-        const zoomDir = mode === 'trim-right' ? 1 : -1;
-        const nextZoom = Number(
-          Math.max(0.25, Math.min(8, initZoom * Math.pow(2, (dxPx * zoomDir) / 140))).toFixed(2)
-        );
-        setTimelineZoom(nextZoom);
-        return;
+        if (!sideHandleTrimMode) {
+          // Default mode: side-handle drag controls smooth Timeline Zoom (0.25x..8x) without cutting!
+          const dxPx = clientX - startClientX;
+          const zoomDir = mode === 'trim-right' ? 1 : -1;
+          const nextZoom = Number(
+            Math.max(0.25, Math.min(8, initZoom * Math.pow(2, (dxPx * zoomDir) / 140))).toFixed(2)
+          );
+          setTimelineZoom(nextZoom);
+          return;
+        }
+        const deltaSourceSec = deltaSec * initSpeed;
+        const targetSourceSec =
+          mode === 'trim-left'
+            ? Math.max(0, Math.min(initSourceEnd - 0.25, initSourceStart + deltaSourceSec))
+            : Math.max(initSourceStart + 0.25, Math.min(maxSrcDur, initSourceEnd + deltaSourceSec));
+        setProject((prev) => ({
+          ...prev,
+          videoClips: trimVideoClipHandle(
+            prev.videoClips,
+            targetId!,
+            mode === 'trim-left' ? 'left' : 'right',
+            targetSourceSec,
+            maxSrcDur,
+            prev.fps,
+            true
+          ),
+        }));
       } else if ((mode === 'trim-text-left' || mode === 'trim-text-right') && targetId) {
         const rawEdgeSec =
           mode === 'trim-text-left'
@@ -5067,6 +5086,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           ),
         }));
       } else if ((mode === 'trim-audio-left' || mode === 'trim-audio-right') && targetId) {
+        if (!sideHandleTrimMode) {
+          // Match video clip rule: default side-handle drag controls smooth Timeline Zoom (0.25x..8x)!
+          // Explicit edge trimming is available via the Cut -> Edge Trim toggle.
+          const dxPx = clientX - startClientX;
+          const zoomDir = mode === 'trim-audio-right' ? 1 : -1;
+          const nextZoom = Number(
+            Math.max(0.25, Math.min(8, initZoom * Math.pow(2, (dxPx * zoomDir) / 140))).toFixed(2)
+          );
+          setTimelineZoom(nextZoom);
+          return;
+        }
         const rawEdgeSec =
           mode === 'trim-audio-left'
             ? Math.max(0, initStartSec + deltaSec)
@@ -5188,7 +5218,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
     const onUp = () => {
       cleanup();
-      if (didMutate && mode !== 'playhead' && mode !== 'trim-left' && mode !== 'trim-right') {
+      const isZoomSideDrag =
+        !sideHandleTrimMode &&
+        (mode === 'trim-left' ||
+          mode === 'trim-right' ||
+          mode === 'trim-audio-left' ||
+          mode === 'trim-audio-right');
+      if (didMutate && mode !== 'playhead' && !isZoomSideDrag) {
         setHasUnsavedChanges(true);
         const latest = projectRef.current;
         const baseIdx = historyIdxRef.current;
@@ -9359,6 +9395,24 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       isInspectorOpen={isInspectorOpen}
       isExpandedWheelMode={isExpandedWheelMode}
       freeTimelineMode={freeTimelineMode}
+      sideHandleTrimMode={sideHandleTrimMode}
+      onToggleSideHandleTrimMode={() => {
+        setSideHandleTrimMode((prev) => {
+          const next = !prev;
+          notifyStatus(
+            next
+              ? tr(
+                  'Kenar kırpma modu açık — yan tutamaçlar artık kırpar.',
+                  'Edge trim mode ON — side handles now trim clips.'
+                )
+              : tr(
+                  'Yakınlaştırma modu — yan tutamaçlar zaman çizelgesini ölçekler.',
+                  'Zoom mode — side handles now zoom timeline.'
+                )
+          );
+          return next;
+        });
+      }}
       snapGuideTime={snapGuideTime}
       trackVisibility={trackVisibility}
       timelineScrollRef={timelineScrollRef}

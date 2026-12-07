@@ -240,6 +240,8 @@ interface MultiTrackTimelineProps {
   onDuplicate: () => void;
   onFreezeFrame: () => void;
   onToggleFreeTimelineMode?: () => void;
+  sideHandleTrimMode?: boolean;
+  onToggleSideHandleTrimMode?: () => void;
   onToggleSnap: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -309,6 +311,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   onDuplicate,
   onFreezeFrame,
   onToggleFreeTimelineMode,
+  sideHandleTrimMode = false,
+  onToggleSideHandleTrimMode,
   onToggleSnap,
   onZoomIn,
   onZoomOut,
@@ -1316,6 +1320,30 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               <CutRightIcon className="h-3.5 w-3.5 text-[#FB7185]" />
               <span className="whitespace-nowrap">{tr('Sağını Kes', 'Trim Right')}</span>
             </button>
+            {onToggleSideHandleTrimMode && (
+              <>
+                <span className="h-4 w-px bg-white/[0.1]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCutMenuAnchor(null);
+                    onToggleSideHandleTrimMode();
+                  }}
+                  className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[10.5px] font-bold transition-colors ${
+                    sideHandleTrimMode
+                      ? 'bg-[#FB923C]/25 text-[#FDBA74]'
+                      : 'text-white/90 hover:bg-[#FB923C]/18 hover:text-[#FDBA74]'
+                  }`}
+                >
+                  <Scissors className="h-3.5 w-3.5 text-[#FB923C]" />
+                  <span className="whitespace-nowrap">
+                    {sideHandleTrimMode
+                      ? tr('Kenar Kırp: Açık', 'Edge Trim: ON')
+                      : tr('Kenar Kırp', 'Edge Trim')}
+                  </span>
+                </button>
+              </>
+            )}
             {canDeleteActive && (
               <>
                 <span className="h-4 w-px bg-white/[0.1]" />
@@ -1530,8 +1558,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             className={`flex shrink-0 items-center justify-center rounded-[6px] transition-colors ${
               isCompactLandscape ? 'h-[22px] w-6' : 'h-[26px] w-[26px] min-[400px]:w-7 sm:h-7 sm:w-8'
             } ${
-              cutMenuAnchor
-                ? 'bg-[#FB923C]/24 text-[#FDBA74]'
+              cutMenuAnchor || sideHandleTrimMode
+                ? 'bg-[#FB923C]/28 text-[#FDBA74] ring-1 ring-[#FB923C]/50'
                 : canSplitActiveLayer
                   ? 'bg-[#FB923C]/14 text-[#FB923C] hover:bg-[#FB923C]/24'
                   : 'text-white/55 hover:bg-white/[0.08] hover:text-[#FB923C]'
