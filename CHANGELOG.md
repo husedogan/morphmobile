@@ -1,5 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.3.45] — Beta
+- **Yönetici Paneli 2 Aşamalı Doğrudan Giriş & Tema Sadık Bildirimler (`SettingsScreen.tsx`, `AdminSunsetVault.tsx`):**
+  - Yönetici Paneli artık **Ayarlar → Sistem → `Morph` sürüm satırına 2 sn uzun basma** → `PIN` → `ikinci anahtar` ile 16 haneli kod kopyala/yapıştır adımı olmadan doğrudan açılıyor.
+  - Geri sayım bildirim çubuğu sabit renk yerine tema değişkenlerine (`--surface` / `--ink` / `--line`) geçirildi.
+- **Video Editör `··· → Sesi Ayır`, Kesilmeyen Toast & Dar Ses Kartı Cilası (`VideoEditor.tsx`, `EditorPopups.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`):**
+  - Klip / bağlı ses `···` hızlı menüsüne doğrudan **"Sesi Ayır (Bağımsız Ses Kartı)"** aksiyonu eklendi; üst bildirim çubuğundaki `truncate` (`...`) kesilmesi kaldırıldı.
+  - Çok dar (`< 104 px`) ses kartlarında trim tutamaçları `6 px` genişliğe indirilip `< 84 px` kartlarda `···` düğmesi gizlenerek gövde sürüklemesinin her genişlikte güvenle taşıma yapması sağlandı.
+  - Dışa Aktarma alt penceresinin `z-index`'i (`z-[110]`) ve alt safe-area boşluğu artırılarak alt araç çubuğuyla dokunma çakışması giderildi.
+
 ## [1.3.43] — Beta
 - **Native FFmpeg Köprüsü (`H-1` · `prepare-android.mjs`, `MorphEnginesPlugin.java`, `morphEnginesBridge.ts`, `nativeBridge.ts`, `ffmpegOps.ts`, `AdminPanel.tsx`):**
   - `io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1` + ProGuard keep kuralları Android yapısına eklendi; `MorphEnginesPlugin` içine `getNativeFfmpegStatus`, `ffmpegRun` (gerçek OS süreci `ProcessBuilder`, `LD_LIBRARY_PATH`, satır satır `ffmpegProgress` akışı) ve `ffmpegCancel` eklendi.
