@@ -3,6 +3,7 @@ import {
   ArrowUp,
   Eye,
   EyeOff,
+  Info,
   RotateCcw,
   Search,
   Settings,
@@ -25,6 +26,7 @@ interface MainWheelCustomizeModalProps {
   enabled: boolean;
   items: string[];
   menuStyle?: WheelMenuStylePref;
+  cascadingActiveForMain?: boolean;
   lang: Lang;
   onToggleEnabled: (nextEnabled: boolean) => void;
   onChangeItems: (nextItems: string[]) => void;
@@ -45,6 +47,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
   enabled,
   items,
   menuStyle = 'classic',
+  cascadingActiveForMain = false,
   lang,
   onToggleEnabled,
   onChangeItems,
@@ -221,35 +224,57 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                   })()}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                {WHEEL_MENU_STYLES.map((styleItem) => {
-                  const selected = menuStyle === styleItem.id;
-                  const styleTitle = lang === 'tr' ? styleItem.titleTr : styleItem.titleEn;
-                  return (
-                    <button
-                      key={styleItem.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => onChangeMenuStyle(styleItem.id)}
-                      className={`flex min-h-[58px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.97] ${
-                        selected
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                          : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      <svg
-                        viewBox="0 0 28 28"
-                        fill="none"
-                        className={`h-6 w-6 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
+              <div className={`relative ${cascadingActiveForMain ? 'overflow-hidden rounded-2xl' : ''}`}>
+                <div
+                  aria-hidden={cascadingActiveForMain || undefined}
+                  className={`grid grid-cols-3 gap-2 transition-all ${
+                    cascadingActiveForMain ? 'pointer-events-none select-none opacity-45 blur-[3px]' : ''
+                  }`}
+                >
+                  {WHEEL_MENU_STYLES.map((styleItem) => {
+                    const selected = menuStyle === styleItem.id;
+                    const styleTitle = lang === 'tr' ? styleItem.titleTr : styleItem.titleEn;
+                    return (
+                      <button
+                        key={styleItem.id}
+                        type="button"
+                        tabIndex={cascadingActiveForMain ? -1 : undefined}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          if (!cascadingActiveForMain) onChangeMenuStyle(styleItem.id);
+                        }}
+                        className={`flex min-h-[58px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.97] ${
+                          selected
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                            : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                        }`}
                       >
-                        {renderWheelMenuStylePreviewSvg(styleItem.id)}
-                      </svg>
-                      <span className="whitespace-nowrap break-normal text-[11px] font-semibold leading-none [hyphens:none]">
-                        {styleTitle}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <svg
+                          viewBox="0 0 28 28"
+                          fill="none"
+                          className={`h-6 w-6 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
+                        >
+                          {renderWheelMenuStylePreviewSvg(styleItem.id)}
+                        </svg>
+                        <span className="whitespace-nowrap break-normal text-[11px] font-semibold leading-none [hyphens:none]">
+                          {styleTitle}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {cascadingActiveForMain && (
+                  <div className="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-[var(--surface)]/45 p-3 backdrop-blur-[2px]">
+                    <div className="flex max-w-[290px] flex-col items-center gap-1.5 rounded-2xl border border-amber-500/35 bg-[var(--surface)]/92 px-3.5 py-2.5 text-center shadow-lg">
+                      <Info className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" />
+                      <p className="text-[11px] font-semibold leading-snug break-normal text-[var(--ink)]">
+                        {lang === 'tr'
+                          ? 'Ana Çarkta Kademeli Başlatıcı aktif; bu tasarım yalnızca klasik çarkta görünür.'
+                          : 'Cascading Launcher is active for the Main Wheel; this design only applies to the classic wheel.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

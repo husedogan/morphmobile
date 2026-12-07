@@ -23,6 +23,7 @@ import {
   FileText,
   Film,
   Flame,
+  FolderDown,
   FolderOpen,
   FolderPlus,
   Gamepad2,
@@ -1182,8 +1183,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       ? 'Hazırlanıyor…'
                       : 'Zipping…'
                     : lang === 'tr'
-                      ? `ZIP İndir (${selectedIds.length})`
-                      : `Download ZIP (${selectedIds.length})`}
+                      ? isNativeApp()
+                        ? `ZIP Kaydet (${selectedIds.length})`
+                        : `ZIP İndir (${selectedIds.length})`
+                      : isNativeApp()
+                        ? `Save ZIP (${selectedIds.length})`
+                        : `Download ZIP (${selectedIds.length})`}
                 </span>
               </button>
             </div>
@@ -1335,12 +1340,22 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       </LibraryActionIconBtn>
 
                       <LibraryActionIconBtn
-                        label={t('Download', lang)}
+                        label={
+                          isNativeApp()
+                            ? lang === 'tr'
+                              ? 'Klasöre Kaydet'
+                              : 'Save to Folder'
+                            : t('Download', lang)
+                        }
                         disabled={isBlobExpired && !hasNativeFile}
                         onClick={() => onDownload(item)}
                         className="text-[var(--accent-text)] hover:bg-[var(--inset)]"
                       >
-                        <Download className="h-4 w-4" />
+                        {isNativeApp() ? (
+                          <FolderDown className="h-4 w-4" />
+                        ) : (
+                          <Download className="h-4 w-4" />
+                        )}
                       </LibraryActionIconBtn>
 
                       <LibraryActionIconBtn

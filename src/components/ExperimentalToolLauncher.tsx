@@ -350,14 +350,14 @@ export const LauncherDesc: React.FC<{
   className?: string;
   align?: 'left' | 'center';
   maxLines?: 1 | 2;
-}> = ({text, mode, className = '', align = 'left', maxLines = 1}) => {
+}> = ({text, mode, className = '', align = 'left'}) => {
   const effectiveMode: ActiveLauncherLabelMode = mode === 'cloud' ? 'wrap' : mode;
   return (
     <LauncherLabel
       text={text}
       mode={effectiveMode}
       align={align}
-      maxLines={effectiveMode === 'wrap' ? maxLines : undefined}
+      maxLines={undefined}
       className={className}
     />
   );
@@ -711,7 +711,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
               />
             </button>
           )}
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1 overflow-hidden">
             <h2 className="truncate text-sm font-bold tracking-tight">{title}</h2>
             {headerSubtext && (
               <p
@@ -785,7 +785,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
       const currentCat = activeCategory;
       return (
         <div
-          className={`mx-auto flex max-h-[86dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-3xl border shadow-2xl backdrop-blur-xl sm:rounded-3xl ${panelBg}`}
+          className={`mx-auto flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-3xl border shadow-2xl backdrop-blur-xl sm:max-h-[88dvh] sm:rounded-3xl ${panelBg}`}
         >
           <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-current opacity-20 sm:hidden" />
           {renderHeader()}
@@ -862,11 +862,11 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
 
     return (
       <div
-        className={`mx-auto flex max-h-[86dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-3xl border shadow-2xl backdrop-blur-xl sm:rounded-3xl ${panelBg}`}
+        className={`mx-auto flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-3xl border shadow-2xl backdrop-blur-xl sm:max-h-[88dvh] sm:rounded-3xl ${panelBg}`}
       >
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-current opacity-20 sm:hidden" />
         {renderHeader()}
-        <div className="no-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3 pb-[calc(var(--morph-safe-bottom)+0.75rem)]">
+        <div className="no-scrollbar min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-[calc(var(--morph-safe-bottom)+1rem)]">
           {categories.map((cat) => {
             const CatIcon = cat.icon;
             const isOpen = expandedCatId === cat.id;
@@ -889,7 +889,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                     hapticTap(8);
                     setExpandedCatId(isOpen ? null : cat.id);
                   }}
-                  className="flex min-h-[46px] w-full items-center justify-between gap-2.5 overflow-hidden px-3 py-2 text-left"
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2.5 overflow-hidden px-3 py-1.5 text-left"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
                     <span
@@ -931,7 +931,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
 
                 {isOpen && (
                   <div
-                    className={`grid grid-cols-2 gap-1.5 border-t px-2.5 pb-2.5 pt-2 ${dividerBorder}`}
+                    className={`grid grid-cols-2 gap-1.5 border-t px-2 pb-2 pt-1.5 ${dividerBorder}`}
                   >
                     {cat.items.map((item) => {
                       const ItemIcon = item.icon;
@@ -943,7 +943,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                           aria-label={item.label}
                           title={item.label}
                           onClick={() => triggerItem(item)}
-                          className={`flex min-h-[46px] items-center gap-2 overflow-hidden rounded-xl border px-2 py-1.5 text-left transition-all active:scale-[0.98] ${
+                          className={`flex min-h-[44px] items-center gap-2 overflow-hidden rounded-xl border px-2 py-1.5 text-left transition-all active:scale-[0.98] ${
                             item.disabled
                               ? 'opacity-40'
                               : item.active
@@ -1003,13 +1003,21 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
 
     const outerCount = visibleOuter.length;
     const stageW = outerCount >= 7 ? 420 : 396;
-    const stageH = labelsHidden ? 248 : isCloudMode ? 318 : 306;
-    const originY = labelsHidden ? 202 : isCloudMode ? 252 : 242;
+    const originY = labelsHidden ? 158 : isCloudMode ? 190 : 180;
+    const stageH = labelsHidden
+      ? 190
+      : isCloudMode
+        ? outerCount >= 8
+          ? 222
+          : 204
+        : outerCount >= 8
+          ? 212
+          : 192;
     const centerX = stageW / 2;
-    const outerRx = outerCount >= 8 ? 174 : outerCount >= 7 ? 166 : 152;
-    const outerRy = labelsHidden ? 132 : isCloudMode ? 172 : 166;
+    const outerRx = outerCount >= 8 ? 174 : outerCount >= 7 ? 166 : 154;
+    const outerRy = labelsHidden ? 122 : isCloudMode ? 152 : 142;
     const innerRx = 82;
-    const innerRy = labelsHidden ? 68 : 74;
+    const innerRy = labelsHidden ? 64 : 68;
 
     return (
       <div
@@ -1018,10 +1026,10 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
         <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-current opacity-20 sm:hidden" />
         {renderHeader()}
 
-        <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-3 pb-[calc(var(--morph-safe-bottom)+0.75rem)] pt-2">
+        <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-3 pb-[calc(var(--morph-safe-bottom)+0.75rem)] pt-1">
           {/* Dual Concentric Fan Stage */}
           <div
-            className="relative w-full overflow-visible"
+            className="relative w-full shrink-0 overflow-visible"
             style={{maxWidth: `${stageW}px`, height: `${stageH}px`}}
           >
             <svg
@@ -1094,12 +1102,12 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
               const col = item.accent || activeCat?.accent || '#E94F78';
               const tileW =
                 count >= 8
-                  ? 'w-[46px] min-[390px]:w-[52px]'
+                  ? 'w-[50px] min-[390px]:w-[56px]'
                   : count >= 7
-                    ? 'w-[48px] min-[390px]:w-[56px]'
+                    ? 'w-[56px] min-[390px]:w-[64px]'
                     : count >= 6
-                      ? 'w-[52px] min-[390px]:w-[60px]'
-                      : 'w-[58px] min-[390px]:w-[68px]';
+                      ? 'w-[64px] min-[390px]:w-[72px]'
+                      : 'w-[68px] min-[390px]:w-[78px]';
 
               if (isCloudMode) {
                 return (
@@ -1184,7 +1192,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                         align="center"
                         isStudio={isStudio}
                         accent={col}
-                        maxLines={2}
+                        maxLines={labelMode === 'wrap' ? undefined : 2}
                         className={`w-full font-bold ${fanTitleSize}`}
                       />
                     </div>
@@ -1238,60 +1246,32 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
               );
             })}
 
-            {/* Bottom Center Anchor Hub (only shows hovered tool caption, or active category when bottom strip is hidden) */}
-            {(hoveredCaption || labelsHidden) && (
-              <div className="absolute bottom-0.5 left-1/2 flex w-[220px] -translate-x-1/2 flex-col items-center text-center">
-                <div className="pointer-events-none w-full">
-                  {isCloudMode ? (
-                    <div className="flex flex-col items-center gap-0.5">
-                      <LauncherLabel
-                        text={hoveredCaption?.label || activeCat?.label || ''}
-                        mode="cloud"
-                        align="center"
-                        isStudio={isStudio}
-                        accent={activeCat?.accent}
-                        maxLines={1}
-                        className="text-[11px] font-extrabold"
-                      />
-                      {effectiveShowDesc && (hoveredCaption?.desc || labelsHidden) && (
-                        <LauncherDesc
-                          text={hoveredCaption?.desc || `${subItems.length} ${tr('alt araç', 'sub-tools')}`}
-                          mode={labelMode}
-                          align="center"
-                          maxLines={1}
-                          className={`text-[10px] font-medium ${mutedTxt}`}
-                        />
-                      )}
-                    </div>
-                  ) : (
-                    <>
-                      <LauncherLabel
-                        text={hoveredCaption?.label || activeCat?.label || ''}
-                        mode={labelMode}
-                        align="center"
-                        isStudio={isStudio}
-                        maxLines={1}
-                        className="text-xs font-extrabold tracking-tight"
-                      />
-                      {effectiveShowDesc && (hoveredCaption?.desc || labelsHidden) && (
-                        <LauncherDesc
-                          text={hoveredCaption?.desc || `${subItems.length} ${tr('alt araç', 'sub-tools')}`}
-                          mode={labelMode}
-                          align="center"
-                          maxLines={1}
-                          className={`mt-0.5 text-[10px] font-medium ${mutedTxt}`}
-                        />
-                      )}
-                    </>
-                  )}
-                </div>
+            {/* Icon-only center anchor (shown only when labels are hidden) */}
+            {labelsHidden && (
+              <div className="pointer-events-none absolute bottom-0.5 left-1/2 flex w-[220px] -translate-x-1/2 flex-col items-center text-center">
+                <LauncherLabel
+                  text={hoveredCaption?.label || activeCat?.label || ''}
+                  mode={labelMode}
+                  align="center"
+                  isStudio={isStudio}
+                  maxLines={1}
+                  className="text-xs font-extrabold tracking-tight"
+                />
+                {effectiveShowDesc && (
+                  <LauncherDesc
+                    text={hoveredCaption?.desc || `${subItems.length} ${tr('alt araç', 'sub-tools')}`}
+                    mode={labelMode}
+                    align="center"
+                    className={`mt-0.5 text-[10px] font-medium ${mutedTxt}`}
+                  />
+                )}
               </div>
             )}
           </div>
 
           {/* Overflow sub-tools (>9 items) rendered directly inline — zero pagination */}
           {overflowOuter.length > 0 && (
-            <div className="mt-2 flex w-full max-w-[420px] flex-wrap items-center justify-center gap-1.5">
+            <div className="mt-1 flex w-full max-w-[420px] flex-wrap items-center justify-center gap-1.5">
               {overflowOuter.map((item) => {
                 const ItemIcon = item.icon;
                 const col = item.accent || activeCat?.accent || '#E94F78';
@@ -1318,31 +1298,48 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
             </div>
           )}
 
-          {/* Clean Category Quick Tabs Strip below stage */}
+          {/* Clean Category Quick Tabs Strip tucked right below the fan (overlays hover caption in-place with zero vertical shift) */}
           {!labelsHidden && (
-            <div
-              className={`mt-2 flex w-full flex-wrap items-center justify-center gap-1 border-t pt-2 ${dividerBorder}`}
-            >
-              {categories.map((cat) => {
-                const active = activeCat?.id === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => {
-                      hapticTap(8);
-                      setExpandedCatId(cat.id);
-                    }}
-                    className={`min-h-[30px] whitespace-nowrap rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
-                      active
-                        ? 'bg-[var(--accent)]/16 text-[var(--accent)]'
-                        : `${mutedTxt} hover:text-current`
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                );
-              })}
+            <div className={`relative w-full border-t pt-2 ${dividerBorder}`}>
+              <div
+                className={`flex w-full flex-wrap items-center justify-center gap-1 transition-opacity duration-150 ${
+                  hoveredCaption ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                {categories.map((cat) => {
+                  const active = activeCat?.id === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        hapticTap(8);
+                        setExpandedCatId(cat.id);
+                      }}
+                      className={`min-h-[32px] whitespace-nowrap rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+                        active
+                          ? 'bg-[var(--accent)]/16 text-[var(--accent)]'
+                          : `${mutedTxt} hover:text-current`
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {hoveredCaption && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 top-2 flex flex-col items-center justify-center px-2 text-center">
+                  <p className="w-full truncate text-xs font-extrabold tracking-tight">
+                    {hoveredCaption.label}
+                  </p>
+                  {effectiveShowDesc && hoveredCaption.desc && (
+                    <p className={`mt-0.5 w-full truncate text-[10.5px] font-medium ${mutedTxt}`}>
+                      {hoveredCaption.desc}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1361,7 +1358,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
 
     return (
       <div
-        className={`mx-auto flex max-h-[86dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-3xl border shadow-2xl backdrop-blur-xl sm:rounded-3xl ${panelBg}`}
+        className={`mx-auto flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-3xl border shadow-2xl backdrop-blur-xl sm:max-h-[88dvh] sm:rounded-3xl ${panelBg}`}
       >
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-current opacity-20 sm:hidden" />
         {renderHeader()}
@@ -1562,7 +1559,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
     const activeCat = activeCategory;
     return (
       <div
-        className={`mx-auto flex max-h-[86dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-3xl border shadow-2xl backdrop-blur-xl sm:rounded-3xl ${panelBg}`}
+        className={`mx-auto flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-3xl border shadow-2xl backdrop-blur-xl sm:max-h-[88dvh] sm:rounded-3xl ${panelBg}`}
       >
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-current opacity-20 sm:hidden" />
         {renderHeader()}
@@ -1733,7 +1730,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
 
     return (
       <div
-        className={`mx-auto flex max-h-[86dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-3xl border shadow-2xl backdrop-blur-xl sm:rounded-3xl ${panelBg}`}
+        className={`mx-auto flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-3xl border shadow-2xl backdrop-blur-xl sm:max-h-[88dvh] sm:rounded-3xl ${panelBg}`}
       >
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-current opacity-20 sm:hidden" />
         {renderHeader()}

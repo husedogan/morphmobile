@@ -4,8 +4,11 @@ import {
   ArrowLeftRight,
   ArrowUpDown,
   ArrowUpRight,
+  AudioLines,
+  Camera,
   Check,
   CheckCircle2,
+  Clapperboard,
   Cloud,
   Contact,
   Contrast,
@@ -23,12 +26,16 @@ import {
   FileText,
   Film,
   FolderOpen,
+  Gauge,
+  Globe,
   Grid,
   Hash,
+  Headphones,
   Image as ImageIcon,
   Info,
   Layers,
   LayoutGrid,
+  Link2,
   Maximize2,
   Minimize2,
   Music,
@@ -36,6 +43,7 @@ import {
   PenLine,
   Plus,
   RefreshCw,
+  Repeat,
   RotateCw,
   ScanLine,
   Scissors,
@@ -43,9 +51,13 @@ import {
   Share2,
   SlidersHorizontal,
   Sparkles,
+  SquareSplitHorizontal,
+  Table2,
   Tag,
   Terminal,
   Trash2,
+  Undo2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {AudioProStudio, AudioStudioTab} from './components/AudioProStudio';
@@ -2616,6 +2628,64 @@ export default function App() {
       };
     };
 
+    const iconForServerId = (id: string) => {
+      switch (id) {
+        case 'audio_trim':
+        case 'video_trim':
+          return Scissors;
+        case 'video_split':
+          return SquareSplitHorizontal;
+        case 'audio_join':
+        case 'video_join':
+          return Link2;
+        case 'audio_bleep':
+        case 'video_mute':
+          return VolumeX;
+        case 'audio_speed':
+        case 'video_speed':
+          return Gauge;
+        case 'audio_fade':
+          return AudioLines;
+        case 'audio_normalize':
+          return SlidersHorizontal;
+        case 'audio_reverse':
+        case 'video_reverse':
+          return Undo2;
+        case 'audio_channels':
+          return Headphones;
+        case 'audio_convert':
+        case 'video_convert':
+          return ArrowLeftRight;
+        case 'audio_to_video':
+        case 'video_studio':
+          return Clapperboard;
+        case 'video_compress':
+          return Minimize2;
+        case 'video_rotate':
+          return RotateCw;
+        case 'video_crop':
+          return Crop;
+        case 'video_boomerang':
+        case 'video_loop':
+          return Repeat;
+        case 'video_extract_audio':
+          return Music;
+        case 'video_snapshots':
+          return Camera;
+        case 'table_convert':
+          return Table2;
+        case 'doc_to_html':
+        case 'pdf_to_html':
+          return Globe;
+        case 'office_to_pdf':
+        case 'doc_to_docx':
+        case 'pdf_to_docx':
+          return FileOutput;
+        default:
+          return id.startsWith('video') ? Film : id.startsWith('audio') ? Music : FileText;
+      }
+    };
+
     const mkServerItem = (id: string, accent?: string): LauncherToolItem | null => {
       const srv = serverById.get(id);
       if (!srv) return null;
@@ -2623,11 +2693,7 @@ export default function App() {
         id: `server:${srv.id}`,
         label: isTr ? srv.titleTr : srv.titleEn,
         desc: isTr ? srv.descTr : srv.descEn,
-        icon: srv.id.startsWith('video')
-          ? Film
-          : srv.id.startsWith('audio')
-            ? Music
-            : FileText,
+        icon: iconForServerId(srv.id),
         accent,
         disabled: !compatibleServers.has(srv.id),
       };
@@ -2736,8 +2802,8 @@ export default function App() {
               mkServerItem('video_extract_audio', '#34D399'),
               mkServerItem('video_mute', '#F59E0B'),
               mkServerItem('video_compress', '#38BDF8'),
-              mkServerItem('video_to_gif', '#FB923C'),
-              mkServerItem('video_frames', '#F472B6'),
+              mkServerItem('video_convert', '#FB923C'),
+              mkServerItem('video_snapshots', '#F472B6'),
             ]),
           }
         );
@@ -2881,7 +2947,7 @@ export default function App() {
         title: t('Tools', lang),
         subtitle:
           files.length > 0
-            ? `${files.length} ${t('FilesCount', lang)} · ${tr('Kategori seç, alt araçlar açılsın', 'Pick a category to unfold tools')}`
+            ? `${files.length} ${t('FilesCount', lang)} · ${tr('Araç seç', 'Pick a tool')}`
             : tr('Kategori seç', 'Pick a category'),
         categories,
       };
@@ -4073,6 +4139,7 @@ export default function App() {
         enabled={prefs.showQuickWheel !== false}
         items={prefs.mainWheelItems ?? DEFAULT_MAIN_WHEEL_ITEMS}
         menuStyle={getWheelStyleForKind(prefs, 'main')}
+        cascadingActiveForMain={Boolean(prefs.expAltLauncher && prefs.expAltLauncherForMain === true)}
         lang={lang}
         onToggleEnabled={(nextEnabled) => {
           setPrefs((prev) => ({...prev, showQuickWheel: nextEnabled}));
@@ -4117,6 +4184,7 @@ export default function App() {
         config={wheelConfig}
         menuStyle={prefs.wheelMenuStyle ?? 'classic'}
         mainWheelItems={prefs.mainWheelItems ?? DEFAULT_MAIN_WHEEL_ITEMS}
+        cascadingActiveForMenus={Boolean(prefs.expAltLauncher && prefs.expAltLauncherForMenus !== false)}
         lang={lang}
         onChangeConfig={(updater) =>
           setPrefs((prev) => ({

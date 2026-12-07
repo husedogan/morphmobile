@@ -31,6 +31,7 @@ import {
   Info,
   KeyRound,
   Layers,
+  ListChecks,
   Lock,
   Monitor,
   MonitorSmartphone,
@@ -2388,95 +2389,144 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 })()}
 
                 {/* Opened Pop-up Radial Wheel Design (6 — 3x2 grid across all viewports; hold to live preview) */}
-                <div className="mt-3.5 border-t border-[var(--line)]/70 pt-3.5">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[var(--ink)]">
-                      {lang === 'tr' ? 'Açılır Çark Tasarımı' : 'Opened Wheel Design'}
-                    </span>
-                    <span className="text-[11px] font-bold text-[var(--accent-text)]">
-                      {lang === 'tr' ? activeMenuStyleMeta.titleTr : activeMenuStyleMeta.titleEn}
-                    </span>
-                  </div>
-                  <p className="mb-2 text-[10.5px] text-[var(--muted)]">
-                    {lang === 'tr'
-                      ? 'Seçmek için dokun, canlı önizlemek için basılı tut.'
-                      : 'Tap to select, press and hold to preview live.'}
-                  </p>
-                  <div className="grid grid-cols-3 gap-2">
-                    {WHEEL_MENU_STYLES.map((styleItem) => {
-                      const selected = activeMenuStyle === styleItem.id;
-                      const styleTitle = lang === 'tr' ? styleItem.titleTr : styleItem.titleEn;
-                      const clearHold = () => {
-                        if (wheelStyleHoldTimerRef.current !== null) {
-                          window.clearTimeout(wheelStyleHoldTimerRef.current);
-                          wheelStyleHoldTimerRef.current = null;
-                        }
-                      };
-                      return (
-                        <button
-                          key={styleItem.id}
-                          type="button"
-                          title={lang === 'tr' ? styleItem.descTr : styleItem.descEn}
-                          aria-label={styleTitle}
-                          aria-pressed={selected}
-                          onPointerDown={(e) => {
-                            if (e.button !== 0 && e.pointerType === 'mouse') return;
-                            clearHold();
-                            wheelStyleSuppressClickRef.current = false;
-                            wheelStyleHoldTimerRef.current = window.setTimeout(() => {
-                              wheelStyleHoldTimerRef.current = null;
-                              wheelStyleSuppressClickRef.current = true;
-                              setLiveWheelPreviewStyle(styleItem.id);
-                            }, 420);
-                          }}
-                          onPointerUp={clearHold}
-                          onPointerLeave={clearHold}
-                          onPointerCancel={clearHold}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            clearHold();
-                            setLiveWheelPreviewStyle(styleItem.id);
-                          }}
-                          onClick={() => {
-                            if (wheelStyleSuppressClickRef.current) {
-                              wheelStyleSuppressClickRef.current = false;
-                              return;
-                            }
-                            onChangePrefs((p) => ({
-                              ...p,
-                              wheelMenuStyle: styleItem.id,
-                              wheelConfig: p.wheelConfig
-                                ? {
-                                    ...p.wheelConfig,
-                                    styleConvert: undefined,
-                                    styleTools: undefined,
-                                    styleActions: undefined,
-                                    styleMain: undefined,
-                                  }
-                                : undefined,
-                            }));
-                          }}
-                          className={`no-touch-callout touch-none flex min-h-[60px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center select-none transition-all active:scale-[0.96] ${
-                            selected
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                              : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                {(() => {
+                  const altActive = Boolean(prefs.expAltLauncher);
+                  const forMenus = prefs.expAltLauncherForMenus !== false;
+                  const forMain = prefs.expAltLauncherForMain === true;
+                  const forVideo = prefs.expAltLauncherForVideo !== false;
+                  const hasAnyCascading = altActive && (forMenus || forMain || forVideo);
+                  const classicAreas: string[] = [];
+                  if (!forMain) classicAreas.push(lang === 'tr' ? 'Ana Çark' : 'Main Wheel');
+                  if (!forMenus) classicAreas.push(lang === 'tr' ? 'Dönüştür · Araçlar' : 'Convert · Tools');
+                  if (!forVideo) classicAreas.push(lang === 'tr' ? 'Video' : 'Video');
+                  const allReplaced = hasAnyCascading && classicAreas.length === 0;
+                  return (
+                    <div className="mt-3.5 border-t border-[var(--line)]/70 pt-3.5">
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--ink)]">
+                          {lang === 'tr' ? 'Açılır Çark Tasarımı' : 'Opened Wheel Design'}
+                        </span>
+                        <span className="text-[11px] font-bold text-[var(--accent-text)]">
+                          {lang === 'tr' ? activeMenuStyleMeta.titleTr : activeMenuStyleMeta.titleEn}
+                        </span>
+                      </div>
+                      {!allReplaced && (
+                        <p className="mb-2 text-[10.5px] text-[var(--muted)]">
+                          {lang === 'tr'
+                            ? 'Seçmek için dokun, canlı önizlemek için basılı tut.'
+                            : 'Tap to select, press and hold to preview live.'}
+                        </p>
+                      )}
+                      {hasAnyCascading && !allReplaced && (
+                        <div className="mb-2.5 flex items-start gap-2 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent)]/8 px-2.5 py-2 text-[10.5px] font-medium leading-snug break-normal text-[var(--muted)]">
+                          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                          <span>
+                            {lang === 'tr'
+                              ? `Yalnızca klasik çarkın açık olduğu menülerde geçerlidir (${classicAreas.join(', ')}).`
+                              : `Only applies where the classic wheel is active (${classicAreas.join(', ')}).`}
+                          </span>
+                        </div>
+                      )}
+                      <div className={`relative ${allReplaced ? 'mt-2 overflow-hidden rounded-2xl' : ''}`}>
+                        <div
+                          aria-hidden={allReplaced || undefined}
+                          className={`grid grid-cols-3 gap-2 transition-all ${
+                            allReplaced ? 'pointer-events-none select-none opacity-45 blur-[3px]' : ''
                           }`}
                         >
-                          <svg
-                            viewBox="0 0 28 28"
-                            fill="none"
-                            className={`h-6 w-6 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
-                          >
-                            {renderWheelMenuStylePreviewSvg(styleItem.id)}
-                          </svg>
-                          <span className="whitespace-nowrap break-normal text-[11px] font-semibold leading-none [hyphens:none]">
-                            {styleTitle}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                          {WHEEL_MENU_STYLES.map((styleItem) => {
+                            const selected = activeMenuStyle === styleItem.id;
+                            const styleTitle = lang === 'tr' ? styleItem.titleTr : styleItem.titleEn;
+                            const clearHold = () => {
+                              if (wheelStyleHoldTimerRef.current !== null) {
+                                window.clearTimeout(wheelStyleHoldTimerRef.current);
+                                wheelStyleHoldTimerRef.current = null;
+                              }
+                            };
+                            return (
+                              <button
+                                key={styleItem.id}
+                                type="button"
+                                tabIndex={allReplaced ? -1 : undefined}
+                                title={lang === 'tr' ? styleItem.descTr : styleItem.descEn}
+                                aria-label={styleTitle}
+                                aria-pressed={selected}
+                                onPointerDown={(e) => {
+                                  if (allReplaced) return;
+                                  if (e.button !== 0 && e.pointerType === 'mouse') return;
+                                  clearHold();
+                                  wheelStyleSuppressClickRef.current = false;
+                                  wheelStyleHoldTimerRef.current = window.setTimeout(() => {
+                                    wheelStyleHoldTimerRef.current = null;
+                                    wheelStyleSuppressClickRef.current = true;
+                                    setLiveWheelPreviewStyle(styleItem.id);
+                                  }, 420);
+                                }}
+                                onPointerUp={clearHold}
+                                onPointerLeave={clearHold}
+                                onPointerCancel={clearHold}
+                                onContextMenu={(e) => {
+                                  if (allReplaced) return;
+                                  e.preventDefault();
+                                  clearHold();
+                                  setLiveWheelPreviewStyle(styleItem.id);
+                                }}
+                                onClick={() => {
+                                  if (allReplaced) return;
+                                  if (wheelStyleSuppressClickRef.current) {
+                                    wheelStyleSuppressClickRef.current = false;
+                                    return;
+                                  }
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    wheelMenuStyle: styleItem.id,
+                                    wheelConfig: p.wheelConfig
+                                      ? {
+                                          ...p.wheelConfig,
+                                          styleConvert: undefined,
+                                          styleTools: undefined,
+                                          styleActions: undefined,
+                                          styleMain: undefined,
+                                        }
+                                      : undefined,
+                                  }));
+                                }}
+                                className={`no-touch-callout touch-none flex min-h-[60px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center select-none transition-all active:scale-[0.96] ${
+                                  selected
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                                    : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                <svg
+                                  viewBox="0 0 28 28"
+                                  fill="none"
+                                  className={`h-6 w-6 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
+                                >
+                                  {renderWheelMenuStylePreviewSvg(styleItem.id)}
+                                </svg>
+                                <span className="whitespace-nowrap break-normal text-[11px] font-semibold leading-none [hyphens:none]">
+                                  {styleTitle}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {allReplaced && (
+                          <div className="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-[var(--surface)]/45 p-3 backdrop-blur-[2px]">
+                            <div className="flex max-w-[290px] flex-col items-center gap-1.5 rounded-2xl border border-amber-500/35 bg-[var(--surface)]/92 px-3.5 py-2.5 text-center shadow-lg">
+                              <Info className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" />
+                              <p className="text-[11px] font-semibold leading-snug break-normal text-[var(--ink)]">
+                                {lang === 'tr'
+                                  ? 'Kademeli Başlatıcı tüm menülerde aktif; bu tasarım yalnızca klasik çarkta görünür.'
+                                  : 'Cascading Launcher is active in all menus; this design only applies to the classic wheel.'}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Compact Wheel Actions Footer */}
                 {(onOpenMainWheelCustomize || onOpenWheelCustomize) && (
@@ -3562,59 +3612,61 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
 
           {/* 4b. Browser Sniffer & Download Reliability Shield (13 Individually Toggleable Modules) */}
-          <SettingsAccordionCard
-            settingId="downloads-shield"
-            forceOpenSignal={accordionSignals['downloads-shield'] || 0}
-            icon={<ShieldCheck className="h-4.5 w-4.5" />}
-            title={
-              lang === 'tr'
-                ? 'Akış Avcısı & İndirme Kalkanı (13 Modül)'
-                : 'Browser Sniffer & Download Shield (13 Modules)'
-            }
-            subtitle={
-              lang === 'tr'
-                ? '403/429 koruması, reklam kalkanı, fMP4/AES-128, DASH (.mpd) ve otomatik devam modüllerini tek tek açıp kapat.'
-                : 'Individually toggle 403/429 protection, ad-block shield, fMP4/AES-128, DASH (.mpd), and auto-resume modules.'
-            }
-            badge={`${DOWNLOAD_SHIELD_MODULES.filter((m) => isDownloadShieldOn(prefs, m.key)).length}/${DOWNLOAD_SHIELD_MODULES.length}`}
-            defaultOpen={false}
-          >
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5">
-                <span className="text-[11px] font-medium text-[var(--muted)]">
-                  {lang === 'tr'
-                    ? 'Her modül bağımsızdır; sorun çıkaran bir site olursa ilgili korumayı tek dokunuşla kapatabilirsin.'
-                    : 'Every module is independent; toggle any protection off individually if a specific site requires it.'}
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
+          {(() => {
+            const enabledShieldCount = DOWNLOAD_SHIELD_MODULES.filter((m) =>
+              isDownloadShieldOn(prefs, m.key)
+            ).length;
+            const allShieldOn = enabledShieldCount === DOWNLOAD_SHIELD_MODULES.length;
+            const toggleLabel = allShieldOn
+              ? lang === 'tr'
+                ? 'Tümünü Kapat'
+                : 'Deselect All'
+              : lang === 'tr'
+                ? 'Tümünü Seç'
+                : 'Select All';
+            return (
+              <SettingsAccordionCard
+                settingId="downloads-shield"
+                forceOpenSignal={accordionSignals['downloads-shield'] || 0}
+                icon={<ShieldCheck className="h-4.5 w-4.5" />}
+                title={
+                  lang === 'tr'
+                    ? 'Akış Avcısı & İndirme Kalkanı (13 Modül)'
+                    : 'Browser Sniffer & Download Shield (13 Modules)'
+                }
+                subtitle={
+                  lang === 'tr'
+                    ? '403/429 koruması, reklam kalkanı, fMP4/AES-128, DASH (.mpd) ve otomatik devam modüllerini tek tek açıp kapat.'
+                    : 'Individually toggle 403/429 protection, ad-block shield, fMP4/AES-128, DASH (.mpd), and auto-resume modules.'
+                }
+                badge={`${enabledShieldCount}/${DOWNLOAD_SHIELD_MODULES.length}`}
+                rightSlot={
                   <button
                     type="button"
-                    onClick={() =>
+                    role="switch"
+                    aria-checked={allShieldOn}
+                    aria-label={toggleLabel}
+                    title={toggleLabel}
+                    onClick={(e) => {
+                      e.stopPropagation();
                       onChangePrefs((p) => {
                         const patch: Partial<Prefs> = {};
-                        for (const m of DOWNLOAD_SHIELD_MODULES) patch[m.key] = true;
+                        for (const m of DOWNLOAD_SHIELD_MODULES) patch[m.key] = !allShieldOn;
                         return {...p, ...patch};
-                      })
-                    }
-                    className="min-h-[34px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--accent-text)] hover:border-[var(--accent)]"
+                      });
+                    }}
+                    className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-all active:scale-95 ${
+                      allShieldOn
+                        ? 'border-[var(--accent)]/55 bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
+                    }`}
                   >
-                    {lang === 'tr' ? 'Tümünü Aç' : 'Enable All'}
+                    <ListChecks className="h-4 w-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangePrefs((p) => {
-                        const patch: Partial<Prefs> = {};
-                        for (const m of DOWNLOAD_SHIELD_MODULES) patch[m.key] = false;
-                        return {...p, ...patch};
-                      })
-                    }
-                    className="min-h-[34px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
-                  >
-                    {lang === 'tr' ? 'Tümünü Kapat' : 'Disable All'}
-                  </button>
-                </div>
-              </div>
+                }
+                defaultOpen={false}
+              >
+                <div className="space-y-3">
 
               {(
                 [
@@ -3683,8 +3735,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
                 );
               })}
-            </div>
-          </SettingsAccordionCard>
+                </div>
+              </SettingsAccordionCard>
+            );
+          })()}
 
           {/* 5. Collapsible Optional Python Morph Server */}
           <section className="overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
@@ -6164,33 +6218,47 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               ({totalUiModules}/8)
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const nextAll = totalUiModules < 8;
-                              onChangePrefs((p) => ({
-                                ...p,
-                                expProDownloader: nextAll,
-                                expDlShowQueueTab: nextAll,
-                                expDlShowSnifferTab: nextAll,
-                                expDlShowStudioHandoff: nextAll,
-                                expDlShowEngineBar: nextAll,
-                                expDlShowSpeedAndFolder: nextAll,
-                                expDlShowTrimTool: nextAll,
-                                expDlShowSponsorBlock: nextAll,
-                                expDlShowSubtitlesAndCookie: nextAll,
-                              }));
-                            }}
-                            className="flex min-h-[42px] items-center rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--accent)] active:scale-95"
-                          >
-                            {totalUiModules < 8
+                          {(() => {
+                            const allUiOn = totalUiModules === 8;
+                            const toggleLabel = allUiOn
                               ? lang === 'tr'
-                                ? 'Tümünü Aç'
-                                : 'All On'
-                              : lang === 'tr'
                                 ? 'Tümünü Kapat'
-                                : 'All Off'}
-                          </button>
+                                : 'Deselect All'
+                              : lang === 'tr'
+                                ? 'Tümünü Seç'
+                                : 'Select All';
+                            return (
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={allUiOn}
+                                aria-label={toggleLabel}
+                                title={toggleLabel}
+                                onClick={() => {
+                                  const nextAll = !allUiOn;
+                                  onChangePrefs((p) => ({
+                                    ...p,
+                                    expProDownloader: nextAll,
+                                    expDlShowQueueTab: nextAll,
+                                    expDlShowSnifferTab: nextAll,
+                                    expDlShowStudioHandoff: nextAll,
+                                    expDlShowEngineBar: nextAll,
+                                    expDlShowSpeedAndFolder: nextAll,
+                                    expDlShowTrimTool: nextAll,
+                                    expDlShowSponsorBlock: nextAll,
+                                    expDlShowSubtitlesAndCookie: nextAll,
+                                  }));
+                                }}
+                                className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-all active:scale-95 ${
+                                  allUiOn
+                                    ? 'border-[var(--accent)]/55 bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                                    : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                <ListChecks className="h-4 w-4" />
+                              </button>
+                            );
+                          })()}
                         </div>
 
                         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">

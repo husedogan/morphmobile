@@ -856,11 +856,17 @@ export function applyThemeTokens(
 
     const veSizing = clampVideoEditorSizing(appearance.videoEditorSizing);
     const dockIconPx = Math.round(veSizing.dockTabHeight * 0.36);
-    const dockFontPx = (9.5 + ((veSizing.dockTabHeight - 36) / 20) * 1.8).toFixed(1);
+    const dockFontPx = (9.5 + ((veSizing.dockTabHeight - 32) / 24) * 2.0).toFixed(1);
+    const tlBtnPx = Math.max(24, Math.min(40, veSizing.controlBtnSize - 4));
+    const tlBarHPx = Math.max(32, Math.min(48, veSizing.controlBtnSize + 2));
+    const tlInnerPx = Math.max(20, Math.min(34, veSizing.controlBtnSize - 8));
     root.style.setProperty('--ve-dock-h', `${veSizing.dockTabHeight}px`);
     root.style.setProperty('--ve-dock-icon', `${dockIconPx}px`);
     root.style.setProperty('--ve-dock-font', `${dockFontPx}px`);
     root.style.setProperty('--ve-btn-size', `${veSizing.controlBtnSize}px`);
+    root.style.setProperty('--ve-tl-btn', `${tlBtnPx}px`);
+    root.style.setProperty('--ve-tl-bar-h', `${tlBarHPx}px`);
+    root.style.setProperty('--ve-tl-inner', `${tlInnerPx}px`);
     root.style.setProperty('--ve-swatch-size', `${veSizing.colorSwatchSize}px`);
     root.style.setProperty('--ve-grid-cell-h', `${veSizing.watermarkGridHeight}px`);
   }

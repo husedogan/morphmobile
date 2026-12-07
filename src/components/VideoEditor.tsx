@@ -577,8 +577,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const isTr = lang === 'tr';
   const tr = useCallback((trText: string, enText: string) => (isTr ? trText : enText), [isTr]);
   const veSizing = useMemo(() => clampVideoEditorSizing(videoEditorSizing), [videoEditorSizing]);
-  // Classic Armadillo Wheel becomes passive whenever Experimental Cascading Launcher is active
-  const effectiveArmadilloReel = expArmadilloReel && !expAltLauncher;
+  // Armadillo Reel Dock stays active even when Cascading Launcher is enabled; tapping the rolled-up wheel opens Cascading Launcher if Video Editor scope is enabled
+  const effectiveArmadilloReel = expArmadilloReel;
 
   // Lock html/body/#root/theme-color/status-bar to cinema dark synchronously before paint so Light Mode never bleeds white edges or rounded corners
   useLayoutEffect(() => {
@@ -768,6 +768,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       (isCoarsePointer && viewportWidth < 1024));
   const isCompactLandscape = !isPortraitMode && viewportHeight < 560;
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [detachPromptClipId, setDetachPromptClipId] = useState<string | null>(null);
   const [sideHandleTrimMode, setSideHandleTrimMode] = useState(false);
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
   const [showProjectsModal, setShowProjectsModal] = useState(false);
@@ -868,7 +869,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   // Dynamically measure exact track-fit floor (maxFitVh) and Armadillo roll thresholds for ANY number of
   // bars (2, 3, 4, 5+ tracks) whenever settled in flat OR rolled state (skipping mid-drag / mid-snap / mid-CSS-transition).
   useEffect(() => {
-    if (!isPortraitMode || isFullscreenPreview || isInspectorOpen || wheelMenuOpen) {
+    if (!isPortraitMode || isFullscreenPreview || isInspectorOpen || wheelMenuOpen || expEditorLauncherOpen) {
       return;
     }
     let debounceTimer: number | null = null;
@@ -1011,6 +1012,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     isExpandedWheelMode,
     isInspectorOpen,
     wheelMenuOpen,
+    expEditorLauncherOpen,
     extraTrackRows.audio,
     extraTrackRows.text,
     extraTrackRows.pip,
@@ -1090,6 +1092,20 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const timer = window.setTimeout(() => setStatusBanner(null), 3200);
     return () => window.clearTimeout(timer);
   }, [statusBanner]);
+
+  useEffect(() => {
+    if (!detachPromptClipId) return;
+    const timer = window.setTimeout(() => setDetachPromptClipId(null), 4800);
+    return () => window.clearTimeout(timer);
+  }, [detachPromptClipId]);
+
+  useEffect(() => {
+    if (!detachPromptClipId) return;
+    const vc = project.videoClips.find((c) => c.id === detachPromptClipId);
+    if (!vc || vc.audioDetached) {
+      setDetachPromptClipId(null);
+    }
+  }, [detachPromptClipId, project.videoClips]);
 
   const commitProject = useCallback(
     (updater: NleProjectState | ((prev: NleProjectState) => NleProjectState)) => {
@@ -1468,6 +1484,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         } else if (wheelMenuOpen) {
           e.preventDefault();
           setWheelMenuOpen(false);
+        } else if (expEditorLauncherOpen) {
+          e.preventDefault();
+          setExpEditorLauncherOpen(false);
         } else if (showExportConfirm) {
           e.preventDefault();
           setShowExportConfirm(false);
@@ -1537,6 +1556,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     isPortraitMode,
     showShortcutsModal,
     wheelMenuOpen,
+    expEditorLauncherOpen,
     showExportConfirm,
     seamTransition,
     itemPopup,
@@ -4782,12 +4802,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       targetId &&
       targetId.startsWith('orig:')
     ) {
-      notifyStatus(
-        tr(
-          'Video Sesi bağlı — ayırmak için ··· → Sesi Ayır',
-          'Video Audio is linked — tap ··· → Detach Audio'
-        )
-      );
+      setDetachPromptClipId(targetId.slice(5));
+      notifyStatus(tr('Ses videoya bağlı', 'Audio linked to video'));
       return;
     }
 
@@ -5183,12 +5199,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         // Never silently detach video-bound original audio when dragged: keep it synced with its video clip!
         if (mode === 'move-audio' && targetId && targetId.startsWith('orig:')) {
           cleanup();
-          notifyStatus(
-            tr(
-              'Video Sesi bağlı — ayırmak için ··· → Sesi Ayır',
-              'Video Audio is linked — tap ··· → Detach Audio'
-            )
-          );
+          setDetachPromptClipId(targetId.slice(5));
+          notifyStatus(tr('Ses videoya bağlı', 'Audio linked to video'));
           return;
         }
 
@@ -9547,6 +9559,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
       onResetZoom={() => setTimelineZoom(1)}
       onLocatePlayhead={() => locatePlayheadInTimeline(true)}
+      detachPromptClipId={detachPromptClipId}
+      onDetachPromptAudio={(clipId) => {
+        setDetachPromptClipId(null);
+        detachOriginalAudioClip(clipId, false);
+      }}
     />
   );
 
@@ -9672,6 +9689,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   const hideEditorWheelFab =
     wheelMenuOpen ||
+    expEditorLauncherOpen ||
     isInspectorOpen ||
     showProjectsModal ||
     showExportConfirm ||
@@ -9707,69 +9725,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             </>
           )}
 
-          {/* Default ergonomic StudioDock; ArmadilloReelDock (passive if expAltLauncher ON); Experimental Launcher Bar when expAltLauncher ON */}
-          {expAltLauncher ? (() => {
-            const activeTabIconMap: Record<VideoEditorTab, {Icon: React.ComponentType<{className?: string; style?: React.CSSProperties}>; accent: string}> = {
-              trim: {Icon: Scissors, accent: '#F43F5E'},
-              audio: {Icon: AudioLines, accent: '#34D399'},
-              transform: {Icon: Crop, accent: '#2DD4BF'},
-              color: {Icon: Palette, accent: '#A78BFA'},
-              text: {Icon: Type, accent: '#C084FC'},
-              watermark: {Icon: Stamp, accent: '#FB923C'},
-              fx: {Icon: Gauge, accent: '#F472B6'},
-              export: {Icon: SlidersHorizontal, accent: '#FB7185'},
-            };
-            const ActiveTabIcon = activeTabIconMap[activeTab].Icon;
-            const activeTabAccent = activeTabIconMap[activeTab].accent;
-            return (
-              <div className="pb-safe flex shrink-0 items-center justify-between gap-2.5 border-t border-white/[0.1] bg-[#0D0E13]/95 px-3.5 py-2 backdrop-blur-md">
-                <div className="flex min-w-0 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsInspectorOpen((v) => !v)}
-                    title={activeTabTitle[activeTab]}
-                    aria-label={activeTabTitle[activeTab]}
-                    style={
-                      isInspectorOpen
-                        ? {
-                            borderColor: `${activeTabAccent}77`,
-                            backgroundColor: `${activeTabAccent}22`,
-                            color: activeTabAccent,
-                          }
-                        : {color: activeTabAccent}
-                    }
-                    className={`relative flex h-10 w-11 items-center justify-center rounded-xl border transition-all active:scale-95 ${
-                      isInspectorOpen
-                        ? ''
-                        : 'border-white/12 bg-white/[0.05] hover:border-white/25 hover:bg-white/[0.09]'
-                    }`}
-                  >
-                    <ActiveTabIcon className="h-[18px] w-[18px]" />
-                    {isInspectorOpen && (
-                      <span
-                        style={{backgroundColor: activeTabAccent}}
-                        className="absolute bottom-1 h-1 w-3.5 rounded-full"
-                      />
-                    )}
-                  </button>
-                  {expVideoExtraTimecodes && (
-                    <span className="font-mono-num text-[11px] font-semibold text-white/55 tabular-nums">
-                      {formatSmpteTimecode(playhead, project.fps)}
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setExpEditorLauncherOpen(true)}
-                  title={tr('Araçlar', 'Tools')}
-                  aria-label={tr('Araçlar', 'Tools')}
-                  className="flex h-10 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-white shadow-md transition-transform active:scale-95"
-                >
-                  <Sparkles className="h-[18px] w-[18px]" />
-                </button>
-              </div>
-            );
-          })() : effectiveArmadilloReel ? (
+          {/* Default ergonomic StudioDock or ArmadilloReelDock; when the rolled-up Armadillo wheel opens, it launches Cascading Launcher if expAltLauncher is ON for Video Editor */}
+          {effectiveArmadilloReel ? (
             <ArmadilloReelDock
               isTr={isTr}
               lang={lang}
@@ -9781,11 +9738,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               hasActiveWatermark={hasActiveWatermark}
               timecodeText={formatSmpteTimecode(playhead, project.fps)}
               showExtraTimecodes={expVideoExtraTimecodes}
-              wheelOpen={wheelMenuOpen}
+              wheelOpen={expAltLauncher ? false : wheelMenuOpen}
               wheelSide={editorWheelSide}
               hideFab={hideEditorWheelFab}
               extraBottomOffsetPx={isFullscreenPreview ? 66 : 0}
-              onSetWheelOpen={setWheelMenuOpen}
+              onSetWheelOpen={(open) => {
+                if (expAltLauncher) {
+                  setExpEditorLauncherOpen(open);
+                } else {
+                  setWheelMenuOpen(open);
+                }
+              }}
               onChangeWheelSide={setEditorWheelSide}
               onSelectTab={(tab) => {
                 if (isExpandedWheelMode) {
@@ -9808,62 +9771,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             </div>
             <div className="col-span-6 flex min-h-0 flex-col overflow-hidden lg:col-span-5">
               {renderInspectorPanel()}
-              {expAltLauncher ? (() => {
-                const activeTabIconMap: Record<VideoEditorTab, {Icon: React.ComponentType<{className?: string; style?: React.CSSProperties}>; accent: string}> = {
-                  trim: {Icon: Scissors, accent: '#F43F5E'},
-                  audio: {Icon: AudioLines, accent: '#34D399'},
-                  transform: {Icon: Crop, accent: '#2DD4BF'},
-                  color: {Icon: Palette, accent: '#A78BFA'},
-                  text: {Icon: Type, accent: '#C084FC'},
-                  watermark: {Icon: Stamp, accent: '#FB923C'},
-                  fx: {Icon: Gauge, accent: '#F472B6'},
-                  export: {Icon: SlidersHorizontal, accent: '#FB7185'},
-                };
-                const ActiveTabIcon = activeTabIconMap[activeTab].Icon;
-                const activeTabAccent = activeTabIconMap[activeTab].accent;
-                return (
-                  <div
-                    className={`flex shrink-0 items-center justify-between gap-2 border-t border-white/[0.1] bg-[#0D0E13] ${
-                      isCompactLandscape ? 'px-2.5 py-1' : 'px-3.5 py-2'
-                    }`}
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span
-                        title={activeTabTitle[activeTab]}
-                        aria-label={activeTabTitle[activeTab]}
-                        style={{
-                          borderColor: `${activeTabAccent}48`,
-                          backgroundColor: `${activeTabAccent}16`,
-                          color: activeTabAccent,
-                        }}
-                        className={`flex items-center justify-center rounded-lg border ${
-                          isCompactLandscape ? 'h-7 w-7' : 'h-9 w-9'
-                        }`}
-                      >
-                        <ActiveTabIcon className="h-4 w-4" />
-                      </span>
-                      {expVideoExtraTimecodes && (
-                        <span className="font-mono-num truncate text-[11px] font-semibold text-white/60 tabular-nums">
-                          {formatSmpteTimecode(playhead, project.fps)}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setExpEditorLauncherOpen(true)}
-                      title={tr('Kademeli Araçlar', 'Cascading Tools')}
-                      aria-label={tr('Kademeli Araçlar', 'Cascading Tools')}
-                      className={`flex items-center justify-center rounded-xl bg-[var(--accent)] text-white transition-transform active:scale-95 ${
-                        isCompactLandscape ? 'h-8 w-9' : 'h-9 w-11'
-                      }`}
-                    >
-                      <Sparkles className="h-4 w-4" />
-                    </button>
-                  </div>
-                );
-              })() : (
-                studioDockNode
-              )}
+              {studioDockNode}
             </div>
           </div>
 

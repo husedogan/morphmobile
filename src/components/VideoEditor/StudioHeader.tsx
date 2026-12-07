@@ -129,7 +129,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           className={`flex shrink-0 items-center justify-center rounded-lg text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white ${
             isCompactLandscape
               ? 'h-7 w-7'
-              : 'h-8 w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)]'
+              : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)]'
           }`}
         >
           <ChevronLeft className={isCompactLandscape ? 'h-4 w-4' : 'h-4 w-4 sm:h-5 sm:w-5'} />
@@ -488,7 +488,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           align="right"
           onClick={onExport}
           className={`morph-accent-btn flex min-w-[34px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-extrabold transition-transform active:scale-95 sm:ml-1 sm:rounded-lg sm:px-3 sm:text-xs ${
-            isCompactLandscape ? 'h-7.5' : 'h-8 sm:h-[var(--ve-btn-size,36px)]'
+            isCompactLandscape ? 'h-7.5' : 'h-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,36px)]'
           }`}
         >
           <Share className="h-3.5 w-3.5 shrink-0" />

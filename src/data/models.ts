@@ -1144,10 +1144,10 @@ export interface VideoEditorSizingPrefs {
 }
 
 export const VE_SIZING_BOUNDS = {
-  dockTabHeight: {min: 38, max: 56, step: 2, def: 44},
-  controlBtnSize: {min: 36, max: 44, step: 2, def: 38},
-  colorSwatchSize: {min: 32, max: 44, step: 2, def: 34},
-  watermarkGridHeight: {min: 36, max: 48, step: 2, def: 40},
+  dockTabHeight: {min: 32, max: 56, step: 2, def: 44},
+  controlBtnSize: {min: 26, max: 44, step: 2, def: 38},
+  colorSwatchSize: {min: 24, max: 44, step: 2, def: 34},
+  watermarkGridHeight: {min: 28, max: 48, step: 2, def: 40},
 } as const;
 
 export const DEFAULT_VE_SIZING: VideoEditorSizingPrefs = {
@@ -1215,8 +1215,8 @@ export const SERVER_TOOLS: ServerToolDef[] = [
     id: 'video_studio',
     titleTr: 'Video Düzenleyici',
     titleEn: 'Video Editor',
-    descTr: 'Çok katmanlı zaman çizelgesi, ses dalga formu, renk filtresi, metin katmanı, bulanık arka plan, hız, ters & bumerang.',
-    descEn: 'Multi-track NLE timeline with audio waveform, color grading, text captions, blur pad, trim, split, speed & boomerang.',
+    descTr: 'Zaman çizelgesi, ses, renk, metin ve efektlerle kurgu.',
+    descEn: 'Multi-track timeline with audio, color, text & effects.',
     kinds: ['video'],
     formats: ['mp4', 'mov', 'webm', 'mkv', 'gif'],
     fields: [],
@@ -1243,7 +1243,7 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'video_extract_audio',
-    titleTr: 'Videodan Ses Ayıkla',
+    titleTr: 'Ses Ayıkla',
     titleEn: 'Extract Audio',
     descTr: 'Videonun ses kanalını MP3, M4A, WAV, FLAC veya OPUS olarak çıkar.',
     descEn: 'Extract the audio track from a video as MP3, M4A, WAV, FLAC, or OPUS.',
@@ -1253,7 +1253,7 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'video_trim',
-    titleTr: 'Video Kırp (Süre)',
+    titleTr: 'Video Kırp',
     titleEn: 'Trim Video',
     descTr: 'Başlangıç ve bitiş zamanıyla videoyu kes.',
     descEn: 'Cut a video clip by start and end timestamps.',
@@ -1273,10 +1273,10 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'video_rotate',
-    titleTr: 'Video Döndür & Aynala',
+    titleTr: 'Döndür & Aynala',
     titleEn: 'Rotate & Flip Video',
-    descTr: 'Videoyu 90°, 180°, 270° döndür veya yatay/dikey aynala.',
-    descEn: 'Rotate video by 90°, 180°, 270° or mirror horizontally/vertically.',
+    descTr: '90°, 180°, 270° döndür veya yatay/dikey aynala.',
+    descEn: 'Rotate 90°, 180°, 270° or mirror horizontally/vertically.',
     kinds: ['video'],
     formats: [],
     fields: ['rotateMode'],
@@ -1293,7 +1293,7 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'video_reverse',
-    titleTr: 'Videoyu Ters Çevir',
+    titleTr: 'Ters Çevir',
     titleEn: 'Reverse Video',
     descTr: 'Kısa klipleri sondan başa doğru geriye sararak oynat.',
     descEn: 'Play video clips backward from end to start.',
@@ -1303,7 +1303,7 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'video_boomerang',
-    titleTr: 'Bumerang Efekti',
+    titleTr: 'Bumerang',
     titleEn: 'Boomerang Clip',
     descTr: 'Videoyu ileri ve geri akıcı şekilde birleştirerek döngü oluştur.',
     descEn: 'Create a forward-and-backward seamless boomerang clip.',
@@ -1313,7 +1313,7 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'video_loop',
-    titleTr: 'Videoyu Döngüye Al (Loop)',
+    titleTr: 'Video Döngü',
     titleEn: 'Loop Video',
     descTr: 'Kısa bir videoyu peş peşe 2, 3 veya 4 kez tekrarlat.',
     descEn: 'Repeat a short video clip 2×, 3×, or 4× in one MP4.',
@@ -1343,9 +1343,9 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'video_split',
-    titleTr: 'Videoyu İkiye Böl',
+    titleTr: 'Videoyu Böl',
     titleEn: 'Split Video',
-    descTr: 'Videoyu belirlediğin saniyeden veya ortadan iki parçaya ayır.',
+    descTr: 'Belirlediğin saniyeden veya ortadan ikiye ayır.',
     descEn: 'Split a video into two clips at a timestamp or midpoint.',
     kinds: ['video'],
     formats: [],
@@ -1355,8 +1355,8 @@ export const SERVER_TOOLS: ServerToolDef[] = [
     id: 'video_join',
     titleTr: 'Videoları Birleştir',
     titleEn: 'Join Videos',
-    descTr: 'Seçili videoları yukarıdaki sırayla tek MP4 dosyasında birleştir.',
-    descEn: 'Concatenate selected videos in order into a single MP4.',
+    descTr: 'Seçili videoları sırayla tek MP4 dosyasında birleştir.',
+    descEn: 'Merge selected videos in order into one MP4.',
     kinds: ['video'],
     formats: [],
     fields: [],
@@ -1385,7 +1385,7 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'audio_trim',
-    titleTr: 'Ses Kırp (Zil Sesi / Kesit)',
+    titleTr: 'Ses Kırp',
     titleEn: 'Trim Audio',
     descTr: 'Başlangıç ve bitiş süresine göre sesi kes.',
     descEn: 'Trim an audio track by timestamps.',
@@ -1395,7 +1395,7 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'audio_speed',
-    titleTr: 'Ses Hızı & Ton (Slowed / Hızlı)',
+    titleTr: 'Ses Hızı & Ton',
     titleEn: 'Audio Speed & Pitch',
     descTr: 'Sesi hızlandır, yavaşlat veya Slowed / Nightcore tonuna çevir.',
     descEn: 'Adjust audio tempo or apply Slowed / Nightcore pitch presets.',
@@ -1405,7 +1405,7 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'audio_fade',
-    titleTr: 'Giriş & Çıkış Yumuşat (Fade)',
+    titleTr: 'Giriş / Çıkış Fade',
     titleEn: 'Fade In & Out',
     descTr: 'Zil sesi ve podcastler için yumuşak ses giriş ve çıkışı ekle.',
     descEn: 'Add smooth fade-in and fade-out transitions to audio.',
@@ -1415,7 +1415,7 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'audio_normalize',
-    titleTr: 'Ses Normalize Et',
+    titleTr: 'Ses Normalize',
     titleEn: 'Normalize Audio',
     descTr: 'Ses seviyesini dengeli yüksekliğe getir.',
     descEn: 'Balance loudness levels cleanly.',
@@ -1445,7 +1445,7 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'audio_to_video',
-    titleTr: 'Sesten Video Oluştur',
+    titleTr: 'Sesten Video',
     titleEn: 'Audio to Video',
     descTr: 'Ses dosyasını dalga görselli 1280×720 MP4 videoya dönüştür.',
     descEn: 'Render an audio track into a 1280×720 waveform MP4 video.',
@@ -1455,7 +1455,7 @@ export const SERVER_TOOLS: ServerToolDef[] = [
   },
   {
     id: 'audio_bleep',
-    titleTr: 'Aralığı Sessize Al (Bleep)',
+    titleTr: 'Aralığı Sustur',
     titleEn: 'Mute Time Range',
     descTr: 'Belirtilen başlangıç ve bitiş aralığındaki sesi sustur.',
     descEn: 'Silence audio within a specific start and end range.',

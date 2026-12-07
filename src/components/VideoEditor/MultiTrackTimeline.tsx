@@ -247,6 +247,8 @@ interface MultiTrackTimelineProps {
   onZoomOut: () => void;
   onResetZoom: () => void;
   onLocatePlayhead: () => void;
+  detachPromptClipId?: string | null;
+  onDetachPromptAudio?: (clipId: string) => void;
 }
 
 /**
@@ -318,6 +320,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   onZoomOut,
   onResetZoom,
   onLocatePlayhead,
+  detachPromptClipId,
+  onDetachPromptAudio,
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
   const [cutMenuAnchor, setCutMenuAnchor] = useState<{top: number; left: number} | null>(null);
@@ -1525,7 +1529,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         <div
           key="split_cut"
           className={`flex shrink-0 items-center gap-[2px] rounded-lg border border-white/[0.09] bg-white/[0.03] p-[2px] ${
-            isCompactLandscape ? 'h-7' : 'h-8 sm:h-9'
+            isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,34px)]'
           }`}
         >
           <StudioTooltipBtn
@@ -1536,7 +1540,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             align="left"
             onClick={onSplit}
             className={`flex shrink-0 items-center justify-center rounded-[6px] transition-colors ${
-              isCompactLandscape ? 'h-[22px] w-6' : 'h-[26px] w-[26px] min-[400px]:w-7 sm:h-7 sm:w-8'
+              isCompactLandscape ? 'h-[22px] w-6' : 'h-[var(--ve-tl-inner,28px)] w-[var(--ve-tl-inner,28px)]'
             } ${
               canSplitActiveLayer
                 ? 'bg-[#F43F5E]/20 text-[#FB7185] hover:bg-[#F43F5E]/30'
@@ -1556,7 +1560,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             align="left"
             onClick={openCutMenuFromButton}
             className={`flex shrink-0 items-center justify-center rounded-[6px] transition-colors ${
-              isCompactLandscape ? 'h-[22px] w-6' : 'h-[26px] w-[26px] min-[400px]:w-7 sm:h-7 sm:w-8'
+              isCompactLandscape ? 'h-[22px] w-6' : 'h-[var(--ve-tl-inner,28px)] w-[var(--ve-tl-inner,28px)]'
             } ${
               cutMenuAnchor || sideHandleTrimMode
                 ? 'bg-[#FB923C]/28 text-[#FDBA74] ring-1 ring-[#FB923C]/50'
@@ -1590,7 +1594,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         onClick={meta.onRun}
         disabled={meta.disabled}
         className={`flex shrink-0 items-center justify-center rounded-lg border transition-colors disabled:opacity-30 ${
-          isCompactLandscape ? 'h-7 w-7' : 'h-8 w-7 min-[400px]:w-8 sm:h-9 sm:w-9'
+          isCompactLandscape ? 'h-7 w-7' : 'h-[var(--ve-tl-btn,34px)] w-[var(--ve-tl-btn,34px)]'
         } ${toolVisualClass}`}
       >
         <Icon className="h-3.5 w-3.5" />
@@ -2068,7 +2072,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         className={`relative z-20 flex shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0E0E11] ${
           isCompactLandscape
             ? 'h-8 gap-1 px-1.5'
-            : 'h-10 gap-1 px-1.5 sm:h-11 sm:gap-1.5 sm:px-2'
+            : 'h-[var(--ve-tl-bar-h,40px)] gap-1 px-1.5 sm:gap-1.5 sm:px-2'
         }`}
       >
         <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-0.5 sm:gap-1.5 sm:pr-1">
@@ -2082,7 +2086,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               backgroundColor: `${activeLayerMeta.color}14`,
             }}
             className={`flex shrink-0 items-center justify-center rounded-lg border ${
-              isCompactLandscape ? 'h-7 w-7' : 'h-8 w-7 min-[400px]:w-8 sm:h-9 sm:w-9'
+              isCompactLandscape ? 'h-7 w-7' : 'h-[var(--ve-tl-btn,34px)] w-[var(--ve-tl-btn,34px)]'
             }`}
           >
             <ActiveLayerIcon className="h-3.5 w-3.5" />
@@ -2090,6 +2094,36 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
           {/* User-Customizable Pinned Tools */}
           {pinnedTools.map((toolId) => renderPinnedToolbarTool(toolId))}
+
+          {/* Transient Contextual Detach Audio Button (shown briefly when dragging/trimming linked video audio) */}
+          {detachPromptClipId && onDetachPromptAudio && (
+            <StudioTooltipBtn
+              tooltip={tr('Sesi Ayır · Sesi videodan bağımsız katmana ayır', 'Detach Audio · Separate audio from video')}
+              onClick={() => onDetachPromptAudio(detachPromptClipId)}
+              className={`flex shrink-0 items-center justify-center rounded-lg border border-[#F43F5E]/55 bg-[#F43F5E]/18 text-[#FB7185] transition-all hover:bg-[#F43F5E]/28 active:scale-95 ${
+                isCompactLandscape ? 'h-7 w-7' : 'h-[var(--ve-tl-btn,34px)] w-[var(--ve-tl-btn,34px)]'
+              }`}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-3.5 w-3.5"
+                aria-hidden="true"
+              >
+                <path d="M3 10.5v3" />
+                <path d="M6.5 7v10" />
+                <path d="M10 9.5v5" />
+                <circle cx="19" cy="6.5" r="2.2" />
+                <circle cx="19" cy="17.5" r="2.2" />
+                <path d="M17.2 8 11.5 14.5" />
+                <path d="M17.2 16 11.5 9.5" />
+              </svg>
+            </StudioTooltipBtn>
+          )}
         </div>
 
         {/* Right: Quick-Add (+), Show Hidden Tools (^) Trigger + Dedicated Timeline Zoom + Landscape Height */}
@@ -2105,7 +2139,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             }
             aria-label={tr('Medya ve Satır Ekle', 'Add Media and Track Row')}
             className={`flex items-center justify-center rounded-lg border transition-all active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-[#F43F5E]/60 ${
-              isCompactLandscape ? 'h-7 w-7' : 'h-8 w-7 min-[400px]:w-8 sm:h-9 sm:w-9'
+              isCompactLandscape ? 'h-7 w-7' : 'h-[var(--ve-tl-btn,34px)] w-[var(--ve-tl-btn,34px)]'
             } ${
               fabAnchor
                 ? 'border-[#F43F5E] bg-[#F43F5E] text-white shadow-[0_0_12px_rgba(244,63,94,0.45)]'
@@ -2129,7 +2163,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 : tr('Gizli Öğeleri Göster & Düzenle', 'Show Hidden Tools & Customize')
             }
             className={`relative flex items-center justify-center rounded-lg border transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/35 ${
-              isCompactLandscape ? 'h-7 w-7' : 'h-8 w-7 min-[400px]:w-8 sm:h-9 sm:w-9'
+              isCompactLandscape ? 'h-7 w-7' : 'h-[var(--ve-tl-btn,34px)] w-[var(--ve-tl-btn,34px)]'
             } ${
               trayAnchor
                 ? 'border-[#38BDF8]/50 bg-[#38BDF8]/18 text-[#38BDF8]'
@@ -2149,7 +2183,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           {/* Dedicated Timeline Magnifier Zoom Controls */}
           <div
             className={`flex items-center rounded-lg border border-white/[0.09] bg-white/[0.03] p-[2px] ${
-              isCompactLandscape ? 'h-7' : 'h-8 sm:h-9'
+              isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,34px)]'
             }`}
           >
             <StudioTooltipBtn
@@ -2161,7 +2195,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               disabled={timelineZoom <= 0.25}
               onClick={onZoomOut}
               className={`flex items-center justify-center rounded-[6px] text-white/65 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 ${
-                isCompactLandscape ? 'h-[22px] w-6' : 'h-[26px] w-[22px] min-[400px]:w-6 sm:h-7 sm:w-7'
+                isCompactLandscape ? 'h-[22px] w-6' : 'h-[var(--ve-tl-inner,28px)] w-[var(--ve-tl-inner,28px)]'
               }`}
             >
               <ZoomOut className="h-3.5 w-3.5" />
@@ -2175,7 +2209,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               align="right"
               onClick={onResetZoom}
               className={`flex items-center justify-center gap-[2px] rounded-[6px] px-0.5 min-[400px]:px-1 transition-colors hover:bg-white/[0.08] ${
-                isCompactLandscape ? 'h-[22px]' : 'h-[26px] sm:h-7 sm:px-1.5'
+                isCompactLandscape ? 'h-[22px]' : 'h-[var(--ve-tl-inner,28px)] sm:px-1.5'
               }`}
             >
               {[0, 1, 2, 3].map((idx) => (
@@ -2197,7 +2231,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               disabled={timelineZoom >= 8}
               onClick={onZoomIn}
               className={`flex items-center justify-center rounded-[6px] text-white/65 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 ${
-                isCompactLandscape ? 'h-[22px] w-6' : 'h-[26px] w-[22px] min-[400px]:w-6 sm:h-7 sm:w-7'
+                isCompactLandscape ? 'h-[22px] w-6' : 'h-[var(--ve-tl-inner,28px)] w-[var(--ve-tl-inner,28px)]'
               }`}
             >
               <ZoomIn className="h-3.5 w-3.5" />

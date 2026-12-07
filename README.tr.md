@@ -2,7 +2,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.45--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.47--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Derleme Durumu](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -43,13 +43,13 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.45` (Beta) Yenilikleri
+## `v1.3.47` (Beta) Yenilikleri
 
-- **Gerçek Kırpma Kilidi & Bağlı Ses Kırpma:** Bölünen/kırpılan sahneler dışa çekmede geri gelmez, oynatma kırpılmış klip bitiminde tam durur ve ses seçilmediği sürece video ile senkron kırpılır.
-- **Akıcı Zaman Çizelgesi Zoom (%25–%800) & Sabit Süre Cetveli:** Video kenar tutamaçları kırpma yerine zaman çizelgesini akıcı şekilde büyütüp küçültür; üst süre cetveli `%25` uzaklaştırmada dahi tam genişlikte sabit kalır ve `HH:MM:SS` → `MM:SS.mmm` milisaniye hassasiyetine geçer.
-- **Yenilenmiş Teknik Telemetri:** Karmaşık koyu teknik kutular yerine sade 2×2 özet kartı ve varsayılan kapalı, isteğe bağlı açılır **Teknik Ayrıntılar** bölümü eklendi.
-- **Tek Yayda Çift Katmanlı Yelpaze:** `< 1/2 >` ikinci sayfa bölünmesi kaldırıldı; tüm alt araçlar doğrudan tek yay üzerinde görünür.
-- **Daha Temiz Ayarlar & Çark Düzeni:** Dil seçici `TR / EN` olarak kısaltıldı, çark dış/iç ızgaraları 12 dengeli seçeneğe indirildi ve **Pusula** iç tasarımı eklendi, **Ayarlarda Arama** varsayılan açık yapıldı, temel görünüm/indirme ayarları doğru sekmelere taşındı ve ana ekrandaki yedek Entegre Motorlar kartı kaldırıldı.
+- **Armadillo Çark + Kademeli Başlatıcı Uyumu:** Kademeli Başlatıcı açıkken Video Düzenleyici'nin normal 8 sekmeli alt çubuğu bozulmaz ve Armadillo çarkı pasife düşmez; Kademeli Başlatıcı yalnızca Armadillo çarkı devreye girip dokunulduğunda (Video Düzenleyici kapsamı aktifse) açılır.
+- **Bağlı Ses Hızlı Ayırma Butonu & Daha Kompakt Editör Boyutları:** `"Ses videoya bağlı"` uyarısı sırasında zaman çizelgesi çubuğunda ses dalgası + makas simgeli bağlamsal **Sesi Ayır** düğmesi belirir; tüm editör kontrolleri için daha küçük boyut sınırları (`26px` / `32px`) eklendi.
+- **Titremesiz Yelpaze & Kırpılmayan Kademeli Akordeon:** Çift Katmanlı Yelpaze sabit yükseklikle titreşimsiz hale getirildi; uzun video açıklamaları kısaltılıp pencere dikey alanı (`92dvh`) dengelenerek açılışta alt kart kırpılması giderildi.
+- **Açılır Çark Tasarımında Akıllı Not & Blurlu Uyarı:** Kademeli Başlatıcı yalnızca bazı menülerde açıkken kısa dinamik bilgi satırı, tüm menülerde açıkken ise bulanıklaştırılmış kartların ortasında uyarı gösterilir.
+- **Ayarlar, Toplu Adlandırma & Android Kayıt İyileştirmeleri:** İndirme Kalkanı ve Deneysel İndirici modüllerine sağ üst **Tümünü Seç** simgesi, Toplu Adlandırma **Harf Düzeni** için modern 4 bölmeli tek satır ray, güncellenmiş araç simgeleri ve Android için **Klasöre Kaydet / ZIP Kaydet** etiketleri eklendi.
 
 ## Geliştirme Komutları
 

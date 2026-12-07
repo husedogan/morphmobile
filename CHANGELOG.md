@@ -1,5 +1,22 @@
 # Sürüm Geçmişi
 
+## [1.3.47] — Beta
+- **Video Düzenleyici — Armadillo Çark + Kademeli Başlatıcı Uyumu, Bağlı Ses Makası & Kompakt Boyutlandırma (`VideoEditor.tsx`, `MultiTrackTimeline.tsx`, `PreviewMonitor.tsx`, `StudioHeader.tsx`, `models.ts`, `themes.ts`):**
+  - Kademeli Başlatıcı açıkken Video Düzenleyici'nin normal 8 sekmeli alt araç çubuğu artık 2 butonlu şeride dönüşmüyor ve Armadillo çarkı pasife düşmüyor; Kademeli Başlatıcı yalnızca Armadillo çarkı devreye girip dokunulduğunda (ve Video Düzenleyici kapsamı aktifse) açılıyor.
+  - Bağlı ses uyarısı `"Ses videoya bağlı"` şeklinde kısaltıldı; uyarı göründüğünde zaman çizelgesi araç çubuğunda diğer butonlarla aynı boyutta, özel ses dalgası + makas SVG simgeli bağlamsal **Sesi Ayır** butonu beliriyor (kullanılmazsa otomatik kayboluyor).
+  - Kontrol düğmeleri, alt sekme yüksekliği, renk kutucukları ve filigran ızgarası için daha kompakt alt sınırlar (`26px` / `32px` / `24px` / `28px`) tanımlanıp CSS değişkenleriyle (`--ve-tl-btn`, `--ve-tl-bar-h`, `--ve-tl-inner`) tüm editör bileşenlerine bağlandı.
+- **Kademeli Başlatıcı — Titremesiz Yelpaze, Kırpılmayan Akordeon & Araç İkonları (`ExperimentalToolLauncher.tsx`, `models.ts`, `App.tsx`, `ToolFlow.tsx`):**
+  - Çift Katmanlı Yelpaze'de sabit yükseklikle titreşim giderildi, dikey boşluk sıkılaştırıldı, araç açıklaması alt şerit üzerinde kaymasız yerinde gösterildi ve tüm etiket modları korundu.
+  - Mobil pencere yüksekliği (`92dvh`) ve iç boşluklar dengelenip uzun video aracı açıklamaları kısaltılarak **Kademeli Akordeon** açılışında en alttaki **Dosya & Tüm Araçlar** kartının kırpılması önlendi.
+  - Tüm sunucu araçlarına özgün simgeler atandı (`Videoyu Böl` için `SquareSplitHorizontal`), ölü `video_to_gif` / `video_frames` kimlikleri `video_convert` / `video_snapshots` olarak düzeltildi.
+- **Açılır Çark Tasarımı — Akıllı Bilgi Notu & Blurlu Ortalanmış Uyarı (`SettingsScreen.tsx`, `MainWheelCustomizeModal.tsx`, `WheelCustomizeModal.tsx`, `App.tsx`):**
+  - Kademeli Başlatıcı yalnızca bazı menülerde aktifken klasik çarkın açık kaldığı alanları gösteren dinamik tek satırlık bilgi notu eklendi.
+  - Tüm menüler Kademeli Başlatıcı ile değiştirildiğinde (Ayarlar ve özelleştirme pencerelerinde) tasarım kartlarının üzeri bulanıklaştırılıp pasifleşiyor ve uyarı doğrudan tam ortada gösteriliyor; Kademeli Başlatıcı kapalıyken hiçbir not görünmüyor.
+- **Ayarlar, Toplu Yeniden Adlandırma & Native Kayıt Cilası (`SettingsScreen.tsx`, `ToolFlow.tsx`, `ResultView.tsx`, `LibraryScreen.tsx`):**
+  - İndirme Kalkanı ve Deneysel İndirici modül başlıklarının sağ üstüne tek dokunuşla **Tümünü Seç** (`ListChecks`) ikon butonu eklendi.
+  - Toplu Yeniden Adlandırma **Harf Düzeni** modern 4 bölmeli tek satır segmente (`Aa | aa | AA | a-b`) geçirildi, seçenek ızgaraları simetrik hale getirildi ve 11 araçtaki kullanılmayan `[ T ]` etiket düğmesi kaldırıldı.
+  - Native Android kayıt etiketleri **`Klasöre Kaydet`** / **`ZIP Kaydet`** ve `FolderDown` simgesiyle güncellendi.
+
 ## [1.3.45] — Beta
 - **Yönetici Paneli 2 Aşamalı Doğrudan Giriş & Tema Sadık Bildirimler (`SettingsScreen.tsx`, `AdminSunsetVault.tsx`):**
   - Yönetici Paneli artık **Ayarlar → Sistem → `Morph` sürüm satırına 2 sn uzun basma** → `PIN` → `ikinci anahtar` ile 16 haneli kod kopyala/yapıştır adımı olmadan doğrudan açılıyor.

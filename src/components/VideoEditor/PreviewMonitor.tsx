@@ -1213,7 +1213,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg border border-white/[0.12] bg-[#16161A] text-white transition-colors hover:bg-white/[0.14] active:scale-95 ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)]'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)]'
             }`}
           >
             {isPlaying ? (
@@ -1229,7 +1229,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
             <ChevronLeft className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
@@ -1241,7 +1241,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
             <ChevronRight className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
@@ -1274,7 +1274,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
             <Undo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
@@ -1287,7 +1287,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
             <Redo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
@@ -1303,7 +1303,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg transition-colors ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             } ${
               hasKeyframeAtPlayhead
                 ? 'bg-[#F43F5E]/20 text-[#FB7185]'
@@ -1323,7 +1323,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`${showMobileMuteBtn ? 'flex' : 'hidden sm:flex'} items-center justify-center rounded-lg transition-colors ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             } ${
               project.masterMuted
                 ? 'text-rose-400'
@@ -1344,7 +1344,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-7 w-7 min-[420px]:h-8 min-[420px]:w-8 sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
             <Camera className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />

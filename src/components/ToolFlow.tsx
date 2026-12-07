@@ -7,6 +7,7 @@ import {
   Bolt,
   Camera,
   Check,
+  ChevronDown,
   Clapperboard,
   ClipboardPaste,
   Contact,
@@ -51,6 +52,7 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  SquareSplitHorizontal,
   Table2,
   Tag,
   Trash2,
@@ -104,6 +106,7 @@ import {
 } from '../engine/imaging';
 import {extractRealAudioWaveform} from '../engine/audioEngine';
 import {EngineCardInfo, getAllEnginesStatus} from '../engine/morphEnginesBridge';
+import {isNativeApp} from '../engine/nativeBridge';
 import {extractDocumentText} from '../engine/officeOps';
 import {fileExtLower, isQuickViewOfficeExt, isRichDocumentExt} from '../engine/previewParsers';
 import {ToolOptions} from '../engine/processor';
@@ -685,8 +688,9 @@ function iconForServerTool(id: string) {
   switch (id) {
     case 'audio_trim':
     case 'video_trim':
-    case 'video_split':
       return Scissors;
+    case 'video_split':
+      return SquareSplitHorizontal;
     case 'audio_join':
     case 'video_join':
       return Link2;
@@ -720,6 +724,7 @@ function iconForServerTool(id: string) {
     case 'video_boomerang':
     case 'video_loop':
       return Repeat;
+    case 'video_extract_audio':
     case 'video_to_audio':
       return Music;
     case 'video_gif':
@@ -1480,7 +1485,7 @@ const ConfigShell: React.FC<{
   const activeJobBar = React.useContext(ConfigShellJobContext);
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-4 pb-28 pt-4 sm:px-6">
+    <div className="mx-auto w-full max-w-2xl px-4 pb-[calc(7.5rem+var(--morph-safe-bottom))] pt-4 sm:px-6 lg:pb-10">
       <TopSubBar
         title={title}
         subtitle={subtitle}
@@ -1581,7 +1586,15 @@ const ConfigShell: React.FC<{
                 className="flex min-h-[50px] min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 px-5 text-sm font-bold text-emerald-700 shadow-lg transition-transform active:scale-[0.98] dark:text-emerald-300"
               >
                 <Check className="h-4 w-4 shrink-0" />
-                <span className="truncate">{lang === 'tr' ? 'Tamamlandı · İndir' : 'Completed · Download'}</span>
+                <span className="truncate">
+                  {isNativeApp()
+                    ? lang === 'tr'
+                      ? 'Tamamlandı · Klasöre Kaydet'
+                      : 'Completed · Save to Folder'
+                    : lang === 'tr'
+                      ? 'Tamamlandı · İndir'
+                      : 'Completed · Download'}
+                </span>
               </button>
               <button
                 type="button"
@@ -1636,28 +1649,43 @@ const OptionPills: React.FC<{
   options: Array<{value: string; label: string; icon?: React.ReactNode}>;
   selected: string;
   onSelect: (v: string) => void;
-}> = ({options, selected, onSelect}) => (
-  <div className="flex flex-wrap gap-2">
-    {options.map((opt) => {
-      const active = opt.value === selected;
-      return (
-        <button
-          key={opt.value}
-          type="button"
-          onClick={() => onSelect(opt.value)}
-          className={`inline-flex min-h-[42px] max-w-full items-center justify-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-center text-xs font-semibold leading-tight transition-colors ${
-            active
-              ? 'border-[var(--accent)] bg-[var(--accent)]/20 text-[var(--ink)]'
-              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-          }`}
-        >
-          {opt.icon}
-          <span>{opt.label}</span>
-        </button>
-      );
-    })}
-  </div>
-);
+}> = ({options, selected, onSelect}) => {
+  const isCompactFour =
+    options.length === 4 && options.every((o) => !o.icon && o.label.length <= 8);
+  const layoutCls =
+    options.length === 2
+      ? 'grid grid-cols-2 gap-2'
+      : isCompactFour
+        ? 'grid grid-cols-4 gap-2'
+        : options.length === 4
+          ? 'grid grid-cols-2 gap-2'
+          : 'flex flex-wrap gap-2';
+  const isGrid = options.length === 2 || options.length === 4;
+  return (
+    <div className={layoutCls}>
+      {options.map((opt) => {
+        const active = opt.value === selected;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => onSelect(opt.value)}
+            className={`inline-flex min-h-[42px] max-w-full break-normal items-center justify-center gap-1.5 rounded-xl border py-1.5 text-center text-xs font-semibold leading-tight transition-colors ${
+              isGrid ? 'w-full min-w-0 px-2' : 'px-3.5'
+            } ${
+              active
+                ? 'border-[var(--accent)] bg-[var(--accent)]/20 text-[var(--ink)]'
+                : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+            }`}
+          >
+            {opt.icon}
+            <span>{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+};
 
 const SliderField: React.FC<{
   label: string;
@@ -1967,6 +1995,8 @@ const LocalToolConfig: React.FC<{
   const [renameNumbering, setRenameNumbering] = useState(files.length > 1);
   const [renameStartNum, setRenameStartNum] = useState(1);
   const [renameCase, setRenameCase] = useState<BatchRenameRules['letterCase']>('keep');
+  const [renameAdvancedOpen, setRenameAdvancedOpen] = useState(false);
+  const [renameShowAllPreview, setRenameShowAllPreview] = useState(false);
 
   // File Hash Report
   const [hashReportFmt, setHashReportFmt] = useState<'txt' | 'json'>('txt');
@@ -2222,8 +2252,6 @@ const LocalToolConfig: React.FC<{
         title={t('ToolCompress', lang)}
         subtitle={firstIsPdf ? 'PDF' : `${files.length} ${t('FilesCount', lang)}`}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         onBack={onBack}
         pdfFile={firstIsPdf ? files[0] : null}
         onExport={() =>
@@ -2408,8 +2436,6 @@ const LocalToolConfig: React.FC<{
         title={t('ToolScanDoc', lang)}
         subtitle={`${files.length} ${t('FilesCount', lang)}`}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         onBack={onBack}
         onExport={() =>
           onExport({
@@ -2862,8 +2888,6 @@ const LocalToolConfig: React.FC<{
         title={t('ToolGifMake', lang)}
         subtitle={`${files.length} ${t('FilesCount', lang)}`}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         onBack={onBack}
         onExport={() =>
           onExport({
@@ -3142,8 +3166,6 @@ const LocalToolConfig: React.FC<{
         title={t('ToolCollage', lang)}
         subtitle={`${files.length} ${t('FilesCount', lang)}`}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         onBack={onBack}
         onExport={() =>
           onExport({
@@ -3328,8 +3350,6 @@ const LocalToolConfig: React.FC<{
         title={t('ToolPdfSplit', lang)}
         subtitle={files[0]?.name ?? ''}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         pdfFile={files[0] ?? null}
         onBack={onBack}
         onExport={() => {
@@ -3423,8 +3443,6 @@ const LocalToolConfig: React.FC<{
         title={t('ToolPdfExtractPages', lang)}
         subtitle={files[0]?.name ?? ''}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         pdfFile={files[0] ?? null}
         onBack={onBack}
         onExport={() =>
@@ -3466,8 +3484,6 @@ const LocalToolConfig: React.FC<{
         title={t('ToolPdfRotate', lang)}
         subtitle={files[0]?.name ?? ''}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         pdfFile={files[0] ?? null}
         onBack={onBack}
         onExport={() => {
@@ -3513,8 +3529,6 @@ const LocalToolConfig: React.FC<{
         title={t('ToolPdfWatermark', lang)}
         subtitle={files[0]?.name ?? ''}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         pdfFile={files[0] ?? null}
         onBack={onBack}
         onExport={() =>
@@ -3658,8 +3672,6 @@ const LocalToolConfig: React.FC<{
         title={t('ToolPdfToImages', lang)}
         subtitle={files[0]?.name ?? ''}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         pdfFile={files[0] ?? null}
         onBack={onBack}
         onExport={() =>
@@ -3781,8 +3793,6 @@ const LocalToolConfig: React.FC<{
         title={t('ToolWatermark', lang)}
         subtitle={`${files.length} ${t('FilesCount', lang)}`}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         onBack={onBack}
         onExport={() =>
           onExport({
@@ -3915,8 +3925,6 @@ const LocalToolConfig: React.FC<{
         title={t('ToolPdfStamp', lang)}
         subtitle={files[0]?.name ?? ''}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         pdfFile={files[0] ?? null}
         onBack={onBack}
         onExport={() =>
@@ -3972,148 +3980,359 @@ const LocalToolConfig: React.FC<{
       letterCase: renameCase,
     };
     const previewList = computeBatchRenamedNames(files, rules);
+    const changedCount = previewList.filter((item) => item.oldName !== item.newName).length;
+    const advancedActiveCount =
+      (renamePrefix.trim() ? 1 : 0) +
+      (renameSuffix.trim() ? 1 : 0) +
+      (renameFind ? 1 : 0);
+    const hasAnyRule =
+      Boolean(renameBase.trim()) ||
+      advancedActiveCount > 0 ||
+      renameNumbering !== (files.length > 1) ||
+      renameStartNum !== 1 ||
+      renameCase !== 'keep';
+    const visiblePreview = renameShowAllPreview ? previewList : previewList.slice(0, 3);
+    const hiddenPreviewCount = Math.max(0, previewList.length - visiblePreview.length);
+    const caseOptions: Array<{value: BatchRenameRules['letterCase']; label: string; sample: string}> = [
+      {value: 'keep', label: t('CaseKeep', lang), sample: 'Aa'},
+      {value: 'lower', label: t('CaseLower', lang), sample: 'aa'},
+      {value: 'upper', label: t('CaseUpper', lang), sample: 'AA'},
+      {value: 'slug', label: t('CaseLowerSlug', lang), sample: 'a-b'},
+    ];
+
+    const resetRenameRules = () => {
+      setRenameBase('');
+      setRenamePrefix('');
+      setRenameSuffix('');
+      setRenameFind('');
+      setRenameReplace('');
+      setRenameNumbering(files.length > 1);
+      setRenameStartNum(1);
+      setRenameCase('keep');
+    };
 
     return (
       <ConfigShell
-        title={t('ToolBatchRename', lang)}
+        title={
+          files.length === 1
+            ? lang === 'tr'
+              ? 'Yeniden Adlandır'
+              : 'Rename File'
+            : t('ToolBatchRename', lang)
+        }
         subtitle={`${files.length} ${t('FilesCount', lang)}`}
         lang={lang}
-        showToolLabels={showToolLabels}
-        onToggleToolLabels={onToggleToolLabels}
         onBack={onBack}
         onExport={() => onExport({kind: 'batchRename', rules})}
       >
-        <div>
-          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('RenameBaseLabel', lang)}</p>
-          <input
-            type="text"
-            value={renameBase}
-            onChange={(e) => setRenameBase(e.target.value)}
-            placeholder={lang === 'tr' ? 'tatil-2026' : 'vacation-2026'}
-            className="min-h-[46px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <p className="mb-1.5 text-xs font-semibold text-[var(--muted)]">{t('RenamePrefixLabel', lang)}</p>
-            <input
-              type="text"
-              value={renamePrefix}
-              onChange={(e) => setRenamePrefix(e.target.value)}
-              placeholder="morph-"
-              className="min-h-[44px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-            />
-          </div>
-          <div>
-            <p className="mb-1.5 text-xs font-semibold text-[var(--muted)]">{t('RenameSuffixLabel', lang)}</p>
-            <input
-              type="text"
-              value={renameSuffix}
-              onChange={(e) => setRenameSuffix(e.target.value)}
-              placeholder="-hd"
-              className="min-h-[44px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <p className="mb-1.5 text-xs font-semibold text-[var(--muted)]">{t('RenameFindLabel', lang)}</p>
-            <input
-              type="text"
-              value={renameFind}
-              onChange={(e) => setRenameFind(e.target.value)}
-              placeholder="IMG_"
-              className="min-h-[44px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-            />
-          </div>
-          <div>
-            <p className="mb-1.5 text-xs font-semibold text-[var(--muted)]">{t('RenameReplaceLabel', lang)}</p>
-            <input
-              type="text"
-              value={renameReplace}
-              onChange={(e) => setRenameReplace(e.target.value)}
-              placeholder={lang === 'tr' ? 'foto-' : 'photo-'}
-              className="min-h-[44px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2.5">
-          <button
-            type="button"
-            onClick={() => setRenameNumbering((v) => !v)}
-            className="flex min-h-[46px] w-full items-center justify-between rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4"
-          >
-            <span className="text-sm font-medium text-[var(--ink)]">{t('RenameNumberingLabel', lang)}</span>
-            <span className="morph-switch" data-checked={renameNumbering ? 'true' : 'false'}>
-              <span className="morph-switch-thumb" />
-            </span>
-          </button>
-          {renameNumbering && (
-            <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 py-2.5">
-              <span className="text-xs font-semibold text-[var(--muted)]">
-                {lang === 'tr' ? 'Başlangıç Numarası' : 'Start Number'}
+        {/* 1. Live Preview pinned at top — immediately visible, never buried under export bar */}
+        <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="text-xs font-bold tracking-tight text-[var(--ink)]">
+                {lang === 'tr' ? 'Canlı Önizleme' : 'Live Preview'}
               </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setRenameStartNum((n) => Math.max(0, n - 1))}
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)]"
-                >
-                  −
-                </button>
-                <input
-                  type="number"
-                  min={0}
-                  max={9999}
-                  value={renameStartNum}
-                  onChange={(e) => setRenameStartNum(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className="font-mono-num h-9 w-16 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setRenameStartNum((n) => Math.min(9999, n + 1))}
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)]"
-                >
-                  +
-                </button>
-              </div>
+              <span
+                className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${
+                  changedCount > 0
+                    ? 'bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                    : 'bg-[var(--inset)] text-[var(--muted)]'
+                }`}
+              >
+                {changedCount > 0
+                  ? lang === 'tr'
+                    ? `${changedCount} değişecek`
+                    : `${changedCount} changed`
+                  : lang === 'tr'
+                    ? 'Aynı'
+                    : 'Unchanged'}
+              </span>
             </div>
+            {hasAnyRule && (
+              <button
+                type="button"
+                onClick={resetRenameRules}
+                className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-95"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{lang === 'tr' ? 'Sıfırla' : 'Reset'}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="divide-y divide-[var(--line)]/70 rounded-2xl border border-[var(--line)]/80 bg-[var(--inset)]/70">
+            {visiblePreview.map((item, idx) => {
+              const changed = item.oldName !== item.newName;
+              return (
+                <div key={item.id} className="space-y-0.5 px-3 py-2 text-xs">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {files.length > 1 && (
+                      <span className="font-mono-num shrink-0 text-[10px] font-bold text-[var(--muted)]">
+                        {idx + 1}.
+                      </span>
+                    )}
+                    <span
+                      className={`truncate text-[11px] text-[var(--muted)] ${
+                        changed ? 'line-through opacity-75' : ''
+                      }`}
+                    >
+                      {item.oldName}
+                    </span>
+                  </div>
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="shrink-0 text-[11px] font-bold text-[var(--accent)]">→</span>
+                    <span
+                      className={`font-mono-num truncate text-xs font-semibold ${
+                        changed ? 'text-[var(--ink)]' : 'text-[var(--muted)]'
+                      }`}
+                    >
+                      {item.newName}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {previewList.length > 3 && (
+            <button
+              type="button"
+              onClick={() => setRenameShowAllPreview((v) => !v)}
+              className="mt-2 flex w-full items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold text-[var(--accent-text)] hover:bg-[var(--inset)]"
+            >
+              <span>
+                {renameShowAllPreview
+                  ? lang === 'tr'
+                    ? 'Daha az göster'
+                    : 'Show less'
+                  : lang === 'tr'
+                    ? `Tüm dosyaları gör (+${hiddenPreviewCount})`
+                    : `Show all files (+${hiddenPreviewCount})`}
+              </span>
+            </button>
           )}
         </div>
 
-        <div>
-          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('RenameCaseLabel', lang)}</p>
-          <OptionPills
-            selected={renameCase}
-            onSelect={(v) => setRenameCase(v as BatchRenameRules['letterCase'])}
-            options={[
-              {value: 'keep', label: t('CaseKeep', lang)},
-              {value: 'slug', label: t('CaseLowerSlug', lang)},
-              {value: 'lower', label: t('CaseLower', lang)},
-              {value: 'upper', label: t('CaseUpper', lang)},
-            ]}
-          />
-        </div>
+        {/* 2. Primary Naming & Format Card */}
+        <div className="space-y-4 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
+          <div>
+            <div className="mb-1.5 flex items-baseline justify-between gap-2">
+              <label
+                htmlFor="morph-rename-base"
+                className="text-xs font-bold text-[var(--ink)]"
+              >
+                {lang === 'tr' ? 'Yeni Ad' : 'New Name'}
+              </label>
+              <span className="text-[11px] text-[var(--muted)]">
+                {lang === 'tr' ? 'Boş = orijinal ad' : 'Empty = keep original'}
+              </span>
+            </div>
+            <div className="relative">
+              <input
+                id="morph-rename-base"
+                type="text"
+                value={renameBase}
+                onChange={(e) => setRenameBase(e.target.value)}
+                placeholder={files[0]?.baseName || (lang === 'tr' ? 'tatil-2026' : 'vacation-2026')}
+                className="min-h-[46px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-4 pr-10 text-sm text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
+              />
+              {renameBase && (
+                <button
+                  type="button"
+                  onClick={() => setRenameBase('')}
+                  aria-label={lang === 'tr' ? 'Temizle' : 'Clear'}
+                  className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
 
-        <div>
-          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('PreviewNamesLabel', lang)}</p>
-          <div className="max-h-56 divide-y divide-[var(--line)] overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
-            {previewList.map((item, idx) => (
-              <div key={item.id} className="space-y-0.5 px-3.5 py-2.5 text-xs">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="font-mono-num shrink-0 font-bold text-[var(--accent-text)]">{idx + 1}.</span>
-                  <span className="truncate text-[11px] text-[var(--muted)]">{item.oldName}</span>
-                </div>
-                <div className="flex min-w-0 items-center gap-1.5 pl-4">
-                  <span className="shrink-0 text-[var(--accent)]">→</span>
-                  <span className="font-mono-num truncate font-semibold text-[var(--ink)]">{item.newName}</span>
+          <div>
+            <div className="mb-2 flex items-baseline justify-between gap-2">
+              <p className="text-xs font-bold text-[var(--ink)]">{t('RenameCaseLabel', lang)}</p>
+              <span className="text-[11px] font-medium text-[var(--accent-text)]">
+                {caseOptions.find((o) => o.value === renameCase)?.label}
+              </span>
+            </div>
+            <div
+              className="grid grid-cols-4 gap-1 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1"
+              role="radiogroup"
+              aria-label={t('RenameCaseLabel', lang)}
+            >
+              {caseOptions.map((opt) => {
+                const active = renameCase === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    aria-label={opt.label}
+                    title={opt.label}
+                    onClick={() => setRenameCase(opt.value)}
+                    className={`font-mono-num flex min-h-[38px] items-center justify-center rounded-xl border text-xs font-bold transition-all active:scale-[0.97] ${
+                      active
+                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                        : 'border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--surface)]/45 hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {opt.sample}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="border-t border-[var(--line)]/70 pt-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-[var(--ink)]">
+                  {lang === 'tr' ? 'Sıra Numarası Ekle' : 'Add Sequence Number'}
+                </p>
+                <p className="text-[11px] text-[var(--muted)]">
+                  {lang === 'tr'
+                    ? `Dosya sonuna _${String(renameStartNum).padStart(2, '0')} ekler`
+                    : `Appends _${String(renameStartNum).padStart(2, '0')} to each file`}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={renameNumbering}
+                aria-label={t('RenameNumberingLabel', lang)}
+                onClick={() => setRenameNumbering((v) => !v)}
+                className="morph-switch shrink-0"
+                data-checked={renameNumbering ? 'true' : 'false'}
+              >
+                <span className="morph-switch-thumb" />
+              </button>
+            </div>
+
+            {renameNumbering && (
+              <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2">
+                <span className="text-xs font-semibold text-[var(--muted)]">
+                  {lang === 'tr' ? 'Başlangıç' : 'Start From'}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setRenameStartNum((n) => Math.max(0, n - 1))}
+                    className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)] active:scale-95"
+                  >
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    min={0}
+                    max={9999}
+                    value={renameStartNum}
+                    onChange={(e) => setRenameStartNum(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                    className="font-mono-num h-8 w-14 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setRenameStartNum((n) => Math.min(9999, n + 1))}
+                    className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)] active:scale-95"
+                  >
+                    +
+                  </button>
                 </div>
               </div>
-            ))}
+            )}
           </div>
+        </div>
+
+        {/* 3. Collapsible Advanced Card — Prefix/Suffix & Find/Replace */}
+        <div className="overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
+          <button
+            type="button"
+            onClick={() => setRenameAdvancedOpen((v) => !v)}
+            aria-expanded={renameAdvancedOpen}
+            className="flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--inset)]/50"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-[var(--ink)]">
+                  {lang === 'tr' ? 'Ekler & Bul-Değiştir' : 'Affixes & Find-Replace'}
+                </span>
+                {advancedActiveCount > 0 && (
+                  <span className="rounded-lg bg-[var(--accent)]/15 px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
+                    {advancedActiveCount}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-[var(--muted)]">
+                {lang === 'tr'
+                  ? 'İsteğe bağlı ön ek, son ek veya metin değiştirme'
+                  : 'Optional prefix, suffix, or text replacement'}
+              </p>
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-[var(--muted)] transition-transform duration-200 ${
+                renameAdvancedOpen ? 'rotate-180 text-[var(--accent-text)]' : ''
+              }`}
+            />
+          </button>
+
+          {renameAdvancedOpen && (
+            <div className="space-y-3 border-t border-[var(--line)]/70 px-4 pb-4 pt-3.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <p className="mb-1.5 text-xs font-semibold text-[var(--muted)]">
+                    {t('RenamePrefixLabel', lang)}
+                  </p>
+                  <input
+                    type="text"
+                    value={renamePrefix}
+                    onChange={(e) => setRenamePrefix(e.target.value)}
+                    placeholder="morph-"
+                    className="min-h-[42px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div>
+                  <p className="mb-1.5 text-xs font-semibold text-[var(--muted)]">
+                    {t('RenameSuffixLabel', lang)}
+                  </p>
+                  <input
+                    type="text"
+                    value={renameSuffix}
+                    onChange={(e) => setRenameSuffix(e.target.value)}
+                    placeholder="-hd"
+                    className="min-h-[42px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <p className="mb-1.5 text-xs font-semibold text-[var(--muted)]">
+                    {t('RenameFindLabel', lang)}
+                  </p>
+                  <input
+                    type="text"
+                    value={renameFind}
+                    onChange={(e) => setRenameFind(e.target.value)}
+                    placeholder="IMG_"
+                    className="min-h-[42px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div>
+                  <p className="mb-1.5 text-xs font-semibold text-[var(--muted)]">
+                    {t('RenameReplaceLabel', lang)}
+                  </p>
+                  <input
+                    type="text"
+                    value={renameReplace}
+                    onChange={(e) => setRenameReplace(e.target.value)}
+                    placeholder={lang === 'tr' ? 'foto-' : 'photo-'}
+                    className="min-h-[42px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </ConfigShell>
     );

@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Capacitor} from '@capacitor/core';
-import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, Eye, FolderOpen, Music, Share2, Sparkles, X} from 'lucide-react';
+import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, Eye, FolderDown, FolderOpen, Music, Share2, Sparkles, X} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {ExportItem, ExportResult, detectFileKind, formatBytes} from '../data/models';
 import {MorphEnginesNative} from '../engine/morphEnginesBridge';
@@ -96,12 +96,23 @@ export const ResultView: React.FC<ResultViewProps> = ({
     ? detectFileKind(previewItem.item.name, previewItem.item.mime)
     : null;
 
+  const nativeApp = isNativeApp();
+  const singleSaveLabel = nativeApp
+    ? lang === 'tr'
+      ? 'Klasöre Kaydet'
+      : 'Save to Folder'
+    : t('Download', lang);
+
   const downloadAllLabel =
     result.items.length > 1
-      ? lang === 'tr'
-        ? `Tümünü İndir (${result.items.length})`
-        : `Download All (${result.items.length})`
-      : t('Download', lang);
+      ? nativeApp
+        ? lang === 'tr'
+          ? `Tümünü Klasöre Kaydet (${result.items.length})`
+          : `Save All to Folder (${result.items.length})`
+        : lang === 'tr'
+          ? `Tümünü İndir (${result.items.length})`
+          : `Download All (${result.items.length})`
+      : singleSaveLabel;
 
   return (
     <div className="mx-auto w-full max-w-2xl overflow-x-hidden px-4 pb-28 pt-6 sm:px-6 lg:pb-12 [@media(max-height:500px)]:pb-10 [@media(max-height:500px)]:pt-4">
@@ -282,11 +293,11 @@ export const ResultView: React.FC<ResultViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onDownloadItem(item)}
-                  aria-label={t('Download', lang)}
-                  title={t('Download', lang)}
+                  aria-label={singleSaveLabel}
+                  title={singleSaveLabel}
                   className="flex h-[42px] min-w-[42px] flex-1 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] sm:flex-none"
                 >
-                  <Download className="h-4 w-4" />
+                  {nativeApp ? <FolderDown className="h-4 w-4" /> : <Download className="h-4 w-4" />}
                 </button>
               </div>
             </div>
@@ -391,7 +402,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
           onClick={onDownloadAll}
           className="morph-accent-btn flex min-h-[50px] w-full min-w-0 items-center justify-center gap-2 rounded-2xl px-4 py-2 text-center text-sm font-bold leading-tight break-normal shadow-md transition-transform active:scale-[0.98]"
         >
-          <Download className="h-4.5 w-4.5 shrink-0" />
+          {nativeApp ? <FolderDown className="h-4.5 w-4.5 shrink-0" /> : <Download className="h-4.5 w-4.5 shrink-0" />}
           <span>{downloadAllLabel}</span>
         </button>
         <div className={isNativeApp() ? 'grid grid-cols-1 gap-2.5 min-[340px]:grid-cols-2' : ''}>
@@ -460,9 +471,10 @@ export const ResultView: React.FC<ResultViewProps> = ({
                 type="button"
                 onClick={() => onDownloadItem(previewItem.item)}
                 className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/20"
-                aria-label={t('Download', lang)}
+                aria-label={singleSaveLabel}
+                title={singleSaveLabel}
               >
-                <Download className="h-4.5 w-4.5" />
+                {nativeApp ? <FolderDown className="h-4.5 w-4.5" /> : <Download className="h-4.5 w-4.5" />}
               </button>
               <button
                 type="button"
