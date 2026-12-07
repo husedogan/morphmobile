@@ -153,6 +153,7 @@ export const SettingsAccordionCard: React.FC<{
   subtitle?: string;
   badge?: string;
   rightSlot?: React.ReactNode;
+  rightSlotOnlyWhenOpen?: boolean;
   defaultOpen?: boolean;
   forceOpenSignal?: number;
   settingId?: string;
@@ -164,6 +165,7 @@ export const SettingsAccordionCard: React.FC<{
   subtitle,
   badge,
   rightSlot,
+  rightSlotOnlyWhenOpen = false,
   defaultOpen = false,
   forceOpenSignal = 0,
   settingId,
@@ -211,7 +213,7 @@ export const SettingsAccordionCard: React.FC<{
           </div>
         </button>
 
-        {rightSlot && <div className="shrink-0">{rightSlot}</div>}
+        {rightSlot && (!rightSlotOnlyWhenOpen || open) && <div className="shrink-0">{rightSlot}</div>}
 
         <button
           type="button"

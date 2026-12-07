@@ -10,6 +10,7 @@ import {
   Save,
   Share,
   Smartphone,
+  Sparkles,
   Zap,
 } from 'lucide-react';
 import {StudioTooltipBtn} from './StudioTooltipBtn';
@@ -41,6 +42,7 @@ interface StudioHeaderProps {
   onToggleGrid: () => void;
   onToggleOrientation: () => void;
   onOpenShortcuts?: () => void;
+  onOpenCascadingLauncher?: () => void;
   onExport: () => void;
 }
 
@@ -76,6 +78,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   onToggleGrid,
   onToggleOrientation,
   onOpenShortcuts,
+  onOpenCascadingLauncher,
   onExport,
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
@@ -481,6 +484,22 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             </StudioTooltipBtn>
           )}
         </div>
+
+        {onOpenCascadingLauncher && (
+          <StudioTooltipBtn
+            tooltip={tr('Kademeli Araçlar', 'Cascading Tools')}
+            placement="bottom"
+            align="right"
+            onClick={onOpenCascadingLauncher}
+            className={`flex shrink-0 items-center justify-center rounded-lg border border-[var(--accent)]/45 bg-[var(--accent)]/15 text-[var(--accent)] transition-all hover:bg-[var(--accent)]/25 active:scale-95 sm:rounded-xl ${
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)]'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+          </StudioTooltipBtn>
+        )}
 
         <StudioTooltipBtn
           tooltip={tr('Videoyu Dışa Aktar', 'Export Video')}

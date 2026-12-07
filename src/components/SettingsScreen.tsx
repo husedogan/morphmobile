@@ -3640,6 +3640,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     : 'Individually toggle 403/429 protection, ad-block shield, fMP4/AES-128, DASH (.mpd), and auto-resume modules.'
                 }
                 badge={`${enabledShieldCount}/${DOWNLOAD_SHIELD_MODULES.length}`}
+                rightSlotOnlyWhenOpen
                 rightSlot={
                   <button
                     type="button"

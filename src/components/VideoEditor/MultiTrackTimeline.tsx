@@ -2094,36 +2094,6 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
           {/* User-Customizable Pinned Tools */}
           {pinnedTools.map((toolId) => renderPinnedToolbarTool(toolId))}
-
-          {/* Transient Contextual Detach Audio Button (shown briefly when dragging/trimming linked video audio) */}
-          {detachPromptClipId && onDetachPromptAudio && (
-            <StudioTooltipBtn
-              tooltip={tr('Sesi Ayır · Sesi videodan bağımsız katmana ayır', 'Detach Audio · Separate audio from video')}
-              onClick={() => onDetachPromptAudio(detachPromptClipId)}
-              className={`flex shrink-0 items-center justify-center rounded-lg border border-[#F43F5E]/55 bg-[#F43F5E]/18 text-[#FB7185] transition-all hover:bg-[#F43F5E]/28 active:scale-95 ${
-                isCompactLandscape ? 'h-7 w-7' : 'h-[var(--ve-tl-btn,34px)] w-[var(--ve-tl-btn,34px)]'
-              }`}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="h-3.5 w-3.5"
-                aria-hidden="true"
-              >
-                <path d="M3 10.5v3" />
-                <path d="M6.5 7v10" />
-                <path d="M10 9.5v5" />
-                <circle cx="19" cy="6.5" r="2.2" />
-                <circle cx="19" cy="17.5" r="2.2" />
-                <path d="M17.2 8 11.5 14.5" />
-                <path d="M17.2 16 11.5 9.5" />
-              </svg>
-            </StudioTooltipBtn>
-          )}
         </div>
 
         {/* Right: Quick-Add (+), Show Hidden Tools (^) Trigger + Dedicated Timeline Zoom + Landscape Height */}
@@ -2933,6 +2903,61 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 </div>
               );
             })}
+
+            {/* Floating V1–A1 Seam Detach Audio Pill (appears right between video & linked audio card when user drags/trims bound audio) */}
+            {detachPromptClipId &&
+              onDetachPromptAudio &&
+              (() => {
+                const promptClip = attachedOrigV1Clips.find((c) => c.id === detachPromptClipId);
+                if (!promptClip) return null;
+                const dur = clipTimelineDuration(promptClip);
+                const startPct = Math.max(0, (promptClip.timelineStart / safeCanvasDur) * 100);
+                const widthPct = Math.max(5.5, (dur / safeCanvasDur) * 100);
+                const endPct = Math.min(100, startPct + widthPct);
+                const playheadInside =
+                  playhead >= promptClip.timelineStart && playhead <= promptClip.timelineStart + dur;
+                const rawAnchorPct = playheadInside
+                  ? (playhead / safeCanvasDur) * 100
+                  : (startPct + endPct) / 2;
+                const anchorPct = Math.min(90, Math.max(10, rawAnchorPct));
+                return (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDetachPromptAudio(promptClip.id);
+                    }}
+                    title={tr(
+                      'Sesi Ayır · Sesi videodan bağımsız katmana ayır',
+                      'Detach Audio · Separate audio from video'
+                    )}
+                    aria-label={tr('Sesi Ayır', 'Detach Audio')}
+                    style={{left: `${anchorPct}%`}}
+                    className="pointer-events-auto absolute -top-3.5 z-50 flex h-6 -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-[#F43F5E]/75 bg-[#190B10]/95 px-2 text-[10px] font-bold text-[#FDA4AF] shadow-[0_4px_14px_rgba(244,63,94,0.38)] backdrop-blur-md transition-transform hover:bg-[#291019] hover:text-white active:scale-95"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="h-3 w-3 shrink-0 text-[#FB7185]"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 10.5v3" />
+                      <path d="M6.5 7v10" />
+                      <path d="M10 9.5v5" />
+                      <circle cx="19" cy="6.5" r="2.2" />
+                      <circle cx="19" cy="17.5" r="2.2" />
+                      <path d="M17.2 8 11.5 14.5" />
+                      <path d="M17.2 16 11.5 9.5" />
+                    </svg>
+                    <span>{tr('Sesi Ayır', 'Detach')}</span>
+                  </button>
+                );
+              })()}
 
             {/* Independent Row-0 Audio Clips (Detached Original Audio, Music, Voiceover) */}
             {renderIndependentAudioCards(a1Audios)}

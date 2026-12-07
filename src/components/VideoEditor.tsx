@@ -9290,6 +9290,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       onToggleGrid={() => setShowGrid((g) => !g)}
       onToggleOrientation={toggleOrientationLock}
       onOpenShortcuts={isDesktopWeb ? () => setShowShortcutsModal(true) : undefined}
+      onOpenCascadingLauncher={
+        expAltLauncher && (!effectiveArmadilloReel || !isPortraitMode)
+          ? () => setExpEditorLauncherOpen(true)
+          : undefined
+      }
       onExport={() => setShowExportConfirm(true)}
     />
   );
