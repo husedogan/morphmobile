@@ -511,7 +511,31 @@ export const ResultView: React.FC<ResultViewProps> = ({
       </div>
 
       {/* Inline Full-Screen Quick Preview Modal */}
-      {previewItem && (
+      {previewItem && previewKind === 'pdf' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewItem.item.name}
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 px-safe pt-safe pb-safe backdrop-blur-sm sm:pt-[max(1rem,var(--morph-safe-top))] sm:pb-[max(1rem,var(--morph-safe-bottom))] sm:pl-[max(1rem,var(--morph-safe-left))] sm:pr-[max(1rem,var(--morph-safe-right))]"
+          onClick={closePreview}
+        >
+          <div
+            className="flex h-full w-full max-w-4xl flex-col overflow-hidden bg-[var(--surface)] shadow-2xl sm:h-[92dvh] sm:rounded-3xl sm:border sm:border-[var(--line)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <PdfCanvasViewer
+              file={previewItem.item.blob}
+              url={previewItem.url}
+              fileName={previewItem.item.name}
+              lang={lang}
+              fullScreen={true}
+              onClose={closePreview}
+            />
+          </div>
+        </div>
+      )}
+
+      {previewItem && previewKind !== 'pdf' && (
         <div
           role="dialog"
           aria-modal="true"
@@ -569,7 +593,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
                 autoPlay
                 className="max-h-full max-w-full rounded-2xl bg-black"
               />
-            ) : previewKind === 'audio' ? (
+            ) : (
               <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-3xl border border-white/15 bg-[#141418] p-6 text-white shadow-2xl">
                 <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-400">
                   <Music className="h-8 w-8" />
@@ -586,22 +610,6 @@ export const ResultView: React.FC<ResultViewProps> = ({
                   </p>
                 </div>
                 <audio src={previewItem.url} controls autoPlay className="w-full" />
-              </div>
-            ) : (
-              <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/85 px-safe sm:p-4" onClick={closePreview}>
-                <div
-                  className="flex h-[100dvh] w-full max-w-4xl flex-col overflow-hidden bg-[var(--surface)] shadow-2xl sm:h-[92dvh] sm:rounded-3xl sm:border sm:border-[var(--line)]"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <PdfCanvasViewer
-                    file={previewItem.item.blob}
-                    url={previewItem.url}
-                    fileName={previewItem.item.name}
-                    lang={lang}
-                    fullScreen={true}
-                    onClose={closePreview}
-                  />
-                </div>
               </div>
             )}
           </div>

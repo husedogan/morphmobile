@@ -771,7 +771,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-3 px-safe sm:p-5 backdrop-blur-sm"
+      className="morph-studio-dark fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-3 px-safe sm:p-5 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
@@ -820,7 +820,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
             >
               <Upload className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{isTr ? 'Dosya Değiştir' : 'Change File'}</span>
@@ -828,7 +828,8 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+              aria-label={isTr ? 'Kapat' : 'Close'}
+              className="flex h-10 w-10 min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
             >
               <X className="h-4.5 w-4.5" />
             </button>
@@ -917,7 +918,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                           key={z}
                           type="button"
                           onClick={() => setWaveZoom(z)}
-                          className={`font-mono-num min-h-[32px] min-w-[38px] rounded-lg px-2 text-[11px] font-extrabold transition-colors ${
+                          className={`font-mono-num min-h-[38px] min-w-[40px] rounded-lg px-2 text-[11px] font-extrabold transition-colors ${
                             waveZoom === z
                               ? 'morph-accent-solid shadow-sm'
                               : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1180,7 +1181,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                                         disabled={idx === 0}
                                         onClick={() => moveQueuedEffect(idx, -1)}
                                         aria-label={isTr ? 'Yukarı taşı' : 'Move up'}
-                                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-30"
+                                        className="flex h-9.5 w-9.5 min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-30"
                                       >
                                         <ArrowUp className="h-3.5 w-3.5" />
                                       </button>
@@ -1189,7 +1190,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                                         disabled={idx === effectQueue.length - 1}
                                         onClick={() => moveQueuedEffect(idx, 1)}
                                         aria-label={isTr ? 'Aşağı taşı' : 'Move down'}
-                                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-30"
+                                        className="flex h-9.5 w-9.5 min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-30"
                                       >
                                         <ArrowDown className="h-3.5 w-3.5" />
                                       </button>
@@ -1205,7 +1206,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                                       )
                                     }
                                     aria-label={fx.enabled ? (isTr ? 'Devre dışı bırak' : 'Bypass') : isTr ? 'Etkinleştir' : 'Enable'}
-                                    className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                                    className={`flex h-9.5 w-9.5 min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border transition-colors ${
                                       fx.enabled
                                         ? 'border-[var(--accent)]/60 bg-[var(--accent)]/15 text-[var(--accent-text)]'
                                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
@@ -1217,7 +1218,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                                     type="button"
                                     onClick={() => toggleEffectInQueue(fx.id)}
                                     aria-label={isTr ? 'Kaldır' : 'Remove'}
-                                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--danger)]"
+                                    className="flex h-9.5 w-9.5 min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--danger)]"
                                   >
                                     <X className="h-3.5 w-3.5" />
                                   </button>
@@ -1577,7 +1578,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                     type="button"
                     disabled={exporting}
                     onClick={() => setExportFormat(fmt)}
-                    className={`font-mono-num min-h-[34px] rounded-lg px-2 text-[11px] font-extrabold uppercase transition-colors ${
+                    className={`font-mono-num min-h-[38px] rounded-lg px-2 text-[11px] font-extrabold uppercase transition-colors ${
                       exportFormat === fmt
                         ? 'morph-accent-solid shadow-sm'
                         : 'text-[var(--muted)] hover:text-[var(--ink)]'

@@ -166,7 +166,11 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
               type="button"
               onClick={() => onSetCompareOriginal(false)}
               title={tr('Orijinal Önizlemeyi Kapat', 'Exit Original Preview')}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F43F5E]/20 text-[#FB7185] transition-colors"
+              className={`flex shrink-0 items-center justify-center rounded-lg bg-[#F43F5E]/20 text-[#FB7185] transition-colors ${
+                isCompactLandscape
+                  ? 'h-7 w-7'
+                  : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)]'
+              }`}
             >
               <Eye className="h-4 w-4" />
             </button>
@@ -180,7 +184,11 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             }
             placement="bottom"
             onClick={onSaveProject}
-            className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white"
+            className={`relative flex shrink-0 items-center justify-center rounded-lg text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white ${
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)]'
+            }`}
           >
             <Save className="h-4 w-4" />
             {hasUnsavedChanges && (
@@ -195,7 +203,11 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
               title={tr('Görünüm ve Araçlar', 'View & Studio Tools')}
               aria-label={tr('Görünüm ve Araçlar', 'View & Studio Tools')}
               aria-expanded={moreOpen}
-              className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+              className={`relative flex shrink-0 items-center justify-center rounded-lg transition-colors ${
+                isCompactLandscape
+                  ? 'h-7 w-7'
+                  : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)]'
+              } ${
                 moreOpen
                   ? 'bg-white/[0.12] text-white'
                   : 'text-white/75 hover:bg-white/[0.07] hover:text-white'

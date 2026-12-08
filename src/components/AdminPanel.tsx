@@ -1520,7 +1520,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {activeTab === 'overview' && (
         <div className="space-y-3">
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2.5">
               <div className="rounded-xl p-3" style={insetStyle}>
                 <RadialGauge
                   pct={fpsPct}
@@ -1549,7 +1549,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   muted={activeTheme.muted}
                 />
                 <div
-                  className="mt-2.5 flex items-center justify-between gap-1.5 whitespace-nowrap text-[10px] font-medium tabular-nums"
+                  className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-medium tabular-nums"
                   style={{color: activeTheme.muted}}
                 >
                   <span className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -1636,7 +1636,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           if (monoFont) toggleMonoFont();
                           if (instantAnim) toggleInstantAnim();
                         }}
-                        className="text-[10px] font-bold whitespace-nowrap transition hover:opacity-80"
+                        className="inline-flex min-h-[36px] items-center rounded-lg px-2 text-[10.5px] font-bold whitespace-nowrap transition hover:opacity-80"
                         style={{color: activeTheme.accentText}}
                       >
                         {tr(`Temizle (${activeCount})`, `Clear (${activeCount})`)}
@@ -1742,7 +1742,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="button"
                   onClick={scanHorizontalOverflow}
                   aria-label={tr('Taşma Tara', 'Scan Overflow')}
-                  className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition active:scale-95"
+                  className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition active:scale-95"
                   style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                 >
                   <Scan className="h-3.5 w-3.5 shrink-0" />
@@ -1752,7 +1752,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="button"
                   onClick={resetVisualFlags}
                   aria-label={tr('Sıfırla', 'Reset')}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg transition active:scale-95"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg transition active:scale-95"
                   style={insetStyle}
                 >
                   <RotateCcw className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
@@ -1916,10 +1916,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       : tr('Standart', 'Standard');
 
               return (
-                <div className="mt-3.5 grid grid-cols-3 gap-2">
+                <div className="mt-3.5 grid grid-cols-2 min-[400px]:grid-cols-3 gap-2">
                   {/* Screen Dimensions */}
                   <div
-                    className="flex flex-col items-center justify-center rounded-xl px-2 py-2.5 text-center"
+                    className="col-span-2 min-[400px]:col-span-1 flex flex-col items-center justify-center rounded-xl px-2 py-2.5 text-center"
                     style={{
                       background: `linear-gradient(180deg, ${activeTheme.card} 0%, ${activeTheme.inset} 100%)`,
                       border: `1px solid ${activeTheme.border}`,
@@ -2046,7 +2046,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       onShowToast?.(tr('Tam rapor panoya kopyalandı.', 'Full report copied.'));
                     }}
                     aria-label="Copy report"
-                    className="flex h-8 w-8 items-center justify-center rounded-xl"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl"
                     style={insetStyle}
                   >
                     <Copy className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
@@ -2331,7 +2331,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <button
               type="button"
               onClick={() => void runCustomUrlProbe('https://api.github.com/repos/husedogan/morphmobile/releases/latest')}
-              className="rounded-lg px-2.5 py-1 text-[10px] font-semibold"
+              className="min-h-[36px] rounded-lg px-3 py-1.5 text-[10.5px] font-semibold"
               style={insetStyle}
             >
               GitHub API
@@ -2339,7 +2339,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <button
               type="button"
               onClick={() => void runCustomUrlProbe('https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg')}
-              className="rounded-lg px-2.5 py-1 text-[10px] font-semibold"
+              className="min-h-[36px] rounded-lg px-3 py-1.5 text-[10.5px] font-semibold"
               style={insetStyle}
             >
               YouTube CDN
@@ -2486,7 +2486,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       type="button"
                       onClick={() => handleDeleteProject(p)}
                       aria-label="Delete project"
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
                       style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -2534,10 +2534,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           scanLocalStorage();
                           onShowToast?.(tr('Anahtar silindi.', 'Key deleted.'));
                         }}
-                        className="flex h-6 w-6 items-center justify-center rounded-md"
+                        className="flex h-9 w-9 items-center justify-center rounded-lg"
                         style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
@@ -2575,7 +2575,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 type="button"
                 onClick={handleSaveSnapshot}
                 aria-label="Save snapshot"
-                className="flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold"
+                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold"
                 style={{background: gradBar, color: ['minimal', 'holographic', 'terminal', 'cyber'].includes(activeTheme.id) ? '#09090B' : '#FFFFFF'}}
               >
                 <Camera className="h-3.5 w-3.5" />
@@ -2592,19 +2592,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         type="button"
                         onClick={() => handleRestoreSnapshot(s)}
                         aria-label="Restore snapshot"
-                        className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold"
+                        className="flex h-9 min-w-[36px] items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-semibold"
                         style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                       >
-                        <RotateCcw className="h-3 w-3" />
+                        <RotateCcw className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteSnapshot(s.id)}
                         aria-label="Delete snapshot"
-                        className="flex h-7 w-7 items-center justify-center rounded-lg"
+                        className="flex h-9 w-9 items-center justify-center rounded-lg"
                         style={insetStyle}
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
@@ -2635,7 +2635,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="button"
                   onClick={handleUnregisterSw}
                   title={tr('Service Worker Kaldır', 'Unregister SW')}
-                  className="rounded-lg px-2 py-1 text-[10px] font-semibold whitespace-nowrap transition active:scale-95"
+                  className="min-h-[36px] min-w-[36px] rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
                   style={{
                     backgroundColor: 'rgba(244, 63, 94, 0.1)',
                     border: '1px solid rgba(244, 63, 94, 0.28)',
@@ -2659,7 +2659,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="button"
                   onClick={handleClearAppCaches}
                   title={tr('Önbelleği Temizle', 'Clear Cache')}
-                  className="rounded-lg px-2 py-1 text-[10px] font-semibold whitespace-nowrap transition active:scale-95"
+                  className="min-h-[36px] min-w-[36px] rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
                   style={{
                     backgroundColor: activeTheme.accentSoft,
                     border: `1px solid ${activeTheme.border}`,
@@ -2863,10 +2863,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   onShowToast?.(tr('Sistem özeti kopyalandı.', 'Runtime bundle copied.'));
                 }}
                 aria-label="Copy runtime bundle"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
                 style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
               >
-                <Copy className="h-3 w-3" />
+                <Copy className="h-3.5 w-3.5" />
               </button>
             </div>
 
@@ -2886,19 +2886,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         onShowToast?.(tr('Loglar kopyalandı.', 'Logs copied.'));
                       }}
                       aria-label="Copy logs"
-                      className="flex h-6 w-6 items-center justify-center rounded-md"
+                      className="flex h-9 w-9 items-center justify-center rounded-lg"
                       style={insetStyle}
                     >
-                      <Copy className="h-3 w-3" style={{color: activeTheme.accent}} />
+                      <Copy className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
                     </button>
                     <button
                       type="button"
                       onClick={() => setRuntimeLogs([])}
                       aria-label="Clear logs"
-                      className="flex h-6 w-6 items-center justify-center rounded-md"
+                      className="flex h-9 w-9 items-center justify-center rounded-lg"
                       style={insetStyle}
                     >
-                      <Trash2 className="h-3 w-3" style={{color: activeTheme.accent}} />
+                      <Trash2 className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
                     </button>
                   </div>
                 </div>

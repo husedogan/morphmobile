@@ -554,60 +554,74 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                   return (
                     <div
                       key={file.id}
-                      className="flex items-center gap-2.5 px-3 py-2.5"
+                      className={`flex px-3 py-2.5 ${
+                        files.length > 1
+                          ? 'flex-col gap-1.5 min-[420px]:flex-row min-[420px]:items-center min-[420px]:gap-2.5'
+                          : 'items-center gap-2.5'
+                      }`}
                     >
-                      <FileThumb previewUrl={file.previewUrl} kind={file.kind} alt={file.name} sizeClass="h-10 w-10" />
-                      <div className="min-w-0 flex-1">
-                        <LongPressTruncatedText
-                          as="p"
-                          lang={lang}
-                          text={file.name}
-                          className="truncate text-sm font-semibold text-[var(--ink)]"
-                        />
-                        <p className="font-mono-num text-xs text-[var(--muted)]">
-                          {formatBytes(file.size)} · {file.ext ? file.ext.toUpperCase() : file.kind}
-                        </p>
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <FileThumb previewUrl={file.previewUrl} kind={file.kind} alt={file.name} sizeClass="h-10 w-10" />
+                        <div className="min-w-0 flex-1">
+                          <LongPressTruncatedText
+                            as="p"
+                            lang={lang}
+                            text={file.name}
+                            className="truncate text-sm font-semibold text-[var(--ink)]"
+                          />
+                          <p className="font-mono-num text-xs text-[var(--muted)]">
+                            {formatBytes(file.size)} · {file.ext ? file.ext.toUpperCase() : file.kind}
+                          </p>
+                        </div>
                       </div>
-                      {canPreviewRow && (
+                      <div
+                        className={`flex shrink-0 items-center gap-1 ${
+                          files.length > 1
+                            ? 'justify-end border-t border-[var(--line)]/50 pt-1.5 min-[420px]:border-t-0 min-[420px]:pt-0'
+                            : ''
+                        }`}
+                      >
+                        {canPreviewRow && (
+                          <button
+                            type="button"
+                            onClick={() => onPreviewFile?.(file)}
+                            aria-label={t('Preview', lang)}
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--accent-text)]"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </button>
+                        )}
+                        {files.length > 1 && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => onMoveFile(idx, -1)}
+                              aria-label={t('MoveUp', lang)}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)] disabled:opacity-25"
+                            >
+                              <ArrowUp className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === files.length - 1}
+                              onClick={() => onMoveFile(idx, 1)}
+                              aria-label={t('MoveDown', lang)}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)] disabled:opacity-25"
+                            >
+                              <ArrowDown className="h-4 w-4" />
+                            </button>
+                          </div>
+                        )}
                         <button
                           type="button"
-                          onClick={() => onPreviewFile?.(file)}
-                          aria-label={t('Preview', lang)}
-                          className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--accent-text)]"
+                          onClick={() => onRemoveFile(file.id)}
+                          aria-label={t('Remove', lang)}
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
                         >
-                          <Eye className="h-4 w-4" />
+                          <X className="h-4 w-4" />
                         </button>
-                      )}
-                      {files.length > 1 && (
-                        <div className="flex items-center gap-0.5">
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => onMoveFile(idx, -1)}
-                            aria-label={t('MoveUp', lang)}
-                            className="flex h-10 w-9 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)] disabled:opacity-25"
-                          >
-                            <ArrowUp className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === files.length - 1}
-                            onClick={() => onMoveFile(idx, 1)}
-                            aria-label={t('MoveDown', lang)}
-                            className="flex h-10 w-9 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)] disabled:opacity-25"
-                          >
-                            <ArrowDown className="h-4 w-4" />
-                          </button>
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onRemoveFile(file.id)}
-                        aria-label={t('Remove', lang)}
-                        className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
+                      </div>
                     </div>
                   );
                 })}

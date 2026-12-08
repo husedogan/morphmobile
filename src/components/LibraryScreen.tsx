@@ -156,7 +156,7 @@ const LibraryActionIconBtn: React.FC<LibraryActionIconBtnProps> = ({
   useEffect(() => clearTimer, []);
 
   return (
-    <div className="relative flex items-center justify-center">
+    <div className="relative flex w-full min-w-0 items-center justify-center sm:w-auto">
       {showHint && (
         <span
           role="tooltip"
@@ -185,7 +185,7 @@ const LibraryActionIconBtn: React.FC<LibraryActionIconBtnProps> = ({
         onPointerLeave={clearTimer}
         aria-label={label}
         title={label}
-        className={`flex h-12 w-12 items-center justify-center rounded-xl transition-colors disabled:cursor-not-allowed disabled:opacity-30 ${className}`}
+        className={`flex min-h-[44px] w-full items-center justify-center rounded-xl transition-colors disabled:cursor-not-allowed disabled:opacity-30 sm:h-12 sm:w-12 ${className}`}
       >
         {children}
       </button>
@@ -997,15 +997,18 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 </button>
               </div>
               {editingFolderId !== 'all' && (
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   {FOLDER_COLORS.map((c) => (
                     <button
                       key={c}
                       type="button"
                       aria-label={c}
+                      aria-pressed={newFolderColor === c}
                       onClick={() => setNewFolderColor(c)}
-                      className={`h-6 w-6 rounded-full border-2 transition-transform ${
-                        newFolderColor === c ? 'scale-110 border-white' : 'border-transparent opacity-75'
+                      className={`h-9 w-9 rounded-full transition-transform ${
+                        newFolderColor === c
+                          ? 'scale-105 ring-2 ring-[var(--ink)] ring-offset-2 ring-offset-[var(--surface)]'
+                          : 'opacity-80 hover:opacity-100'
                       }`}
                       style={{backgroundColor: c}}
                     />
@@ -1343,7 +1346,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                     </p>
                   </div>
                   {!selectMode && (
-                    <div className="grid w-full shrink-0 grid-cols-6 items-center justify-items-center gap-0.5 border-t border-[var(--line)]/50 pt-1.5 sm:flex sm:w-auto sm:justify-end sm:gap-1 sm:border-t-0 sm:pt-0">
+                    <div className="grid w-full min-w-0 shrink-0 grid-cols-6 items-center justify-items-stretch gap-0.5 border-t border-[var(--line)]/50 pt-1.5 sm:flex sm:w-auto sm:justify-end sm:gap-1 sm:border-t-0 sm:pt-0">
                       <LibraryActionIconBtn
                         label={canPreview ? t('Preview', lang) : lang === 'tr' ? 'Dosyayı Aç' : 'Open File'}
                         disabled={!canPreview && !(hasNativeFile && item.nativeUri)}
@@ -1433,11 +1436,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           aria-modal="true"
           aria-label={moreMenuItem.name}
           onClick={() => setMoreMenuItem(null)}
-          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:pt-[max(1rem,var(--morph-safe-top))] sm:pb-[max(1rem,var(--morph-safe-bottom))] sm:pl-[max(1rem,var(--morph-safe-left))] sm:pr-[max(1rem,var(--morph-safe-right))]"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[85dvh] w-full max-w-sm overflow-y-auto rounded-t-3xl border-t border-[var(--line)] bg-[var(--surface)] p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] text-[var(--ink)] shadow-2xl sm:rounded-3xl sm:border sm:p-5"
+            className="max-h-[85dvh] w-full max-w-sm overflow-y-auto rounded-t-3xl border-t border-[var(--line)] bg-[var(--surface)] p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] text-[var(--ink)] shadow-2xl sm:rounded-3xl sm:border sm:px-5 sm:pt-5 sm:pb-[max(1.25rem,var(--morph-safe-bottom))]"
           >
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--line)] sm:hidden" />
             <div className="flex items-start justify-between gap-2 pb-3 border-b border-[var(--line)]">
@@ -1538,11 +1541,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={t('ConfirmClearLibrary', lang)}
-          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:pt-[max(1rem,var(--morph-safe-top))] sm:pb-[max(1rem,var(--morph-safe-bottom))] sm:pl-[max(1rem,var(--morph-safe-left))] sm:pr-[max(1rem,var(--morph-safe-right))]"
           onClick={() => setConfirmClear(false)}
         >
           <div
-            className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-3xl border-t border-[var(--line)] bg-[var(--surface)] px-5 pt-3 pb-[calc(var(--morph-safe-bottom)+1.25rem)] text-[var(--ink)] shadow-2xl sm:rounded-3xl sm:border sm:p-6"
+            className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-3xl border-t border-[var(--line)] bg-[var(--surface)] px-5 pt-3 pb-[calc(var(--morph-safe-bottom)+1.25rem)] text-[var(--ink)] shadow-2xl sm:rounded-3xl sm:border sm:px-6 sm:pt-6 sm:pb-[max(1.5rem,var(--morph-safe-bottom))]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto mb-3.5 h-1.5 w-11 rounded-full bg-[var(--line)] sm:hidden" />
@@ -1577,11 +1580,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={previewItem.item.name}
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 px-safe backdrop-blur-sm sm:p-4"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 px-safe pt-safe pb-safe backdrop-blur-sm sm:pt-[max(1rem,var(--morph-safe-top))] sm:pb-[max(1rem,var(--morph-safe-bottom))] sm:pl-[max(1rem,var(--morph-safe-left))] sm:pr-[max(1rem,var(--morph-safe-right))]"
           onClick={closePreview}
         >
           <div
-            className="flex h-[100dvh] w-full max-w-4xl flex-col overflow-hidden bg-[var(--surface)] shadow-2xl sm:h-[92dvh] sm:rounded-3xl sm:border sm:border-[var(--line)]"
+            className="flex h-full w-full max-w-4xl flex-col overflow-hidden bg-[var(--surface)] shadow-2xl sm:h-[92dvh] sm:rounded-3xl sm:border sm:border-[var(--line)]"
             onClick={(e) => e.stopPropagation()}
           >
             <PdfCanvasViewer

@@ -1872,7 +1872,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 />
                 {savedSignatures.length > 0 && (
                   <div className="space-y-1.5 pt-1">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-3)]">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
                       {isTr ? 'Kayıtlı İmzalar (Tek dokunuşla uygula)' : 'Saved Signatures (Tap to apply)'}
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -1881,7 +1881,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           key={`${idx}-${sigUrl.slice(-16)}`}
                           className={`group relative flex items-center rounded-xl border p-1 transition ${
                             sigDataUrl === sigUrl
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                              ? 'border-[var(--accent)] bg-white ring-2 ring-[var(--accent)]/35'
                               : 'border-[var(--line)] bg-white/95 hover:border-[var(--accent)]'
                           }`}
                         >
@@ -1900,9 +1900,9 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                               persistSavedSignatures(next);
                             }}
                             aria-label={isTr ? 'İmzayı sil' : 'Delete signature'}
-                            className="ml-1 flex h-6 w-6 items-center justify-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--danger)]/10 hover:text-[var(--danger)]"
+                            className="relative ml-1 flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-rose-500/10 hover:text-rose-600 after:absolute after:-inset-1.5 after:content-['']"
                           >
-                            <X className="h-3 w-3" />
+                            <X className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       ))}

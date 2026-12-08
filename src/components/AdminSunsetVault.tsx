@@ -163,7 +163,7 @@ export const AdminSunsetVaultModal: React.FC<AdminSunsetVaultModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label={lang === 'tr' ? 'Kapat' : 'Close'}
-          className="absolute right-3.5 top-3.5 flex h-9 w-9 items-center justify-center rounded-xl border border-purple-500/25 bg-purple-500/10 text-purple-200 transition hover:border-purple-400/50 hover:text-white"
+          className="absolute right-3.5 top-3.5 flex h-10 w-10 items-center justify-center rounded-xl border border-purple-500/25 bg-purple-500/10 text-purple-200 transition hover:border-purple-400/50 hover:text-white"
         >
           <X className="h-4 w-4" />
         </button>
@@ -232,7 +232,7 @@ export const AdminSunsetVaultModal: React.FC<AdminSunsetVaultModalProps> = ({
                       ? 'Anahtarı göster'
                       : 'Show key'
                 }
-                className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl text-purple-200/70 transition hover:text-white"
+                className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl text-purple-200/70 transition hover:text-white"
               >
                 {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>

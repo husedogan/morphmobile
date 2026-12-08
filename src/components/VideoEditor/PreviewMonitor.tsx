@@ -1109,7 +1109,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
               }}
               title={tr('Video konumunu ortala', 'Center video position')}
               aria-label={tr('Video konumunu ortala', 'Center video position')}
-              className="pointer-events-auto absolute left-2 top-2 z-25 flex h-8 w-8 items-center justify-center rounded-lg border border-[#38BDF8]/45 bg-[#141418]/90 text-[#38BDF8] shadow-lg backdrop-blur-md hover:bg-[#1E1E24]"
+              className={`pointer-events-auto absolute left-2 top-2 z-25 flex items-center justify-center rounded-lg border border-[#38BDF8]/45 bg-[#141418]/90 text-[#38BDF8] shadow-lg backdrop-blur-md hover:bg-[#1E1E24] ${
+                isCompactLandscape ? 'h-8 w-8' : 'h-9 w-9'
+              }`}
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
@@ -1139,7 +1141,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
               align="left"
               onClick={onToggleFreePositionMode}
               className={`flex items-center justify-center rounded-lg backdrop-blur-sm transition-colors ${
-                isCompactLandscape ? 'h-7 w-7' : 'h-8 w-8 sm:h-9 sm:w-9 sm:rounded-xl'
+                isCompactLandscape ? 'h-8 w-8' : 'h-9 w-9 sm:rounded-xl'
               } ${
                 freePositionMode
                   ? 'border border-[#38BDF8]/60 bg-[#0F172A]/85 text-[#38BDF8] shadow-[0_2px_10px_rgba(56,189,248,0.32)]'
@@ -1170,7 +1172,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             align="right"
             onClick={onToggleFullscreen}
             className={`flex items-center justify-center rounded-lg bg-black/55 text-white/80 backdrop-blur-sm transition-colors hover:bg-black/80 hover:text-white ${
-              isCompactLandscape ? 'h-7 w-7' : 'h-8 w-8 sm:h-9 sm:w-9 sm:rounded-xl'
+              isCompactLandscape ? 'h-8 w-8' : 'h-9 w-9 sm:rounded-xl'
             }`}
           >
             {isFullscreenPreview ? (
@@ -1190,7 +1192,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           onSeekTimelineTo(ratio * safeTotalDur);
         }}
         title={tr('Proje genel görünüm çubuğu — atlamak için dokunun', 'Project overview bar — tap to jump')}
-        className={`relative flex shrink-0 cursor-ew-resize touch-none flex-col justify-center border-t border-white/[0.06] bg-[#0B0B0E] px-2 ${
+        className={`relative flex shrink-0 cursor-ew-resize touch-none flex-col justify-center border-t border-white/[0.06] bg-[#0B0B0E] px-2 after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-[''] ${
           isCompactLandscape ? 'h-3 gap-[1px]' : 'h-4 gap-[2px]'
         }`}
       >
@@ -1516,7 +1518,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                       ? tr('Aşağı kaydırma açık', 'Downward drag unlocked')
                       : tr('Kilidi açmak için 0.5 saniye basılı tut', 'Hold 0.5s to unlock downward drag')
                   }
-                  className={`relative z-10 ml-0.5 flex h-6 touch-none items-center gap-1 overflow-hidden rounded-md border px-2 text-[10px] font-extrabold transition-colors ${
+                  className={`relative z-10 ml-0.5 flex min-h-[32px] touch-none items-center gap-1 overflow-hidden rounded-md border px-2 py-1 text-[10px] font-extrabold transition-colors ${
                     floorLockUnlocked
                       ? 'border-[#34D399]/65 bg-[#10B981]/24 text-[#6EE7B7] shadow-[0_0_10px_rgba(16,185,129,0.35)]'
                       : isHoldingFloorLock

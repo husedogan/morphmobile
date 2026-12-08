@@ -275,7 +275,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
     <div className="morph-bg fixed inset-0 z-[60] flex flex-col overflow-hidden px-safe text-[var(--ink)]">
       {/* Compact Top Bar with Safe-Area Top Inset */}
       <header className="shrink-0 border-b border-[var(--line)] bg-[var(--paper)]/92 pt-safe backdrop-blur-md">
-        <div className="flex h-14 items-center justify-between px-3 [@media(max-height:500px)]:h-11">
+        <div className="flex h-14 items-center justify-between px-3 [@media(max-height:560px)]:h-11">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -298,7 +298,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       {/* Interactive Crop Canvas */}
       <div
         ref={containerRef}
-        className="relative m-3 min-h-0 flex-1 overflow-hidden rounded-2xl border border-[var(--line)] bg-black/40 touch-none select-none"
+        className="relative m-3 min-h-0 flex-1 overflow-hidden rounded-2xl border border-[var(--line)] bg-black/40 touch-none select-none [@media(max-height:560px)]:m-1.5"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -363,10 +363,10 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       </div>
 
       {/* Bottom Controls */}
-      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--paper)] px-4 pb-safe pt-3 [@media(max-height:500px)]:pt-2 [@media(max-height:500px)]:pb-2">
+      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--paper)] px-4 pb-safe pt-3 [@media(max-height:560px)]:max-h-[46dvh] [@media(max-height:560px)]:overflow-y-auto [@media(max-height:560px)]:px-3 [@media(max-height:560px)]:pt-1.5 [@media(max-height:560px)]:pb-[max(0.5rem,var(--morph-safe-bottom))]">
         <div className="mx-auto max-w-xl">
           {imgSize && outPixels && (
-            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)]/70 px-3 py-1.5">
+            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)]/70 px-3 py-1.5 [@media(max-height:560px)]:mb-1.5 [@media(max-height:560px)]:py-1">
               <span className="text-[11px] font-semibold text-[var(--muted)]">
                 {lang === 'tr' ? 'Piksel Boyutu' : 'Pixel Size'}
               </span>
@@ -397,7 +397,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                       (e.target as HTMLInputElement).blur();
                     }
                   }}
-                  className="font-mono-num h-7 w-16 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="font-mono-num h-9 w-16 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
                 <span className="text-xs font-bold text-[var(--muted)]">×</span>
                 <input
@@ -426,14 +426,14 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                       (e.target as HTMLInputElement).blur();
                     }
                   }}
-                  className="font-mono-num h-7 w-16 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="font-mono-num h-9 w-16 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
                 <span className="font-mono-num text-[10.5px] font-semibold text-[var(--muted)]">px</span>
               </div>
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 [@media(max-height:560px)]:flex [@media(max-height:560px)]:flex-nowrap [@media(max-height:560px)]:gap-1.5 [@media(max-height:560px)]:overflow-x-auto [@media(max-height:560px)]:pb-0.5">
             {aspectOptions.map((opt) => {
               const active = aspect === opt.value;
               return (
@@ -446,7 +446,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                       setRect(rectForAspect(opt.value, imgSize.w, imgSize.h));
                     }
                   }}
-                  className={`min-h-[42px] w-full rounded-xl border px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  className={`min-h-[42px] w-full rounded-xl border px-2 text-xs font-semibold whitespace-nowrap transition-colors [@media(max-height:560px)]:min-h-[36px] [@media(max-height:560px)]:w-auto [@media(max-height:560px)]:shrink-0 [@media(max-height:560px)]:px-3 ${
                     active
                       ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--ink)]'
                       : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -458,7 +458,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
             })}
           </div>
 
-          <div className="mt-3 flex gap-2.5 pb-2">
+          <div className="mt-3 flex gap-2.5 pb-2 [@media(max-height:560px)]:mt-1.5 [@media(max-height:560px)]:pb-1">
             {bottomJobBar?.status === 'running' ? (
               <div className="flex min-h-[48px] w-full items-center gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)] px-3 py-1.5 shadow-lg">
                 <button

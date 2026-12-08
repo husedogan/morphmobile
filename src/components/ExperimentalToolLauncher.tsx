@@ -1167,7 +1167,11 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                     transform: 'translate(-50%, -50%)',
                   }}
                   className={`group absolute flex flex-col items-center justify-center overflow-hidden rounded-2xl border text-center shadow-sm transition-all duration-150 active:scale-95 ${
-                    labelsHidden ? 'h-11 w-11' : `${tileW} gap-1 px-1 py-1.5`
+                    labelsHidden
+                      ? 'h-11 w-11'
+                      : count >= 8
+                        ? `${tileW} gap-0.5 px-0.5 py-1 min-[420px]:gap-1 min-[420px]:px-1 min-[420px]:py-1.5`
+                        : `${tileW} gap-1 px-1 py-1.5`
                   } ${
                     item.disabled
                       ? 'opacity-40'
@@ -1192,7 +1196,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                         align="center"
                         isStudio={isStudio}
                         accent={col}
-                        maxLines={labelMode === 'wrap' ? undefined : 2}
+                        maxLines={2}
                         className={`w-full font-bold ${fanTitleSize}`}
                       />
                     </div>

@@ -19,15 +19,21 @@
   --accent-single-ink: #FFFFFF;
   --accent-text: #F27C9B;
   --danger: #F87171;
-  --warn-bg: rgba(217, 119, 6, 0.12);
-  --warn-border: rgba(217, 119, 6, 0.35);
-  --warn-text: #92400E;
+  --warn-bg: rgba(245, 158, 11, 0.12);
+  --warn-border: rgba(245, 158, 11, 0.35);
+  --warn-text: #FDE68A;
 
   /* Unified safe-area insets for Capacitor 8 Android (--safe-area-inset-*) and iOS Safari (env) */
   --morph-safe-top: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
   --morph-safe-bottom: max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
   --morph-safe-left: max(var(--safe-area-inset-left, 0px), env(safe-area-inset-left, 0px));
   --morph-safe-right: max(var(--safe-area-inset-right, 0px), env(safe-area-inset-right, 0px));
+}
+
+html:not(.dark) {
+  --warn-bg: rgba(217, 119, 6, 0.12);
+  --warn-border: rgba(217, 119, 6, 0.35);
+  --warn-text: #92400E;
 }
 
 html.dark {
@@ -355,18 +361,14 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range) {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 8px;
+  height: 36px;
+  padding: 14px 0;
   border-radius: 9999px;
   outline: none;
   cursor: pointer;
-  border: 1px solid var(--line);
-  background: linear-gradient(
-    90deg,
-    var(--accent) 0%,
-    var(--accent-end) var(--slider-pct, 50%),
-    color-mix(in srgb, var(--ink) 8%, var(--surface)) var(--slider-pct, 50%),
-    color-mix(in srgb, var(--ink) 8%, var(--surface)) 100%
-  );
+  border: none;
+  background: transparent;
+  touch-action: pan-y;
 }
 
 .morph-slider::-webkit-slider-runnable-track,
@@ -375,7 +377,14 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-webkit-slider-r
   appearance: none;
   height: 8px;
   border-radius: 9999px;
-  background: transparent;
+  border: 1px solid var(--line);
+  background: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    var(--accent-end) var(--slider-pct, 50%),
+    color-mix(in srgb, var(--ink) 8%, var(--surface)) var(--slider-pct, 50%),
+    color-mix(in srgb, var(--ink) 8%, var(--surface)) 100%
+  );
 }
 
 .morph-slider::-webkit-slider-thumb,
@@ -402,8 +411,14 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range):active::-webkit-s
 input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-track {
   height: 8px;
   border-radius: 9999px;
-  background: transparent;
-  border: none;
+  border: 1px solid var(--line);
+  background: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    var(--accent-end) var(--slider-pct, 50%),
+    color-mix(in srgb, var(--ink) 8%, var(--surface)) var(--slider-pct, 50%),
+    color-mix(in srgb, var(--ink) 8%, var(--surface)) 100%
+  );
 }
 
 .morph-slider::-moz-range-thumb,

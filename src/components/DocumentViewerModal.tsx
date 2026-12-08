@@ -746,7 +746,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         )}
 
         {isTruncated && !loading && !errorMsg && (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] font-semibold text-amber-300">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
             <span>
               {isTr
                 ? 'Bu dosya 200 KB üzerinde olduğu için yalnızca ilk 200 KB gösteriliyor. Veri kaybını önlemek için kaydetme kilitli.'
@@ -756,7 +756,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               type="button"
               onClick={handleLoadFullText}
               disabled={loadingFullText}
-              className="rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+              className="rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-500/25 disabled:opacity-50 dark:text-amber-200"
             >
               {loadingFullText
                 ? isTr

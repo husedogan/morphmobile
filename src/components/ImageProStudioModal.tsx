@@ -359,7 +359,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-3 px-safe sm:p-5 backdrop-blur-sm"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 pt-[max(0.75rem,var(--morph-safe-top))] pb-[max(0.75rem,var(--morph-safe-bottom))] pl-[max(0.75rem,var(--morph-safe-left))] pr-[max(0.75rem,var(--morph-safe-right))] sm:pt-[max(1.25rem,var(--morph-safe-top))] sm:pb-[max(1.25rem,var(--morph-safe-bottom))] sm:pl-[max(1.25rem,var(--morph-safe-left))] sm:pr-[max(1.25rem,var(--morph-safe-right))] backdrop-blur-sm"
       onClick={onClose}
     >
       <div
@@ -397,7 +397,9 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)]"
+              aria-label={isTr ? 'Görsel seç' : 'Pick image'}
+              title={isTr ? 'Görsel Seç' : 'Pick Image'}
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)]"
             >
               <Upload className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{isTr ? 'Görsel Seç' : 'Pick Image'}</span>
@@ -405,7 +407,9 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+              aria-label={isTr ? 'Kapat' : 'Close'}
+              title={isTr ? 'Kapat' : 'Close'}
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
             >
               <X className="h-4.5 w-4.5" />
             </button>
@@ -442,7 +446,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 pb-[calc(var(--morph-safe-bottom)+1rem)]">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
           {!file ? (
             <button
               type="button"
@@ -786,7 +790,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-[var(--line)] px-4 py-3">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--line)] px-4 pt-3 pb-[max(0.75rem,var(--morph-safe-bottom))]">
           <button
             type="button"
             onClick={onClose}

@@ -1906,7 +1906,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     aria-pressed={prefs.theme === 'system'}
                     title={t('ThemeModeSystem', lang)}
                     aria-label={t('ThemeModeSystem', lang)}
-                    className={`flex h-8 w-9 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 ${
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 ${
                       prefs.theme === 'system'
                         ? 'bg-[var(--surface)] text-[var(--accent-text)] shadow-sm ring-1 ring-[var(--accent)]/45'
                         : 'bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1921,7 +1921,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     aria-pressed={dayNightSelected}
                     title={dayNightActionLabel}
                     aria-label={dayNightActionLabel}
-                    className={`flex h-8 w-9 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 ${
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 ${
                       dayNightSelected
                         ? 'bg-[var(--surface)] text-[var(--accent-text)] shadow-sm ring-1 ring-[var(--accent)]/45'
                         : 'bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -2350,15 +2350,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 expWheelShape: null,
                               }))
                             }
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[10.5px] font-bold transition-colors active:scale-[0.96] ${
+                            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10.5px] font-bold transition-colors active:scale-[0.96] ${
                               isAutoInner
-                                ? 'border-sky-400/80 bg-sky-400/15 text-sky-400 shadow-xs'
-                                : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-sky-400/45 hover:text-[var(--ink)]'
+                                ? 'border-sky-500/80 dark:border-sky-400/80 bg-sky-500/15 dark:bg-sky-400/15 text-sky-700 dark:text-sky-400 shadow-xs'
+                                : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-sky-500/45 dark:hover:border-sky-400/45 hover:text-[var(--ink)]'
                             }`}
                           >
                             <span
                               className={`h-1.5 w-1.5 rounded-full ${
-                                isAutoInner ? 'bg-sky-400' : 'bg-current opacity-45'
+                                isAutoInner ? 'bg-sky-600 dark:bg-sky-400' : 'bg-current opacity-45'
                               }`}
                             />
                             <span>{lang === 'tr' ? 'Otomatik' : 'Auto'}</span>
@@ -2367,7 +2367,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         {activeDisplayLabel && (
                           <span
                             className={`text-[11px] font-bold ${
-                              isAutoInner ? 'text-sky-400' : 'text-[var(--accent-text)]'
+                              isAutoInner ? 'text-sky-700 dark:text-sky-400' : 'text-[var(--accent-text)]'
                             }`}
                           >
                             {activeDisplayLabel}
@@ -2401,7 +2401,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 isManualSelected
                                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                                   : isAutoMatched
-                                    ? 'border-dashed border-sky-400/90 bg-sky-400/15 text-sky-400 ring-1 ring-sky-400/25'
+                                    ? 'border-dashed border-sky-500/90 dark:border-sky-400/90 bg-sky-500/15 dark:bg-sky-400/15 text-sky-700 dark:text-sky-400 ring-1 ring-sky-500/25 dark:ring-sky-400/25'
                                     : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                               }`}
                             >
@@ -4149,14 +4149,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           ? 'Şifreyi göster'
                           : 'Show password'
                     }
-                    className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
+                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
                   >
                     {expPassVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
 
                 {expPassError && (
-                  <p className="text-left text-xs font-semibold text-red-400">
+                  <p className="text-left text-xs font-semibold text-[var(--danger)]">
                     {lang === 'tr'
                       ? 'Şifre hatalı. Lütfen tekrar dene.'
                       : 'Incorrect password. Please try again.'}
@@ -7054,7 +7054,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             {lang === 'tr' ? 'Varsayılan Altyazı Gömme' : 'Default Subtitle Embed'}
                           </span>
                         </div>
-                        <div className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                        <div className="grid grid-cols-2 min-[390px]:grid-cols-4 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
                           {(
                             [
                               {id: 'off' as const, labelTr: 'Kapalı', labelEn: 'Off'},
@@ -7165,7 +7165,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       onClick={onApplyUpdate}
                       disabled={Boolean(updateDownload?.active)}
-                      className="morph-accent-btn flex h-12 w-full min-w-0 items-center justify-center gap-2 rounded-2xl px-4 text-xs font-semibold shadow transition-transform active:scale-[0.98] disabled:opacity-75 whitespace-nowrap"
+                      className="morph-accent-btn flex min-h-[48px] w-full min-w-0 items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-center text-xs font-semibold leading-snug shadow transition-transform active:scale-[0.98] disabled:opacity-75"
                     >
                       {updateDownload?.active ? (
                         <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
@@ -7193,7 +7193,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="button"
                   onClick={onCheckUpdate}
                   disabled={!isOnline || checkingUpdate || Boolean(updateDownload?.active)}
-                  className="morph-tonal-btn flex h-12 w-full min-w-0 items-center justify-center gap-2 rounded-2xl px-4 text-xs font-semibold transition-all active:scale-[0.98] disabled:opacity-60 whitespace-nowrap"
+                  className="morph-tonal-btn flex min-h-[48px] w-full min-w-0 items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-center text-xs font-semibold leading-snug transition-all active:scale-[0.98] disabled:opacity-60"
                 >
                   <RefreshCw className={`h-4 w-4 shrink-0 text-[var(--accent-text)] ${checkingUpdate ? 'animate-spin' : ''}`} />
                   <span>
@@ -7467,7 +7467,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 onClick={(e) => {
                   if (suppressDevLinkRef.current) e.preventDefault();
                 }}
-                className="flex shrink-0 items-center text-xs font-bold text-[#2AABEE] hover:underline whitespace-nowrap"
+                className="flex min-h-[36px] shrink-0 items-center px-1 text-xs font-bold text-sky-700 dark:text-[#2AABEE] hover:underline whitespace-nowrap"
               >
                 <span>@ucanbizon</span>
               </a>
@@ -7506,7 +7506,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 setExpPassError(false);
               }}
               aria-label={lang === 'tr' ? 'Kapat' : 'Close'}
-              className="absolute right-3.5 top-3.5 flex h-8 w-8 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+              className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -7565,14 +7565,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           ? 'Şifreyi göster'
                           : 'Show password'
                     }
-                    className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
+                    className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
                   >
                     {expPassVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
 
                 {expPassError && (
-                  <p className="text-left text-[11px] font-semibold text-red-400">
+                  <p className="text-left text-[11px] font-semibold text-[var(--danger)]">
                     {lang === 'tr'
                       ? `Anahtar hatalı${expPassFailCount > 0 ? ` (${expPassFailCount}/5)` : ''}, tekrar dene.`
                       : `Incorrect key${expPassFailCount > 0 ? ` (${expPassFailCount}/5)` : ''}, try again.`}

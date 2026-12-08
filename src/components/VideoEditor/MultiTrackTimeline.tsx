@@ -980,7 +980,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     type="button"
                     onClick={() => onRemoveEmptyTrackRow('text')}
                     title={tr('Boş satırı kaldır', 'Remove empty row')}
-                    className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/40 hover:bg-white/10 hover:text-white/85"
+                    aria-label={tr('Boş satırı kaldır', 'Remove empty row')}
+                    className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/40 hover:bg-white/10 hover:text-white/85 after:absolute after:-inset-2 after:content-['']"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -1058,7 +1059,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       onOpenItemPopup('text', tItem.id);
                     }}
                     title={tr('Metin İşlemleri', 'Text Actions')}
-                    className="absolute right-4.5 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-[#07131C]/80 text-[#38BDF8] hover:bg-[#07131C]"
+                    aria-label={tr('Metin İşlemleri', 'Text Actions')}
+                    className="absolute right-4.5 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-[#07131C]/80 text-[#38BDF8] hover:bg-[#07131C] after:absolute after:-inset-2 after:content-['']"
                   >
                     <MoreHorizontal className="h-2.5 w-2.5" />
                   </button>
@@ -1090,7 +1092,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       ? `${String(tItem.transitionIn).toUpperCase()} (${(tItem.transitionDurationSec ?? 0.4).toFixed(1)}s)`
                       : tr('Metin Geçiş Efekti Ekle', 'Add Text Transition')
                   }
-                  className={`absolute top-1/2 z-30 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md transition-transform active:scale-90 ${
+                  className={`absolute top-1/2 z-30 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md transition-transform active:scale-90 after:absolute after:-inset-2.5 after:content-[''] ${
                     hasTrans
                       ? 'border-[#38BDF8] bg-[#0B1F2E] text-[#38BDF8]'
                       : 'border-white/35 bg-[#141418] text-white/85 hover:border-[#38BDF8] hover:text-[#38BDF8]'
@@ -1232,7 +1234,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   onOpenItemPopup('audio', aItem.id);
                 }}
                 title={tr('Ses İşlemleri', 'Audio Actions')}
-                className="absolute right-4.5 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/75 text-[#34D399] hover:bg-black"
+                aria-label={tr('Ses İşlemleri', 'Audio Actions')}
+                className="absolute right-4.5 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/75 text-[#34D399] hover:bg-black after:absolute after:-inset-2 after:content-['']"
               >
                 <MoreHorizontal className="h-2.5 w-2.5" />
               </button>
@@ -1268,7 +1271,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   ? tr('Ses Geçişi / Crossfade Aktif', 'Audio Transition / Crossfade Active')
                   : tr('Ses Geçiş Efekti Ekle', 'Add Audio Transition')
               }
-              className={`absolute top-1/2 z-30 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md transition-transform active:scale-90 ${
+              className={`absolute top-1/2 z-30 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md transition-transform active:scale-90 after:absolute after:-inset-2.5 after:content-[''] ${
                 hasTrans
                   ? 'border-[#34D399] bg-[#0B221B] text-[#34D399]'
                   : 'border-white/35 bg-[#141418] text-white/85 hover:border-[#34D399] hover:text-[#34D399]'
@@ -2267,8 +2270,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               : `gap-1.5 ${isExpandedWheelMode ? 'pb-16' : 'pb-5'}`
           }`}
         >
-          {/* Tight tracks wrapper so the vertical playhead & snap guide end just ~8px below the lowest track bar */}
-          <div className={`relative flex flex-col ${isCompactLandscape ? 'gap-1 pb-1.5' : 'gap-1.5 pb-2'}`}>
+          {/* Tight tracks wrapper so the vertical playhead & snap guide end cleanly below the lowest track bar */}
+          <div
+            className={`relative flex flex-col ${
+              isCompactLandscape
+                ? `gap-1 ${canSplitActiveLayer ? 'pb-5' : 'pb-1.5'}`
+                : `gap-1.5 ${canSplitActiveLayer ? 'pb-6' : 'pb-2'}`
+            }`}
+          >
           {/* SCRUBBABLE TIME RULER */}
           <div
             onPointerDown={beginPlayheadScrubWithPopup}
@@ -2387,7 +2396,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           onOpenItemPopup('video', clip.id);
                         }}
                         title={tr('Klip İşlemleri', 'Clip Actions')}
-                        className="absolute bottom-1 right-6 z-25 flex h-4 w-5 items-center justify-center rounded bg-black/80 text-[#FB7185] ring-1 ring-[#F43F5E]/55 hover:bg-black"
+                        aria-label={tr('Klip İşlemleri', 'Clip Actions')}
+                        className="absolute bottom-1 right-6 z-25 flex h-4 w-5 items-center justify-center rounded bg-black/80 text-[#FB7185] ring-1 ring-[#F43F5E]/55 hover:bg-black after:absolute after:-inset-2 after:content-['']"
                       >
                         <MoreHorizontal className="h-3 w-3" />
                       </button>
@@ -2550,7 +2560,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             type="button"
                             onClick={() => onRemoveEmptyTrackRow('pip')}
                             title={tr('Boş satırı kaldır', 'Remove empty row')}
-                            className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/40 hover:bg-white/10 hover:text-white/85"
+                            aria-label={tr('Boş satırı kaldır', 'Remove empty row')}
+                            className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/40 hover:bg-white/10 hover:text-white/85 after:absolute after:-inset-2 after:content-['']"
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -2652,7 +2663,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                               onOpenItemPopup('video', clip.id);
                             }}
                             title={tr('Klip İşlemleri', 'Clip Actions')}
-                            className="absolute right-5 top-1/2 z-30 flex h-4.5 w-4.5 -translate-y-1/2 items-center justify-center rounded bg-black/75 text-white ring-1 ring-white/25 hover:bg-[#F43F5E]"
+                            aria-label={tr('Klip İşlemleri', 'Clip Actions')}
+                            className="absolute right-5 top-1/2 z-30 flex h-4.5 w-4.5 -translate-y-1/2 items-center justify-center rounded bg-black/75 text-white ring-1 ring-white/25 hover:bg-[#F43F5E] after:absolute after:-inset-2 after:content-['']"
                           >
                             <MoreHorizontal className="h-3 w-3" />
                           </button>
@@ -2895,7 +2907,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         onOpenItemPopup('audio', origVirtualId);
                       }}
                       title={tr('Ses İşlemleri', 'Audio Actions')}
-                      className="absolute right-2 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/80 text-[#34D399] hover:bg-black"
+                      aria-label={tr('Ses İşlemleri', 'Audio Actions')}
+                      className="absolute right-2 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/80 text-[#34D399] hover:bg-black after:absolute after:-inset-2 after:content-['']"
                     >
                       <MoreHorizontal className="h-2.5 w-2.5" />
                     </button>
@@ -3035,7 +3048,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             type="button"
                             onClick={() => onRemoveEmptyTrackRow('audio')}
                             title={tr('Boş satırı kaldır', 'Remove empty row')}
-                            className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/40 hover:bg-white/10 hover:text-white/85"
+                            aria-label={tr('Boş satırı kaldır', 'Remove empty row')}
+                            className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/40 hover:bg-white/10 hover:text-white/85 after:absolute after:-inset-2 after:content-['']"
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -3090,7 +3104,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             {/* Draggable Playhead Cap on Ruler */}
             <div
               onPointerDown={beginPlayheadScrubWithPopup}
-              className="pointer-events-auto absolute top-0.5 left-1/2 flex h-3.5 w-3.5 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-[3px] bg-[#F43F5E] shadow-md"
+              className="pointer-events-auto absolute top-0.5 left-1/2 flex h-3.5 w-3.5 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-[3px] bg-[#F43F5E] shadow-md after:absolute after:-inset-2.5 after:content-['']"
             >
               <span className="h-2 w-[1.5px] rounded-full bg-white/85" />
             </div>
@@ -3108,7 +3122,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   `Aktif ${activeLayerMeta.label} Katmanını Buradan Böl`,
                   `Split Active ${activeLayerMeta.label} Here`
                 )}
-                className="pointer-events-auto absolute -bottom-2 left-1/2 flex h-5.5 w-5.5 -translate-x-1/2 items-center justify-center rounded-full border border-white/25 bg-[#F43F5E] text-white shadow-[0_2px_10px_rgba(244,63,94,0.65)] transition-transform hover:scale-110 active:scale-95"
+                aria-label={tr(
+                  `Aktif ${activeLayerMeta.label} Katmanını Buradan Böl`,
+                  `Split Active ${activeLayerMeta.label} Here`
+                )}
+                className="pointer-events-auto absolute bottom-0 left-1/2 flex h-6 w-6 -translate-x-1/2 items-center justify-center rounded-full border border-white/25 bg-[#F43F5E] text-white shadow-[0_2px_10px_rgba(244,63,94,0.65)] transition-transform hover:scale-110 active:scale-95 after:absolute after:-inset-2 after:content-['']"
               >
                 <SquareSplitHorizontal className="h-3 w-3" />
               </button>
@@ -3118,7 +3136,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
           {/* SLEEK ICON-FIRST INLINE QUICK-ADD STRIP (Toggleable from ^ Hidden Tools tray) */}
           {showQuickAddBar && (
-            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pt-0.5">
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pt-1.5">
               <button
                 type="button"
                 title={tr('Video Ekle', 'Add Video')}

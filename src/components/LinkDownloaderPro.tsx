@@ -1336,7 +1336,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       return (
         <div className="space-y-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3.5">
           <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-bold text-[var(--ink)]">
                 {isRateLimitErr
@@ -1373,7 +1373,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   type="button"
                   onClick={onClearLinkError}
                   aria-label={isTr ? 'Kapat' : 'Dismiss'}
-                  className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--muted)] hover:text-[var(--ink)]"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--muted)] hover:text-[var(--ink)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1446,7 +1446,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               type="button"
               onClick={onClearLinkError}
               aria-label={isTr ? 'Kapat' : 'Dismiss'}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1673,7 +1673,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             </div>
 
             {pasteFeedback && (
-              <p className="mt-2 px-1 text-[11px] font-medium text-amber-400">
+              <p className="mt-2 px-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
                 {pasteFeedback}
               </p>
             )}
@@ -1789,7 +1789,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       type="button"
                       onClick={onClearLinkError}
                       aria-label={isTr ? 'Kapat' : 'Dismiss'}
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--ink)]"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--ink)]"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -2042,7 +2042,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   clearDownloadHistory();
                   setHistory([]);
                 }}
-                className="text-[11px] font-semibold text-[var(--danger)] hover:underline"
+                className="inline-flex min-h-[36px] items-center rounded-lg px-2 text-[11px] font-semibold text-[var(--danger)] hover:underline"
               >
                 {isTr ? 'Temizle' : 'Clear'}
               </button>
@@ -2079,7 +2079,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           {isTr ? '· İndiriliyor…' : '· Downloading…'}
                         </span>
                       ) : h.status === 'failed' ? (
-                        <span className="shrink-0 text-[10px] font-bold text-amber-400">
+                        <span className="shrink-0 text-[10px] font-bold text-amber-700 dark:text-amber-400">
                           {isTr ? '· Başarısız' : '· Failed'}
                         </span>
                       ) : h.status === 'cancelled' ? (
@@ -2087,7 +2087,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           {isTr ? '· İptal' : '· Cancelled'}
                         </span>
                       ) : (
-                        <span className="shrink-0 text-[10px] font-bold text-emerald-400">✓</span>
+                        <span className="shrink-0 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">✓</span>
                       )}
                     </div>
                     <p className="truncate text-[10px] text-[var(--muted)]">
@@ -2152,7 +2152,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     onClearLinkError?.();
                   }}
                   aria-label={isTr ? 'Temizle' : 'Clear'}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -2169,7 +2169,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             </div>
 
             {pasteFeedback && (
-              <p className="mt-2 px-1 text-[11px] font-medium text-amber-400">
+              <p className="mt-2 px-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
                 {pasteFeedback}
               </p>
             )}
@@ -2178,7 +2178,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             {url.trim().length > 0 && !inputValidation.valid && (
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/8 px-3 py-2 text-xs">
                 <div className="flex min-w-0 items-center gap-2">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
                   <span className="text-[11px] font-medium text-amber-800 dark:text-amber-200">
                     {inputValidation.reason === 'multi_url'
                       ? isTr
@@ -2973,7 +2973,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                     }
                                     className={`min-h-[38px] rounded-xl border px-3 text-[11px] font-bold transition-colors ${
                                       on
-                                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400'
+                                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
                                     }`}
                                   >
@@ -2983,7 +2983,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               })}
                             </div>
                             {sbSegments.length > 0 && (
-                              <p className="font-mono-num text-[11px] text-emerald-400">
+                              <p className="font-mono-num text-[11px] text-emerald-700 dark:text-emerald-400">
                                 {sbSegments
                                   .slice(0, 4)
                                   .map((seg) => `${seg.category} ${fmtSec(seg.startSec)}–${fmtSec(seg.endSec)}`)
@@ -3213,7 +3213,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           return next;
                         });
                       }}
-                      className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-500/45 bg-amber-500/12 px-3 text-xs font-bold text-amber-400 transition-colors hover:bg-amber-500/20"
+                      className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-500/45 bg-amber-500/12 px-3 text-xs font-bold text-amber-700 dark:text-amber-400 transition-colors hover:bg-amber-500/20"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       <span className="break-normal">
@@ -3301,17 +3301,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         />
                         <p className="truncate font-mono text-[10px] text-[var(--muted)]">{item.url}</p>
                         {item.status === 'error' && item.error && (
-                          <p className="mt-0.5 truncate text-[10px] text-red-400">{item.error}</p>
+                          <p className="mt-0.5 truncate text-[10px] text-red-700 dark:text-red-400">{item.error}</p>
                         )}
                       </div>
                       <span
                         className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
                           item.status === 'done'
-                            ? 'bg-emerald-500/15 text-emerald-400'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                             : item.status === 'downloading'
-                              ? 'bg-sky-500/15 text-sky-400'
+                              ? 'bg-sky-500/15 text-sky-700 dark:text-sky-400'
                               : item.status === 'error'
-                                ? 'bg-red-500/15 text-red-400'
+                                ? 'bg-red-500/15 text-red-700 dark:text-red-400'
                                 : 'bg-[var(--surface)] text-[var(--muted)]'
                         }`}
                       >
@@ -3379,7 +3379,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowSnifferHelp((v) => !v)}
-                    className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 py-0.5 text-[10px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                    className="flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[10.5px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
                   >
                     <span>{isTr ? 'Detaylı Açıklama' : 'Details'}</span>
                     {showSnifferHelp ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
@@ -3479,7 +3479,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 onClick={() => void handleSniff()}
                 className={`flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition-colors disabled:opacity-45 ${
                   quickSniffing
-                    ? 'border-rose-500/55 bg-rose-500/12 text-rose-400 hover:bg-rose-500/20'
+                    ? 'border-rose-500/55 bg-rose-500/12 text-rose-700 dark:text-rose-400 hover:bg-rose-500/20'
                     : 'border-[var(--accent)]/50 bg-[var(--accent)]/12 text-[var(--accent-text)] hover:bg-[var(--accent)]/20'
                 }`}
               >
@@ -3762,9 +3762,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             }
                             className={`mt-1.5 flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[10px] font-extrabold ${
                               isHlsStream
-                                ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-400'
+                                ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
                                 : isAudioOnly
-                                  ? 'border-sky-500/35 bg-sky-500/12 text-sky-400'
+                                  ? 'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-400'
                                   : 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]'
                             }`}
                           >
@@ -3807,7 +3807,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                   {isTr ? 'Ölçülüyor…' : 'Probing…'}
                                 </span>
                               ) : isHlsStream ? (
-                                <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-emerald-400/90">
+                                <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-emerald-700 dark:text-emerald-400/90">
                                   HLS→MP4
                                 </span>
                               ) : (
@@ -4021,7 +4021,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     type="button"
                     onClick={() => setFullUrlModalItem(null)}
                     aria-label={isTr ? 'Kapat' : 'Close'}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
                   >
                     <X className="h-4 w-4" />
                   </button>

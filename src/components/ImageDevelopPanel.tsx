@@ -486,6 +486,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
             step={0.005}
             value={healRadiusPct}
             onChange={(e) => setHealRadiusPct(Number(e.target.value))}
+            style={{'--slider-pct': `${Math.max(0, Math.min(100, ((healRadiusPct - 0.015) / (0.06 - 0.015)) * 100))}%`} as React.CSSProperties}
             className="mt-1 w-full accent-[var(--accent)]"
           />
         </div>
@@ -498,26 +499,30 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
           {label: isTr ? 'Kontrast' : 'Contrast', key: 'contrast' as const, min: -50, max: 50, step: 1, unit: ''},
           {label: isTr ? 'Ufuk Düzeltme' : 'Horizon', key: 'horizonDeg' as const, min: -15, max: 15, step: 0.5, unit: '°'},
           {label: isTr ? 'Doğal Vinyet' : 'Vignette', key: 'vignette' as const, min: 0, max: 100, step: 2, unit: '%'},
-        ].map((ctrl) => (
-          <div key={ctrl.key}>
-            <div className="flex items-center justify-between text-[11px] font-bold text-[var(--muted)]">
-              <span>{ctrl.label}</span>
-              <span className="font-mono-num text-[var(--accent-text)]">
-                {recipe[ctrl.key]}
-                {ctrl.unit}
-              </span>
+        ].map((ctrl) => {
+          const pct = Math.max(0, Math.min(100, ((recipe[ctrl.key] - ctrl.min) / (ctrl.max - ctrl.min)) * 100));
+          return (
+            <div key={ctrl.key}>
+              <div className="flex items-center justify-between text-[11px] font-bold text-[var(--muted)]">
+                <span>{ctrl.label}</span>
+                <span className="font-mono-num text-[var(--accent-text)]">
+                  {recipe[ctrl.key]}
+                  {ctrl.unit}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={ctrl.min}
+                max={ctrl.max}
+                step={ctrl.step}
+                value={recipe[ctrl.key]}
+                onChange={(e) => setRecipe((p) => ({...p, [ctrl.key]: Number(e.target.value)}))}
+                style={{'--slider-pct': `${pct}%`} as React.CSSProperties}
+                className="mt-1 w-full accent-[var(--accent)]"
+              />
             </div>
-            <input
-              type="range"
-              min={ctrl.min}
-              max={ctrl.max}
-              step={ctrl.step}
-              value={recipe[ctrl.key]}
-              onChange={(e) => setRecipe((p) => ({...p, [ctrl.key]: Number(e.target.value)}))}
-              className="mt-1 w-full accent-[var(--accent)]"
-            />
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <button

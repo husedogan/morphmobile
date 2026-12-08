@@ -1107,7 +1107,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-24 pt-4 sm:px-6">
+    <div className="mx-auto w-full max-w-3xl px-4 pb-[calc(6rem+var(--morph-safe-bottom))] pt-4 sm:px-6">
       <TopSubBar
         title={mode === 'convert' ? t('Convert', lang) : t('Tools', lang)}
         subtitle={`${files.length} ${t('FilesCount', lang)}`}
@@ -1505,7 +1505,7 @@ const ConfigShell: React.FC<{
   const activeJobBar = React.useContext(ConfigShellJobContext);
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-4 pb-[calc(7.5rem+var(--morph-safe-bottom))] pt-4 sm:px-6 lg:pb-10">
+    <div className="mx-auto w-full max-w-2xl px-4 pb-[calc(7.5rem+var(--morph-safe-bottom))] pt-4 sm:px-6 lg:pb-10 [@media(max-height:580px)]:pb-4">
       <TopSubBar
         title={title}
         subtitle={subtitle}
@@ -1564,7 +1564,7 @@ const ConfigShell: React.FC<{
       />
       <div className="mt-5 space-y-5">{children}</div>
       {/* Ş8 & Ş9: Horizontal margin strictly >=16dp (48px), 50dp rounded-2xl single bottom slot (idle/running/done) */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/95 pl-[max(1rem,var(--morph-safe-left))] pr-[max(1rem,var(--morph-safe-right))] pt-3 pb-[max(0.75rem,var(--morph-safe-bottom))] backdrop-blur-md sm:px-6 lg:static lg:mt-6 lg:border-0 lg:bg-transparent lg:p-0 [@media(max-height:500px)]:static [@media(max-height:500px)]:mt-4 [@media(max-height:500px)]:border-0 [@media(max-height:500px)]:bg-transparent [@media(max-height:500px)]:p-0">
+      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/95 pl-[max(1rem,var(--morph-safe-left))] pr-[max(1rem,var(--morph-safe-right))] pt-3 pb-[max(0.75rem,var(--morph-safe-bottom))] backdrop-blur-md sm:px-6 lg:static lg:mt-6 lg:border-0 lg:bg-transparent lg:p-0 [@media(max-height:580px)]:static [@media(max-height:580px)]:mt-4 [@media(max-height:580px)]:border-0 [@media(max-height:580px)]:bg-transparent [@media(max-height:580px)]:p-0">
         <div className="mx-auto max-w-2xl">
           {activeJobBar?.status === 'running' ? (
             <div className="flex min-h-[50px] w-full items-center gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)] px-3 py-1.5 shadow-lg">

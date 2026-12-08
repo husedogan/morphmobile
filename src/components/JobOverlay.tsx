@@ -1211,7 +1211,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             if (Date.now() - openedAtRef.current < 450) return;
             onDismissTerminal?.();
           }}
-          className="fixed inset-0 z-[98] flex items-start justify-center bg-black/60 px-3 pt-[calc(var(--morph-safe-top)+0.75rem)] backdrop-blur-sm sm:pt-6"
+          className="fixed inset-0 z-[98] flex items-start justify-center bg-black/60 pl-[max(0.75rem,var(--morph-safe-left))] pr-[max(0.75rem,var(--morph-safe-right))] pt-[calc(var(--morph-safe-top)+0.75rem)] pb-[max(0.75rem,var(--morph-safe-bottom))] backdrop-blur-sm sm:pt-[max(1.5rem,calc(var(--morph-safe-top)+0.75rem))]"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1310,7 +1310,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             if (Date.now() - openedAtRef.current < 450) return;
             onDismissTerminal?.();
           }}
-          className="fixed inset-0 z-[98] flex items-start justify-center bg-black/60 px-3 pt-[calc(var(--morph-safe-top)+0.75rem)] backdrop-blur-sm sm:pt-6"
+          className="fixed inset-0 z-[98] flex items-start justify-center bg-black/60 pl-[max(0.75rem,var(--morph-safe-left))] pr-[max(0.75rem,var(--morph-safe-right))] pt-[calc(var(--morph-safe-top)+0.75rem)] pb-[max(0.75rem,var(--morph-safe-bottom))] backdrop-blur-sm sm:pt-[max(1.5rem,calc(var(--morph-safe-top)+0.75rem))]"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1654,9 +1654,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               }}
               aria-label={lang === 'tr' ? 'İptal' : 'Cancel'}
               title={lang === 'tr' ? 'İptal' : 'Cancel'}
-              className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border border-rose-500/45 bg-rose-500/15 text-rose-400 transition-colors hover:bg-rose-500/25 active:scale-90"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-rose-500/45 bg-rose-500/15 text-rose-600 transition-colors hover:bg-rose-500/25 active:scale-90 dark:text-rose-400"
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           )}
         </div>
@@ -1782,7 +1782,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         if (Date.now() - openedAtRef.current < 450) return;
         setExpanded(false);
       }}
-      className="fixed inset-0 z-[98] flex items-start justify-center bg-black/62 px-3 pt-[calc(var(--morph-safe-top)+0.75rem)] backdrop-blur-sm sm:pt-6"
+      className="fixed inset-0 z-[98] flex items-start justify-center bg-black/62 pl-[max(0.75rem,var(--morph-safe-left))] pr-[max(0.75rem,var(--morph-safe-right))] pt-[calc(var(--morph-safe-top)+0.75rem)] pb-[max(0.75rem,var(--morph-safe-bottom))] backdrop-blur-sm sm:pt-[max(1.5rem,calc(var(--morph-safe-top)+0.75rem))]"
     >
       <div
         onClick={(e) => e.stopPropagation()}

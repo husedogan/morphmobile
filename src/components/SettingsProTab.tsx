@@ -428,7 +428,7 @@ export const SettingsDownloadsExtra: React.FC<{
                     setAutoCatRules(next);
                     onShowToast?.(isTr ? 'Kategori kuralları sıfırlandı.' : 'Category rules reset.');
                   }}
-                  className="min-h-[30px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
+                  className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
                 >
                   {isTr ? 'Kuralları Sıfırla' : 'Reset Rules'}
                 </button>
@@ -605,7 +605,7 @@ export const SettingsDownloadsExtra: React.FC<{
                   {isTr ? 'Varsayılan Altyazı' : 'Default Subtitles'}
                 </span>
               </div>
-              <div className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+              <div className="grid grid-cols-2 min-[390px]:grid-cols-4 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
                 {(
                   [
                     {id: 'off' as const, labelTr: 'Kapalı', labelEn: 'Off'},
@@ -626,7 +626,7 @@ export const SettingsDownloadsExtra: React.FC<{
                           proDlDefaultSubtitles: subOpt.id,
                         }))
                       }
-                      className={`flex min-h-[36px] items-center justify-center rounded-lg border px-1 text-[10.5px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                      className={`flex min-h-[38px] items-center justify-center rounded-lg border px-1.5 text-[10.5px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                           : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -903,7 +903,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                       type="button"
                       disabled={idx === 0}
                       onClick={() => moveSuite(idx, -1)}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-30"
+                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-30"
                       aria-label="Move Up"
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
@@ -912,7 +912,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                       type="button"
                       disabled={idx === suitesOrder.length - 1}
                       onClick={() => moveSuite(idx, 1)}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-30"
+                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-30"
                       aria-label="Move Down"
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
@@ -920,7 +920,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                     <button
                       type="button"
                       onClick={() => toggleSuiteHidden(id)}
-                      className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                      className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
                         isHidden
                           ? 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
                           : 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)]'
@@ -977,7 +977,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                   saveLibraryFolders(DEFAULT_LIB_FOLDERS);
                   setFolders(DEFAULT_LIB_FOLDERS);
                 }}
-                className="min-h-[30px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
+                className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
               >
                 {isTr ? 'Varsayılanlar' : 'Defaults'}
               </button>
@@ -986,7 +986,7 @@ export const SettingsStudioLayoutCard: React.FC<{
               {folders.map((f) => (
                 <div
                   key={f.id}
-                  className="flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-xs font-bold text-[var(--ink)]"
+                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-xs font-bold text-[var(--ink)]"
                 >
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{backgroundColor: f.color}} />
                   <span className="break-normal">{f.name}</span>
@@ -1009,7 +1009,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                           }
                         }
                       }}
-                      className="ml-0.5 text-[var(--muted)] hover:text-[var(--danger)]"
+                      className="-my-1 -mr-1.5 ml-0.5 flex h-9 w-9 items-center justify-center rounded-lg text-sm text-[var(--muted)] hover:text-[var(--danger)]"
                       aria-label={isTr ? 'Klasörü sil' : 'Delete folder'}
                     >
                       ×
@@ -1440,7 +1440,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 <button
                   type="button"
                   onClick={() => onChangePrefs((p) => ({...p, proAudioEffectQueue: []}))}
-                  className="min-h-[30px] shrink-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                  className="min-h-[36px] shrink-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
                 >
                   {isTr ? 'Temizle' : 'Clear'}
                 </button>
@@ -1528,9 +1528,9 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                             })
                           }
                           aria-label={isTr ? 'Yukarı taşı' : 'Move up'}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
                         >
-                          <ArrowUp className="h-3 w-3" />
+                          <ArrowUp className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
@@ -1544,9 +1544,9 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                             })
                           }
                           aria-label={isTr ? 'Aşağı taşı' : 'Move down'}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
                         >
-                          <ArrowDown className="h-3 w-3" />
+                          <ArrowDown className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </div>
@@ -1654,7 +1654,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               <p className="mb-2 text-[11px] font-bold text-[var(--ink)]">
                 {isTr ? 'Varsayılan Hedef Sıkıştırma' : 'Default Target Size'}
               </p>
-              <div className="grid grid-cols-5 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+              <div className="grid grid-cols-3 min-[400px]:grid-cols-5 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
                 {[150, 300, 500, 1024, 2048].map((kb) => {
                   const active = (prefs.proImageDefaultTargetKb ?? 500) === kb;
                   return (
@@ -1663,7 +1663,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onChangePrefs((p) => ({...p, proImageDefaultTargetKb: kb}))}
-                      className={`min-h-[36px] rounded-lg border px-0.5 font-mono-num text-[10.5px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                      className={`min-h-[40px] rounded-lg border px-1 font-mono-num text-[10.5px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                           : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1808,7 +1808,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                   setPipelines(DEFAULT_PIPELINES);
                   onShowToast?.(isTr ? 'Varsayılan tarifler geri yüklendi.' : 'Default pipelines restored.');
                 }}
-                className="min-h-[30px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
+                className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
               >
                 {isTr ? 'Varsayılanları Yükle' : 'Restore Defaults'}
               </button>
@@ -1836,7 +1836,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                       savePipelines(safe);
                       setPipelines(safe);
                     }}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
                     title={isTr ? 'Tarifi Sil' : 'Delete Pipeline'}
                   >
                     <Trash2 className="h-3.5 w-3.5" />

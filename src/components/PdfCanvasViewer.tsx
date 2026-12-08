@@ -1569,8 +1569,8 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
             }`}
           >
             {/* Row 1: Swatches + Thickness + Undo / Save */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {annotTool !== 'redact' &&
                   activeSwatches.map((sw) => {
                     const selected = annotColor === sw.hex;
@@ -1580,8 +1580,8 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                         type="button"
                         aria-label={isTr ? sw.labelTr : sw.labelEn}
                         onClick={() => setAnnotColor(sw.hex)}
-                        className={`flex h-7 w-7 items-center justify-center rounded-full border-2 transition-transform ${
-                          selected ? 'scale-110 border-[var(--ink)]' : 'border-transparent'
+                        className={`relative flex h-8 w-8 min-h-[36px] min-w-[36px] items-center justify-center rounded-full border-2 transition-transform ${
+                          selected ? 'scale-105 border-[var(--ink)]' : 'border-transparent'
                         }`}
                         style={{backgroundColor: sw.hex}}
                       >
@@ -1590,14 +1590,14 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                     );
                   })}
                 {(annotTool === 'highlight' || annotTool === 'pen') && (
-                  <div className="ml-1 flex items-center gap-0.5 rounded-lg border border-[var(--line)] bg-[var(--inset)] p-0.5">
+                  <div className="ml-0.5 flex items-center gap-0.5 rounded-lg border border-[var(--line)] bg-[var(--inset)] p-0.5">
                     {(['thin', 'med', 'bold'] as const).map((sz) => (
                       <button
                         key={sz}
                         type="button"
                         onClick={() => setPenThickness(sz)}
                         aria-label={sz}
-                        className={`flex h-7 w-7 items-center justify-center rounded-md ${
+                        className={`flex h-8 w-8 min-h-[36px] min-w-[36px] items-center justify-center rounded-md ${
                           penThickness === sz
                             ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                             : 'text-[var(--muted)]'
@@ -1621,7 +1621,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
                   disabled={annotations.length === 0}

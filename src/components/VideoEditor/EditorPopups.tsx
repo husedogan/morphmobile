@@ -146,7 +146,7 @@ export const ClipQuickActionPopup: React.FC<ClipQuickActionPopupProps> = ({
               type="button"
               onClick={onClose}
               aria-label={tr('Kapat', 'Close')}
-              className="flex h-[var(--ve-btn-size,36px)] w-[var(--ve-btn-size,36px)] shrink-0 items-center justify-center rounded-xl text-white/60 hover:bg-white/[0.08] hover:text-white"
+              className="flex h-[var(--ve-btn-size,36px)] w-[var(--ve-btn-size,36px)] min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl text-white/60 hover:bg-white/[0.08] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -381,7 +381,7 @@ export const MediaLayerQuickPopup: React.FC<MediaLayerQuickPopupProps> = ({
               type="button"
               onClick={onClose}
               aria-label={tr('Kapat', 'Close')}
-              className="flex h-[var(--ve-btn-size,36px)] w-[var(--ve-btn-size,36px)] shrink-0 items-center justify-center rounded-xl text-white/60 hover:bg-white/[0.08] hover:text-white"
+              className="flex h-[var(--ve-btn-size,36px)] w-[var(--ve-btn-size,36px)] min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl text-white/60 hover:bg-white/[0.08] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -613,7 +613,7 @@ export const TransitionPickerPopup: React.FC<TransitionPickerPopupProps> = ({
               type="button"
               onClick={onClose}
               aria-label={tr('Kapat', 'Close')}
-              className="flex h-[var(--ve-btn-size,36px)] w-[var(--ve-btn-size,36px)] shrink-0 items-center justify-center rounded-xl text-white/60 hover:bg-white/[0.08] hover:text-white"
+              className="flex h-[var(--ve-btn-size,36px)] w-[var(--ve-btn-size,36px)] min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl text-white/60 hover:bg-white/[0.08] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -756,7 +756,7 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
       <div
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
-        className="flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-white/[0.12] bg-[#121216] pb-[calc(var(--morph-safe-bottom)+0.75rem)] shadow-2xl sm:rounded-2xl sm:pb-0"
+        className="flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-white/[0.12] bg-[#121216] shadow-2xl sm:rounded-2xl"
       >
         <div className="flex shrink-0 flex-col border-b border-white/[0.08] bg-[#18181E] px-4 pt-2 pb-3 sm:py-3">
           <div
@@ -777,7 +777,7 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
               type="button"
               onClick={onClose}
               aria-label={tr('Kapat', 'Close')}
-              className="flex h-[var(--ve-btn-size,36px)] w-[var(--ve-btn-size,36px)] shrink-0 items-center justify-center rounded-xl text-white/60 hover:bg-white/[0.08] hover:text-white"
+              className="flex h-[var(--ve-btn-size,36px)] w-[var(--ve-btn-size,36px)] min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl text-white/60 hover:bg-white/[0.08] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>

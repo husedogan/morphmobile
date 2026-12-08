@@ -6289,7 +6289,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsInspectorOpen(false)}
-                  className="flex items-center gap-1 rounded-md border border-white/[0.09] bg-white/[0.04] px-2 py-1 text-[10.5px] font-semibold text-white/75 transition-colors hover:bg-white/[0.1] hover:text-white"
+                  className="flex min-h-[34px] items-center gap-1 rounded-md border border-white/[0.09] bg-white/[0.04] px-2.5 py-1 text-[10.5px] font-semibold text-white/75 transition-colors hover:bg-white/[0.1] hover:text-white"
                 >
                   <SlidersHorizontal className="h-3 w-3 text-[#38BDF8]" />
                   <span>{tr('Katmanlar', 'Tracks')}</span>
@@ -6298,7 +6298,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               <button
                 type="button"
                 onClick={() => setIsInspectorOpen(false)}
-                className="flex items-center gap-1 rounded-md bg-white/[0.08] px-2.5 py-1 text-[11px] font-bold text-[#FB7185] transition-colors hover:bg-white/[0.14]"
+                className="flex min-h-[34px] items-center gap-1 rounded-md bg-white/[0.08] px-3 py-1 text-[11px] font-bold text-[#FB7185] transition-colors hover:bg-white/[0.14]"
               >
                 <Check className="h-3 w-3" />
                 <span>{tr('Tamam', 'Done')}</span>
@@ -6333,7 +6333,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleSlipSelectedClip(-0.25)}
-                      className="font-mono-num rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num min-h-[32px] rounded bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       -0.25s
                     </button>
@@ -6341,7 +6341,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleSlipSelectedClip(0.25)}
-                      className="font-mono-num rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num min-h-[32px] rounded bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       +0.25s
                     </button>
@@ -6354,7 +6354,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleRollSelectedClipSeam(-0.25)}
-                      className="font-mono-num rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num min-h-[32px] rounded bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       -0.25s
                     </button>
@@ -6362,7 +6362,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleRollSelectedClipSeam(0.25)}
-                      className="font-mono-num rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num min-h-[32px] rounded bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       +0.25s
                     </button>
@@ -7496,57 +7496,6 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         {/* TAB 3: FILTERS WITH LIVE PHOTO PREVIEWS & FINE COLOR GRADING */}
         {activeTab === 'color' && (
           <div className="space-y-3">
-            {/* 3-Way Color Balance (Lift / Gamma / Gain) */}
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
-                  {tr('3-Yönlü Ton Çarkı (Gölge / Orta / Parlak)', '3-Way Tone Balance (Lift / Gamma / Gain)')}
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    commitProject((p) => ({
-                      ...p,
-                      colorGrading: {...p.colorGrading, lift: 0, gamma: 0, gain: 0},
-                    }))
-                  }
-                  className="text-[10px] font-bold text-[var(--accent)] hover:underline"
-                >
-                  {tr('Sıfırla', 'Reset')}
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  {label: tr('Gölge (Lift)', 'Lift'), val: project.colorGrading.lift, key: 'lift' as const},
-                  {label: tr('Orta (Gamma)', 'Gamma'), val: project.colorGrading.gamma, key: 'gamma' as const},
-                  {label: tr('Parlak (Gain)', 'Gain'), val: project.colorGrading.gain, key: 'gain' as const},
-                ].map((wheel) => (
-                  <div key={wheel.key} className="rounded-lg border border-white/[0.08] bg-[#0E0E11] p-2">
-                    <div className="flex items-center justify-between text-[10px] font-bold text-white/75">
-                      <span className="truncate">{wheel.label}</span>
-                      <span className="font-mono-num text-[var(--accent)]">{wheel.val}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-100}
-                      max={100}
-                      step={2}
-                      value={wheel.val}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        setProject((p) => ({
-                          ...p,
-                          colorGrading: {...p.colorGrading, [wheel.key]: v},
-                        }));
-                      }}
-                      onPointerUp={() => commitProject((p) => ({...p}))}
-                      className="mt-1.5 w-full accent-[var(--accent)]"
-                    />
-                  </div>
-                ))}
-              </div>
-            </div>
-
             <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
@@ -9277,7 +9226,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         key={p.label}
                         type="button"
                         onClick={() => onChangeVideoEditorSizing(p.vals)}
-                        className="rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 py-1 text-[10px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                        className="min-h-[34px] rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[10px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
                       >
                         {p.label}
                       </button>
@@ -9315,7 +9264,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                             onClick={() =>
                               onChangeVideoEditorSizing({[key]: Math.max(b.min, cur - b.step)})
                             }
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
+                            className="flex h-[34px] w-[34px] min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
                           >
                             <Minus className="h-3 w-3" />
                           </button>
@@ -9337,7 +9286,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                             onClick={() =>
                               onChangeVideoEditorSizing({[key]: Math.min(b.max, cur + b.step)})
                             }
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
+                            className="flex h-[34px] w-[34px] min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
                           >
                             <Plus className="h-3 w-3" />
                           </button>
@@ -10272,7 +10221,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               <button
                 type="button"
                 onClick={() => setShowUnsavedExitDialog(false)}
-                className="rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 py-1.5 text-xs font-bold text-white/80 hover:bg-white/[0.1]"
+                className="min-h-[40px] rounded-lg border border-white/[0.12] bg-white/[0.05] px-3.5 py-2 text-xs font-bold text-white/80 hover:bg-white/[0.1]"
               >
                 {tr('İptal', 'Cancel')}
               </button>
@@ -10284,7 +10233,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   void clearActiveNleDraft();
                   onBack();
                 }}
-                className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/25"
+                className="min-h-[40px] rounded-lg border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-300 hover:bg-rose-500/25"
               >
                 {tr('Kaydetmeden Çık', 'Discard & Exit')}
               </button>
@@ -10297,7 +10246,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     onBack();
                   });
                 }}
-                className="rounded-lg bg-[#F43F5E] px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-[#FB7185]"
+                className="min-h-[40px] rounded-lg bg-[#F43F5E] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#FB7185]"
               >
                 {tr('Kaydet & Çık', 'Save & Exit')}
               </button>

@@ -136,7 +136,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/65 px-safe backdrop-blur-sm sm:items-center sm:p-5"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/65 px-safe backdrop-blur-sm sm:items-center sm:pt-[max(1.25rem,var(--morph-safe-top))] sm:pb-[max(1.25rem,var(--morph-safe-bottom))] sm:pl-[max(1.25rem,var(--morph-safe-left))] sm:pr-[max(1.25rem,var(--morph-safe-right))]"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -426,14 +426,14 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-2.5 border-t border-[var(--line)] px-5 pt-3.5 pb-[calc(var(--morph-safe-bottom)+0.95rem)] sm:pb-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--line)] px-4 pt-3.5 pb-[calc(var(--morph-safe-bottom)+0.95rem)] sm:px-5 sm:pb-[max(0.95rem,var(--morph-safe-bottom))]">
           <button
             type="button"
             onClick={() => {
               setNotice(null);
               onResetDefaults();
             }}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 text-xs font-semibold text-[var(--muted)] transition-colors hover:text-[var(--ink)] whitespace-nowrap shrink-0"
+            className="flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2 text-center text-xs font-semibold leading-tight text-[var(--muted)] transition-colors hover:text-[var(--ink)] sm:flex-initial sm:px-4"
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" />
             <span>{t('ResetWheelDefaults', lang)}</span>
@@ -442,7 +442,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
           <button
             type="button"
             onClick={onClose}
-            className="morph-accent-btn flex min-h-[44px] min-w-[120px] items-center justify-center rounded-2xl px-6 text-xs font-bold whitespace-nowrap shrink-0"
+            className="morph-accent-btn flex min-h-[44px] min-w-[96px] flex-1 items-center justify-center rounded-2xl px-5 py-2 text-xs font-bold whitespace-nowrap sm:flex-initial sm:min-w-[120px] sm:px-6"
           >
             {t('Done', lang)}
           </button>
