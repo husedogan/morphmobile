@@ -1,8 +1,10 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {ArrowLeft, Check, RotateCcw} from 'lucide-react';
+import {ArrowLeft, Check, RotateCcw, X} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {PickedFile} from '../data/models';
 import {decodeImage} from '../engine/imaging';
+import {isNativeApp} from '../engine/nativeBridge';
+import type {ToolFlowBottomJobBar} from './ToolFlow';
 
 interface CropRect {
   left: number;
@@ -15,6 +17,7 @@ interface CropEditorProps {
   file: PickedFile;
   lang: Lang;
   showToolLabels?: boolean;
+  bottomJobBar?: ToolFlowBottomJobBar | null;
   onBack: () => void;
   onApply: (rect: CropRect) => void;
 }
@@ -41,6 +44,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
   file,
   lang,
   showToolLabels = false,
+  bottomJobBar = null,
   onBack,
   onApply,
 }) => {
@@ -350,30 +354,95 @@ export const CropEditor: React.FC<CropEditorProps> = ({
           </div>
 
           <div className="mt-3 flex gap-2.5 pb-2">
-            <button
-              type="button"
-              onClick={() => {
-                setAspect(null);
-                setRect(DEFAULT_RECT);
-              }}
-              aria-label={t('Reset', lang)}
-              title={t('Reset', lang)}
-              className={`flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] ${
-                showToolLabels ? 'flex-1' : 'w-12 shrink-0'
-              }`}
-            >
-              <RotateCcw className="h-4.5 w-4.5" />
-              {showToolLabels && <span>{t('Reset', lang)}</span>}
-            </button>
-            <button
-              type="button"
-              disabled={!imgSize}
-              onClick={() => onApply(rect)}
-              className="morph-accent-btn flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl text-sm font-bold shadow-md transition-transform active:scale-[0.98] disabled:opacity-40"
-            >
-              <Check className="h-4 w-4" />
-              <span>{t('Apply', lang)}</span>
-            </button>
+            {bottomJobBar?.status === 'running' ? (
+              <div className="flex min-h-[48px] w-full items-center gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)] px-3 py-1.5 shadow-lg">
+                <button
+                  type="button"
+                  onClick={bottomJobBar.onExpand}
+                  aria-label={lang === 'tr' ? 'İlerleme ayrıntılarını aç' : 'Open progress details'}
+                  className="flex min-h-[38px] min-w-0 flex-1 items-center gap-2.5 text-left"
+                >
+                  <span className="font-mono-num shrink-0 whitespace-nowrap text-xs font-extrabold text-[var(--ink)]">
+                    {bottomJobBar.indeterminate ? '—' : `%${bottomJobBar.pct}`} · {bottomJobBar.elapsedSec}{' '}
+                    {lang === 'tr' ? 'sn' : 's'}
+                  </span>
+                  <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--inset)]">
+                    {bottomJobBar.indeterminate ? (
+                      <div className="morph-indeterminate-bar h-full rounded-full bg-[var(--accent)]" />
+                    ) : (
+                      <div
+                        className="morph-progress-fill h-full rounded-full transition-[width] duration-200"
+                        style={{width: `${bottomJobBar.pct}%`}}
+                      />
+                    )}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={bottomJobBar.onCancel}
+                  aria-label={lang === 'tr' ? 'İptal' : 'Cancel'}
+                  title={lang === 'tr' ? 'İptal' : 'Cancel'}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--danger)]/45 bg-[var(--danger)]/12 text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 active:scale-95"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ) : bottomJobBar?.status === 'done' ? (
+              <div className="flex min-h-[48px] w-full items-stretch gap-2">
+                <button
+                  type="button"
+                  onClick={bottomJobBar.onDownloadDone}
+                  className="flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 px-5 text-sm font-bold text-emerald-700 shadow-lg transition-transform active:scale-[0.98] dark:text-emerald-300"
+                >
+                  <Check className="h-4 w-4 shrink-0" />
+                  <span className="truncate">
+                    {isNativeApp()
+                      ? lang === 'tr'
+                        ? 'Tamamlandı · Klasöre Kaydet'
+                        : 'Completed · Save to Folder'
+                      : lang === 'tr'
+                        ? 'Tamamlandı · İndir'
+                        : 'Completed · Download'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={bottomJobBar.onCancel}
+                  aria-label={lang === 'tr' ? 'Tamamlandı çubuğunu kapat' : 'Dismiss completed bar'}
+                  title={lang === 'tr' ? 'Kapat — tekrar kırp' : 'Dismiss — crop again'}
+                  className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:text-[var(--ink)] active:scale-95"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAspect(null);
+                    setRect(DEFAULT_RECT);
+                  }}
+                  aria-label={t('Reset', lang)}
+                  title={t('Reset', lang)}
+                  className={`flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] ${
+                    showToolLabels ? 'flex-1' : 'w-12 shrink-0'
+                  }`}
+                >
+                  <RotateCcw className="h-4.5 w-4.5" />
+                  {showToolLabels && <span>{t('Reset', lang)}</span>}
+                </button>
+                <button
+                  type="button"
+                  disabled={!imgSize}
+                  onClick={() => onApply(rect)}
+                  className="morph-accent-btn flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl text-sm font-bold shadow-md transition-transform active:scale-[0.98] disabled:opacity-40"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>{t('Apply', lang)}</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

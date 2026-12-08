@@ -1047,6 +1047,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         file={files[0]}
         lang={lang}
         showToolLabels={showToolLabels}
+        bottomJobBar={bottomJobBar}
         onBack={() => (directEntry ? onBack() : setSelectedTool(null))}
         onApply={(rect) =>
           onRunLocal('CROP', t('ToolCrop', lang), {
