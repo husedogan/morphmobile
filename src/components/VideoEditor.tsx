@@ -535,7 +535,7 @@ const NleSlider: React.FC<NleSliderProps> = ({
           {isModified && <RotateCcw className="h-2.5 w-2.5 opacity-80" />}
         </button>
       </div>
-      <div className="relative flex h-5 items-center">
+      <div className="relative flex min-h-[28px] items-center">
         <input
           type="range"
           min={min}
@@ -7649,7 +7649,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     return (
                       <div
                         key={cp.id}
-                        className={`flex items-center overflow-hidden rounded-lg border text-[10px] font-bold ${
+                        className={`flex items-center rounded-lg border text-[10px] font-bold ${
                           isAct
                             ? 'border-[#45C5D7] bg-[#45C5D7]/18 text-[#45C5D7]'
                             : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
@@ -7665,18 +7665,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                               colorGrading: {...cp.grading},
                             }));
                           }}
-                          className="px-2 py-1"
+                          className="min-h-[28px] px-2 py-1"
                         >
                           {cp.source === 'cube' ? 'LUT · ' : ''}
                           {cp.name}
                         </button>
                         <button
                           type="button"
+                          aria-label={tr('Özel stili sil', 'Delete custom preset')}
                           onClick={() => {
                             setCustomColorPresets(deleteCustomColorPreset(cp.id));
                             if (activeCustomPresetId === cp.id) setActiveCustomPresetId(null);
                           }}
-                          className="border-l border-[var(--line)] px-1.5 py-1 text-[var(--muted)] hover:text-rose-400"
+                          className="relative flex h-7 w-7 items-center justify-center border-l border-[var(--line)] text-sm text-[var(--muted)] hover:text-rose-400 after:absolute after:-inset-1.5 after:content-['']"
                         >
                           ×
                         </button>
@@ -9221,16 +9222,28 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                           vals: {dockTabHeight: 52, controlBtnSize: 42, colorSwatchSize: 38, watermarkGridHeight: 46},
                         },
                       ] as const
-                    ).map((p) => (
-                      <button
-                        key={p.label}
-                        type="button"
-                        onClick={() => onChangeVideoEditorSizing(p.vals)}
-                        className="min-h-[34px] rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[10px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
-                      >
-                        {p.label}
-                      </button>
-                    ))}
+                    ).map((p) => {
+                      const isActive =
+                        veSizing.dockTabHeight === p.vals.dockTabHeight &&
+                        veSizing.controlBtnSize === p.vals.controlBtnSize &&
+                        veSizing.colorSwatchSize === p.vals.colorSwatchSize &&
+                        veSizing.watermarkGridHeight === p.vals.watermarkGridHeight;
+                      return (
+                        <button
+                          key={p.label}
+                          type="button"
+                          aria-pressed={isActive}
+                          onClick={() => onChangeVideoEditorSizing(p.vals)}
+                          className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-[10px] font-bold transition-colors ${
+                            isActive
+                              ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent)] shadow-xs'
+                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 

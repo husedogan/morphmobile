@@ -383,12 +383,12 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
           ref={histCanvasRef}
           width={220}
           height={44}
-          className="h-11 flex-1 rounded-lg border border-white/[0.08]"
+          className="h-11 flex-1 rounded-lg border border-[var(--line)]"
         />
         <button
           type="button"
           onClick={() => setShowClipping((v) => !v)}
-          className={`min-h-[38px] shrink-0 rounded-lg border px-2.5 text-[10.5px] font-bold transition-colors ${
+          className={`min-h-[40px] shrink-0 rounded-lg border px-2.5 text-[10.5px] font-bold transition-colors ${
             showClipping
               ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
               : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
@@ -406,7 +406,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
         <button
           type="button"
           onClick={() => setTool((t) => (t === 'wb' ? 'none' : 'wb'))}
-          className={`flex min-h-[38px] items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+          className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
             tool === 'wb'
               ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
               : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]'
@@ -419,7 +419,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
         <button
           type="button"
           onClick={() => setTool((t) => (t === 'heal' ? 'none' : 'heal'))}
-          className={`flex min-h-[38px] items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+          className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
             tool === 'heal'
               ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
               : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]'
@@ -433,7 +433,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
           <button
             type="button"
             onClick={() => setSpots((prev) => prev.slice(0, -1))}
-            className="flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+            className="flex min-h-[40px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
           >
             <Undo2 className="h-3.5 w-3.5" />
             <span>{isTr ? 'Geri' : 'Undo'}</span>
@@ -443,7 +443,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
         <button
           type="button"
           onClick={handleCopyRecipe}
-          className="flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)]"
+          className="flex min-h-[40px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)]"
         >
           <Copy className="h-3.5 w-3.5" />
           <span>{isTr ? 'Tarifi Kopyala' : 'Copy Recipe'}</span>
@@ -453,7 +453,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
           <button
             type="button"
             onClick={handlePasteRecipe}
-            className="flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 text-[11px] font-bold text-[var(--accent-text)]"
+            className="flex min-h-[40px] items-center gap-1 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 text-[11px] font-bold text-[var(--accent-text)]"
           >
             <span>{isTr ? 'Yapıştır' : 'Paste'}</span>
           </button>
@@ -466,7 +466,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
             setSpots([]);
             setTool('none');
           }}
-          className="ml-auto flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+          className="ml-auto flex min-h-[40px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           <span>{isTr ? 'Sıfırla' : 'Reset'}</span>

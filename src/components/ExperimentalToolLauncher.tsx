@@ -682,7 +682,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                 cancelCustomizeHold(false);
               }}
               onContextMenu={(e) => e.preventDefault()}
-              className={`relative flex h-9 w-9 shrink-0 touch-none select-none items-center justify-center rounded-full border transition-transform active:scale-95 ${
+              className={`relative flex h-10 w-10 shrink-0 touch-none select-none items-center justify-center rounded-full border transition-transform active:scale-95 ${
                 isStudio
                   ? 'border-white/14 bg-white/[0.07]'
                   : 'border-[var(--line)] bg-[var(--inset)]'
@@ -733,7 +733,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                 onOpenCustomize();
               }}
               aria-label={tr('Özelleştir', 'Customize')}
-              className={`flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+              className={`flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[11px] font-bold transition-colors ${
                 isStudio
                   ? 'border-white/12 bg-white/[0.06] text-white/90 hover:bg-white/12'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
@@ -747,7 +747,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
             type="button"
             onClick={onDismiss}
             aria-label={tr('Kapat', 'Close')}
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
               isStudio
                 ? 'border-white/12 bg-white/[0.06] text-white/80 hover:bg-white/12'
                 : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1237,7 +1237,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                   }}
                   className={`absolute flex h-10 w-10 items-center justify-center rounded-2xl border transition-all duration-150 ${
                     active
-                      ? 'bg-[var(--accent)] text-white shadow-md'
+                      ? 'bg-[var(--accent)] text-[var(--accent-single-ink)] shadow-md'
                       : isStudio
                         ? 'border-white/15 bg-[#1B1D26] text-white/80 hover:border-white/35'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
@@ -1323,9 +1323,9 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                       setHoveredCaption(null);
                     }}
                     style={{borderColor: active ? cat.accent : undefined}}
-                    className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-all duration-150 ${
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-all duration-150 ${
                       active
-                        ? 'bg-[var(--accent)] text-white shadow-sm'
+                        ? 'bg-[var(--accent)] text-[var(--accent-single-ink)] shadow-sm'
                         : isStudio
                           ? 'border-white/15 bg-[#1B1D26] text-white/80 hover:border-white/35'
                           : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
@@ -1356,7 +1356,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                         hapticTap(8);
                         setExpandedCatId(cat.id);
                       }}
-                      className={`min-h-[32px] whitespace-nowrap rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+                      className={`min-h-[36px] whitespace-nowrap rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
                         active
                           ? 'bg-[var(--accent)]/16 text-[var(--accent)]'
                           : `${mutedTxt} hover:text-current`
@@ -1566,7 +1566,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                             mode={labelMode}
                             isStudio={isStudio}
                             accent={col}
-                            maxLines={1}
+                            maxLines={2}
                             className={`font-bold ${cardTitleSize}`}
                           />
                           {effectiveShowDesc && item.desc && (
@@ -1797,7 +1797,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
               <button
                 type="button"
                 onClick={() => setQuery('')}
-                className={`p-1 ${mutedTxt}`}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors hover:text-current ${mutedTxt}`}
                 aria-label={tr('Temizle', 'Clear')}
               >
                 <X className="h-3.5 w-3.5" />
@@ -1813,7 +1813,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                   hapticTap(8);
                   setCommandCatId(null);
                 }}
-                className="flex min-h-[28px] items-center gap-1 rounded-lg px-2 text-[var(--accent)] hover:bg-[var(--accent)]/12"
+                className="flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-[var(--accent)] hover:bg-[var(--accent)]/12"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
                 <span>{title}</span>

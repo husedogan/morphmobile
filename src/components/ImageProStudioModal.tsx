@@ -417,7 +417,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="grid grid-cols-5 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
+        <div className="no-scrollbar flex gap-1 overflow-x-auto border-b border-[var(--line)] bg-[var(--inset)] p-1.5 sm:grid sm:grid-cols-5">
           {(
             [
               {id: 'compare' as const, icon: SlidersHorizontal, tr: 'Kıyasla', en: 'Compare'},
@@ -434,12 +434,12 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10.5px] leading-tight font-bold sm:flex-row sm:gap-1.5 sm:px-2 sm:text-xs ${
+                className={`flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold sm:px-2 ${
                   active ? 'morph-accent-btn shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="max-w-full truncate">{isTr ? item.tr : item.en}</span>
+                <span>{isTr ? item.tr : item.en}</span>
               </button>
             );
           })}
@@ -561,7 +561,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                         </button>
                       ))}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="number"
                         min={20}
@@ -598,12 +598,12 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                       <span>{isTr ? 'En İyi Kaliteyi Hesapla' : 'Calculate Optimal Quality'}</span>
                     </button>
                     {targetResult && (
-                      <div className="flex items-center justify-between rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-3.5 py-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-3.5 py-2.5 text-xs">
                         <span className="font-bold text-[var(--accent-text)]">
                           ✓ {formatBytes(file.size)} → {formatBytes(targetResult.blob.size)}
                         </span>
                         <span className="font-mono-num text-[var(--muted)]">
-                          Q:%{targetResult.quality} · Ölçek:%{targetResult.scale}
+                          Q:%{targetResult.quality} · {isTr ? 'Ölçek' : 'Scale'}:%{targetResult.scale}
                         </span>
                       </div>
                     )}
@@ -729,10 +729,10 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
 
                     {bgPreviewUrl && (
                       <div
-                        className="flex h-48 items-center justify-center overflow-hidden rounded-xl border border-[var(--line)] p-2"
+                        className="flex h-48 items-center justify-center overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2"
                         style={{
                           backgroundImage:
-                            'linear-gradient(45deg, #27303f 25%, transparent 25%), linear-gradient(-45deg, #27303f 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #27303f 75%), linear-gradient(-45deg, transparent 75%, #27303f 75%)',
+                            'linear-gradient(45deg, rgba(148,163,184,0.18) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.18) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.18) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.18) 75%)',
                           backgroundSize: '16px 16px',
                           backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
                         }}
@@ -762,10 +762,10 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {(
                       [
-                        {id: 'ico' as const, title: 'Windows .ICO', desc: '16–256px çoklu boyut'},
-                        {id: 'avif' as const, title: 'AVIF', desc: 'Ultra küçük yeni nesil'},
-                        {id: 'webp' as const, title: 'WebP', desc: 'Yüksek hız / web'},
-                        {id: 'png' as const, title: 'PNG (SVG→PNG)', desc: 'Kayıpsız şeffaf'},
+                        {id: 'ico' as const, title: 'Windows .ICO', desc: isTr ? '16–256px çoklu boyut' : '16–256px multi-size'},
+                        {id: 'avif' as const, title: 'AVIF', desc: isTr ? 'Ultra küçük yeni nesil' : 'Ultra-small next-gen'},
+                        {id: 'webp' as const, title: 'WebP', desc: isTr ? 'Yüksek hız / web' : 'Fast / web-ready'},
+                        {id: 'png' as const, title: 'PNG (SVG→PNG)', desc: isTr ? 'Kayıpsız şeffaf' : 'Lossless transparent'},
                       ] as const
                     ).map((opt) => (
                       <button

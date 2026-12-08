@@ -157,7 +157,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
 
   if (simpleMode) {
     return (
-      <div className="mx-auto w-full max-w-lg px-4 pb-36 pt-7 sm:px-6 lg:pb-12 lg:pt-12">
+      <div className="mx-auto w-full max-w-lg px-4 pb-36 pt-7 sm:px-6 lg:pb-12 lg:pt-12 [@media(max-height:500px)]:pb-[calc(5.5rem+var(--morph-safe-bottom,0px))]">
         <input
           ref={docInputRef}
           type="file"
@@ -213,7 +213,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                 <button
                   type="button"
                   onClick={onClearFiles}
-                  className="text-xs font-semibold text-[var(--danger)] hover:underline"
+                  className="inline-flex min-h-[36px] items-center rounded-xl px-2.5 text-xs font-semibold text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/10 hover:underline"
                 >
                   {t('Clear', lang)}
                 </button>
@@ -265,7 +265,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                         type="button"
                         onClick={() => onRemoveFile(file.id)}
                         aria-label={t('Remove', lang)}
-                        className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
                       >
                         <X className="h-4 w-4" />
                       </button>
@@ -331,7 +331,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
   }
 
   return (
-    <div className="mx-auto w-full max-w-4xl px-4 pb-36 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-10 [@media(max-height:500px)]:pt-3">
+    <div className="mx-auto w-full max-w-4xl px-4 pb-36 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-[calc(5.5rem+var(--morph-safe-bottom,0px))] [@media(max-height:500px)]:pt-3">
       {/* Hidden file pickers */}
       <input
         ref={docInputRef}
@@ -432,7 +432,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                     onClick={onHideSuitesBar}
                     title={lang === 'tr' ? 'Stüdyo araç çubuğunu gizle' : 'Hide studio tools bar'}
                     aria-label={lang === 'tr' ? 'Stüdyo araç çubuğunu gizle' : 'Hide studio tools bar'}
-                    className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                    className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
                   >
                     <EyeOff className="h-3.5 w-3.5" />
                   </button>
@@ -451,7 +451,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                         key={entry.id}
                         type="button"
                         onClick={() => onQuickLaunchTool(entry.id)}
-                        className="shrink-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                        className="flex min-h-[34px] shrink-0 items-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
                       >
                         {lang === 'tr' ? entry.labelTr : entry.labelEn}
                       </button>
@@ -463,7 +463,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                     onClick={onHidePinnedStrip}
                     title={lang === 'tr' ? 'Kısayol şeridini gizle' : 'Hide shortcuts strip'}
                     aria-label={lang === 'tr' ? 'Kısayol şeridini gizle' : 'Hide shortcuts strip'}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                    className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
                   >
                     <EyeOff className="h-3.5 w-3.5" />
                   </button>

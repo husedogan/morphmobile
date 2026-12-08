@@ -148,7 +148,7 @@ html[data-corners="soft"] .rounded-xl {
     overscroll-behavior-y: contain;
     overflow-x: clip;
     word-break: normal;
-    overflow-wrap: normal;
+    overflow-wrap: break-word;
     hyphens: none;
   }
 
@@ -159,7 +159,6 @@ html[data-corners="soft"] .rounded-xl {
   h4,
   label {
     word-break: normal;
-    overflow-wrap: normal;
     hyphens: none;
   }
 
@@ -223,10 +222,11 @@ html[data-corners="soft"] .rounded-xl {
 }
 
 /* Android WebView draws its own ::-webkit-search-cancel-button for type="search".
-   Screens that already render a custom clear button opt out with this class so the
-   user only sees one × instead of two overlapping ones. */
+   Hide the duplicate native clear button so screens render only their custom Clear button. */
 .morph-search-clean::-webkit-search-cancel-button,
-.morph-search-clean::-webkit-search-decoration {
+.morph-search-clean::-webkit-search-decoration,
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration {
   -webkit-appearance: none;
   appearance: none;
   display: none;
@@ -1488,20 +1488,6 @@ html[data-chaos-nuke="on"] #root [data-chaos-nuke-target="true"]:hover {
   animation: morph-chaos-gpu-tear 420ms steps(3, end) infinite;
 }
 
-/* Native App Feel: Hide browser scrollbars globally while preserving smooth touch/wheel scroll */
-html,
-body,
-* {
-  scrollbar-width: none !important;
-  -ms-overflow-style: none !important;
-}
-
-*::-webkit-scrollbar {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
-}
-
 /* Native App Feel: Disable accidental text selection on UI chrome, keep inputs & code selectable */
 html,
 body {
@@ -1542,12 +1528,4 @@ code,
   outline: 2px solid color-mix(in srgb, var(--accent) 75%, transparent);
   outline-offset: -2px;
   border-radius: 1rem;
-}
-
-/* Hide duplicate native WebView clear button on all search inputs (custom Clear button is rendered instead) */
-input[type="search"]::-webkit-search-cancel-button,
-input[type="search"]::-webkit-search-decoration {
-  -webkit-appearance: none;
-  appearance: none;
-  display: none;
 }

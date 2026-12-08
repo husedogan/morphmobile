@@ -631,13 +631,13 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
 
         {/* Mode / Action Toolbar (for text/data/md/html) */}
         {!loading && !errorMsg && isTextEditableExt(ext) && (
-          <div className="no-scrollbar flex items-center justify-between gap-2 overflow-x-auto border-b border-[var(--line)] bg-[var(--inset)] px-4 py-2">
-            <div className="flex shrink-0 items-center gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--inset)] px-4 py-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(ext === 'md' || ext === 'markdown' || ext === 'html' || ext === 'htm' || ext === 'csv' || ext === 'tsv' || ext === 'srt') && (
                 <button
                   type="button"
                   onClick={() => setViewMode('preview')}
-                  className={`flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap ${
+                  className={`flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap ${
                     viewMode === 'preview'
                       ? 'morph-accent-btn shadow-sm'
                       : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
@@ -650,7 +650,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               <button
                 type="button"
                 onClick={() => setViewMode('code')}
-                className={`flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap ${
+                className={`flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap ${
                   viewMode === 'code'
                     ? 'morph-accent-btn shadow-sm'
                     : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
@@ -663,7 +663,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setViewMode('edit')}
-                  className={`flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap ${
+                  className={`flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap ${
                     viewMode === 'edit'
                       ? 'morph-accent-btn shadow-sm'
                       : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
@@ -675,12 +675,12 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(ext === 'html' || ext === 'htm') && viewMode === 'preview' && (
                 <button
                   type="button"
                   onClick={() => setHtmlLightPaper((v) => !v)}
-                  className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold whitespace-nowrap text-[var(--ink)] hover:border-[var(--accent)]"
+                  className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold whitespace-nowrap text-[var(--ink)] hover:border-[var(--accent)]"
                 >
                   <Sun className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                   <span>{htmlLightPaper ? (isTr ? 'Tema' : 'Theme') : isTr ? 'Açık Sayfa' : 'Light Paper'}</span>
@@ -707,7 +707,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                       onShowToast?.(isTr ? 'PDF kaydedilemedi' : 'PDF save failed');
                     }
                   }}
-                  className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-text)] hover:border-[var(--accent)]"
+                  className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-text)] hover:border-[var(--accent)]"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>{isTr ? 'PDF İndir' : 'Export PDF'}</span>
@@ -717,7 +717,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 <button
                   type="button"
                   onClick={handleFormatContent}
-                  className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold whitespace-nowrap text-[var(--ink)] hover:border-[var(--accent)]"
+                  className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold whitespace-nowrap text-[var(--ink)] hover:border-[var(--accent)]"
                 >
                   <Wand2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                   <span>{isTr ? 'Biçimlendir' : 'Format'}</span>
@@ -735,7 +735,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                         : 'Load full content before saving'
                       : undefined
                   }
-                  className="morph-accent-btn flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold whitespace-nowrap shadow-sm disabled:cursor-not-allowed disabled:opacity-45"
+                  className="morph-accent-btn flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold whitespace-nowrap shadow-sm disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Save className="h-3.5 w-3.5" />
                   <span>{isTr ? 'Kaydet' : 'Save'}</span>
@@ -756,7 +756,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               type="button"
               onClick={handleLoadFullText}
               disabled={loadingFullText}
-              className="rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-500/25 disabled:opacity-50 dark:text-amber-200"
+              className="min-h-[38px] rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-900 hover:bg-amber-500/25 disabled:opacity-50 dark:text-amber-200"
             >
               {loadingFullText
                 ? isTr
@@ -770,18 +770,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         )}
 
         {/* Main Content Body */}
-        <div
-          className={`min-h-0 flex-1 ${
-            ext === 'pdf'
-              ? 'overflow-hidden p-2.5 pb-[calc(var(--morph-safe-bottom)+0.65rem)] sm:p-3 sm:pb-3'
-              : 'overflow-y-auto overscroll-contain p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] sm:pb-4'
-          }`}
-        >
-          {ext === 'pdf' ? (
-            <div className="h-[74dvh] min-h-[380px] w-full">
-              <PdfCanvasViewer file={file} fileName={fileName} lang={lang} />
-            </div>
-          ) : loading ? (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] sm:pb-4">
+          {loading ? (
             <div className="flex items-center justify-center gap-2 py-12 text-xs font-semibold text-[var(--muted)]">
               <Loader2 className="h-5 w-5 animate-spin text-[var(--accent-text)]" />
               <span>{isTr ? 'İçerik yükleniyor...' : 'Loading content...'}</span>
@@ -914,7 +904,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                         key={m.id}
                         type="button"
                         onClick={() => setLutMode(m.id)}
-                        className={`min-h-[34px] rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+                        className={`min-h-[38px] rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
                           lutMode === m.id
                             ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs'
                             : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1046,7 +1036,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                         onShowToast?.(isTr ? 'Hücre kopyalandı' : 'Cell copied');
                       }}
                       aria-label={isTr ? 'Hücreyi kopyala' : 'Copy cell'}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
+                      className="flex h-[38px] w-[38px] min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
                     >
                       <Copy className="h-3.5 w-3.5" />
                     </button>
@@ -1054,7 +1044,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                       type="button"
                       onClick={() => setSelectedCell(null)}
                       aria-label={isTr ? 'Kapat' : 'Close'}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
+                      className="flex h-[38px] w-[38px] min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>

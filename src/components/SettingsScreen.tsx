@@ -1387,7 +1387,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   return (
     <div
-      className="mx-auto w-full max-w-4xl px-4 pb-36 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-10 [@media(max-height:500px)]:pt-3"
+      className="mx-auto w-full max-w-4xl px-4 pb-36 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-[calc(2.5rem+var(--morph-safe-bottom,0px))] [@media(max-height:500px)]:pt-3"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">

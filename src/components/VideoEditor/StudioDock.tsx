@@ -148,11 +148,16 @@ export const StudioDock: React.FC<StudioDockProps> = ({
             >
               <Icon
                 className={`shrink-0 transition-transform group-active:scale-90 ${
-                  isCompactLandscape ? 'h-3.5 w-3.5' : 'h-[17px] w-[17px]'
+                  isCompactLandscape
+                    ? 'h-3.5 w-3.5'
+                    : 'h-[var(--ve-dock-icon,17px)] w-[var(--ve-dock-icon,17px)]'
                 }`}
               />
               {!isCompactLandscape && (
-                <span className="max-w-full truncate text-[9.5px] font-semibold leading-none tracking-tight">
+                <span
+                  style={{fontSize: 'var(--ve-dock-font, 9.5px)'}}
+                  className="max-w-full truncate font-semibold leading-none tracking-tight"
+                >
                   {tab.label}
                 </span>
               )}

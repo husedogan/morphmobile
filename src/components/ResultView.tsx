@@ -132,7 +132,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
       : singleSaveLabel;
 
   return (
-    <div className="mx-auto w-full max-w-2xl overflow-x-hidden px-4 pb-28 pt-6 sm:px-6 lg:pb-12 [@media(max-height:500px)]:pb-10 [@media(max-height:500px)]:pt-4">
+    <div className="mx-auto w-full max-w-2xl overflow-x-hidden px-4 pb-28 pt-6 sm:px-6 lg:pb-12 [@media(max-height:500px)]:pb-[calc(5.5rem+var(--morph-safe-bottom,0px))] [@media(max-height:500px)]:pt-4">
       <div className="flex items-center gap-3.5 sm:gap-4">
         <div className="morph-accent-btn flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-lg sm:h-14 sm:w-14">
           <Check className="h-6 w-6 sm:h-7 sm:w-7" />
@@ -182,9 +182,9 @@ export const ResultView: React.FC<ResultViewProps> = ({
                   : `+%${grownPct}`;
 
         const changeTone = isSaved
-          ? 'text-emerald-500 dark:text-emerald-400'
+          ? 'text-emerald-600 dark:text-emerald-400'
           : isGrown
-            ? 'text-amber-500 dark:text-amber-400'
+            ? 'text-amber-600 dark:text-amber-400'
             : 'text-[var(--muted)]';
 
         return (
@@ -568,7 +568,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
               <button
                 type="button"
                 onClick={closePreview}
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/20"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/20"
                 aria-label={t('Close', lang)}
               >
                 <X className="h-5 w-5" />

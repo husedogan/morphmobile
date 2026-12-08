@@ -3771,7 +3771,7 @@ export default function App() {
             }}
           />
           {job.status === 'failed' && (
-            <div className="fixed inset-0 z-50 overflow-y-auto bg-[var(--paper)]/96 pt-safe pb-safe px-safe backdrop-blur-sm">
+            <div className="fixed inset-0 z-[76] overflow-y-auto bg-[var(--paper)]/96 pt-safe pb-safe px-safe backdrop-blur-sm">
               <ErrorView
                 message={job.message}
                 title={job.title}
@@ -3889,7 +3889,7 @@ export default function App() {
                       setInitialLinkUrl(u);
                       openToolMode('web');
                     }}
-                    className="morph-accent-btn shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold"
+                    className="morph-accent-btn flex min-h-[36px] shrink-0 items-center justify-center rounded-xl px-3 py-1.5 text-xs font-bold"
                   >
                     {lang === 'tr' ? 'İndir' : 'Download'}
                   </button>
@@ -3899,7 +3899,7 @@ export default function App() {
                       lastDismissedClipUrlRef.current = clipboardUrlBanner;
                       setClipboardUrlBanner(null);
                     }}
-                    className="p-1 text-[var(--muted)] hover:text-[var(--ink)]"
+                    className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
                     aria-label="Dismiss"
                   >
                     <X className="h-4 w-4" />
@@ -4708,13 +4708,14 @@ export default function App() {
             lower.includes('sıralandı') ||
             lower.includes('sorted') ||
             lower.includes('kapatıldı'));
+        const hasTopDownloadBanner = Boolean(downloadReadyNotice && !downloadReadyNotice.wasExpanded);
         return (
           <div
             role="status"
             aria-live="polite"
             className={`pointer-events-none fixed ${
-              downloadReadyNotice
-                ? 'top-[calc(var(--morph-safe-top)+5.25rem)]'
+              hasTopDownloadBanner
+                ? 'top-[calc(var(--morph-safe-top)+6.25rem)]'
                 : 'top-[calc(var(--morph-safe-top)+3.75rem)]'
             } left-1/2 z-[90] flex w-max max-w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold leading-snug shadow-2xl backdrop-blur-md ${
               isError

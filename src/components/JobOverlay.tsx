@@ -1351,7 +1351,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               <button
                 type="button"
                 onClick={() => onDismissTerminal?.()}
-                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-center text-xs font-bold leading-tight text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
               >
                 <X className="h-3.5 w-3.5 shrink-0" />
                 <span>{lang === 'tr' ? 'Kapat' : 'Close'}</span>
@@ -1360,7 +1360,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigateToErrorDetails()}
-                  className="morph-accent-btn flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 text-xs font-extrabold shadow-md"
+                  className="morph-accent-btn flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 py-2 text-center text-xs font-extrabold leading-tight shadow-md"
                 >
                   <span>{lang === 'tr' ? 'Hata Ayrıntılarına Geç' : 'Go to Error Details'}</span>
                   <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />

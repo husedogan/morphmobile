@@ -1109,7 +1109,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 <button
                   type="button"
                   onClick={() => pdfInputRef.current?.click()}
-                  className="flex h-9 min-w-0 max-w-full items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                  className="flex min-h-[38px] min-w-0 max-w-full items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
                 >
                   <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                   <span className="truncate">{pdfFile ? pdfFile.name : isTr ? 'PDF Dosyası Seç' : 'Pick PDF File'}</span>
@@ -1119,7 +1119,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setReaderPage(1)}
-                      className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                      className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
                     >
                       <Eye className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                       <span>{isTr ? 'Tam Görüntüle' : 'Full View'}</span>
@@ -1128,7 +1128,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setAddPageNumbers((v) => !v)}
-                    className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold ${
+                    className={`flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold ${
                       addPageNumbers
                         ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
@@ -1191,7 +1191,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                             onClick={() => setReaderPage(p.origIndex + 1)}
                             aria-label={isTr ? `Sayfa ${p.origIndex + 1} büyüt` : `Zoom page ${p.origIndex + 1}`}
                             title={isTr ? 'Sayfayı Büyüt / Oku' : 'Read / Zoom Page'}
-                            className="absolute right-1.5 top-1.5 flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md hover:border-[var(--accent)] active:scale-95"
+                            className="absolute right-1.5 top-1.5 flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md hover:border-[var(--accent)] active:scale-95"
                           >
                             <ZoomIn className="h-4 w-4" />
                           </button>
@@ -1205,7 +1205,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                               [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
                               setPages(next);
                             }}
-                            className="flex h-9 min-w-0 flex-1 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
+                            className="flex min-h-[38px] min-w-0 flex-1 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
                             title={isTr ? 'Sola Taşı' : 'Move Left'}
                             aria-label={isTr ? 'Sola Taşı' : 'Move Left'}
                           >
@@ -1218,7 +1218,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                                 prev.map((x, i) => (i === idx ? {...x, rotation: (x.rotation + 90) % 360} : x))
                               )
                             }
-                            className="flex h-9 min-w-0 flex-1 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
+                            className="flex min-h-[38px] min-w-0 flex-1 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
                             title={isTr ? '90° Döndür' : 'Rotate 90°'}
                             aria-label={isTr ? '90° Döndür' : 'Rotate 90°'}
                           >
@@ -1231,7 +1231,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                                 prev.map((x, i) => (i === idx ? {...x, deleted: !x.deleted} : x))
                               )
                             }
-                            className={`flex h-9 min-w-0 flex-1 items-center justify-center rounded-xl border ${
+                            className={`flex min-h-[38px] min-w-0 flex-1 items-center justify-center rounded-xl border ${
                               p.deleted
                                 ? 'border-[var(--accent)]/40 bg-[var(--accent)]/15 text-[var(--accent-text)]'
                                 : 'border-[var(--danger)]/35 bg-[var(--danger)]/10 text-[var(--danger)]'
@@ -1249,7 +1249,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                               [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
                               setPages(next);
                             }}
-                            className="flex h-9 min-w-0 flex-1 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
+                            className="flex min-h-[38px] min-w-0 flex-1 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-30"
                             title={isTr ? 'Sağa Taşı' : 'Move Right'}
                             aria-label={isTr ? 'Sağa Taşı' : 'Move Right'}
                           >
@@ -1386,7 +1386,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setDrawBoxKind('redact')}
-                            className={`rounded-md px-2 py-1 text-[10.5px] font-bold transition-colors ${
+                            className={`min-h-[36px] rounded-md px-2.5 py-1 text-[10.5px] font-bold transition-colors ${
                               drawBoxKind === 'redact'
                                 ? 'bg-black text-white'
                                 : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1397,7 +1397,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setDrawBoxKind('highlight')}
-                            className={`rounded-md px-2 py-1 text-[10.5px] font-bold transition-colors ${
+                            className={`min-h-[36px] rounded-md px-2.5 py-1 text-[10.5px] font-bold transition-colors ${
                               drawBoxKind === 'highlight'
                                 ? 'bg-yellow-300 text-black'
                                 : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1416,7 +1416,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                               setRedactions((prev) => prev.filter((r) => r.id !== selectedRedactId));
                               setSelectedRedactId(null);
                             }}
-                            className="flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--danger)]/45 bg-[var(--danger)]/15 px-2.5 text-[11px] font-bold text-[var(--danger)]"
+                            className="flex min-h-[38px] items-center gap-1 rounded-lg border border-[var(--danger)]/45 bg-[var(--danger)]/15 px-2.5 text-[11px] font-bold text-[var(--danger)]"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                             <span>{isTr ? 'Seçiliyi Sil' : 'Delete Box'}</span>
@@ -1428,7 +1428,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                             setRedactions((prev) => prev.filter((r) => r.pageNum !== signPageNum));
                             setSelectedRedactId(null);
                           }}
-                          className="flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+                          className="flex min-h-[38px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
                         >
                           <Undo2 className="h-3.5 w-3.5" />
                           <span>{isTr ? 'Sayfayı Temizle' : 'Clear Page'}</span>
@@ -1438,6 +1438,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     </div>
                   </div>
 
+                  <div className="p-2.5">
                   <div
                     ref={signStageRef}
                     style={{
@@ -1545,11 +1546,13 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                       stageDragRef.current = null;
                       setDraftRedact(null);
                     }}
-                    className="relative mx-auto max-h-[54vh] w-full max-w-md touch-none select-none overflow-hidden rounded-xl bg-white shadow-xl"
+                    className="relative mx-auto max-h-[54vh] w-full max-w-md touch-none select-none rounded-xl bg-white shadow-xl"
                   >
-                    <canvas ref={signPageCanvasRef} className="h-full w-full block object-contain" />
+                    <div className="h-full w-full overflow-hidden rounded-xl">
+                      <canvas ref={signPageCanvasRef} className="h-full w-full block object-contain" />
+                    </div>
                     {signPageLoading && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                      <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/35">
                         <Loader2 className="h-6 w-6 animate-spin text-white" />
                       </div>
                     )}
@@ -1765,6 +1768,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                       </div>
                     )}
                   </div>
+                  </div>
                 </div>
               ) : (
                 <button
@@ -1978,29 +1982,29 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                             ) : (field.kind === 'dropdown' || field.kind === 'radio') &&
                               field.options &&
                               field.options.length > 0 ? (
-                              <select
-                                value={String(pdfFormValues[field.name] ?? '')}
-                                onChange={(e) =>
-                                  setPdfFormValues((prev) => ({...prev, [field.name]: e.target.value}))
-                                }
-                                className="min-h-[34px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                              >
-                                <option value="">{isTr ? 'Seçiniz...' : 'Select...'}</option>
-                                {field.options.map((opt) => (
-                                  <option key={opt} value={opt}>
-                                    {opt}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <input
-                                type="text"
-                                value={String(pdfFormValues[field.name] ?? '')}
-                                onChange={(e) =>
-                                  setPdfFormValues((prev) => ({...prev, [field.name]: e.target.value}))
-                                }
-                                className="min-h-[34px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                              />
+                                <select
+                                  value={String(pdfFormValues[field.name] ?? '')}
+                                  onChange={(e) =>
+                                    setPdfFormValues((prev) => ({...prev, [field.name]: e.target.value}))
+                                  }
+                                  className="min-h-[38px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                                >
+                                  <option value="">{isTr ? 'Seçiniz...' : 'Select...'}</option>
+                                  {field.options.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <input
+                                  type="text"
+                                  value={String(pdfFormValues[field.name] ?? '')}
+                                  onChange={(e) =>
+                                    setPdfFormValues((prev) => ({...prev, [field.name]: e.target.value}))
+                                  }
+                                  className="min-h-[38px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                                />
                             )}
                           </div>
                         ))}
@@ -2174,7 +2178,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 <button
                   type="button"
                   onClick={() => zipInputRef.current?.click()}
-                  className="flex h-9 min-w-0 max-w-full items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)]"
+                  className="flex min-h-[38px] min-w-0 max-w-full items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-xs font-bold text-[var(--ink)]"
                 >
                   <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                   <span className="truncate">{zipFile ? zipFile.name : isTr ? 'ZIP Arşivi Aç' : 'Open ZIP Archive'}</span>
@@ -2182,7 +2186,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 <button
                   type="button"
                   onClick={() => zipAddFileRef.current?.click()}
-                  className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--accent)]/12 px-3 text-xs font-bold text-[var(--accent-text)]"
+                  className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--accent)]/12 px-3 py-1.5 text-xs font-bold text-[var(--accent-text)]"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>{isTr ? 'Arşive Dosya Ekle' : 'Add Files to ZIP'}</span>
@@ -2192,7 +2196,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     type="button"
                     disabled={busy}
                     onClick={handleSaveModifiedZip}
-                    className="morph-accent-btn ml-auto flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold shadow-xs"
+                    className="morph-accent-btn ml-auto flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold shadow-xs"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span>{isTr ? 'Güncel ZIP’i Kaydet' : 'Save Updated ZIP'}</span>
@@ -2360,7 +2364,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setCreatingPipe((v) => !v)}
-                  className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 text-xs font-bold text-[var(--accent-text)]"
+                  className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 py-1.5 text-xs font-bold text-[var(--accent-text)]"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>{isTr ? 'Yeni Tarif' : 'New Recipe'}</span>
@@ -2378,7 +2382,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                   />
                   <div className="space-y-1.5">
                     {newPipeSteps.map((st, i) => (
-                      <div key={st.id} className="flex items-center gap-1.5">
+                      <div key={st.id} className="flex flex-wrap items-center gap-1.5">
                         <span className="font-mono text-[10px] font-bold text-[var(--muted)]">{i + 1}.</span>
                         <select
                           value={st.type}
@@ -2392,7 +2396,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                               )
                             );
                           }}
-                          className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 text-xs text-[var(--ink)]"
+                          className="min-h-[38px] min-w-[180px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 text-xs text-[var(--ink)]"
                         >
                           {Object.entries(STEP_LABELS).map(([k, meta]) => (
                             <option key={k} value={k}>
@@ -2410,14 +2414,14 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                               )
                             }
                             placeholder={STEP_LABELS[st.type].hintTr}
-                            className="w-24 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 font-mono text-xs text-[var(--ink)]"
+                            className="min-h-[38px] w-24 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 font-mono text-xs text-[var(--ink)] sm:flex-none"
                           />
                         )}
                         <button
                           type="button"
                           onClick={() => setNewPipeSteps((prev) => prev.filter((x) => x.id !== st.id))}
                           aria-label={isTr ? 'Adımı sil' : 'Delete step'}
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-red-400"
+                          className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-red-400"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -2433,7 +2437,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           {id: `ns_${Date.now()}`, type: 'watermark_text', param: 'Morph'},
                         ])
                       }
-                      className="min-h-[36px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--ink)]"
+                      className="min-h-[38px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--ink)]"
                     >
                       + {isTr ? 'Adım Ekle' : 'Add Step'}
                     </button>
@@ -2457,7 +2461,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                         setNewPipeName('');
                         setCreatingPipe(false);
                       }}
-                      className="morph-accent-btn ml-auto min-h-[36px] rounded-xl px-4 py-1.5 text-xs font-bold"
+                      className="morph-accent-btn ml-auto min-h-[38px] rounded-xl px-4 py-1.5 text-xs font-bold"
                     >
                       {isTr ? 'Tarifi Kaydet' : 'Save Recipe'}
                     </button>
@@ -2486,7 +2490,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                         setSelectedPipeId(pipe.id);
                         void handleRunPipeline(pipe);
                       }}
-                      className="morph-accent-btn flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold disabled:opacity-45"
+                      className="morph-accent-btn flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold disabled:opacity-45"
                     >
                       {busy && selectedPipeId === pipe.id ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2504,7 +2508,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           savePipelines(next);
                         }}
                         aria-label={isTr ? 'Tarifi sil' : 'Delete recipe'}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--danger)]"
+                        className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--danger)]"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>

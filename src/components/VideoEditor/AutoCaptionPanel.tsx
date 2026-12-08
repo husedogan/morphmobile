@@ -95,7 +95,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
       </div>
 
       {/* Options Grid */}
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
         <label className="min-w-0 space-y-1">
           <span className="block truncate text-[9.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
             {tr('Konuşma Dili', 'Spoken Lang')}
@@ -104,7 +104,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
             value={language}
             disabled={isGenerating}
             onChange={(e) => onChangeLanguage(e.target.value)}
-            className="h-9 w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
           >
             {CAPTION_SOURCE_LANGUAGES.map((opt) => (
               <option key={opt.code} value={opt.code}>
@@ -122,7 +122,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
             value={stylePreset}
             disabled={isGenerating}
             onChange={(e) => onChangeStylePreset(e.target.value as CaptionStylePresetId)}
-            className="h-9 w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
           >
             <option value="classic">{tr('Klasik Bant', 'Classic Box')}</option>
             <option value="reels">{tr('Reels / Kalın', 'Reels / Bold')}</option>
@@ -131,7 +131,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
           </select>
         </label>
 
-        <label className="min-w-0 space-y-1">
+        <label className="col-span-2 min-w-0 space-y-1 sm:col-span-1">
           <span className="block truncate text-[9.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
             {tr('Satır Boyu', 'Line Length')}
           </span>
@@ -139,7 +139,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
             value={density}
             disabled={isGenerating}
             onChange={(e) => onChangeDensity(e.target.value as CaptionDensityMode)}
-            className="h-9 w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
+            className="min-h-[40px] w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
           >
             <option value="standard">{tr('Standart', 'Standard')}</option>
             <option value="short">{tr('Kısa (Reels)', 'Short (Reels)')}</option>
@@ -203,7 +203,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
               value={translateLang}
               disabled={isTranslating || isGenerating}
               onChange={(e) => onChangeTranslateLang(e.target.value)}
-              className="min-h-[38px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
+              className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
             >
               {CAPTION_TRANSLATE_LANGUAGES.map((opt) => (
                 <option key={opt.code} value={opt.code}>
@@ -215,7 +215,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
               type="button"
               disabled={isTranslating || isGenerating}
               onClick={onTranslate}
-              className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/15 px-3 text-[11px] font-extrabold text-[#38BDF8] transition-colors hover:bg-[#38BDF8]/25 disabled:opacity-50"
+              className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/15 px-3 text-[11px] font-extrabold text-[#38BDF8] transition-colors hover:bg-[#38BDF8]/25 disabled:opacity-50"
             >
               {isTranslating ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -232,7 +232,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
               type="button"
               disabled={isGenerating || isTranslating}
               onClick={onApplyStyleAll}
-              className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[#38BDF8]/50 hover:text-[#38BDF8]"
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[#38BDF8]/50 hover:text-[#38BDF8]"
             >
               <Paintbrush className="h-3.5 w-3.5" />
               <span>{tr('Stili Tümüne Uygula', 'Apply Style to All')}</span>
@@ -241,7 +241,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
             <button
               type="button"
               onClick={onExportSrt}
-              className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[#34D399] transition-colors hover:border-[#34D399]/50"
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[#34D399] transition-colors hover:border-[#34D399]/50"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{tr('.SRT İndir', 'Export .SRT')}</span>
@@ -251,7 +251,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
               <button
                 type="button"
                 onClick={onExportVtt}
-                className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[#38BDF8] transition-colors hover:border-[#38BDF8]/50"
+                className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[#38BDF8] transition-colors hover:border-[#38BDF8]/50"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>{tr('.VTT İndir', 'Export .VTT')}</span>
@@ -261,7 +261,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
             <button
               type="button"
               onClick={onClearAll}
-              className="ml-auto flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-500/25 bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-300 transition-colors hover:bg-rose-500/20"
+              className="ml-auto flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-500/25 bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-300 transition-colors hover:bg-rose-500/20"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>{tr('Temizle', 'Clear')}</span>

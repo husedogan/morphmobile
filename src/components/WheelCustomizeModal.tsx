@@ -294,12 +294,12 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
             onClick={(e) => moveItemEarlier(listKey, itemId, e)}
             title={t('MoveLeftShort', lang)}
             aria-label={t('MoveLeftShort', lang)}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-single-ink)]"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-single-ink)]"
           >
             <ArrowUp className="h-4 w-4" />
           </button>
         ) : (
-          <span className="h-9 w-9 shrink-0" aria-hidden="true" />
+          <span className="h-10 w-10 shrink-0" aria-hidden="true" />
         )}
 
         <div className="flex w-7 shrink-0 items-center justify-end">
@@ -348,7 +348,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label={t('Close', lang)}
-            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
+            className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -392,7 +392,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                     <button
                       type="button"
                       onClick={() => applyStyleToAllWheels(activeTabStyle)}
-                      className="min-h-[32px] rounded-full border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                      className="min-h-[36px] rounded-full border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
                     >
                       {lang === 'tr' ? 'Tümüne Uygula' : 'Apply to All'}
                     </button>
@@ -606,7 +606,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                         key={cid}
                         type="button"
                         onClick={() => setToolCat(cid)}
-                        className={`min-h-[34px] rounded-full border px-3 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        className={`min-h-[38px] rounded-full border px-3 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                           active
                             ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--ink)]'
                             : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'

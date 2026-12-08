@@ -167,7 +167,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
             type="button"
             onClick={onClose}
             aria-label={t('Close', lang)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
+            className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -396,12 +396,12 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                           onClick={(e) => moveEarlier(item.id, e)}
                           title={t('MoveLeftShort', lang)}
                           aria-label={t('MoveLeftShort', lang)}
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-single-ink)]"
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-single-ink)]"
                         >
                           <ArrowUp className="h-4 w-4" />
                         </button>
                       ) : (
-                        <span className="h-9 w-9 shrink-0" aria-hidden="true" />
+                        <span className="h-10 w-10 shrink-0" aria-hidden="true" />
                       )}
 
                       <div className="flex w-7 shrink-0 items-center justify-end">

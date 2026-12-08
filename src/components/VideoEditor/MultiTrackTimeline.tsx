@@ -386,6 +386,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     };
   }, [trayAnchor]);
 
+  const getSafeTopHeaderPx = () => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return 64;
+    const raw = getComputedStyle(document.documentElement).getPropertyValue('--morph-safe-top');
+    const safeTop = Number.parseFloat(raw) || 0;
+    return Math.max(64, Math.ceil(safeTop) + 56);
+  };
+
   const toggleHiddenTray = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     setCutMenuAnchor(null);
@@ -399,7 +406,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
     const trayWidth = 256;
     const left = Math.max(8, Math.min(vw - trayWidth - 8, rect.left + rect.width / 2 - trayWidth / 2));
-    const bottom = Math.max(12, vh - rect.top + 8);
+    const maxBottom = Math.max(12, vh - getSafeTopHeaderPx() - 160);
+    const bottom = Math.min(maxBottom, Math.max(12, vh - rect.top + 8));
     setTrayAnchor({bottom, left});
   };
 
@@ -454,7 +462,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
     const menuWidth = Math.min(vw - 16, 336);
     const left = Math.max(8, Math.min(vw - menuWidth - 8, rect.left + rect.width / 2 - menuWidth / 2));
-    const top = Math.max(12, rect.top - 56);
+    const top = Math.max(getSafeTopHeaderPx(), rect.top - 56);
     setCutMenuAnchor({top, left});
   };
 
@@ -492,10 +500,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
     const right = Math.max(8, Math.min(vw - 272, vw - rect.right));
-    if (rect.top >= 220) {
-      setFabAnchor({bottom: Math.max(12, vh - rect.top + 8), right});
+    const safeTopHeader = getSafeTopHeaderPx();
+    if (rect.top >= safeTopHeader + 160) {
+      const maxBottom = Math.max(12, vh - safeTopHeader - 160);
+      setFabAnchor({bottom: Math.min(maxBottom, Math.max(12, vh - rect.top + 8)), right});
     } else {
-      setFabAnchor({top: Math.min(vh - 210, rect.bottom + 8), right});
+      setFabAnchor({top: Math.max(safeTopHeader, Math.min(vh - 210, rect.bottom + 8)), right});
     }
   };
 
@@ -1617,9 +1627,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               bottom: `${trayAnchor.bottom}px`,
               left: `${trayAnchor.left}px`,
               width: '256px',
+              maxHeight: `max(140px, calc(100dvh - var(--morph-safe-top, 0px) - 64px - ${trayAnchor.bottom}px))`,
               zIndex: 9998,
             }}
-            className="morph-nle-scroll max-h-[calc(100dvh-20px)] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#16161B]/96 p-2.5 text-white shadow-[0_14px_42px_rgba(0,0,0,0.78)] backdrop-blur-xl"
+            className="morph-nle-scroll overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#16161B]/96 p-2.5 text-white shadow-[0_14px_42px_rgba(0,0,0,0.78)] backdrop-blur-xl"
           >
             {/* Tray Header */}
             <div className="mb-2 flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2">
@@ -1853,12 +1864,18 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             style={{
               position: 'fixed',
               ...(fabAnchor.bottom !== undefined ? {bottom: `${fabAnchor.bottom}px`} : {}),
-              ...(fabAnchor.top !== undefined ? {top: `${fabAnchor.top}px`} : {}),
+              ...(fabAnchor.top !== undefined
+                ? {top: `max(calc(var(--morph-safe-top, 0px) + 56px), ${fabAnchor.top}px)`}
+                : {}),
               right: `${fabAnchor.right}px`,
               width: '264px',
+              maxHeight:
+                fabAnchor.bottom !== undefined
+                  ? `max(140px, calc(100dvh - var(--morph-safe-top, 0px) - 64px - ${fabAnchor.bottom}px))`
+                  : 'calc(100dvh - var(--morph-safe-top, 0px) - 72px)',
               zIndex: 9998,
             }}
-            className="morph-nle-scroll max-h-[calc(100dvh-20px)] overflow-y-auto rounded-2xl border border-white/[0.14] bg-[#14141A]/96 p-2.5 text-white shadow-[0_16px_46px_rgba(0,0,0,0.84)] backdrop-blur-xl"
+            className="morph-nle-scroll overflow-y-auto rounded-2xl border border-white/[0.14] bg-[#14141A]/96 p-2.5 text-white shadow-[0_16px_46px_rgba(0,0,0,0.84)] backdrop-blur-xl"
           >
             {/* Section 1: Quick Add Media & Overlays (from bottom strip icons) */}
             <div className="mb-1.5 flex items-center justify-between px-0.5">
@@ -2044,10 +2061,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             Math.max(82, scrubPopupPos.x),
             (typeof window !== 'undefined' ? window.innerWidth : 390) - 82
           );
-          const popupTop = Math.max(54, scrubPopupPos.y - 108);
+          const popupTop = Math.max(getSafeTopHeaderPx(), scrubPopupPos.y - 108);
           return createPortal(
             <div
-              style={{left: `${clampedX}px`, top: `${popupTop}px`}}
+              style={{
+                left: `${clampedX}px`,
+                top: `max(calc(var(--morph-safe-top, 0px) + 56px), ${popupTop}px)`,
+              }}
               className="pointer-events-none fixed z-[120] -translate-x-1/2 overflow-hidden rounded-xl border border-white/20 bg-[#09090B] shadow-[0_12px_32px_rgba(0,0,0,0.85)]"
             >
               <div className="relative h-[82px] w-[146px] bg-black">

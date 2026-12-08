@@ -1174,18 +1174,18 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
         }`}
       >
         <div
-          className={`flex items-center justify-between gap-1.5 border-b border-[var(--line)] bg-[var(--surface)]/95 px-2.5 py-2 backdrop-blur-md ${
+          className={`flex items-center justify-between gap-1 border-b border-[var(--line)] bg-[var(--surface)]/95 px-2 py-1.5 backdrop-blur-md sm:gap-1.5 sm:px-2.5 sm:py-2 ${
             fullScreen ? 'pt-[calc(var(--morph-safe-top)+0.45rem)]' : ''
           }`}
         >
           {/* Left: Back/Close + File Name */}
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-1.5">
             {onClose && (
               <button
                 type="button"
                 onClick={onClose}
                 aria-label={isTr ? 'Kapat' : 'Close'}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] active:scale-95"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] active:scale-95 sm:h-10 sm:w-10"
               >
                 <ChevronLeft className="h-5 w-5" />
               </button>
@@ -1200,7 +1200,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
           </div>
 
           {/* Right: Compact Essential Reading & Edit Actions */}
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
             <button
               type="button"
               onClick={() => {
@@ -1218,7 +1218,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
               }}
               aria-label={isTr ? 'Metin ara' : 'Search text'}
               title={isTr ? 'Metin Ara' : 'Search'}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${
+              className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors sm:h-10 sm:w-10 ${
                 searchOpen
                   ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
@@ -1238,7 +1238,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                     ? isTr ? 'Tema: Sepya' : 'Theme: Sepia'
                     : isTr ? 'Tema: Gece' : 'Theme: Dark'
               }
-              className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${
+              className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors sm:h-10 sm:w-10 ${
                 readingTheme !== 'light'
                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
@@ -1261,7 +1261,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
               }}
               aria-label={isTr ? 'İşaretle ve not al' : 'Annotate & mark up'}
               title={isTr ? 'İşaretle & Not Al' : 'Annotate'}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${
+              className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors sm:h-10 sm:w-10 ${
                 annotateMode
                   ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
@@ -1275,7 +1275,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
               onClick={() => setShowGridDrawer((v) => !v)}
               aria-label={isTr ? 'Sayfa ızgarası' : 'Pages grid'}
               title={isTr ? 'Sayfalar' : 'Pages'}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${
+              className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors sm:h-10 sm:w-10 ${
                 showGridDrawer
                   ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
@@ -1290,7 +1290,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                 onClick={onOpenInStudio}
                 aria-label={isTr ? 'Sayfa ve imza stüdyosu' : 'Page & signature studio'}
                 title={isTr ? 'Sayfa & İmza' : 'Pages & Sign'}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)] hover:border-[var(--accent)]"
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)] hover:border-[var(--accent)] sm:h-10 sm:w-10"
               >
                 <SlidersHorizontal className="h-4 w-4" />
               </button>
@@ -1376,8 +1376,8 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
         <div
           className={`${zoom > 1 ? 'w-max min-w-full' : 'mx-auto w-full'} ${
             flowMode === 'single'
-              ? 'my-auto pt-24 pb-28 px-1 sm:px-4'
-              : 'space-y-2.5 pt-24 pb-28 px-1 sm:px-3.5'
+              ? 'my-auto pt-[calc(var(--morph-safe-top,0px)+6rem)] pb-[calc(var(--morph-safe-bottom,0px)+7rem)] px-1 sm:px-4'
+              : 'space-y-2.5 pt-[calc(var(--morph-safe-top,0px)+6rem)] pb-[calc(var(--morph-safe-bottom,0px)+7rem)] px-1 sm:px-3.5'
           }`}
         >
           {visiblePages.map((pageNum) => (

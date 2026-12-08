@@ -2897,7 +2897,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               </span>
                             </div>
                             {tool.isSwitch ? (
-                              <span className="inline-flex w-[36px] shrink-0 items-center justify-end">
+                              <span
+                                role="switch"
+                                aria-checked={tool.isOn}
+                                aria-label={label}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setFocusedProTool(tool.id);
+                                  tool.toggle();
+                                }}
+                                className="inline-flex min-h-[40px] min-w-[44px] -my-1 -mr-1.5 shrink-0 cursor-pointer items-center justify-end pr-1.5"
+                              >
                                 <span
                                   className="morph-switch origin-right scale-[0.76]"
                                   data-checked={tool.isOn ? 'true' : 'false'}

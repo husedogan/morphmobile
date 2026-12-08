@@ -791,8 +791,8 @@ export const AudioEffectPreview: React.FC<AudioEffectPreviewProps> = ({
   return (
     <div className="overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-sm">
       {/* Studio File Strip + Live A/B Segmented Switch */}
-      <div className="flex items-center justify-between gap-2.5 border-b border-[var(--line)]/70 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--line)]/70 px-4 py-3">
+        <div className="flex min-w-[160px] flex-1 items-center gap-2.5">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--accent)]/12 text-[var(--accent)]">
             <Music className="h-3.5 w-3.5" />
           </span>
@@ -812,12 +812,12 @@ export const AudioEffectPreview: React.FC<AudioEffectPreviewProps> = ({
           <div
             role="group"
             aria-label={tr('Önizleme karşılaştırması', 'Preview comparison')}
-            className="flex shrink-0 items-center rounded-xl border border-[var(--line)] bg-[var(--inset)] p-0.5"
+            className="ml-auto flex shrink-0 items-center rounded-xl border border-[var(--line)] bg-[var(--inset)] p-0.5"
           >
             <button
               type="button"
               onClick={() => setCompareMode('result')}
-              className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors whitespace-nowrap ${
+              className={`flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors whitespace-nowrap ${
                 isPreviewActive
                   ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs'
                   : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -829,7 +829,7 @@ export const AudioEffectPreview: React.FC<AudioEffectPreviewProps> = ({
             <button
               type="button"
               onClick={() => setCompareMode('original')}
-              className={`flex min-h-[36px] items-center rounded-lg px-2.5 text-[11px] font-bold transition-colors whitespace-nowrap ${
+              className={`flex min-h-[38px] items-center rounded-lg px-2.5 text-[11px] font-bold transition-colors whitespace-nowrap ${
                 !isPreviewActive
                   ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
                   : 'text-[var(--muted)] hover:text-[var(--ink)]'

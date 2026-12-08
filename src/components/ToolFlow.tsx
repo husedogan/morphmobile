@@ -538,7 +538,7 @@ const DocumentQuickViewCard: React.FC<{
           <button
             type="button"
             onClick={() => onOpenFullPreview(file)}
-            className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--accent)]/12 px-2.5 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+            className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--accent)]/12 px-3 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
           >
             <Eye className="h-3.5 w-3.5 text-[var(--accent)]" />
             <span>{isTr ? 'Tam Aç' : 'Open'}</span>
@@ -1218,14 +1218,14 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={t('SearchToolsPlaceholder', lang)}
-                  className="min-h-[44px] w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-10 pr-10 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="min-h-[44px] w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-10 pr-12 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     aria-label={t('Clear', lang)}
-                    className="absolute right-2 flex h-8 w-8 items-center justify-center rounded-xl text-[var(--muted)] hover:text-[var(--ink)]"
+                    className="absolute right-1 flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] hover:text-[var(--ink)]"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -1241,7 +1241,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                         key={cat}
                         type="button"
                         onClick={() => setActiveCategory(cat)}
-                        className={`min-h-[36px] shrink-0 rounded-xl border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                        className={`min-h-[40px] shrink-0 rounded-xl border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
                           active
                             ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--ink)]'
                             : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -2797,7 +2797,7 @@ const LocalToolConfig: React.FC<{
               <button
                 type="button"
                 onClick={() => setScanEditCorners(false)}
-                className={`min-h-[36px] min-w-0 truncate rounded-lg px-2 text-xs font-bold transition-colors ${
+                className={`min-h-[40px] min-w-0 truncate rounded-lg px-2 text-xs font-bold transition-colors ${
                   !scanEditCorners
                     ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                     : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -2808,7 +2808,7 @@ const LocalToolConfig: React.FC<{
               <button
                 type="button"
                 onClick={() => setScanEditCorners(true)}
-                className={`min-h-[36px] min-w-0 truncate rounded-lg px-2 text-xs font-bold transition-colors ${
+                className={`min-h-[40px] min-w-0 truncate rounded-lg px-2 text-xs font-bold transition-colors ${
                   scanEditCorners
                     ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                     : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -2824,7 +2824,7 @@ const LocalToolConfig: React.FC<{
               }
               title={isTr ? 'Köşeleri Sıfırla' : 'Reset Corners'}
               aria-label={isTr ? 'Köşeleri Sıfırla' : 'Reset Corners'}
-              className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+              className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--muted)] hover:text-[var(--ink)]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>{isTr ? 'Sıfırla' : 'Reset'}</span>
@@ -3207,10 +3207,10 @@ const LocalToolConfig: React.FC<{
             onSelect={setGridPreset}
             options={[
               {value: '3x1', label: '3×1 Panorama'},
-              {value: '3x2', label: '3×2 (6 Parça)'},
-              {value: '3x3', label: '3×3 Profil (9 Parça)'},
-              {value: '2x2', label: '2×2 (4 Parça)'},
-              {value: '1x2', label: '1×2 Dikey'},
+              {value: '3x2', label: lang === 'tr' ? '3×2 (6 Parça)' : '3×2 (6 Tiles)'},
+              {value: '3x3', label: lang === 'tr' ? '3×3 Profil (9 Parça)' : '3×3 Profile (9 Tiles)'},
+              {value: '2x2', label: lang === 'tr' ? '2×2 (4 Parça)' : '2×2 (4 Tiles)'},
+              {value: '1x2', label: lang === 'tr' ? '1×2 Dikey' : '1×2 Vertical'},
             ]}
           />
         </div>
@@ -3258,7 +3258,7 @@ const LocalToolConfig: React.FC<{
               <button
                 type="button"
                 onClick={() => setGifPlaying((p) => !p)}
-                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
               >
                 {gifPlaying ? (
                   <>
@@ -3544,7 +3544,7 @@ const LocalToolConfig: React.FC<{
             <button
               type="button"
               onClick={() => updateCellTf(selectedCollageCell, {zoom: 1, panX: 0, panY: 0})}
-              className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+              className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>{isTr ? 'Hücreyi Sıfırla' : 'Reset Cell'}</span>
@@ -4015,8 +4015,8 @@ const LocalToolConfig: React.FC<{
             selected={pdfNupCount}
             onSelect={(v) => setPdfNupCount(v as '2' | '4')}
             options={[
-              {value: '2', label: '2 Sayfa / A4'},
-              {value: '4', label: '4 Sayfa / A4 (2×2)'},
+              {value: '2', label: lang === 'tr' ? '2 Sayfa / A4' : '2 Pages / A4'},
+              {value: '4', label: lang === 'tr' ? '4 Sayfa / A4 (2×2)' : '4 Pages / A4 (2×2)'},
             ]}
           />
         </div>
@@ -4498,16 +4498,16 @@ const LocalToolConfig: React.FC<{
                 value={renameBase}
                 onChange={(e) => setRenameBase(e.target.value)}
                 placeholder={files[0]?.baseName || (lang === 'tr' ? 'tatil-2026' : 'vacation-2026')}
-                className="min-h-[46px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-4 pr-10 text-sm text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
+                className="min-h-[46px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-4 pr-12 text-sm text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
               />
               {renameBase && (
                 <button
                   type="button"
                   onClick={() => setRenameBase('')}
                   aria-label={lang === 'tr' ? 'Temizle' : 'Clear'}
-                  className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                  className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4" />
                 </button>
               )}
             </div>
@@ -4536,7 +4536,7 @@ const LocalToolConfig: React.FC<{
                     aria-label={opt.label}
                     title={opt.label}
                     onClick={() => setRenameCase(opt.value)}
-                    className={`font-mono-num flex min-h-[38px] items-center justify-center rounded-xl border text-xs font-bold transition-all active:scale-[0.97] ${
+                    className={`font-mono-num flex min-h-[40px] items-center justify-center rounded-xl border text-xs font-bold transition-all active:scale-[0.97] ${
                       active
                         ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                         : 'border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--surface)]/45 hover:text-[var(--ink)]'
@@ -4583,7 +4583,7 @@ const LocalToolConfig: React.FC<{
                   <button
                     type="button"
                     onClick={() => setRenameStartNum((n) => Math.max(0, n - 1))}
-                    className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)] active:scale-95"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)] active:scale-95"
                   >
                     −
                   </button>
@@ -4593,12 +4593,12 @@ const LocalToolConfig: React.FC<{
                     max={9999}
                     value={renameStartNum}
                     onChange={(e) => setRenameStartNum(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                    className="font-mono-num h-8 w-14 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    className="font-mono-num h-10 w-16 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                   <button
                     type="button"
                     onClick={() => setRenameStartNum((n) => Math.min(9999, n + 1))}
-                    className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)] active:scale-95"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)] active:scale-95"
                   >
                     +
                   </button>
@@ -5052,10 +5052,10 @@ const ServerToolConfig: React.FC<{
             selected={fadeSec}
             onSelect={setFadeSec}
             options={[
-              {value: '1', label: '1 sn'},
-              {value: '2', label: '2 sn'},
-              {value: '3', label: '3 sn'},
-              {value: '5', label: '5 sn'},
+              {value: '1', label: lang === 'tr' ? '1 sn' : '1 s'},
+              {value: '2', label: lang === 'tr' ? '2 sn' : '2 s'},
+              {value: '3', label: lang === 'tr' ? '3 sn' : '3 s'},
+              {value: '5', label: lang === 'tr' ? '5 sn' : '5 s'},
             ]}
           />
         </div>
@@ -5184,7 +5184,7 @@ const WebLinkConfig: React.FC<{
           <button
             type="button"
             onClick={handlePasteClipboard}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
           >
             <ClipboardPaste className="h-3.5 w-3.5 text-[var(--accent)]" />
             <span>{t('PasteLink', lang)}</span>

@@ -620,7 +620,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     : null;
 
   return (
-    <div className={`mx-auto w-full px-4 pb-28 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-10 [@media(max-height:500px)]:pt-3 ${simpleMode ? 'max-w-2xl' : 'max-w-5xl'}`}>
+    <div className={`mx-auto w-full px-4 pb-28 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-[calc(5.5rem+var(--morph-safe-bottom,0px))] [@media(max-height:500px)]:pt-3 ${simpleMode ? 'max-w-2xl' : 'max-w-5xl'}`}>
       <div className="flex items-center justify-between gap-2.5 [@media(orientation:landscape)_and_(max-height:639px)]:pr-20 [@media(orientation:landscape)_and_(max-width:1023px)]:pr-20">
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-extrabold tracking-tight text-[var(--ink)] sm:text-3xl">
@@ -657,6 +657,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             <button
               type="button"
               onClick={() => setConfirmClear(true)}
+              aria-label={t('ClearLibrary', lang)}
+              title={t('ClearLibrary', lang)}
               className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-semibold whitespace-nowrap text-[var(--danger)] hover:border-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5 shrink-0" />
@@ -803,7 +805,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       : 'All Folders (Hold 1s to change icon)'
                   }
                   aria-label={lang === 'tr' ? 'Tüm Klasörler' : 'All Folders'}
-                  className={`relative flex shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
+                  className={`relative flex min-h-[36px] min-w-[36px] shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
                     showFolderLabels ? 'px-2.5' : ''
                   } ${
                     isEditingAll || activeFolder === 'all'
@@ -867,7 +869,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                     }
                     setActiveFolder(isActive ? 'all' : f.id);
                   }}
-                  className={`relative flex shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
+                  className={`relative flex min-h-[36px] min-w-[36px] shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
                     showFolderLabels ? 'px-2.5' : ''
                   } ${
                     isEditing || isActive
@@ -921,7 +923,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               }}
               title={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
               aria-label={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
-              className={`flex shrink-0 items-center justify-center rounded-xl border transition-colors ${
+              className={`flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl border transition-colors ${
                 addingFolder || editingFolderId
                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                   : 'border-dashed border-[var(--line)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
@@ -959,7 +961,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       type="button"
                       onClick={deleteEditingFolder}
                       aria-label={lang === 'tr' ? 'Klasörü Sil' : 'Delete Folder'}
-                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--danger)] hover:border-[var(--danger)]"
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--danger)] hover:border-[var(--danger)]"
                     >
                       <Trash2 className="h-3 w-3" />
                       <span>{lang === 'tr' ? 'Sil' : 'Delete'}</span>
@@ -991,7 +993,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   type="button"
                   onClick={commitFolderForm}
                   aria-label={lang === 'tr' ? 'Onayla' : 'Confirm'}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl morph-accent-btn"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl morph-accent-btn"
                 >
                   <Check className="h-4 w-4" />
                 </button>
@@ -1025,7 +1027,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       type="button"
                       onClick={() => setNewFolderIcon(id)}
                       aria-label={id}
-                      className={`flex h-9 items-center justify-center rounded-xl border transition-colors ${
+                      className={`flex h-10 items-center justify-center rounded-xl border transition-colors ${
                         sel
                           ? 'border-[var(--accent)] bg-[var(--accent)]/15'
                           : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/40'
@@ -1052,7 +1054,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                           onClick={() => updateFolderIconPx(DEFAULT_FOLDER_ICON_PX)}
                           title={lang === 'tr' ? 'Varsayılana Sıfırla (36px)' : 'Reset to Default (36px)'}
                           aria-label={lang === 'tr' ? 'Simge boyutunu sıfırla' : 'Reset icon size'}
-                          className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
                         >
                           <RotateCcw className="h-3 w-3" />
                           <span>{lang === 'tr' ? 'Sıfırla' : 'Reset'}</span>
@@ -1066,7 +1068,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       onClick={() => updateFolderIconPx(folderIconPx - 2)}
                       disabled={folderIconPx <= MIN_FOLDER_ICON_PX}
                       aria-label={lang === 'tr' ? 'Simgeleri Küçült' : 'Shrink Icons'}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                     >
                       <Minus className="h-3.5 w-3.5" />
                     </button>
@@ -1092,7 +1094,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       onClick={() => updateFolderIconPx(folderIconPx + 2)}
                       disabled={folderIconPx >= MAX_FOLDER_ICON_PX}
                       aria-label={lang === 'tr' ? 'Simgeleri Büyüt' : 'Enlarge Icons'}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                     >
                       <Plus className="h-3.5 w-3.5" />
                     </button>
@@ -1156,7 +1158,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 onClick={() => void MorphEnginesNative.openDownloadsFolder()}
                 title={lang === 'tr' ? 'İndirilenler Klasörünü Aç' : 'Open Downloads Folder'}
                 aria-label={lang === 'tr' ? 'Klasörü Aç' : 'Open Folder'}
-                className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
               >
                 <FolderOpen className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                 <span className="hidden sm:inline">{lang === 'tr' ? 'Klasör' : 'Folder'}</span>
@@ -1291,7 +1293,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                         toggleSelectItem(item.id);
                       }}
                       aria-label={item.name}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors hover:bg-[var(--inset)] disabled:opacity-30"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors hover:bg-[var(--inset)] disabled:opacity-30"
                     >
                       <span
                         className={`flex h-5 w-5 items-center justify-center rounded-md border transition-colors ${
@@ -1565,7 +1567,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   onClearAll();
                   setConfirmClear(false);
                 }}
-                className="min-h-[46px] flex-1 rounded-2xl bg-[var(--danger)] text-sm font-bold text-white shadow-sm transition-transform active:scale-[0.98]"
+                className="min-h-[46px] flex-1 rounded-2xl bg-rose-600 text-sm font-bold text-white shadow-sm transition-transform active:scale-[0.98]"
               >
                 {t('Clear', lang)}
               </button>
@@ -1612,7 +1614,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             <button
               type="button"
               onClick={closePreview}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-white/10"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/20"
               aria-label={t('Close', lang)}
             >
               <X className="h-5 w-5" />

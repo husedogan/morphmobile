@@ -853,7 +853,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10.5px] leading-tight font-bold transition-all sm:flex-row sm:gap-1.5 sm:px-2 sm:text-xs ${
+                className={`flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 text-center text-[10.5px] leading-tight font-bold transition-all sm:flex-row sm:gap-1.5 sm:px-2 sm:text-xs ${
                   active ? 'morph-accent-btn shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -1032,7 +1032,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                     {muteEnabled && (
                       <div className="grid grid-cols-2 gap-2.5">
                         <label className="text-[10px] text-[var(--muted)]">
-                          Start: {fmtTime(muteStart)}
+                          {isTr ? 'Başlangıç:' : 'Start:'} {fmtTime(muteStart)}
                           <input
                             type="range"
                             min={0}
@@ -1047,7 +1047,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                           />
                         </label>
                         <label className="text-[10px] text-[var(--muted)]">
-                          End: {fmtTime(muteEnd)}
+                          {isTr ? 'Bitiş:' : 'End:'} {fmtTime(muteEnd)}
                           <input
                             type="range"
                             min={0}

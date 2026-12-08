@@ -2364,7 +2364,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 }
                 return (
                   <div key={idx} className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[10px]" style={insetStyle}>
-                    <span className="min-w-0 flex-1 font-mono whitespace-nowrap overflow-hidden" style={{color: activeTheme.muted}}>
+                    <span className="min-w-0 flex-1 truncate font-mono" style={{color: activeTheme.muted}}>
                       {shortHost}
                     </span>
                     <span className="shrink-0 font-bold whitespace-nowrap" style={{color: activeTheme.accentText}}>
