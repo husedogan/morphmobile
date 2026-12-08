@@ -906,6 +906,25 @@ export function trimVideoClipHandle(
     if (c.id !== clipId) return c;
     const speed = Math.max(0.25, c.speed || 1);
     if (side === 'left') {
+      if (c.reversed) {
+        const safeMax = c.isFreezeFrame ? Math.max(maxSourceDuration, c.sourceStart + 30) : maxSourceDuration;
+        const ceilEnd = c.isFreezeFrame ? safeMax : Math.min(safeMax, c.lockedSourceEnd ?? safeMax);
+        const clampedEnd = snapToFrame(
+          Math.min(ceilEnd, Math.max(c.sourceStart + minDur, newSourceTimeSec)),
+          fps
+        );
+        const deltaSrc = c.sourceEnd - clampedEnd;
+        const nextTimelineStart =
+          targetTrack === 0 && c.timelineStart <= 0.001
+            ? 0
+            : Math.max(0, snapToFrame(c.timelineStart + deltaSrc / speed, fps));
+        return {
+          ...c,
+          sourceEnd: clampedEnd,
+          ...(lockAfterTrim ? {lockedSourceEnd: clampedEnd} : {}),
+          timelineStart: nextTimelineStart,
+        };
+      }
       // Never extend left past lockedSourceStart (cut/split scenes stay permanently removed)
       const floorStart = Math.max(0, c.lockedSourceStart ?? 0);
       const clampedStart = snapToFrame(
@@ -926,6 +945,18 @@ export function trimVideoClipHandle(
         timelineStart: nextTimelineStart,
       };
     } else {
+      if (c.reversed) {
+        const floorStart = Math.max(0, c.lockedSourceStart ?? 0);
+        const clampedStart = snapToFrame(
+          Math.max(floorStart, Math.min(c.sourceEnd - minDur, newSourceTimeSec)),
+          fps
+        );
+        return {
+          ...c,
+          sourceStart: clampedStart,
+          ...(lockAfterTrim ? {lockedSourceStart: clampedStart} : {}),
+        };
+      }
       const safeMax = c.isFreezeFrame ? Math.max(maxSourceDuration, c.sourceStart + 30) : maxSourceDuration;
       // Never extend right past lockedSourceEnd (split/trimmed clips cannot recover deleted scenes or grow duration)
       const ceilEnd = c.isFreezeFrame ? safeMax : Math.min(safeMax, c.lockedSourceEnd ?? safeMax);

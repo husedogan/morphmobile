@@ -322,24 +322,9 @@ if (fs.existsSync(pkgPath) && fs.existsSync(gradlePath)) {
     );
   }
 
-  // Inject permanent signingConfigs + NIO coreLibraryDesugaring + legacy jniLibs packaging + META-INF conflict excludes
+  // Inject NIO coreLibraryDesugaring + legacy jniLibs packaging + META-INF conflict excludes
   if (!gradle.includes('coreLibraryDesugaringEnabled')) {
-    const signingBlock = hasKeystore
-      ? `    signingConfigs {
-        morphRelease {
-            storeFile file("morph-release.p12")
-            storePassword "${storePass}"
-            keyAlias "${keyAlias}"
-            keyPassword "${keyPass}"
-            storeType "PKCS12"
-            enableV1Signing true
-            enableV2Signing true
-        }
-    }
-`
-      : '';
-
-    const androidExtras = `${signingBlock}    compileOptions {
+    const androidExtras = `    compileOptions {
         coreLibraryDesugaringEnabled true
     }
     packaging {
@@ -358,6 +343,26 @@ if (fs.existsSync(pkgPath) && fs.existsSync(gradlePath)) {
     }
 `;
     gradle = gradle.replace(/(\s*buildTypes\s*\{)/, `\n${androidExtras}$1`);
+  }
+
+  // Inject permanent signingConfigs independently so incremental runs always define morphRelease before referencing it
+  const escapeGroovyString = (s) =>
+    String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$');
+
+  if (hasKeystore && !/signingConfigs\s*\{[\s\S]*?\bmorphRelease\s*\{/.test(gradle)) {
+    const signingBlock = `    signingConfigs {
+        morphRelease {
+            storeFile file("morph-release.p12")
+            storePassword "${escapeGroovyString(storePass)}"
+            keyAlias "${escapeGroovyString(keyAlias)}"
+            keyPassword "${escapeGroovyString(keyPass)}"
+            storeType "PKCS12"
+            enableV1Signing true
+            enableV2Signing true
+        }
+    }
+`;
+    gradle = gradle.replace(/(\s*buildTypes\s*\{)/, `\n${signingBlock}$1`);
   }
 
   // Attach morphRelease permanent signature to both release and debug buildTypes so every APK shares the exact same certificate
@@ -473,6 +478,11 @@ public class MorphDownloadService extends Service {
         if (ACTION_COMPLETE.equals(action)) {
             String doneName = intent != null ? intent.getStringExtra("label") : null;
             postCompletionNotification(doneName);
+            stopForegroundCompat();
+            try {
+                stopSelf();
+            } catch (Throwable ignored) {
+            }
             return START_NOT_STICKY;
         }
 

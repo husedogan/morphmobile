@@ -616,8 +616,9 @@ async function streamNativeUrlToDisk(
       if (signal?.aborted) throw new Error('Cancelled');
       try {
         if (candidate.path.includes('/')) {
+          const parentDir = candidate.path.slice(0, candidate.path.lastIndexOf('/'));
           await Filesystem.mkdir({
-            path: 'Morph',
+            path: parentDir,
             directory: candidate.dir,
             recursive: true,
           }).catch(() => {});
@@ -809,8 +810,8 @@ export interface LinkDownloadExtraOptions {
   requestedQuality?: string;
   trimStart?: string;
   trimEnd?: string;
-  sponsorBlock?: boolean;
-  subtitles?: boolean;
+  sponsorBlock?: string | boolean;
+  subtitles?: string | boolean;
   embedChapters?: boolean;
   embedMetadata?: boolean;
 }
@@ -952,6 +953,7 @@ async function downloadNativeMuxedStreams(
       origin: extraOptions?.origin?.trim() || undefined,
       cookie: extraOptions?.cookie?.trim() || undefined,
       userAgent: extraOptions?.userAgent?.trim() || undefined,
+      extraHeaders: extraOptions?.extraHeaders,
       strictAudio: extraOptions?.strictAudio === true,
       processId: procId,
     });
@@ -1029,7 +1031,11 @@ async function finalizeNativeDiskDownload(
   const effectiveUa = resolved?.headers?.['User-Agent'] || resolved?.headers?.['user-agent'] || extraOptions?.userAgent || '';
 
   const nativeExtraHeaders: Record<string, string> = {};
-  for (const [k, v] of Object.entries(resolved?.headers || {})) {
+  const mergedHeaderSource: Record<string, string> = {
+    ...(prefs.dlFullHeaders !== false && extraOptions?.extraHeaders ? extraOptions.extraHeaders : {}),
+    ...(resolved?.headers || {}),
+  };
+  for (const [k, v] of Object.entries(mergedHeaderSource)) {
     const lk = k.toLowerCase();
     if (
       lk === 'referer' ||
@@ -1308,7 +1314,8 @@ async function finalizeNativeDiskDownload(
         );
         if (mp3Media.mime === 'audio/mpeg') {
           await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
-          const mp3Path = `Morph/${sanitizeNativeFilename(mp3Media.filename)}`;
+          const mp3Prefix = diskFile.directory === Directory.ExternalStorage ? 'Download/Morph' : 'Morph';
+          const mp3Path = `${mp3Prefix}/${sanitizeNativeFilename(mp3Media.filename)}`;
           const mp3Uri = await writeBlobToNativeChunked(mp3Media.blob, mp3Path, diskFile.directory);
           onProgress(0.98, mp3Media.filename);
           return {
@@ -1608,7 +1615,7 @@ async function runSingleEngineAttempt(
     const cobaltTarget = await resolveViaCobaltEngine(
       normalized,
       mode,
-      quality,
+      effectiveQuality,
       prefs.cobaltUrl || '',
       prefs.cobaltApiKey,
       signal
@@ -1721,7 +1728,7 @@ async function runSingleEngineAttempt(
     }
     let resolvedPlatform: ResolvedMediaTarget | null = extraOptions?.skipHtmlSniff
       ? null
-      : await resolvePlatformMedia(normalized, mode, nativeHttpFetcher, quality, {
+      : await resolvePlatformMedia(normalized, mode, nativeHttpFetcher, effectiveQuality, {
           enableExtraCloudResolvers,
           debrid: debridConfig,
           cookie: nativeSessionCookie || undefined,
@@ -1848,7 +1855,9 @@ async function runSingleEngineAttempt(
         ? `Platform akışı hazır (${resolvedPlatform.suggestedName || 'stream'}${resolvedPlatform.expectedBytes ? `, ~${formatBytes(resolvedPlatform.expectedBytes)}` : ''})`
         : 'Doğrudan bağlantı akışı başlatılıyor'
     );
-    const extraHeaders: Record<string, string> = {};
+    const extraHeaders: Record<string, string> = {
+      ...(prefs.dlFullHeaders !== false && extraOptions?.extraHeaders ? extraOptions.extraHeaders : {}),
+    };
     if (extraOptions?.referer?.trim()) extraHeaders['Referer'] = extraOptions.referer.trim();
     if (extraOptions?.userAgent?.trim()) extraHeaders['User-Agent'] = extraOptions.userAgent.trim();
     if (extraOptions?.origin?.trim()) extraHeaders['Origin'] = extraOptions.origin.trim();
@@ -1942,7 +1951,7 @@ async function runSingleEngineAttempt(
     body: JSON.stringify({
       url: normalized,
       format: mode,
-      quality,
+      quality: effectiveQuality,
       referer: extraOptions?.referer?.trim() || undefined,
       origin: extraOptions?.origin?.trim() || undefined,
       cookie: extraOptions?.cookie?.trim() || undefined,
@@ -2791,14 +2800,35 @@ export async function downloadBuiltInLink(
   const looksLikeMpd = /\.(?:mpd)(?:[?#&]|$)/i.test(normalized);
   if (looksLikeMpd && mode !== 'thumbnail' && mode !== 'file' && isNativeApp()) {
     await ensureStoragePermission(true);
+    if (signal?.aborted) throw new Error('Cancelled');
     if (effectivePrefs.dlNativeDash !== false) {
+      const dashProcId = `morph-dash-${Date.now().toString(36)}`;
+      let dashListener: PluginListenerHandle | null = null;
+      const onDashAbort = () => {
+        MorphEnginesNative.cancelNewPipe({processId: dashProcId}).catch(() => {});
+      };
+      signal?.addEventListener('abort', onDashAbort, {once: true});
       try {
-        const dashProcId = `morph-dash-${Date.now().toString(36)}`;
         onProgress(0.15, 'DASH (.mpd) akışı yerel motorla indiriliyor…', {
           isDownload: true,
           phase: 'downloading',
           activeEngine: 'builtin',
           platform: 'android',
+        });
+        dashListener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
+          if (ev.processId !== dashProcId || signal?.aborted) return;
+          const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
+          const ratio = Math.min(0.99, 0.08 + (pct / 100) * 0.91);
+          const parsedMeta = parseLineTelemetry(ev.line);
+          const phase = parsedMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
+          onProgress(ratio, ev.line || `DASH %${Math.round(pct)}`, {
+            isDownload: true,
+            activeEngine: 'builtin',
+            platform: 'android',
+            phase,
+            indeterminate: false,
+            ...parsedMeta,
+          });
         });
         const dashRes = await MorphEnginesNative.downloadDashToMp4({
           url: normalized,
@@ -2813,7 +2843,16 @@ export async function downloadBuiltInLink(
           autoNetworkResume: effectivePrefs.dlAutoNetworkResume !== false,
           processId: dashProcId,
         });
+        if (signal?.aborted) throw new Error('Cancelled');
         const finalMime = dashRes.mimeType || mimeFromExt(dashRes.fileName.split('.').pop() || 'mp4');
+        onProgress(0.98, dashRes.fileName, {
+          isDownload: true,
+          phase: 'finalizing',
+          filename: dashRes.fileName,
+          bytesLoaded: dashRes.size,
+          bytesTotal: dashRes.size,
+          activeEngine: 'builtin',
+        });
         diag.finish('success', {outputBytes: dashRes.size});
         return {
           id: createId(),
@@ -2823,14 +2862,22 @@ export async function downloadBuiltInLink(
           createdAt: Date.now(),
           tool: title,
           blob: new Blob([], {type: finalMime}),
-          nativePath: dashRes.filePath,
+          nativePath: `Download/Morph/${dashRes.fileName}`,
+          nativeDirectory: Directory.ExternalStorage,
           nativeUri: dashRes.uri,
         };
       } catch (dashErr) {
+        if (signal?.aborted || (dashErr instanceof Error && dashErr.message === 'Cancelled')) {
+          throw new Error('Cancelled');
+        }
         if (effectivePrefs.dlAutoFallbackChain === false) throw dashErr;
         diag.step('builtin', `Yerel DASH yedeğe devredildi: ${dashErr instanceof Error ? dashErr.message : 'Hata'}`);
+      } finally {
+        signal?.removeEventListener('abort', onDashAbort);
+        if (dashListener) await dashListener.remove().catch(() => {});
       }
     }
+    if (signal?.aborted) throw new Error('Cancelled');
     const dashItem = await runSingleEngineAttempt(
       'ytdlp_native',
       normalized,

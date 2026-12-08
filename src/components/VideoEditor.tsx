@@ -642,6 +642,31 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   // The lock ignores timeupdates for one async tick after a seam hop.
   const seamHopLockRef = useRef(false);
   const seamHopLockTimerRef = useRef<number | null>(null);
+  const suppressVideoPauseRef = useRef(false);
+  const suppressVideoPauseTimerRef = useRef<number | null>(null);
+  const isSpecialClockActiveRef = useRef(false);
+  const lockSeamHop = useCallback((ms = 120) => {
+    seamHopLockRef.current = true;
+    if (seamHopLockTimerRef.current !== null) {
+      window.clearTimeout(seamHopLockTimerRef.current);
+    }
+    seamHopLockTimerRef.current = window.setTimeout(() => {
+      seamHopLockRef.current = false;
+      seamHopLockTimerRef.current = null;
+    }, ms);
+  }, []);
+  const pauseVideoForSpecialClock = useCallback((v: HTMLVideoElement | null) => {
+    if (!v || v.paused) return;
+    suppressVideoPauseRef.current = true;
+    if (suppressVideoPauseTimerRef.current !== null) {
+      window.clearTimeout(suppressVideoPauseTimerRef.current);
+    }
+    v.pause();
+    suppressVideoPauseTimerRef.current = window.setTimeout(() => {
+      suppressVideoPauseRef.current = false;
+      suppressVideoPauseTimerRef.current = null;
+    }, 140);
+  }, []);
   // Blob URL adopted for the currently loaded saved project. Kept in a ref (not just state) so
   // rapid open→open cycles always revoke the previous one; the old owners were only reachable
   // through a stale closure inside the [relinkedVideoUrl] cleanup effect, leaking (and reviving)
@@ -1109,20 +1134,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   const commitProject = useCallback(
     (updater: NleProjectState | ((prev: NleProjectState) => NleProjectState)) => {
-      setProject((prev) => {
-        const next = typeof updater === 'function' ? updater(prev) : updater;
-        const updated = {...next, updatedAt: Date.now()};
-        projectRef.current = updated;
-        const curIdx = historyIdxRef.current;
-        setHistory((h) => {
-          const sliced = h.slice(0, curIdx + 1);
-          const nextHist = [...sliced.slice(-35), updated];
-          historyIdxRef.current = nextHist.length - 1;
-          setHistoryIdx(nextHist.length - 1);
-          return nextHist;
-        });
-        return updated;
+      const prev = projectRef.current;
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      const updated = {...next, updatedAt: Date.now()};
+      projectRef.current = updated;
+      setProject(updated);
+      const curIdx = historyIdxRef.current;
+      setHistory((h) => {
+        const sliced = h.slice(0, curIdx + 1);
+        const nextHist = [...sliced.slice(-35), updated];
+        historyIdxRef.current = nextHist.length - 1;
+        return nextHist;
       });
+      setHistoryIdx(historyIdxRef.current);
       setHasUnsavedChanges(true);
     },
     []
@@ -1136,9 +1160,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const sliced = h.slice(0, curIdx + 1);
       const nextHist = [...sliced.slice(-35), snap];
       historyIdxRef.current = nextHist.length - 1;
-      setHistoryIdx(nextHist.length - 1);
       return nextHist;
     });
+    setHistoryIdx(historyIdxRef.current);
     setHasUnsavedChanges(true);
   }, []);
 
@@ -1827,12 +1851,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       if (nextClip) {
         // If there is a real black gap before nextClip, step into gap so rAF clock plays black accurately
         if (nextClip.timelineStart - currentEnd > 0.06) {
-          v.pause();
+          lockSeamHop();
+          pauseVideoForSpecialClock(v);
           setPlayhead(Number((currentEnd + 0.02).toFixed(4)));
           return;
         }
         const curMid = getClipMediaId(currentClip);
         const nextMid = getClipMediaId(nextClip);
+        lockSeamHop();
         setSelectedClipId(nextClip.id);
         setPlayhead(nextClip.timelineStart);
         v.playbackRate = Math.min(4, Math.max(0.25, nextClip.speed));
@@ -1842,7 +1868,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           Math.max(0, (project.masterVolume / 100) * (nextClip.volume / 100))
         );
         if (nextClip.isFreezeFrame || nextClip.reversed) {
-          v.pause();
+          pauseVideoForSpecialClock(v);
           const entrySource = nextClip.reversed ? nextClip.sourceEnd : nextClip.sourceStart;
           if (curMid !== nextMid) {
             pendingSourceSeekRef.current = {time: entrySource, autoplay: false};
@@ -1858,19 +1884,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           void v.play().catch(() => {});
         }
       } else if (project.effectMode === 'boomerang') {
+        lockSeamHop();
         boomerangPhaseRef.current = 'backward';
-        v.pause();
+        pauseVideoForSpecialClock(v);
         setPlayhead(Math.max(0, currentEnd - 0.01));
       } else if (project.effectMode === 'loop' && mainSorted[0]) {
         const firstClip = mainSorted[0];
         const curMid = getClipMediaId(currentClip);
         const firstMid = getClipMediaId(firstClip);
+        lockSeamHop();
         setSelectedClipId(firstClip.id);
         setPlayhead(firstClip.timelineStart);
         v.playbackRate = Math.min(4, Math.max(0.25, firstClip.speed));
         const entrySource = firstClip.reversed ? firstClip.sourceEnd : firstClip.sourceStart;
         if (firstClip.isFreezeFrame || firstClip.reversed) {
-          v.pause();
+          pauseVideoForSpecialClock(v);
           if (curMid !== firstMid) {
             pendingSourceSeekRef.current = {time: entrySource, autoplay: false};
           } else {
@@ -1918,6 +1946,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         activeTimelineClip?.reversed ||
         (project.effectMode === 'boomerang' && boomerangPhaseRef.current === 'backward'))
   );
+  isSpecialClockActiveRef.current = isSpecialClockActive;
 
   // Frame-accurate (~16ms) end-of-clip guard for normal playback so trimmed clips NEVER overshoot
   // between HTML5 <video> timeupdate's 250ms ticks
@@ -1945,7 +1974,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (!isSpecialClockActive) return;
     const v = videoRef.current;
     if (v && !v.paused && !isInGap) {
-      v.pause();
+      pauseVideoForSpecialClock(v);
     }
     let rafId = 0;
     let lastTs = performance.now();
@@ -2380,8 +2409,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const newId = `aud-detached-${Date.now().toString(36).slice(-5)}`;
       const mediaId = getClipMediaId(vc);
       const secAsset = mediaId === PRIMARY_MEDIA_ID ? undefined : getMediaAssetBlob(mediaId);
-      const srcUrl = secAsset?.objectUrl || (mediaId === PRIMARY_MEDIA_ID ? videoUrl : getMediaAssetUrl(mediaId) || videoUrl);
-      registerAudioClipBlob(newId, secAsset?.blob ?? file.file, secAsset?.fileName ?? file.name);
+      const activeSrcFile = getActiveSourceFile();
+      const srcUrl =
+        secAsset?.objectUrl ||
+        (mediaId === PRIMARY_MEDIA_ID
+          ? primaryPreviewVideoSrc || videoUrl
+          : getMediaAssetUrl(mediaId) || primaryPreviewVideoSrc || videoUrl);
+      registerAudioClipBlob(
+        newId,
+        secAsset?.blob ?? activeSrcFile,
+        secAsset?.fileName ?? activeSrcFile.name
+      );
       const assetDur =
         (project.mediaAssets || []).find((m) => m.id === mediaId)?.durationSec ||
         duration ||
@@ -2474,10 +2512,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           const newId = `aud-detached-${Date.now().toString(36).slice(-5)}`;
           const mediaId = getClipMediaId(vc);
           const secAsset = mediaId === PRIMARY_MEDIA_ID ? undefined : getMediaAssetBlob(mediaId);
+          const activeSrcFile = getActiveSourceFile();
           const srcUrl =
             secAsset?.objectUrl ||
-            (mediaId === PRIMARY_MEDIA_ID ? videoUrl : getMediaAssetUrl(mediaId) || videoUrl);
-          registerAudioClipBlob(newId, secAsset?.blob ?? file.file, secAsset?.fileName ?? file.name);
+            (mediaId === PRIMARY_MEDIA_ID
+              ? primaryPreviewVideoSrc || videoUrl
+              : getMediaAssetUrl(mediaId) || primaryPreviewVideoSrc || videoUrl);
+          registerAudioClipBlob(
+            newId,
+            secAsset?.blob ?? activeSrcFile,
+            secAsset?.fileName ?? activeSrcFile.name
+          );
           const assetDur =
             (project.mediaAssets || []).find((m) => m.id === mediaId)?.durationSec ||
             duration ||
@@ -2625,10 +2670,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           const newId = `aud-detached-${Date.now().toString(36).slice(-5)}`;
           const mediaId = getClipMediaId(vc);
           const secAsset = mediaId === PRIMARY_MEDIA_ID ? undefined : getMediaAssetBlob(mediaId);
+          const activeSrcFile = getActiveSourceFile();
           const srcUrl =
             secAsset?.objectUrl ||
-            (mediaId === PRIMARY_MEDIA_ID ? videoUrl : getMediaAssetUrl(mediaId) || videoUrl);
-          registerAudioClipBlob(newId, secAsset?.blob ?? file.file, secAsset?.fileName ?? file.name);
+            (mediaId === PRIMARY_MEDIA_ID
+              ? primaryPreviewVideoSrc || videoUrl
+              : getMediaAssetUrl(mediaId) || primaryPreviewVideoSrc || videoUrl);
+          registerAudioClipBlob(
+            newId,
+            secAsset?.blob ?? activeSrcFile,
+            secAsset?.fileName ?? activeSrcFile.name
+          );
           const assetDur =
             (project.mediaAssets || []).find((m) => m.id === mediaId)?.durationSec ||
             duration ||
@@ -2732,7 +2784,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
 
     const speed = Math.max(0.25, targetClip.speed || 1);
-    const targetSourceSec = targetClip.sourceStart + (playhead - targetClip.timelineStart) * speed;
+    const localTimelineOffset = (playhead - targetClip.timelineStart) * speed;
+    const targetSourceSec = targetClip.reversed
+      ? targetClip.sourceEnd - localTimelineOffset
+      : targetClip.sourceStart + localTimelineOffset;
     const assetDur =
       project.mediaAssets?.find((a) => a.id === getClipMediaId(targetClip))?.durationSec || safeDur;
     const trimmedClips = trimVideoClipHandle(
@@ -2749,10 +2804,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const nextTargetClip = trimmedClips.find((c) => c.id === targetClip.id);
     const leftTrimDeltaSec =
       side === 'left' && nextTargetClip
-        ? Math.max(0, (nextTargetClip.sourceStart - targetClip.sourceStart) / speed)
+        ? Math.max(
+            0,
+            targetClip.reversed
+              ? (targetClip.sourceEnd - nextTargetClip.sourceEnd) / speed
+              : (nextTargetClip.sourceStart - targetClip.sourceStart) / speed
+          )
         : 0;
     const syncAudioForVideoTrim = (auds: TimelineAudioClip[]): TimelineAudioClip[] => {
-      if (selectedAudioId) return auds; // Audio explicitly selected -> don't auto-trim here
       return auds
         .map((a) => {
           if (a.kind === 'original') return a;
@@ -2991,18 +3050,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         notifyStatus(tr('Video klibinin orijinal sesi kaldırıldı.', 'Video clip original audio removed.'));
         return;
       }
-      const victim = projectRef.current.audioClips.find((a) => a.id === selectedAudioId);
-      const isSharedBlobUrl = Boolean(
-        victim?.blobUrl &&
-          projectRef.current.audioClips.some(
-            (a) => a.id !== selectedAudioId && a.blobUrl === victim.blobUrl
-          )
-      );
-      if (victim?.blobUrl && !isSharedBlobUrl && audioObjectUrlsRef.current.has(victim.blobUrl)) {
-        URL.revokeObjectURL(victim.blobUrl);
-        audioObjectUrlsRef.current.delete(victim.blobUrl);
-      }
-      removeAudioClipBlob(selectedAudioId);
+      // Keep audio blobUrl and registry entry alive so Undo restores working audio;
+      // object URLs are revoked cleanly on editor unmount.
       commitProject((prev) => ({
         ...prev,
         audioClips: prev.audioClips.filter((a) => a.id !== selectedAudioId),
@@ -3074,17 +3123,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       if (!target) return;
       const targetRow = target.trackRow ?? 0;
       const shift = Math.max(0.25, target.sourceEnd - target.sourceStart);
-      const isSharedBlobUrl = Boolean(
-        target.blobUrl &&
-          projectRef.current.audioClips.some(
-            (a) => a.id !== selectedAudioId && a.blobUrl === target.blobUrl
-          )
-      );
-      if (target.blobUrl && !isSharedBlobUrl && audioObjectUrlsRef.current.has(target.blobUrl)) {
-        URL.revokeObjectURL(target.blobUrl);
-        audioObjectUrlsRef.current.delete(target.blobUrl);
-      }
-      removeAudioClipBlob(selectedAudioId);
+      // Keep audio blobUrl and registry entry alive so Undo restores working audio.
       const remaining = project.audioClips
         .filter((a) => a.id !== selectedAudioId)
         .map((a) =>
@@ -4117,11 +4156,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       setSnapCenterGuides({x: false, y: false});
       if (didMove) commitDragSnapshot();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   // ============================================================================
@@ -4142,12 +4183,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   }, [project, file.file, notifyStatus, tr]);
 
   // Background debounced IndexedDB autosave (12s for full project + 1.5s fast draft + immediate background flush)
-  const nleDraftKey = `${file.name}:${file.size}`;
+  const [activeDraftProjectKey, setActiveDraftProjectKey] = useState<string | null>(() =>
+    initialImportedProject ? `proj:${initialImportedProject.projectId}` : null
+  );
+  const nleDraftKey = activeDraftProjectKey ?? `${file.name}:${file.size}`;
   const nleDraftHydratedRef = useRef(false);
   const draftRestoredRef = useRef(false);
+  const skipNextDraftRestoreRef = useRef(Boolean(initialImportedProject));
 
   // Restore active NLE timeline draft on cold restart (C-1)
   useEffect(() => {
+    if (skipNextDraftRestoreRef.current) {
+      skipNextDraftRestoreRef.current = false;
+      nleDraftHydratedRef.current = true;
+      return;
+    }
     let cancelled = false;
     draftRestoredRef.current = false;
     loadActiveNleDraft(nleDraftKey)
@@ -4156,6 +4206,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         nleDraftHydratedRef.current = true;
         if (draft && draft.state && Array.isArray(draft.state.videoClips) && draft.state.videoClips.length > 0) {
           draftRestoredRef.current = true;
+          projectRef.current = draft.state;
+          historyIdxRef.current = 0;
           setProject(draft.state);
           setHistory([draft.state]);
           setHistoryIdx(0);
@@ -4254,11 +4306,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       if (prevUrl && prevUrl !== nextUrl) URL.revokeObjectURL(prevUrl);
       setRelinkedVideoUrl(nextUrl);
       setIsProxyEnabled(false);
-      // A saved project restores its own V1 assets; drop clips stitched into the previous project so
-      // the restored timeline does not inherit another project's media. loadNleProjectIdb has
-      // already re-registered every videoMediaKeys blob, so this only removes stale entries.
-      clearSecondaryMediaBlobs();
+      // A saved project restores its own V1/PiP assets; drop only stale blobs from the previous
+      // project while preserving every mediaId referenced by the newly loaded project.
+      const keepIds = new Set<string>([
+        ...(nextState.mediaAssets ?? []).map((m) => m.id),
+        ...nextState.videoClips.map((c) => getClipMediaId(c)),
+      ]);
+      clearSecondaryMediaBlobs(keepIds);
     }
+    skipNextDraftRestoreRef.current = true;
+    setActiveDraftProjectKey(`proj:${nextState.projectId}`);
+    projectRef.current = nextState;
+    historyIdxRef.current = 0;
     setProject(nextState);
     setHistory([nextState]);
     setHistoryIdx(0);
@@ -4596,9 +4655,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     e.target.value = '';
     if (!f) return;
     registerMediaAssetBlob(PRIMARY_MEDIA_ID, f, f.name);
+    projectSourceFileRef.current = f;
     const nextUrl = URL.createObjectURL(f);
+    const prevPending = pendingRelinkSrcRef.current;
+    pendingRelinkSrcRef.current = nextUrl;
+    if (prevPending && prevPending !== nextUrl) {
+      URL.revokeObjectURL(prevPending);
+    }
     setRelinkedVideoUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
+      if (prev && prev !== prevPending && prev !== nextUrl) URL.revokeObjectURL(prev);
       return nextUrl;
     });
     setIsProxyEnabled(false);
@@ -4961,6 +5026,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     let dragActivated = !isMoveMode;
     let didMutate = false;
 
+    const applyDragProject = (updater: (prev: NleProjectState) => NleProjectState) => {
+      const updated = updater(projectRef.current);
+      projectRef.current = updated;
+      setProject(updated);
+    };
+
     const applyAt = (clientX: number, clientY: number) => {
       if (mode === 'playhead') {
         const ratio = Math.min(1, Math.max(0, (clientX - trackLeftPx) / trackWidthPx));
@@ -4994,7 +5065,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           const rowDelta = Math.abs(dy) < rowPitch * 0.5 ? 0 : Math.round(dy / rowPitch);
           const nextTrack = Math.max(0, Math.min(maxPipRowIndex, initRow + rowDelta));
           setActiveDragLaneHint({kind: 'video', row: nextTrack});
-          setProject((prev) => ({
+          applyDragProject((prev) => ({
             ...prev,
             videoClips: moveVideoClip2D(
               prev.videoClips,
@@ -5011,7 +5082,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           const rowDelta = Math.abs(dy) < 20 ? 0 : Math.round(dy / 34);
           const nextRow = Math.max(0, Math.min(maxTextRowIndex, initRow + rowDelta));
           setActiveDragLaneHint({kind: 'text', row: nextRow});
-          setProject((prev) => ({
+          applyDragProject((prev) => ({
             ...prev,
             textClips: moveTextClipOnTimeline(
               prev.textClips,
@@ -5026,7 +5097,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           const rowDelta = Math.abs(dy) < 20 ? 0 : Math.round(dy / 36);
           const nextRow = Math.max(0, Math.min(maxAudioRowIndex, initRow + rowDelta));
           setActiveDragLaneHint({kind: 'audio', row: nextRow});
-          setProject((prev) => ({
+          applyDragProject((prev) => ({
             ...prev,
             audioClips: moveAudioClipOnTimeline(
               prev.audioClips,
@@ -5040,7 +5111,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         } else if (mode === 'move-watermark') {
           const clampedStart = Math.max(0, snappedStart);
           const clampedEnd = Math.max(clampedStart + 0.4, clampedStart + initSpanSec);
-          setProject((prev) => ({
+          applyDragProject((prev) => ({
             ...prev,
             watermark: {
               ...(prev.watermark ?? DEFAULT_WATERMARK),
@@ -5072,7 +5143,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           mode === 'trim-left'
             ? Math.max(0, Math.min(initSourceEnd - 0.25, initSourceStart + deltaSourceSec))
             : Math.max(initSourceStart + 0.25, Math.min(maxSrcDur, initSourceEnd + deltaSourceSec));
-        setProject((prev) => ({
+        applyDragProject((prev) => ({
           ...prev,
           videoClips: trimVideoClipHandle(
             prev.videoClips,
@@ -5090,7 +5161,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             ? Math.max(0, initStartSec + deltaSec)
             : Math.max(initStartSec + 0.25, initStartSec + initSpanSec + deltaSec);
         const targetEdgeSec = snapTimelineSec(rawEdgeSec, targetId, dragCanvasDur, freeTimelineMode);
-        setProject((prev) => ({
+        applyDragProject((prev) => ({
           ...prev,
           textClips: trimTextClipHandle(
             prev.textClips,
@@ -5118,7 +5189,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             ? Math.max(0, initStartSec + deltaSec)
             : Math.max(initStartSec + 0.25, initStartSec + initSpanSec + deltaSec);
         const targetEdgeSec = snapTimelineSec(rawEdgeSec, targetId, dragCanvasDur, freeTimelineMode);
-        setProject((prev) => ({
+        applyDragProject((prev) => ({
           ...prev,
           audioClips: trimAudioClipHandle(
             prev.audioClips,
@@ -5139,7 +5210,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             freeTimelineMode
           );
           const nextStart = Math.max(0, Math.min(initEnd - 0.4, snappedStart));
-          setProject((prev) => ({
+          applyDragProject((prev) => ({
             ...prev,
             watermark: {
               ...(prev.watermark ?? DEFAULT_WATERMARK),
@@ -5156,7 +5227,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             freeTimelineMode
           );
           const nextEnd = Math.max(initStartSec + 0.4, snappedEnd);
-          setProject((prev) => ({
+          applyDragProject((prev) => ({
             ...prev,
             watermark: {
               ...(prev.watermark ?? DEFAULT_WATERMARK),
@@ -5355,11 +5426,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       setSnapCenterGuides({x: false, y: false});
       if (didMove) commitDragSnapshot();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const startTextDrag = (e: React.PointerEvent, textId: string) => {
@@ -5424,11 +5497,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       setSnapCenterGuides({x: false, y: false});
       if (didMove) commitDragSnapshot();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const startWatermarkDrag = (e: React.PointerEvent) => {
@@ -5473,81 +5548,102 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       setSnapCenterGuides({x: false, y: false});
       if (didMove) commitDragSnapshot();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
-  // Interactive On-Screen Crop Box Drag
+  // Interactive On-Screen Crop Box Drag (corners + edges + move, touch-friendly with pointer capture)
   const startCropDrag = (
     e: React.PointerEvent,
-    mode: 'move' | 'nw' | 'ne' | 'sw' | 'se'
+    mode: 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'
   ) => {
     e.preventDefault();
     e.stopPropagation();
     const stage = previewStageRef.current;
     if (!stage) return;
+    const targetEl = e.currentTarget as HTMLElement | null;
+    const pointerId = e.pointerId;
+    try {
+      targetEl?.setPointerCapture?.(pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported
+    }
     const rect = stage.getBoundingClientRect();
     const startX = e.clientX;
     const startY = e.clientY;
-    const initBox = {...project.cropBox};
+    const initBox = {...projectRef.current.cropBox};
 
     let didMove = false;
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       didMove = true;
       const dx = (ev.clientX - startX) / Math.max(1, rect.width);
       const dy = (ev.clientY - startY) / Math.max(1, rect.height);
-      const minSize = 0.18;
+      const minSize = 0.16;
       let {x, y, w, h} = initBox;
 
       if (mode === 'move') {
         x = Math.max(0, Math.min(1 - w, initBox.x + dx));
         y = Math.max(0, Math.min(1 - h, initBox.y + dy));
       } else {
-        if (mode === 'nw' || mode === 'sw') {
+        if (mode === 'nw' || mode === 'sw' || mode === 'w') {
           const maxLeft = initBox.x + initBox.w - minSize;
           const nextX = Math.max(0, Math.min(maxLeft, initBox.x + dx));
           w = initBox.w + (initBox.x - nextX);
           x = nextX;
         }
-        if (mode === 'ne' || mode === 'se') {
+        if (mode === 'ne' || mode === 'se' || mode === 'e') {
           w = Math.max(minSize, Math.min(1 - initBox.x, initBox.w + dx));
         }
-        if (mode === 'nw' || mode === 'ne') {
+        if (mode === 'nw' || mode === 'ne' || mode === 'n') {
           const maxTop = initBox.y + initBox.h - minSize;
           const nextY = Math.max(0, Math.min(maxTop, initBox.y + dy));
           h = initBox.h + (initBox.y - nextY);
           y = nextY;
         }
-        if (mode === 'sw' || mode === 'se') {
+        if (mode === 'sw' || mode === 'se' || mode === 's') {
           h = Math.max(minSize, Math.min(1 - initBox.y, initBox.h + dy));
         }
       }
 
+      const nextCrop = {
+        x: Number(x.toFixed(4)),
+        y: Number(y.toFixed(4)),
+        w: Number(w.toFixed(4)),
+        h: Number(h.toFixed(4)),
+      };
       setProject((prev) => {
         const updated = {
           ...prev,
-          cropBox: {
-            x: Number(x.toFixed(4)),
-            y: Number(y.toFixed(4)),
-            w: Number(w.toFixed(4)),
-            h: Number(h.toFixed(4)),
-          },
+          cropBox: nextCrop,
         };
         projectRef.current = updated;
         return updated;
       });
     };
 
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      try {
+        if (targetEl?.hasPointerCapture?.(pointerId)) {
+          targetEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore release errors
+      }
       if (didMove) commitDragSnapshot();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   // Real-time 5-Channel Keyframe Interpolation (zoom, opacity, posX, posY, rotation)
@@ -6283,6 +6379,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         key={realIdx}
                         type="button"
                         onClick={() => {
+                          historyIdxRef.current = realIdx;
+                          projectRef.current = snap;
                           setHistoryIdx(realIdx);
                           setProject(snap);
                           notifyStatus(tr(`Geçmiş adım #${realIdx + 1} yüklendi.`, `Restored step #${realIdx + 1}.`));
@@ -9365,7 +9463,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       onTogglePlay={togglePlay}
       onLoadedMetadata={handleLoadedMetadata}
       onTimeUpdate={handleTimeUpdate}
-      onSetPlaying={setIsPlaying}
+      onSetPlaying={(playing) => {
+        if (!playing && (suppressVideoPauseRef.current || isSpecialClockActiveRef.current)) {
+          return;
+        }
+        setIsPlaying(playing);
+      }}
       onToggleFreePositionMode={handleToggleFreePositionMode}
       onResetCanvasPosition={handleResetCanvasPosition}
       onStartVideoCanvasDrag={startVideoCanvasDrag}
@@ -9979,7 +10082,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               return;
             }
             if (actionId === 'act:mute') {
-              setProject((prev) => ({...prev, masterMuted: !prev.masterMuted}));
+              commitProject((prev) => ({...prev, masterMuted: !prev.masterMuted}));
               setActiveTab('audio');
               setIsInspectorOpen(true);
               return;
@@ -10154,7 +10257,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
       {/* Safe Unsaved-Changes Exit Confirmation Dialog */}
       {showUnsavedExitDialog && (
-        <div className="fixed inset-0 z-[95] flex items-center justify-center overflow-y-auto bg-black/75 p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] backdrop-blur-sm">
+        <div className="fixed inset-0 z-[130] flex items-center justify-center overflow-y-auto bg-black/75 p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] backdrop-blur-sm">
           <div className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#141418] p-4 shadow-2xl">
             <h3 className="text-sm font-extrabold text-white">
               {tr('Kaydedilmemiş Değişiklikler Var', 'Unsaved Changes')}

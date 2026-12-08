@@ -2,7 +2,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.47--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.49--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -43,13 +43,12 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.47` (Beta)
+## What's New in `v1.3.49` (Beta)
 
-- **Armadillo Wheel + Cascading Launcher Harmony:** Enabling Cascading Launcher no longer replaces the Video Editor's 8-tab dock or disables the Armadillo Reel; tapping the rolled-up Armadillo wheel opens Cascading Launcher only when Video Editor scope is enabled.
-- **Video Editor Linked-Audio Scissor Shortcut & Compact Sizing:** Shortened linked-audio feedback with a contextual waveform-scissor Detach Audio toolbar button, plus smaller minimum sizing controls across the Video Editor (`26px` buttons, `32px` dock height).
-- **Jitter-Free Dual-Arc Fan & Unclipped Cascading Accordion:** Stabilized Dual-Arc Fan height with zero jitter, tightened verbose video tool descriptions, and balanced mobile sheet max-height (`92dvh`) so bottom categories never clip on open.
-- **Smart Opened Wheel Design Overlay:** Shows a concise dynamic scope note when Cascading Launcher replaces only some menus, and blurs the design grid with a centered frosted notice when all classic wheels are replaced.
-- **Settings, Batch Rename & Native Save Polish:** Added top-right Select All (`ListChecks`) buttons to Download Shield and Experimental Downloader modules, modernized Batch Rename Letter Case into a 4-segment rail, refreshed tool icons (`SquareSplitHorizontal` for split), and unified native Android `Save to Folder` / `Save ZIP` labels.
+- **77-Bug Full-App Stabilization & Video Screen Crop Overhaul:** Fixed all 77 verified audit findings across Core/Navigation, Video & Audio Studio, Image/PDF/ToolFlow, and Downloader/Android Native Bridge, plus redesigned the Video Editor's on-screen crop with generous `44×44px` corner / `36px` edge touch handles, live `clipPath` preview, and full export parity.
+- **Video & Audio Studio Reliability:** Preserved secondary V1/PiP media blobs on project reload, prevented `<video onPause>` from halting gap/freeze/reverse/boomerang playback, honored single-clip mute/detach/volume/reverse on export, padded external audio on silent videos (`apad`), fixed inverted `fitMode='crop'` dimensions, and eliminated `AudioProStudio` `AudioContext`/rAF leaks.
+- **Image, PDF & Document Fixes:** Fixed Turkish/Unicode PDF watermarks with bundled `DejaVuSans.ttf`, eliminated the `PdfCanvasViewer` $O(N^2)$ thumbnail loop, preserved >60-page PDFs on organize/sign, added free-typing draft px inputs + 4096px parity in `CropEditor`, added live Before/After previews & slider+number controls across image tools, and added immediate hero image previews in `ResultView`.
+- **Android Downloader & Core Polish:** Preserved valid resumable `.morphpart` checkpoints, fixed SponsorBlock/Subtitles string passthrough, enforced HTTP 206 verification & instant socket/pool cancellation, masked `proDlDebridApiKey` in Admin exports, rendered all 13/13 Download Shield switches, and fixed `JobOverlay` re-expand + Hardware Back modal handling.
 
 ## Development Commands
 

@@ -350,14 +350,14 @@ export const LauncherDesc: React.FC<{
   className?: string;
   align?: 'left' | 'center';
   maxLines?: 1 | 2;
-}> = ({text, mode, className = '', align = 'left'}) => {
+}> = ({text, mode, className = '', align = 'left', maxLines}) => {
   const effectiveMode: ActiveLauncherLabelMode = mode === 'cloud' ? 'wrap' : mode;
   return (
     <LauncherLabel
       text={text}
       mode={effectiveMode}
       align={align}
-      maxLines={undefined}
+      maxLines={maxLines}
       className={className}
     />
   );
@@ -1292,6 +1292,42 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                   >
                     <ItemIcon className="h-3.5 w-3.5 shrink-0" style={{color: col}} />
                     <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Overflow categories (>5) in icon-only mode so every category remains reachable */}
+          {labelsHidden && categories.length > 5 && (
+            <div className={`mt-1 flex w-full flex-wrap items-center justify-center gap-1.5 border-t pt-2 ${dividerBorder}`}>
+              {categories.slice(5).map((cat) => {
+                const CatIcon = cat.icon;
+                const active = activeCat?.id === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    title={cat.label}
+                    aria-label={cat.label}
+                    onMouseEnter={() => setHoveredCaption({label: cat.label, desc: cat.subtitle})}
+                    onMouseLeave={() => setHoveredCaption(null)}
+                    onFocus={() => setHoveredCaption({label: cat.label, desc: cat.subtitle})}
+                    onClick={() => {
+                      hapticTap(10);
+                      setExpandedCatId(cat.id);
+                      setHoveredCaption(null);
+                    }}
+                    style={{borderColor: active ? cat.accent : undefined}}
+                    className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-all duration-150 ${
+                      active
+                        ? 'bg-[var(--accent)] text-white shadow-sm'
+                        : isStudio
+                          ? 'border-white/15 bg-[#1B1D26] text-white/80 hover:border-white/35'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
+                    }`}
+                  >
+                    <CatIcon className="h-4 w-4" style={active ? undefined : {color: cat.accent}} />
                   </button>
                 );
               })}

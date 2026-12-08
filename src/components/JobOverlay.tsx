@@ -810,6 +810,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [expanded, setExpanded] = useState<boolean>(false);
   const [techDetailsOpen, setTechDetailsOpen] = useState<boolean>(false);
+  const prevCollapseSignalRef = useRef(collapseSignal);
   const prevExpandSignalRef = useRef(expandSignal);
   const [capsulePos, setCapsulePos] = useState<{x: number; y: number}>(() =>
     getInitialCapsulePos(bottomRaised)
@@ -869,10 +870,16 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
   // Respond to external collapse signals (e.g., Android Back / popstate)
   useEffect(() => {
-    if (collapseSignal > 0 && isRunning && expanded) {
-      setExpanded(false);
+    if (collapseSignal !== prevCollapseSignalRef.current) {
+      prevCollapseSignalRef.current = collapseSignal;
+      if (hasTerminalDone) {
+        setExpanded(false);
+        onDismissTerminal?.();
+      } else if ((isRunning || hasTerminalFail) && expanded) {
+        setExpanded(false);
+      }
     }
-  }, [collapseSignal, isRunning, expanded]);
+  }, [collapseSignal, isRunning, hasTerminalDone, hasTerminalFail, expanded, onDismissTerminal]);
 
   // Respond to external expand signal (tapping Alt bar)
   useEffect(() => {
@@ -884,18 +891,24 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     }
   }, [expandSignal, isRunning, hasVisibleTerminal, openExpanded]);
 
-  // Escape collapses expanded modal
+  // Escape collapses expanded modal or dismisses terminal done modal
   useEffect(() => {
-    if (!expanded || (!isRunning && !hasVisibleTerminal)) return;
+    const modalOpen = hasTerminalDone || (expanded && (isRunning || hasTerminalFail));
+    if (!modalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        setExpanded(false);
+        if (hasTerminalDone) {
+          setExpanded(false);
+          onDismissTerminal?.();
+        } else {
+          setExpanded(false);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [expanded, isRunning, hasVisibleTerminal]);
+  }, [expanded, isRunning, hasTerminalDone, hasTerminalFail, onDismissTerminal]);
 
   useEffect(() => {
     if (!isRunning) {
@@ -1004,8 +1017,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   }, [isRunning, jobStep, jobTitle, jobProgress, jobMeta, lang, startedAt]);
 
   useEffect(() => {
-    onExpandedChange?.((isRunning || hasVisibleTerminal) && expanded);
-  }, [isRunning, hasVisibleTerminal, expanded, onExpandedChange]);
+    onExpandedChange?.(hasTerminalDone || ((isRunning || hasTerminalFail) && expanded));
+  }, [isRunning, hasTerminalDone, hasTerminalFail, expanded, onExpandedChange]);
 
   useEffect(() => {
     const syncBounds = () => {

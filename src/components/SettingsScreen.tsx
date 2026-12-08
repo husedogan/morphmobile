@@ -94,6 +94,7 @@ import {
   WheelSpinTriggerPref,
   detectFileKind,
   formatBytes,
+  getWheelModeForKind,
 } from '../data/models';
 import {previewUiTouchSound} from './ExperimentalFxLayer';
 import {MorphTabBar} from './MorphTabBar';
@@ -231,6 +232,8 @@ interface SettingsScreenProps {
   onPinnedChanged?: () => void;
   onShowToast?: (msg: string) => void;
   onBack?: () => void;
+  onModalCountChange?: (count: number) => void;
+  closeSignal?: number;
 }
 
 const OrientationLockIcon: React.FC<{mode: ScreenOrientationPref; className?: string}> = ({
@@ -355,6 +358,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onPinnedChanged,
   onShowToast,
   onBack,
+  onModalCountChange,
+  closeSignal = 0,
 }) => {
   const lang: Lang = prefs.lang;
   const [category, setCategory] = useState<SettingsCategory>(() => {
@@ -362,8 +367,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     try {
       const visible =
         typeof window !== 'undefined' &&
-        (window.sessionStorage.getItem('morph_exp_tab_visible_v1') === '1' ||
-          window.sessionStorage.getItem('morph_exp_unlocked_v1') === '1');
+        (window.localStorage.getItem('morph_exp_tab_visible_v1') === '1' ||
+          window.localStorage.getItem('morph_exp_unlocked_v1') === '1');
       return visible ? 'experimental' : 'appearance';
     } catch {
       return 'appearance';
@@ -511,6 +516,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [expPassFailCount, setExpPassFailCount] = useState<number>(() => readSunsetLockoutState().failedAttempts); // [SUNSET]
   const [sunsetVaultOpen, setSunsetVaultOpen] = useState(false); // [SUNSET]
   const [liveWheelPreviewStyle, setLiveWheelPreviewStyle] = useState<WheelMenuStylePref | null>(null);
+  const prevCloseSignalRef = useRef<number>(closeSignal);
   const wheelStyleHoldTimerRef = useRef<number | null>(null);
   const wheelStyleSuppressClickRef = useRef(false);
   const [expSpinDetailsOpen, setExpSpinDetailsOpen] = useState(false);
@@ -546,12 +552,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   }, [category, shieldCountdownToast]);
 
   useEffect(() => {
+    onModalCountChange?.(
+      (expGateOpen ? 1 : 0) + (sunsetVaultOpen ? 1 : 0) + (liveWheelPreviewStyle ? 1 : 0)
+    );
+  }, [expGateOpen, sunsetVaultOpen, liveWheelPreviewStyle, onModalCountChange]);
+
+  useEffect(() => {
+    if (closeSignal === prevCloseSignalRef.current) return;
+    prevCloseSignalRef.current = closeSignal;
+    if (sunsetVaultOpen) {
+      setSunsetVaultOpen(false);
+    } else if (expGateOpen) {
+      setExpGateOpen(false);
+      setExpPassInput('');
+      setExpPassError(false);
+    } else if (liveWheelPreviewStyle) {
+      setLiveWheelPreviewStyle(null);
+    }
+  }, [closeSignal, sunsetVaultOpen, expGateOpen, liveWheelPreviewStyle]);
+
+  useEffect(() => {
     return () => {
       if (shieldToastTimerRef.current !== null) {
         window.clearTimeout(shieldToastTimerRef.current);
       }
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
+      }
+      if (versionHoldTimerRef.current !== null) {
+        window.clearTimeout(versionHoldTimerRef.current);
+      }
+      if (wheelStyleHoldTimerRef.current !== null) {
+        window.clearTimeout(wheelStyleHoldTimerRef.current);
       }
     };
   }, []);
@@ -1118,7 +1150,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     ...(expUnlocked && expTabVisible
       ? [{id: 'experimental' as const, label: lang === 'tr' ? 'Deneysel' : 'Experimental', Icon: FlaskConical}]
       : []),
-    ...(adminPanelOpen && !expUnlocked
+    ...(adminPanelOpen
       ? [{id: 'admin' as const, label: lang === 'tr' ? 'Yönetici Paneli' : 'Admin Panel', Icon: Cpu}]
       : []),
     {id: 'system', label: lang === 'tr' ? 'Sistem' : 'System', Icon: Smartphone},
@@ -2552,11 +2584,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           <span>{t('WheelCustomizeOpenBtn', lang)}</span>
                           <span aria-hidden="true" className="text-[var(--muted)]">·</span>
                           <span className="text-[11px] font-bold text-[var(--accent-text)]">
-                            {prefs.wheelConfig?.mode === 'all'
-                              ? t('WheelModeAll', lang)
-                              : prefs.wheelConfig?.mode === 'pinned'
-                                ? t('WheelModePinned', lang)
-                                : t('WheelModeSmart', lang)}
+                            {(() => {
+                              const mConvert = getWheelModeForKind(prefs.wheelConfig, 'convert');
+                              const mTools = getWheelModeForKind(prefs.wheelConfig, 'tools');
+                              const mActions = getWheelModeForKind(prefs.wheelConfig, 'actions');
+                              if (mConvert === mTools && mTools === mActions) {
+                                return mTools === 'all'
+                                  ? t('WheelModeAll', lang)
+                                  : mTools === 'pinned'
+                                    ? t('WheelModePinned', lang)
+                                    : t('WheelModeSmart', lang);
+                              }
+                              return lang === 'tr' ? 'Karma' : 'Mixed';
+                            })()}
                           </span>
                         </button>
                       )}
@@ -3686,6 +3726,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     titleTr: 'Kararlılık & Kurtarma',
                     titleEn: 'Reliability & Recovery',
                   },
+                  {
+                    phase: 4 as const,
+                    titleTr: 'Ağ, Bütünlük & Yedek Zincir',
+                    titleEn: 'Network, Integrity & Fallback',
+                  },
                 ] as const
               ).map((group) => {
                 const items = DOWNLOAD_SHIELD_MODULES.filter((m) => m.phase === group.phase);
@@ -4398,7 +4443,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expDlSmartDetect === false ||
                 prefs.expDlQualitySheet === false ||
                 prefs.expDlErrorAdvisor === false ||
-                prefs.expJobFloatingDefault === false ||
+                prefs.expJobFloatingDefault ||
                 prefs.expJobDetailedMetrics ||
                 (prefs.expJobDetailLevel && prefs.expJobDetailLevel !== 'standard') ||
                 prefs.expDlShowQueueTab !== undefined ||
@@ -4461,7 +4506,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expDlSmartDetect: true,
                       expDlQualitySheet: true,
                       expDlErrorAdvisor: true,
-                      expJobFloatingDefault: true,
+                      expJobFloatingDefault: false,
                       expJobDetailedMetrics: false,
                       expJobDetailLevel: 'standard',
                       expProDownloader: false,
@@ -7051,7 +7096,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </div>
       )}
 
-      {category === 'admin' && adminPanelOpen && !expUnlocked && (
+      {category === 'admin' && adminPanelOpen && (
         <React.Suspense
           fallback={
             <div className="mt-4 flex min-h-[180px] items-center justify-center rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 text-xs text-[var(--muted)]">

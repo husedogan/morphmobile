@@ -78,9 +78,10 @@ export function removeMediaAssetBlob(mediaId: string): void {
   mediaBlobRegistry.delete(mediaId);
 }
 
-export function clearSecondaryMediaBlobs(): void {
+export function clearSecondaryMediaBlobs(keepIds?: Set<string>): void {
   for (const [id, entry] of Array.from(mediaBlobRegistry.entries())) {
     if (id === PRIMARY_MEDIA_ID) continue;
+    if (keepIds && keepIds.has(id)) continue;
     try {
       URL.revokeObjectURL(entry.objectUrl);
     } catch {

@@ -164,8 +164,8 @@ export interface MorphEnginesPlugin {
     rateLimited?: boolean;
     trimStart?: string;
     trimEnd?: string;
-    sponsorBlock?: boolean;
-    subtitles?: boolean;
+    sponsorBlock?: string | boolean;
+    subtitles?: string | boolean;
     embedChapters?: boolean;
     embedMetadata?: boolean;
   }): Promise<NativeYtDlpDownloadResult>;
@@ -208,6 +208,7 @@ export interface MorphEnginesPlugin {
     origin?: string;
     cookie?: string;
     userAgent?: string;
+    extraHeaders?: Record<string, string>;
     strictAudio?: boolean;
     processId: string;
   }): Promise<NativeNewPipeDownloadResult>;
@@ -658,21 +659,21 @@ export async function getAllEnginesStatus(prefs: Prefs): Promise<Record<Download
     },
     newpipe: {
       id: 'newpipe',
-      installed: newpipeReady,
+      installed: native && newpipeReady,
       canInstallOrUpdate: true,
       supportedOnCurrentPlatform: native,
       version: newpipeVersion,
-      ready: newpipeReady,
-      needsUpdate: !newpipeReady,
+      ready: native && newpipeReady,
+      needsUpdate: native && !newpipeReady,
     },
     ytdlp_native: {
       id: 'ytdlp_native',
-      installed: ytdlpInstalled,
+      installed: native && ytdlpInstalled,
       canInstallOrUpdate: true,
       supportedOnCurrentPlatform: native,
       version: ytdlpVersion,
-      ready: ytdlpInstalled,
-      needsUpdate: ytdlpIsBundledOrStale,
+      ready: native && ytdlpInstalled,
+      needsUpdate: native && ytdlpIsBundledOrStale,
       latestVersion: latestYtDlp ?? undefined,
     },
     cobalt: {
@@ -805,7 +806,7 @@ export async function installOrUpdateEngineModule(
 export async function resolveViaCobaltEngine(
   targetMediaUrl: string,
   mode: string,
-  quality: VideoQualityPref,
+  quality: VideoQualityPref | string,
   cobaltBaseUrl: string,
   cobaltApiKey?: string,
   signal?: AbortSignal
@@ -817,7 +818,10 @@ export async function resolveViaCobaltEngine(
     );
   }
   const normalizedBase = (/^https?:\/\//i.test(rawBase) ? rawBase : `https://${rawBase}`).replace(/\/+$/, '');
-  const vQuality = quality === 'best' ? 'max' : quality.replace(/\D+/g, '') || '720';
+  const vQuality =
+    quality === 'best'
+      ? 'max'
+      : quality.match(/(\d{3,4})p/i)?.[1] || quality.replace(/\D+/g, '') || '720';
 
   const v10Payload = {
     url: targetMediaUrl,

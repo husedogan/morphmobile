@@ -289,8 +289,9 @@ export async function saveOrDownloadBlob(
         title: safeName,
         files: [cachedUri],
       });
+      return 'saved';
     }
-    return 'saved';
+    throw new Error('Failed to save file to native storage.');
   }
 
   triggerWebDownload(blob, filename);

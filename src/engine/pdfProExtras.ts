@@ -11,7 +11,7 @@ import {
 
 let cachedUnicodeTtfBytes: Uint8Array | null = null;
 
-async function loadBundledUnicodeTtf(): Promise<Uint8Array | null> {
+export async function loadBundledUnicodeTtf(): Promise<Uint8Array | null> {
   if (cachedUnicodeTtfBytes) return cachedUnicodeTtfBytes;
   if (typeof fetch === 'undefined') return null;
   try {
@@ -141,7 +141,7 @@ export async function fillAndFlattenPdfForm(
   return new Blob([saved.buffer as ArrayBuffer], {type: 'application/pdf'});
 }
 
-function toAsciiSafePdfText(str: string): string {
+export function toAsciiSafePdfText(str: string): string {
   return str
     .replace(/ğ/g, 'g')
     .replace(/Ğ/g, 'G')
@@ -159,7 +159,7 @@ function toAsciiSafePdfText(str: string): string {
 }
 
 export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string): Promise<Blob> {
-  const doc = await PDFDocument.create();
+  let doc = await PDFDocument.create();
   doc.setTitle(docTitle || 'Morph Document');
 
   const pageW = 595.28;
@@ -239,7 +239,9 @@ export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string)
       const saved = await doc.save();
       return new Blob([saved.buffer as ArrayBuffer], {type: 'application/pdf'});
     } catch {
-      // Fall back to memory-bounded Canvas rasterization below if fontkit/TTF fails
+      // Discard any partially rendered vector pages and start with a fresh PDFDocument for fallback
+      doc = await PDFDocument.create();
+      doc.setTitle(docTitle || 'Morph Document');
     }
   }
 

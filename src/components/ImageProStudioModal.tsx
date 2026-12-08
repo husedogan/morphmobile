@@ -131,7 +131,13 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
   const [cmpFormat, setCmpFormat] = useState<'webp' | 'jpeg' | 'avif' | 'png'>('webp');
   const [cmpQuality, setCmpQuality] = useState(78);
   const [cmpMaxW, setCmpMaxW] = useState(0);
-  const [cmpPreview, setCmpPreview] = useState<{url: string; blob: Blob; size: number; mime: string} | null>(null);
+  const [cmpPreview, setCmpPreview] = useState<{
+    url: string;
+    blob: Blob;
+    size: number;
+    mime: string;
+    key: string;
+  } | null>(null);
 
   // Tab 2: Target KB
   const [targetKb, setTargetKb] = useState(500);
@@ -213,10 +219,20 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
+  // Invalidate cached results when their parameters change
+  useEffect(() => {
+    setTargetResult(null);
+  }, [targetKb, targetFmt]);
+
+  useEffect(() => {
+    setBgBlob(null);
+  }, [bgTol, bgFeather, bgMode]);
+
   // Debounced live compression preview
   useEffect(() => {
     if (!open || !file || tab !== 'compare') return;
     let cancelled = false;
+    const renderKey = `${cmpFormat}:${cmpQuality}:${cmpMaxW}`;
     const timer = window.setTimeout(async () => {
       try {
         const res = await renderLiveImagePreview(file, cmpFormat, cmpQuality / 100, cmpMaxW);
@@ -224,7 +240,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
         const url = URL.createObjectURL(res.blob);
         if (cmpPreviewUrlRef.current) URL.revokeObjectURL(cmpPreviewUrlRef.current);
         cmpPreviewUrlRef.current = url;
-        setCmpPreview({url, blob: res.blob, size: res.blob.size, mime: res.mime});
+        setCmpPreview({url, blob: res.blob, size: res.blob.size, mime: res.mime, key: renderKey});
       } catch {
         // ignore
       }
@@ -241,6 +257,14 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
     try {
       const res = await compressImageToTargetKb(file, targetKb, targetFmt);
       setTargetResult({blob: res.blob, quality: res.qualityUsed, scale: res.scaleUsed, ext: res.ext});
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Hedef boyut sıkıştırma başarısız oldu.'
+            : 'Target KB compression failed.'
+      );
     } finally {
       setBusy(false);
     }
@@ -256,6 +280,14 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
       bgPreviewUrlRef.current = nextUrl;
       setBgBlob(blob);
       setBgPreviewUrl(nextUrl);
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Arka plan silme başarısız oldu.'
+            : 'Background removal failed.'
+      );
     } finally {
       setBusy(false);
     }
@@ -275,8 +307,11 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
     setBusy(true);
     try {
       if (tab === 'compare') {
+        const currentKey = `${cmpFormat}:${cmpQuality}:${cmpMaxW}`;
         const preview =
-          cmpPreview ?? (await renderLiveImagePreview(file, cmpFormat, cmpQuality / 100, cmpMaxW));
+          cmpPreview && cmpPreview.key === currentKey
+            ? cmpPreview
+            : await renderLiveImagePreview(file, cmpFormat, cmpQuality / 100, cmpMaxW);
         const ext = extFromMime(preview.blob.type || preview.mime, cmpFormat);
         onExportBlob(preview.blob, `${stem}_q${cmpQuality}.${ext}`, isTr ? 'Canlı Sıkıştırma' : 'Live Compare Compress');
         onClose();
@@ -300,6 +335,14 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
         }
         onClose();
       }
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Görsel dışa aktarılırken hata oluştu.'
+            : 'Failed to export image.'
+      );
     } finally {
       setBusy(false);
     }

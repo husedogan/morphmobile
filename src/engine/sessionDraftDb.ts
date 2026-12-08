@@ -55,13 +55,17 @@ function openDraftDb(): Promise<IDBDatabase> {
 export async function clearSessionDraft(): Promise<void> {
   try {
     const db = await openDraftDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(DRAFT_STORE, 'readwrite');
-      tx.objectStore(DRAFT_STORE).delete(ACTIVE_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(DRAFT_STORE, 'readwrite');
+        tx.objectStore(DRAFT_STORE).delete(ACTIVE_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('Draft clear failed'));
+        tx.onabort = () => reject(tx.error || new Error('Draft clear aborted'));
+      });
+    } finally {
+      db.close();
+    }
   } catch {
     // Ignore storage errors (private mode / quota)
   }
@@ -116,13 +120,17 @@ export async function saveSessionDraft(files: PickedFile[]): Promise<void> {
       savedAt: Date.now(),
       files: eligible,
     };
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(DRAFT_STORE, 'readwrite');
-      tx.objectStore(DRAFT_STORE).put(record);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(DRAFT_STORE, 'readwrite');
+        tx.objectStore(DRAFT_STORE).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('Draft save failed'));
+        tx.onabort = () => reject(tx.error || new Error('Draft save aborted'));
+      });
+    } finally {
+      db.close();
+    }
   } catch {
     // Ignore quota or transient IDB errors
   }
@@ -131,13 +139,19 @@ export async function saveSessionDraft(files: PickedFile[]): Promise<void> {
 export async function loadSessionDraft(): Promise<{savedAt: number; files: PickedFile[]} | null> {
   try {
     const db = await openDraftDb();
-    const record = await new Promise<PersistedSessionDraft | undefined>((resolve, reject) => {
-      const tx = db.transaction(DRAFT_STORE, 'readonly');
-      const req = tx.objectStore(DRAFT_STORE).get(ACTIVE_KEY);
-      req.onsuccess = () => resolve(req.result as PersistedSessionDraft | undefined);
-      req.onerror = () => reject(req.error);
-    });
-    db.close();
+    let record: PersistedSessionDraft | undefined;
+    try {
+      record = await new Promise<PersistedSessionDraft | undefined>((resolve, reject) => {
+        const tx = db.transaction(DRAFT_STORE, 'readonly');
+        const req = tx.objectStore(DRAFT_STORE).get(ACTIVE_KEY);
+        req.onsuccess = () => resolve(req.result as PersistedSessionDraft | undefined);
+        req.onerror = () => reject(req.error || new Error('Draft load failed'));
+        tx.onerror = () => reject(tx.error || new Error('Draft load failed'));
+        tx.onabort = () => reject(tx.error || new Error('Draft load aborted'));
+      });
+    } finally {
+      db.close();
+    }
     if (!record || !Array.isArray(record.files) || record.files.length === 0) {
       return null;
     }
@@ -184,13 +198,17 @@ export async function saveActiveNleDraft(
       savedAt: Date.now(),
       state,
     };
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(DRAFT_STORE, 'readwrite');
-      tx.objectStore(DRAFT_STORE).put(record);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(DRAFT_STORE, 'readwrite');
+        tx.objectStore(DRAFT_STORE).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('NLE draft save failed'));
+        tx.onabort = () => reject(tx.error || new Error('NLE draft save aborted'));
+      });
+    } finally {
+      db.close();
+    }
   } catch {
     // Ignore quota or transient IDB errors
   }
@@ -202,13 +220,19 @@ export async function loadActiveNleDraft(
   if (!sourceKey) return null;
   try {
     const db = await openDraftDb();
-    const record = await new Promise<PersistedNleDraft | undefined>((resolve, reject) => {
-      const tx = db.transaction(DRAFT_STORE, 'readonly');
-      const req = tx.objectStore(DRAFT_STORE).get(ACTIVE_NLE_KEY);
-      req.onsuccess = () => resolve(req.result as PersistedNleDraft | undefined);
-      req.onerror = () => reject(req.error);
-    });
-    db.close();
+    let record: PersistedNleDraft | undefined;
+    try {
+      record = await new Promise<PersistedNleDraft | undefined>((resolve, reject) => {
+        const tx = db.transaction(DRAFT_STORE, 'readonly');
+        const req = tx.objectStore(DRAFT_STORE).get(ACTIVE_NLE_KEY);
+        req.onsuccess = () => resolve(req.result as PersistedNleDraft | undefined);
+        req.onerror = () => reject(req.error || new Error('NLE draft load failed'));
+        tx.onerror = () => reject(tx.error || new Error('NLE draft load failed'));
+        tx.onabort = () => reject(tx.error || new Error('NLE draft load aborted'));
+      });
+    } finally {
+      db.close();
+    }
     if (!record || record.sourceKey !== sourceKey || !record.state) return null;
     if (Date.now() - (record.savedAt || 0) > NLE_DRAFT_MAX_AGE_MS) return null;
     return {savedAt: record.savedAt, state: record.state};
@@ -220,13 +244,17 @@ export async function loadActiveNleDraft(
 export async function clearActiveNleDraft(): Promise<void> {
   try {
     const db = await openDraftDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(DRAFT_STORE, 'readwrite');
-      tx.objectStore(DRAFT_STORE).delete(ACTIVE_NLE_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(DRAFT_STORE, 'readwrite');
+        tx.objectStore(DRAFT_STORE).delete(ACTIVE_NLE_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('NLE draft clear failed'));
+        tx.onabort = () => reject(tx.error || new Error('NLE draft clear aborted'));
+      });
+    } finally {
+      db.close();
+    }
   } catch {
     // Ignore storage errors
   }

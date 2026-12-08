@@ -1,4 +1,5 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {Capacitor} from '@capacitor/core';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -316,6 +317,10 @@ export default function App() {
   const [showFileActions, setShowFileActions] = useState(false);
   const [libraryOverlayCount, setLibraryOverlayCount] = useState(0);
   const [libraryCloseSignal, setLibraryCloseSignal] = useState(0);
+  const [settingsOverlayCount, setSettingsOverlayCount] = useState(0);
+  const [settingsCloseSignal, setSettingsCloseSignal] = useState(0);
+  const [resultPreviewOpen, setResultPreviewOpen] = useState(false);
+  const [resultPreviewCloseSignal, setResultPreviewCloseSignal] = useState(0);
   const [previewTarget, setPreviewTarget] = useState<PickedFile | null>(null);
   const [sourcePreviewUrl, setSourcePreviewUrl] = useState<string | null>(null);
   const [sourcePreviewText, setSourcePreviewText] = useState<string | null>(null);
@@ -791,8 +796,9 @@ export default function App() {
   const overlayDepth =
     (tab !== 'studio' ? 1 : 0) +
     (toolMode ? 1 : 0) +
-    (job.status === 'running' && jobOverlayExpanded ? 1 : 0) +
+    (jobOverlayExpanded ? 1 : 0) +
     (job.status === 'done' || job.status === 'failed' ? 1 : 0) +
+    (job.status === 'done' && resultPreviewOpen ? 1 : 0) +
     (wheelKind ? 1 : 0) +
     (showTerminal ? 1 : 0) +
     (audioStudioModal.open ? 1 : 0) +
@@ -804,14 +810,24 @@ export default function App() {
     (customizeModal.open ? 1 : 0) +
     (showMainWheelCustomize ? 1 : 0) +
     (previewTarget ? 1 : 0) +
-    (tab === 'library' ? libraryOverlayCount : 0);
+    (tab === 'library' ? libraryOverlayCount : 0) +
+    (tab === 'settings' ? settingsOverlayCount : 0);
   const pushedHistoryDepthRef = useRef(0);
 
   useEffect(() => {
     if (tab !== 'library' && libraryOverlayCount !== 0) {
       setLibraryOverlayCount(0);
     }
-  }, [tab, libraryOverlayCount]);
+    if (tab !== 'settings' && settingsOverlayCount !== 0) {
+      setSettingsOverlayCount(0);
+    }
+  }, [tab, libraryOverlayCount, settingsOverlayCount]);
+
+  useEffect(() => {
+    if (job.status !== 'done' && resultPreviewOpen) {
+      setResultPreviewOpen(false);
+    }
+  }, [job.status, resultPreviewOpen]);
 
   useEffect(() => {
     if (overlayDepth > pushedHistoryDepthRef.current) {
@@ -880,12 +896,16 @@ export default function App() {
         setShowFileActions(false);
         return;
       }
-      if (job.status === 'running' && jobOverlayExpanded) {
+      if (jobOverlayExpanded) {
         setCollapseJobSignal((n) => n + 1);
         return;
       }
       if (wheelKind) {
         setWheelKind(null);
+        return;
+      }
+      if (job.status === 'done' && resultPreviewOpen) {
+        setResultPreviewCloseSignal((n) => n + 1);
         return;
       }
       if (job.status === 'done') {
@@ -907,6 +927,10 @@ export default function App() {
       }
       if (tab === 'library' && libraryOverlayCount > 0) {
         setLibraryCloseSignal((n) => n + 1);
+        return;
+      }
+      if (tab === 'settings' && settingsOverlayCount > 0) {
+        setSettingsCloseSignal((n) => n + 1);
         return;
       }
       if (tab !== 'studio') {
@@ -940,44 +964,56 @@ export default function App() {
     showFileActions,
     jobOverlayExpanded,
     wheelKind,
+    resultPreviewOpen,
     job.status,
     toolMode,
     libraryOverlayCount,
+    settingsOverlayCount,
     tab,
     resetNavigationFlow,
   ]);
 
-  // Keep screen awake during active encoding/downloading jobs and notify if completed in background
+  // Keep screen awake during active encoding/downloading jobs and notify once when completed
+  const jobStatus = job.status;
+  const doneResultRef = useRef<ExportResult | null>(null);
+  if (job.status === 'done') {
+    doneResultRef.current = job.result;
+  }
+  const langRef = useRef(lang);
+  langRef.current = lang;
+
   useEffect(() => {
-    if (job.status === 'running') {
-      if (!jobPaused) {
-        jobStartedAtRef.current = Date.now();
-        setJobElapsedSec(0);
+    if (jobStatus !== 'running') return;
+    if (!jobPausedRef.current) {
+      jobStartedAtRef.current = Date.now();
+      setJobElapsedSec(0);
+    }
+    const tickId = window.setInterval(() => {
+      if (!jobPausedRef.current) {
+        setJobElapsedSec(Math.max(0, Math.round((Date.now() - jobStartedAtRef.current) / 1000)));
       }
-      const tickId = window.setInterval(() => {
-        if (!jobPausedRef.current) {
-          setJobElapsedSec(Math.max(0, Math.round((Date.now() - jobStartedAtRef.current) / 1000)));
-        }
-      }, 500);
-      let active = true;
-      let releaseFn: (() => void) | null = null;
-      acquireJobWakeLock().then((fn) => {
-        if (!active) {
-          fn?.();
-        } else {
-          releaseFn = fn;
-        }
-      });
-      return () => {
-        window.clearInterval(tickId);
-        active = false;
-        releaseFn?.();
-      };
+    }, 500);
+    let active = true;
+    let releaseFn: (() => void) | null = null;
+    acquireJobWakeLock().then((fn) => {
+      if (!active) {
+        fn?.();
+      } else {
+        releaseFn = fn;
+      }
+    });
+    return () => {
+      window.clearInterval(tickId);
+      active = false;
+      releaseFn?.();
+    };
+  }, [jobStatus]);
+
+  useEffect(() => {
+    if (jobStatus === 'done' && doneResultRef.current) {
+      notifyJobCompleted('Morph', `${doneResultRef.current.tool} · ${t('JobDoneTitle', langRef.current)}`);
     }
-    if (job.status === 'done') {
-      notifyJobCompleted('Morph', `${job.result.tool} · ${t('JobDoneTitle', lang)}`);
-    }
-  }, [job, jobPaused, lang]);
+  }, [jobStatus]);
 
   // Safety 3-second auto-dismiss when clouds are revealed on touch/focus
   useEffect(() => {
@@ -1051,19 +1087,29 @@ export default function App() {
   );
 
   const openDownloadNoticeResult = useCallback(() => {
-    setDownloadReadyNotice((cur) => {
-      if (!cur) return null;
-      setShowTerminal(false);
-      setAudioStudioModal((p) => ({...p, open: false}));
-      setImageProModal((p) => ({...p, open: false}));
-      setPdfArchiveModal((p) => ({...p, open: false}));
-      setShowManageTools(false);
-      setShowFileActions(false);
-      setWheelKind(null);
-      setJob({status: 'done', result: cur.result});
-      return null;
-    });
-  }, []);
+    if (!downloadReadyNotice) return;
+    const result = downloadReadyNotice.result;
+    setDownloadReadyNotice(null);
+    setShowTerminal(false);
+    setAudioStudioModal((p) => ({...p, open: false}));
+    setImageProModal((p) => ({...p, open: false}));
+    setPdfArchiveModal((p) => ({...p, open: false}));
+    setDocViewerModal((p) => ({...p, open: false}));
+    if (previewTarget) {
+      if (sourcePreviewUrl && !previewTarget.previewUrl) {
+        URL.revokeObjectURL(sourcePreviewUrl);
+      }
+      setPreviewTarget(null);
+      setSourcePreviewUrl(null);
+      setSourcePreviewText(null);
+    }
+    setShowMainWheelCustomize(false);
+    setCustomizeModal((m) => ({...m, open: false}));
+    setShowManageTools(false);
+    setShowFileActions(false);
+    setWheelKind(null);
+    setJob({status: 'done', result});
+  }, [downloadReadyNotice, previewTarget, sourcePreviewUrl]);
 
   const triggerUpdateDownload = useCallback(
     async (info: GithubUpdateInfo | null) => {
@@ -1329,7 +1375,7 @@ export default function App() {
         setJob({status: 'failed', message});
       }
     },
-    [files, lang]
+    [files, lang, prefs.expJobFloatingDefault]
   );
 
   const pollAndFinishServerJob = useCallback(
@@ -1417,6 +1463,7 @@ export default function App() {
         canCancel: true,
       });
 
+      let transientPicked: PickedFile | null = null;
       try {
         if (serverReady && tool.id !== 'video_studio') {
           const jobId = await submitServerJob(
@@ -1441,10 +1488,11 @@ export default function App() {
               }
             : options;
 
+        transientPicked = sourceFile ? buildPickedFile(sourceFile) : null;
         const result = await runEmbeddedMediaTool(
           tool,
           title,
-          sourceFile ? [buildPickedFile(sourceFile)] : files,
+          transientPicked ? [transientPicked] : files,
           effectiveOptions,
           (progress, step) => {
             if (!ctrl.signal.aborted) {
@@ -1486,6 +1534,10 @@ export default function App() {
           status: 'failed',
           message: errorText(err, t('ProcessFailed', lang)),
         });
+      } finally {
+        if (transientPicked?.previewUrl) {
+          URL.revokeObjectURL(transientPicked.previewUrl);
+        }
       }
     },
     [
@@ -1493,6 +1545,7 @@ export default function App() {
       lang,
       prefs.expExportOverlapNormalVideo,
       prefs.expExportPipAudio,
+      prefs.expJobFloatingDefault,
       prefs.serverToken,
       prefs.serverUrl,
       pollAndFinishServerJob,
@@ -1617,6 +1670,34 @@ export default function App() {
             : {}),
         };
 
+        let parsedExtraHeaders: Record<string, string> | undefined;
+        if (options.extraHeaders) {
+          try {
+            const rawHeaders = JSON.parse(options.extraHeaders) as unknown;
+            if (rawHeaders && typeof rawHeaders === 'object' && !Array.isArray(rawHeaders)) {
+              const clean: Record<string, string> = {};
+              for (const [k, v] of Object.entries(rawHeaders as Record<string, unknown>)) {
+                if (typeof v === 'string' && k.trim() && v.trim()) {
+                  clean[k.trim()] = v.trim();
+                }
+              }
+              if (Object.keys(clean).length > 0) parsedExtraHeaders = clean;
+            }
+          } catch {
+            // Ignore malformed extraHeaders JSON
+          }
+        }
+        const rawSponsorBlock = options.sponsorBlock?.trim();
+        const sponsorBlockOpt =
+          rawSponsorBlock && rawSponsorBlock !== '0' && rawSponsorBlock !== 'false'
+            ? rawSponsorBlock
+            : undefined;
+        const rawSubtitles = options.subtitles?.trim();
+        const subtitlesOpt =
+          rawSubtitles && rawSubtitles !== 'off' && rawSubtitles !== '0' && rawSubtitles !== 'false'
+            ? rawSubtitles
+            : undefined;
+
         let fallbackNotice = '';
         const item = await downloadBuiltInLink(
           url,
@@ -1665,6 +1746,7 @@ export default function App() {
             origin: options.origin,
             cookie: options.cookie || options.cookies,
             userAgent: options.userAgent,
+            extraHeaders: parsedExtraHeaders,
             audioUrl: options.audioUrl,
             pairedAudioUrl: options.pairedAudioUrl,
             hlsMux: options.hlsMux !== '0',
@@ -1674,8 +1756,8 @@ export default function App() {
             requestedQuality: options.quality || undefined,
             trimStart: options.trimStart,
             trimEnd: options.trimEnd,
-            sponsorBlock: Boolean(options.sponsorBlock),
-            subtitles: Boolean(options.subtitles && options.subtitles !== 'off'),
+            sponsorBlock: sponsorBlockOpt as unknown as boolean,
+            subtitles: subtitlesOpt as unknown as boolean,
             embedChapters: options.embedChapters === '1',
             embedMetadata: options.embedMetadata === '1',
           }
@@ -1875,34 +1957,70 @@ export default function App() {
   // Item 23: Chain finished ExportItems directly back into Studio or a Pro Studio
   const handleChainExportItems = useCallback(
     (items: ExportItem[], target: 'studio' | 'audio_studio' | 'image_pro' | 'pdf_pro' | 'video_editor' = 'studio') => {
-      const valid = items.filter((i) => i.blob && i.blob.size > 0);
-      if (valid.length === 0) return false;
-      const converted = valid.map((i) => new File([i.blob], i.name, {type: i.mime || i.blob.type}));
-      clearFiles();
-      addFiles(converted);
-      setJob({status: 'idle'});
-      resetNavigationFlow();
-
-      if (target === 'audio_studio') {
-        const firstAudio = converted[0];
-        setAudioStudioModal({open: true, tab: 'waveform', file: firstAudio});
-      } else if (target === 'image_pro') {
-        const firstImg = converted[0];
-        setImageProModal({open: true, tab: 'compare', file: firstImg});
-      } else if (target === 'pdf_pro') {
-        const isZip = /\.zip$/i.test(converted[0].name);
-        setPdfArchiveModal({open: true, tab: isZip ? 'archive' : 'pdf_organize'});
-      } else if (target === 'video_editor') {
-        const videoStudioDef = SERVER_TOOLS.find((s) => s.id === 'video_studio') ?? null;
-        if (videoStudioDef) openToolMode('tools', {serverTool: videoStudioDef});
-      } else {
-        setTab('studio');
-      }
-      showToast(
-        lang === 'tr'
-          ? `${converted.length} çıktı yeni işlem için aktarıldı`
-          : `Chained ${converted.length} output(s) to next tool`
+      const chainable = items.filter(
+        (i) => (i.blob && i.blob.size > 0) || (Boolean(i.nativeUri) && isNativeApp())
       );
+      if (chainable.length === 0) return false;
+
+      const applyConverted = (converted: File[]) => {
+        if (converted.length === 0) {
+          showToast(lang === 'tr' ? 'Dosya okunamadı.' : 'Could not read file.');
+          return;
+        }
+        clearFiles();
+        addFiles(converted);
+        setJob({status: 'idle'});
+        resetNavigationFlow();
+
+        if (target === 'audio_studio') {
+          const firstAudio = converted[0];
+          setAudioStudioModal({open: true, tab: 'waveform', file: firstAudio});
+        } else if (target === 'image_pro') {
+          const firstImg = converted[0];
+          setImageProModal({open: true, tab: 'compare', file: firstImg});
+        } else if (target === 'pdf_pro') {
+          const isZip = /\.zip$/i.test(converted[0].name);
+          setPdfArchiveModal({open: true, tab: isZip ? 'archive' : 'pdf_organize'});
+        } else if (target === 'video_editor') {
+          const videoStudioDef = SERVER_TOOLS.find((s) => s.id === 'video_studio') ?? null;
+          if (videoStudioDef) openToolMode('tools', {serverTool: videoStudioDef});
+        } else {
+          setTab('studio');
+        }
+        showToast(
+          lang === 'tr'
+            ? `${converted.length} çıktı yeni işlem için aktarıldı`
+            : `Chained ${converted.length} output(s) to next tool`
+        );
+      };
+
+      const needsNativeRead = chainable.some((i) => !i.blob || i.blob.size === 0);
+      if (!needsNativeRead) {
+        const converted = chainable.map((i) => new File([i.blob], i.name, {type: i.mime || i.blob.type}));
+        applyConverted(converted);
+        return true;
+      }
+
+      void (async () => {
+        const converted: File[] = [];
+        for (const i of chainable) {
+          if (i.blob && i.blob.size > 0) {
+            converted.push(new File([i.blob], i.name, {type: i.mime || i.blob.type}));
+          } else if (i.nativeUri && isNativeApp()) {
+            try {
+              const resp = await fetch(Capacitor.convertFileSrc(i.nativeUri));
+              if (!resp.ok) continue;
+              const blob = await resp.blob();
+              if (blob.size > 0) {
+                converted.push(new File([blob], i.name, {type: i.mime || blob.type || 'application/octet-stream'}));
+              }
+            } catch {
+              // Skip unreadable native item
+            }
+          }
+        }
+        applyConverted(converted);
+      })();
       return true;
     },
     [addFiles, clearFiles, lang, openToolMode, resetNavigationFlow, showToast]
@@ -2340,8 +2458,10 @@ export default function App() {
         const cappedPinned = wheelConfig.pinnedTools
           .filter((id) => allCatalogMap.has(id))
           .slice(0, maxWheelSlices);
-        // B4 · C4: Pinned items always render brightly (no passive/hatched rendering)
-        const pinnedSlices = cappedPinned.map((id) => ({...allCatalogMap.get(id)!, disabled: false}));
+        const pinnedSlices = cappedPinned.map((id) => ({
+          ...allCatalogMap.get(id)!,
+          disabled: !compatibleSet.has(id),
+        }));
         const hasMoreCompatible = Array.from(compatibleSet).some(
           (id) => !cappedPinned.includes(id)
         );
@@ -3171,7 +3291,10 @@ export default function App() {
     }
     if (id.startsWith('server:')) {
       const serverId = id.slice(7);
-      const found = serverToolsForSelection(files).find((s) => s.id === serverId) ?? null;
+      const found =
+        serverToolsForSelection(files).find((s) => s.id === serverId) ??
+        SERVER_TOOLS.find((s) => s.id === serverId) ??
+        null;
       openToolMode('tools', {serverTool: found});
       return;
     }
@@ -3299,6 +3422,10 @@ export default function App() {
           const raw = e.target.files?.[0];
           if (raw) {
             const picked = buildPickedFile(raw);
+            if (picked.previewUrl) {
+              URL.revokeObjectURL(picked.previewUrl);
+              picked.previewUrl = undefined;
+            }
             addFiles([raw]);
             void handleOpenSourcePreview(picked);
           }
@@ -3505,6 +3632,8 @@ export default function App() {
             onDownloadItem={handleSaveOrDownload}
             onShareItem={handleShareItem}
             onDownloadAll={() => handleDownloadAll(job.result.items)}
+            onPreviewOpenChange={setResultPreviewOpen}
+            closePreviewSignal={resultPreviewCloseSignal}
             onOpenLibrary={() => {
               setJob({status: 'idle'});
               resetNavigationFlow();
@@ -3669,22 +3798,44 @@ export default function App() {
             onClearAll={handleClearLibrary}
             onShowToast={showToast}
             onOpenArchivePreview={(item) => {
-              if (!item.blob || item.blob.size === 0) return;
-              const zFile =
-                item.blob instanceof File
-                  ? item.blob
-                  : new File([item.blob], item.name, {type: item.mime || 'application/zip'});
-              setPdfArchiveModal({open: true, tab: 'archive', initialZipFile: zFile});
+              void (async () => {
+                let blob: Blob | null = item.blob && item.blob.size > 0 ? item.blob : null;
+                if (!blob && item.nativeUri && isNativeApp()) {
+                  try {
+                    const resp = await fetch(Capacitor.convertFileSrc(item.nativeUri));
+                    if (resp.ok) blob = await resp.blob();
+                  } catch {
+                    blob = null;
+                  }
+                }
+                if (!blob || blob.size === 0) return;
+                const zFile =
+                  blob instanceof File
+                    ? blob
+                    : new File([blob], item.name, {type: item.mime || 'application/zip'});
+                setPdfArchiveModal({open: true, tab: 'archive', initialZipFile: zFile});
+              })();
             }}
             onOpenDocumentPreview={(item) => {
-              if (!item.blob || item.blob.size === 0) return;
-              setDocViewerModal({
-                open: true,
-                file: item.blob,
-                name: item.name,
-                size: item.size,
-                mime: item.mime,
-              });
+              void (async () => {
+                let blob: Blob | null = item.blob && item.blob.size > 0 ? item.blob : null;
+                if (!blob && item.nativeUri && isNativeApp()) {
+                  try {
+                    const resp = await fetch(Capacitor.convertFileSrc(item.nativeUri));
+                    if (resp.ok) blob = await resp.blob();
+                  } catch {
+                    blob = null;
+                  }
+                }
+                if (!blob || blob.size === 0) return;
+                setDocViewerModal({
+                  open: true,
+                  file: blob,
+                  name: item.name,
+                  size: item.size || blob.size,
+                  mime: item.mime,
+                });
+              })();
             }}
             onModalCountChange={setLibraryOverlayCount}
             closeSignal={libraryCloseSignal}
@@ -3713,6 +3864,8 @@ export default function App() {
             onPinnedChanged={() => setPinnedTools(loadPinnedTools())}
             onShowToast={showToast}
             onBack={() => setTab('studio')}
+            onModalCountChange={setSettingsOverlayCount}
+            closeSignal={settingsCloseSignal}
           />
         ) : (
           <>

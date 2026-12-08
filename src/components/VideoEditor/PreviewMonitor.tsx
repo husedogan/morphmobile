@@ -131,7 +131,10 @@ interface PreviewMonitorProps {
   onResetCanvasPosition?: () => void;
   onStartVideoCanvasDrag?: (e: React.PointerEvent) => void;
   onStartTextDrag?: (e: React.PointerEvent, textId: string) => void;
-  onStartCropDrag: (e: React.PointerEvent, handle: 'move' | 'nw' | 'ne' | 'sw' | 'se') => void;
+  onStartCropDrag: (
+    e: React.PointerEvent,
+    handle: 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'
+  ) => void;
   onStartPipDrag: (e: React.PointerEvent, clipId: string) => void;
   onStartWatermarkDrag: (e: React.PointerEvent) => void;
   onChangeSplitComparePct: (pct: number) => void;
@@ -362,10 +365,21 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           100) *
         evaluatedTransition.opacityMultiplier;
 
+  const hasCustomCropBox =
+    project.cropBox.w < 0.992 ||
+    project.cropBox.h < 0.992 ||
+    project.cropBox.x > 0.008 ||
+    project.cropBox.y > 0.008;
+
+  const customCropClipPath =
+    !compareOriginal && !isCropTabActive && hasCustomCropBox
+      ? `inset(${(project.cropBox.y * 100).toFixed(2)}% ${(Math.max(0, 1 - project.cropBox.x - project.cropBox.w) * 100).toFixed(2)}% ${(Math.max(0, 1 - project.cropBox.y - project.cropBox.h) * 100).toFixed(2)}% ${(project.cropBox.x * 100).toFixed(2)}%)`
+      : undefined;
+
   const stageSize = useStageSize(previewStageRef);
   // Export canvas: `shortEdge * sizeFactor` with a hard 18px floor. Mirror it on the stage so the
   // preview matches the burned-in caption (min 18 screen px keeps it readable on very small stages).
-  const stageShortEdge = Math.max(stageSize.w, stageSize.h);
+  const stageShortEdge = Math.min(stageSize.w, stageSize.h);
 
   const startSplitHandleDrag = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -382,9 +396,11 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const renderWatermarkMarkContent = (forTile = false) => {
@@ -465,6 +481,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 el.currentTime = main.currentTime;
               }
               if (el && main) {
+                if (el.playbackRate !== main.playbackRate) {
+                  el.playbackRate = main.playbackRate;
+                }
                 if (!main.paused && el.paused) void el.play().catch(() => {});
                 else if (main.paused && !el.paused) el.pause();
               }
@@ -546,7 +565,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                       ? 'circle(42% at 50% 50%)'
                       : project.vfx.maskShape === 'rect'
                         ? 'inset(10% 10% 10% 10% round 16px)'
-                        : undefined),
+                        : customCropClipPath),
                 }}
                 className={`morph-nle-video h-full w-full bg-black object-contain transition-transform duration-100 ${
                   freePositionMode ? 'pointer-events-none' : 'cursor-pointer'
@@ -572,6 +591,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                         el.currentTime = main.currentTime;
                       }
                       if (el && main) {
+                        if (el.playbackRate !== main.playbackRate) {
+                          el.playbackRate = main.playbackRate;
+                        }
                         if (!main.paused && el.paused) void el.play().catch(() => {});
                         else if (main.paused && !el.paused) el.pause();
                       }
@@ -580,6 +602,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                       opacity: v1Opacity,
                       filter: cssFilter,
                       transform: `${previewTransform} scaleX(-1)`,
+                      clipPath: customCropClipPath,
                     }}
                     className="morph-nle-video h-full w-full bg-black object-contain"
                   />
@@ -804,12 +827,12 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             </div>
           )}
 
-          {/* Interactive 8-handle / Corner Crop Box */}
+          {/* Interactive 8-handle / Corner & Edge Crop Box */}
           {isCropTabActive && !compareOriginal && (
             // Dim only the area AROUND the crop frame. A 9999px box-shadow on the frame itself leaks
             // past the clipped stage and paints a translucent black layer over the whole editor
             // (and, in the vertical-flow layout, on top of its own preview video).
-            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            <div className="pointer-events-none absolute inset-0 z-25 overflow-hidden">
               <div
                 aria-hidden
                 className="pointer-events-none absolute"
@@ -862,24 +885,83 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   width: `${project.cropBox.w * 100}%`,
                   height: `${project.cropBox.h * 100}%`,
                 }}
-                className="pointer-events-auto absolute cursor-move border-[1.5px] border-[#F43F5E]"
+                className="pointer-events-auto absolute cursor-move touch-none select-none border-[1.5px] border-[#F43F5E]"
               >
+                {/* Edge hit-zones (generous mobile-friendly 36px touch zones with slim visual pills) */}
                 <div
-                  onPointerDown={(e) => onStartCropDrag(e, 'nw')}
-                  className="absolute -left-2 -top-2 h-4 w-4 cursor-nwse-resize rounded-xs border-2 border-white bg-[#F43F5E]"
-                />
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onStartCropDrag(e, 'n');
+                  }}
+                  className="absolute inset-x-10 -top-2 z-10 flex h-9 cursor-ns-resize touch-none items-start justify-center pt-1.5"
+                >
+                  <span className="h-1 w-8 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.85)] ring-1 ring-[#F43F5E]/80" />
+                </div>
                 <div
-                  onPointerDown={(e) => onStartCropDrag(e, 'ne')}
-                  className="absolute -right-2 -top-2 h-4 w-4 cursor-nesw-resize rounded-xs border-2 border-white bg-[#F43F5E]"
-                />
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onStartCropDrag(e, 's');
+                  }}
+                  className="absolute inset-x-10 -bottom-2 z-10 flex h-9 cursor-ns-resize touch-none items-end justify-center pb-1.5"
+                >
+                  <span className="h-1 w-8 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.85)] ring-1 ring-[#F43F5E]/80" />
+                </div>
                 <div
-                  onPointerDown={(e) => onStartCropDrag(e, 'sw')}
-                  className="absolute -bottom-2 -left-2 h-4 w-4 cursor-nesw-resize rounded-xs border-2 border-white bg-[#F43F5E]"
-                />
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onStartCropDrag(e, 'w');
+                  }}
+                  className="absolute inset-y-10 -left-2 z-10 flex w-9 cursor-ew-resize touch-none items-center justify-start pl-1.5"
+                >
+                  <span className="h-8 w-1 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.85)] ring-1 ring-[#F43F5E]/80" />
+                </div>
                 <div
-                  onPointerDown={(e) => onStartCropDrag(e, 'se')}
-                  className="absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize rounded-xs border-2 border-white bg-[#F43F5E]"
-                />
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onStartCropDrag(e, 'e');
+                  }}
+                  className="absolute inset-y-10 -right-2 z-10 flex w-9 cursor-ew-resize touch-none items-center justify-end pr-1.5"
+                >
+                  <span className="h-8 w-1 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.85)] ring-1 ring-[#F43F5E]/80" />
+                </div>
+
+                {/* Corner hit-zones (44x44px inward-biased touch zones so they're never clipped at 0%/100%) */}
+                <div
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onStartCropDrag(e, 'nw');
+                  }}
+                  className="absolute -left-1 -top-1 z-20 flex h-11 w-11 cursor-nwse-resize touch-none items-start justify-start p-1"
+                >
+                  <span className="h-4 w-4 rounded-tl-xs border-l-[3px] border-t-[3px] border-white drop-shadow-[0_1px_3px_rgba(244,63,94,0.95)]" />
+                </div>
+                <div
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onStartCropDrag(e, 'ne');
+                  }}
+                  className="absolute -right-1 -top-1 z-20 flex h-11 w-11 cursor-nesw-resize touch-none items-start justify-end p-1"
+                >
+                  <span className="h-4 w-4 rounded-tr-xs border-r-[3px] border-t-[3px] border-white drop-shadow-[0_1px_3px_rgba(244,63,94,0.95)]" />
+                </div>
+                <div
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onStartCropDrag(e, 'sw');
+                  }}
+                  className="absolute -bottom-1 -left-1 z-20 flex h-11 w-11 cursor-nesw-resize touch-none items-end justify-start p-1"
+                >
+                  <span className="h-4 w-4 rounded-bl-xs border-b-[3px] border-l-[3px] border-white drop-shadow-[0_1px_3px_rgba(244,63,94,0.95)]" />
+                </div>
+                <div
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onStartCropDrag(e, 'se');
+                  }}
+                  className="absolute -bottom-1 -right-1 z-20 flex h-11 w-11 cursor-nwse-resize touch-none items-end justify-end p-1"
+                >
+                  <span className="h-4 w-4 rounded-br-xs border-b-[3px] border-r-[3px] border-white drop-shadow-[0_1px_3px_rgba(244,63,94,0.95)]" />
+                </div>
               </div>
             </div>
           )}

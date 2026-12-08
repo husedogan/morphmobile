@@ -528,8 +528,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [queue, setQueue] = useState<DownloadQueueItem[]>(() => loadDownloadQueue());
   const [queuePasteText, setQueuePasteText] = useState('');
   const [queueRunning, setQueueRunning] = useState(false);
+  const queueRunningRef = useRef(false);
   const queuePausedRef = useRef(false);
   const queueStoppedRef = useRef(false);
+  const onCancelQueueRef = useRef(onCancelQueue);
+  onCancelQueueRef.current = onCancelQueue;
   const [queuePaused, setQueuePaused] = useState(false);
   const [queueConcurrency, setQueueConcurrency] = useState<1 | 2 | 3>(() => prefs?.proDlQueueConcurrency ?? 2);
 
@@ -583,6 +586,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     return () => {
       sniffAbortRef.current?.abort();
       probeAbortRef.current?.abort();
+      queueStoppedRef.current = true;
+      queuePausedRef.current = false;
+      if (queueRunningRef.current) {
+        onCancelQueueRef.current?.();
+      }
     };
   }, []);
 
@@ -920,6 +928,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     const targets = queue.filter((q) => q.selected && q.status !== 'done');
     if (targets.length === 0) return;
     setQueueRunning(true);
+    queueRunningRef.current = true;
     setQueuePaused(false);
     queuePausedRef.current = false;
     queueStoppedRef.current = false;
@@ -990,6 +999,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     };
 
     await Promise.all(Array.from({length: workerCount}, () => runWorker()));
+    queueRunningRef.current = false;
     setQueueRunning(false);
     setQueuePaused(false);
     queuePausedRef.current = false;
@@ -1043,6 +1053,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       format: sniffFormat,
       quality: s.resolution || (isHlsStream ? 'HLS' : s.ext || ''),
     });
+    const streamExtraHeaders = (s as SniffedMediaItem & {extraHeaders?: Record<string, string>}).extraHeaders;
+    const serializedExtraHeaders =
+      streamExtraHeaders && typeof streamExtraHeaders === 'object' && Object.keys(streamExtraHeaders).length > 0
+        ? JSON.stringify(streamExtraHeaders)
+        : '';
     onRun(targetUrl, {
       format: sniffFormat,
       // Always route captured direct/HLS streams through builtin IDM disk/HLS engine first
@@ -1051,6 +1066,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       origin: s.origin || '',
       cookie: s.cookie || '',
       userAgent: snifferUserAgent.trim() || s.userAgent || '',
+      ...(serializedExtraHeaders ? {extraHeaders: serializedExtraHeaders} : {}),
       ...(explicitAudioUrl ? {audioUrl: explicitAudioUrl} : {}),
       ...(pairedAudioUrl ? {pairedAudioUrl} : {}),
       hlsMux: isHlsStream || (sniffFormat !== 'file' && Boolean(prefs?.expSnifferHlsMux)) ? '1' : '0',
@@ -3094,6 +3110,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (queueRunningRef.current || queueRunning) {
+                      queueStoppedRef.current = true;
+                      queuePausedRef.current = false;
+                      setQueuePaused(false);
+                      onCancelQueue?.();
+                    }
                     setQueue([]);
                     saveDownloadQueue([]);
                   }}
@@ -3639,6 +3661,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                   origin: item.origin || undefined,
                                   cookie: item.cookie || undefined,
                                   userAgent: snifferUserAgent.trim() || item.userAgent || undefined,
+                                  isHls: itemIsHls || undefined,
                                   audioUrl: item.audioUrl || undefined,
                                   pairedAudioUrl:
                                     itemFormat === 'video' && !item.audioUrl && !itemIsHls

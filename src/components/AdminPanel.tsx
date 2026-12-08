@@ -873,7 +873,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     await runStep('net', tr('Sunucu', 'Server'), async () => {
       if (!prefs.serverUrl?.trim()) return tr('Yerel mod', 'Local mode');
       const h = await checkServerHealth(prefs.serverUrl, prefs.serverToken);
-      return h.ok ? 'HTTP OK' : 'Degraded';
+      if (!h.ok) throw new Error('Degraded');
+      return 'HTTP OK';
     });
 
     setDiagResults(results);
@@ -1109,11 +1110,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setUrlProbeRes({loading: false, status, ms});
       setProbeHistory((prev) => [{url: target, status, ms}, ...prev.slice(0, 2)]);
     } catch (err) {
-      const ms = Math.max(1, Math.round(performance.now() - t0));
       const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      if (!isAbort) {
+        try {
+          await fetch(target, {method: 'HEAD', mode: 'no-cors', signal: ctrl.signal});
+          const ms = Math.max(1, Math.round(performance.now() - t0));
+          const status = tr('Erişilebilir (CORS)', 'Reachable (CORS)');
+          setUrlProbeRes({loading: false, status, ms});
+          setProbeHistory((prev) => [{url: target, status, ms}, ...prev.slice(0, 2)]);
+          return;
+        } catch {
+          // Fall through to report actual network error / timeout
+        }
+      }
+      const ms = Math.max(1, Math.round(performance.now() - t0));
       const status = isAbort
         ? tr('Zaman Aşımı (6s)', 'Timeout (6s)')
-        : tr('CORS / Ağ Engeli', 'CORS / Network Block');
+        : tr('Ağ Hatası / Erişilemedi', 'Network Error / Unreachable');
       setUrlProbeRes({loading: false, status, ms});
       setProbeHistory((prev) => [{url: target, status, ms}, ...prev.slice(0, 2)]);
     } finally {
@@ -1271,6 +1284,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         ...prefs,
         serverToken: prefs.serverToken ? '***' : '',
         cobaltApiKey: prefs.cobaltApiKey ? '***' : '',
+        proDlDebridApiKey: prefs.proDlDebridApiKey ? '***' : '',
       };
       await navigator.clipboard.writeText(JSON.stringify(safePrefs, null, 2));
       setCopiedPrefs(true);
@@ -1286,6 +1300,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       ...prefs,
       serverToken: prefs.serverToken ? '***' : '',
       cobaltApiKey: prefs.cobaltApiKey ? '***' : '',
+      proDlDebridApiKey: prefs.proDlDebridApiKey ? '***' : '',
     };
     const blob = new Blob([JSON.stringify(safePrefs, null, 2)], {type: 'application/json'});
     try {

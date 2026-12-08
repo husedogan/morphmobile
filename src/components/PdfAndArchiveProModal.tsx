@@ -1,4 +1,5 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import fontkit from '@pdf-lib/fontkit';
 import JSZip from 'jszip';
 import {PDFDocument, StandardFonts, degrees, rgb} from 'pdf-lib';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -46,7 +47,9 @@ import {
   PdfSpaceAuditResult,
   auditPdfSpace,
   fillAndFlattenPdfForm,
+  loadBundledUnicodeTtf,
   readPdfFormFields,
+  toAsciiSafePdfText,
 } from '../engine/pdfProExtras';
 
 export type PdfArchiveTab = 'pdf_organize' | 'pdf_sign' | 'archive' | 'pipeline';
@@ -169,6 +172,56 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   const [pdfFormFields, setPdfFormFields] = useState<PdfFormFieldEntry[]>([]);
   const [pdfFormValues, setPdfFormValues] = useState<Record<string, string | boolean>>({});
   const [flattenForm, setFlattenForm] = useState(true);
+  const [pdfTotalPages, setPdfTotalPages] = useState(0);
+  const cachedPdfRef = useRef<{
+    file: File;
+    task: ReturnType<typeof pdfjsLib.getDocument>;
+    docPromise: Promise<pdfjsLib.PDFDocumentProxy>;
+  } | null>(null);
+
+  const destroyCachedPdf = useCallback(() => {
+    const prev = cachedPdfRef.current;
+    cachedPdfRef.current = null;
+    if (prev) {
+      void prev.task.destroy().catch(() => {});
+    }
+  }, []);
+
+  const getCachedPdfDoc = useCallback(
+    async (file: File): Promise<pdfjsLib.PDFDocumentProxy> => {
+      if (cachedPdfRef.current && cachedPdfRef.current.file === file) {
+        return cachedPdfRef.current.docPromise;
+      }
+      destroyCachedPdf();
+      await ensurePdfWorker();
+      const ab = await file.arrayBuffer();
+      const task = pdfjsLib.getDocument({data: new Uint8Array(ab)});
+      const entry = {file, task, docPromise: task.promise};
+      cachedPdfRef.current = entry;
+      try {
+        return await entry.docPromise;
+      } catch (err) {
+        if (cachedPdfRef.current === entry) {
+          cachedPdfRef.current = null;
+        }
+        void task.destroy().catch(() => {});
+        throw err;
+      }
+    },
+    [destroyCachedPdf]
+  );
+
+  useEffect(() => {
+    if (!open || !pdfFile) {
+      destroyCachedPdf();
+    }
+  }, [open, pdfFile, destroyCachedPdf]);
+
+  useEffect(() => {
+    return () => {
+      destroyCachedPdf();
+    };
+  }, [destroyCachedPdf]);
 
   useEffect(() => {
     if (!pdfFile) {
@@ -321,7 +374,10 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
 
   // Load PDF page thumbnails when pdfFile changes
   useEffect(() => {
-    if (!open || !pdfFile) return;
+    if (!open || !pdfFile) {
+      setPdfTotalPages(0);
+      return;
+    }
     let cancelled = false;
     setPdfLoading(true);
     setRedactions([]);
@@ -332,26 +388,41 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
 
     (async () => {
       try {
-        await ensurePdfWorker();
-        const ab = await pdfFile.arrayBuffer();
-        const task = pdfjsLib.getDocument({data: new Uint8Array(ab)});
-        const doc = await task.promise;
-        const count = Math.min(doc.numPages, 60);
+        const doc = await getCachedPdfDoc(pdfFile);
+        if (cancelled) return;
+        setPdfTotalPages(doc.numPages);
+        const thumbLimit = Math.min(doc.numPages, 60);
         const cards: PdfPageCard[] = [];
-        for (let i = 1; i <= count; i++) {
+        for (let i = 1; i <= thumbLimit; i++) {
           if (cancelled) return;
           const page = await doc.getPage(i);
-          const vp = page.getViewport({scale: 0.42});
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(80, Math.round(vp.width));
-          canvas.height = Math.max(100, Math.round(vp.height));
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            await page.render({canvasContext: ctx, viewport: vp, canvas}).promise;
+          try {
+            if (cancelled) return;
+            const vp = page.getViewport({scale: 0.42});
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(80, Math.round(vp.width));
+            canvas.height = Math.max(100, Math.round(vp.height));
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              await page.render({canvasContext: ctx, viewport: vp, canvas}).promise;
+            }
+            cards.push({
+              origIndex: i - 1,
+              thumbUrl: canvas.toDataURL('image/jpeg', 0.72),
+              rotation: 0,
+              deleted: false,
+            });
+            canvas.width = 0;
+            canvas.height = 0;
+          } finally {
+            page.cleanup();
           }
+        }
+        // Preserve pages beyond the 60-thumbnail cap so saving never silently truncates them
+        for (let i = thumbLimit + 1; i <= doc.numPages; i++) {
           cards.push({
             origIndex: i - 1,
-            thumbUrl: canvas.toDataURL('image/jpeg', 0.72),
+            thumbUrl: '',
             rotation: 0,
             deleted: false,
           });
@@ -363,8 +434,10 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
           const ab = await pdfFile.arrayBuffer();
           const doc = await PDFDocument.load(ab, {ignoreEncryption: true});
           if (!cancelled) {
+            const total = doc.getPageCount();
+            setPdfTotalPages(total);
             setPages(
-              Array.from({length: doc.getPageCount()}, (_, i) => ({
+              Array.from({length: total}, (_, i) => ({
                 origIndex: i,
                 thumbUrl: '',
                 rotation: 0,
@@ -373,7 +446,10 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
             );
           }
         } catch {
-          if (!cancelled) setPages([]);
+          if (!cancelled) {
+            setPdfTotalPages(0);
+            setPages([]);
+          }
         }
       } finally {
         if (!cancelled) setPdfLoading(false);
@@ -383,7 +459,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pdfFile, open]);
+  }, [pdfFile, open, getCachedPdfDoc]);
 
   // Render full-resolution active PDF page for visual Sign/Redact/Watermark canvas
   useEffect(() => {
@@ -392,26 +468,30 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     setSignPageLoading(true);
     (async () => {
       try {
-        await ensurePdfWorker();
-        const ab = await pdfFile.arrayBuffer();
-        const doc = await pdfjsLib.getDocument({data: new Uint8Array(ab)}).promise;
+        const doc = await getCachedPdfDoc(pdfFile);
+        if (cancelled) return;
+        setPdfTotalPages(doc.numPages);
         const pageNum = Math.max(1, Math.min(doc.numPages, signPageNum));
         const page = await doc.getPage(pageNum);
-        const vp1 = page.getViewport({scale: 1});
-        const scale = Math.min(2.2, Math.max(1.2, 860 / Math.max(200, vp1.width)));
-        const vp = page.getViewport({scale});
-        if (cancelled) return;
-        setSignPageSize({w: vp1.width, h: vp1.height});
-        const canvas = signPageCanvasRef.current;
-        if (canvas) {
-          canvas.width = Math.round(vp.width);
-          canvas.height = Math.round(vp.height);
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            await page.render({canvasContext: ctx, viewport: vp, canvas}).promise;
+        try {
+          const vp1 = page.getViewport({scale: 1});
+          const scale = Math.min(2.2, Math.max(1.2, 860 / Math.max(200, vp1.width)));
+          const vp = page.getViewport({scale});
+          if (cancelled) return;
+          setSignPageSize({w: vp1.width, h: vp1.height});
+          const canvas = signPageCanvasRef.current;
+          if (canvas) {
+            canvas.width = Math.round(vp.width);
+            canvas.height = Math.round(vp.height);
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              await page.render({canvasContext: ctx, viewport: vp, canvas}).promise;
+            }
           }
+        } finally {
+          page.cleanup();
         }
       } catch {
         // Ignore preview error; fallback blank canvas keeps aspect ratio
@@ -422,7 +502,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, tab, pdfFile, signPageNum]);
+  }, [open, tab, pdfFile, signPageNum, getCachedPdfDoc]);
 
   // Load ZIP contents when zipFile changes
   useEffect(() => {
@@ -496,6 +576,14 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
       const stem = pdfFile.name.replace(/\.pdf$/i, '');
       onExportBlobs([{blob, name: `${stem}_organized.pdf`}], isTr ? 'PDF Sayfa Yöneticisi' : 'PDF Visual Organizer');
       onClose();
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'PDF düzenleme kaydedilemedi.'
+            : 'Failed to save organized PDF.'
+      );
     } finally {
       setBusy(false);
     }
@@ -514,8 +602,24 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
             ? sigCanvasRef.current.toDataURL('image/png')
             : null;
       const sigImg = sigSourceUrl ? await doc.embedPng(sigSourceUrl) : null;
-      const wmFont =
-        wmEnabled && wmText.trim() ? await doc.embedFont(StandardFonts.HelveticaBold) : null;
+      let wmFont: Awaited<ReturnType<typeof doc.embedFont>> | null = null;
+      let wmUsesUnicodeFont = false;
+      if (wmEnabled && wmText.trim()) {
+        const ttfBytes = await loadBundledUnicodeTtf();
+        if (ttfBytes) {
+          try {
+            doc.registerFontkit(fontkit);
+            wmFont = await doc.embedFont(ttfBytes, {subset: false});
+            wmUsesUnicodeFont = true;
+          } catch {
+            wmFont = null;
+          }
+        }
+        if (!wmFont) {
+          wmFont = await doc.embedFont(StandardFonts.HelveticaBold);
+          wmUsesUnicodeFont = false;
+        }
+      }
       const pageCount = doc.getPageCount();
 
       for (let p = 0; p < pageCount; p++) {
@@ -627,7 +731,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         // 3. Optional text watermark on active page or all pages
         if (wmFont && wmEnabled && wmText.trim() && (wmScope === 'all' || wmPageNum === pageNumber)) {
           const fontSize = Math.max(8, wmOverlay.sizePct * visW);
-          const text = wmText.trim();
+          const text = wmUsesUnicodeFont ? wmText.trim() : toAsciiSafePdfText(wmText.trim());
           const textW = wmFont.widthOfTextAtSize(text, fontSize);
           const totalDeg = (rotAngle + (wmOverlay.diagonal ? 30 : 0)) % 360;
           const angleRad = (totalDeg * Math.PI) / 180;
@@ -732,6 +836,14 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         isTr ? 'PDF İmza & Sansürleme' : 'PDF Sign & Redact'
       );
       onClose();
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'PDF dışa aktarılırken hata oluştu.'
+            : 'Failed to export PDF.'
+      );
     } finally {
       setBusy(false);
     }
@@ -769,6 +881,14 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         onExportBlobs(outputs, isTr ? 'Akıllı Arşiv Gezgini' : 'Archive Explorer');
         onClose();
       }
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Arşiv dosyaları çıkarılamadı.'
+            : 'Failed to extract archive entries.'
+      );
     } finally {
       setBusy(false);
     }
@@ -1180,12 +1300,14 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     <ArrowLeft className="h-4 w-4" />
                   </button>
                   <span className="font-mono-num min-w-[54px] text-center font-bold text-[var(--ink)]">
-                    {signPageNum} / {Math.max(1, pages.length)}
+                    {signPageNum} / {Math.max(1, pdfTotalPages || pages.length)}
                   </span>
                   <button
                     type="button"
-                    disabled={signPageNum >= Math.max(1, pages.length)}
-                    onClick={() => setSignPageNum((p) => Math.min(Math.max(1, pages.length), p + 1))}
+                    disabled={signPageNum >= Math.max(1, pdfTotalPages || pages.length)}
+                    onClick={() =>
+                      setSignPageNum((p) => Math.min(Math.max(1, pdfTotalPages || pages.length), p + 1))
+                    }
                     className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-35"
                     aria-label={isTr ? 'Sonraki sayfa' : 'Next page'}
                   >
@@ -1838,8 +1960,8 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           <span>{isTr ? 'Düzleştir (Kilitle)' : 'Flatten (Lock)'}</span>
                         </label>
                       </div>
-                      <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
-                        {pdfFormFields.slice(0, 12).map((field) => (
+                      <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                        {pdfFormFields.map((field) => (
                           <div key={field.name} className="flex items-center gap-2">
                             <span className="w-28 shrink-0 truncate text-[10.5px] font-semibold text-[var(--muted)]">
                               {field.name}
@@ -1853,6 +1975,23 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                                 }
                                 className="h-4 w-4 accent-[var(--accent)]"
                               />
+                            ) : (field.kind === 'dropdown' || field.kind === 'radio') &&
+                              field.options &&
+                              field.options.length > 0 ? (
+                              <select
+                                value={String(pdfFormValues[field.name] ?? '')}
+                                onChange={(e) =>
+                                  setPdfFormValues((prev) => ({...prev, [field.name]: e.target.value}))
+                                }
+                                className="min-h-[34px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                              >
+                                <option value="">{isTr ? 'Seçiniz...' : 'Select...'}</option>
+                                {field.options.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
                             ) : (
                               <input
                                 type="text"

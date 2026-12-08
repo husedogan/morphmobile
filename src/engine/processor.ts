@@ -217,7 +217,7 @@ export async function runLocalTool(
             opts.maxDim,
             opts.targetPercent
           );
-          const sameFmt = format.toLowerCase() === files[i].ext.toLowerCase();
+          const sameFmt = normalizeImageFormat(format) === normalizeImageFormat(files[i].ext);
           const didShrink = files[i].size > 0 && blob.size < files[i].size;
           const finalBlob = sameFmt && !didShrink ? files[i].file : blob;
           outputs.push({

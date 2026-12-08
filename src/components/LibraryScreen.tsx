@@ -334,11 +334,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     }
     const kind = detectFileKind(item.name, item.mime);
     const ext = fileExtLower(item.name);
-    if (kind === 'archive' && hasBlob && onOpenArchivePreview) {
+    const hasReadable = hasBlob || Boolean(nativePreviewUrl);
+    if (kind === 'archive' && hasReadable && onOpenArchivePreview) {
       onOpenArchivePreview(item);
       return;
     }
-    if ((kind === 'document' || isRichDocumentExt(ext)) && hasBlob && onOpenDocumentPreview) {
+    if ((kind === 'document' || isRichDocumentExt(ext)) && hasReadable && onOpenDocumentPreview) {
       onOpenDocumentPreview(item);
       return;
     }
@@ -417,14 +418,17 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmClear, previewItem]);
+  }, [confirmClear, previewItem, moreMenuItem]);
 
   const toggleSelectItem = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const hasReadableContent = (item: ExportItem) =>
+    Boolean((item.blob && item.blob.size > 0) || (item.nativeUri && isNativeApp()));
+
   const selectableFiltered = useMemo(
-    () => filtered.filter((item) => !isExpiredItem(item) && item.blob && item.blob.size > 0),
+    () => filtered.filter((item) => !isExpiredItem(item) && hasReadableContent(item)),
     [filtered]
   );
 
@@ -537,7 +541,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 
   const handleBatchZipDownload = async () => {
     const picked = items.filter(
-      (i) => selectedIds.includes(i.id) && !isExpiredItem(i) && i.blob && i.blob.size > 0
+      (i) => selectedIds.includes(i.id) && !isExpiredItem(i) && hasReadableContent(i)
     );
     if (picked.length === 0) {
       onShowToast?.(
@@ -549,7 +553,18 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     try {
       const zip = new JSZip();
       const usedNames = new Set<string>();
+      let addedCount = 0;
       for (const item of picked) {
+        let blob: Blob | null = item.blob && item.blob.size > 0 ? item.blob : null;
+        if (!blob && item.nativeUri && isNativeApp()) {
+          try {
+            const resp = await fetch(Capacitor.convertFileSrc(item.nativeUri));
+            if (resp.ok) blob = await resp.blob();
+          } catch {
+            blob = null;
+          }
+        }
+        if (!blob || blob.size === 0) continue;
         let safeName = item.name || 'file';
         if (usedNames.has(safeName.toLowerCase())) {
           const dot = safeName.lastIndexOf('.');
@@ -560,7 +575,14 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           safeName = `${base}-${n}${ext}`;
         }
         usedNames.add(safeName.toLowerCase());
-        zip.file(safeName, item.blob);
+        zip.file(safeName, blob);
+        addedCount += 1;
+      }
+      if (addedCount === 0) {
+        onShowToast?.(
+          lang === 'tr' ? 'ZIP için okunabilir dosya bulunamadı.' : 'No readable files found for ZIP.'
+        );
+        return;
       }
       const zipBlob = await zip.generateAsync({type: 'blob'});
       const now = new Date();
@@ -1228,28 +1250,29 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               const isBlobExpired = isExpiredItem(item);
               const hasInMemoryBlob = Boolean(item.blob && item.blob.size > 0);
               const hasNativeFile = Boolean(item.nativeUri && isNativeApp());
+              const hasReadable = hasInMemoryBlob || hasNativeFile;
               const canPreview =
                 !isBlobExpired &&
-                (Boolean(item.previewUrl) || hasInMemoryBlob || hasNativeFile) &&
+                (Boolean(item.previewUrl) || hasReadable) &&
                 (kind === 'image' ||
                   kind === 'pdf' ||
                   kind === 'video' ||
                   kind === 'audio' ||
-                  (kind === 'archive' && hasInMemoryBlob && Boolean(onOpenArchivePreview)) ||
+                  (kind === 'archive' && hasReadable && Boolean(onOpenArchivePreview)) ||
                   ((kind === 'document' || isRichDocumentExt(ext)) &&
-                    hasInMemoryBlob &&
+                    hasReadable &&
                     Boolean(onOpenDocumentPreview)));
               const isSelected = selectedIds.includes(item.id);
               return (
                 <div
                   key={item.id}
                   onClick={
-                    selectMode && !isBlobExpired && hasInMemoryBlob
+                    selectMode && !isBlobExpired && hasReadable
                       ? () => toggleSelectItem(item.id)
                       : undefined
                   }
                   className={`flex flex-wrap items-center gap-2.5 rounded-2xl border p-2.5 transition-colors sm:flex-nowrap sm:gap-3 sm:p-3 ${
-                    selectMode && !isBlobExpired && hasInMemoryBlob ? 'cursor-pointer' : ''
+                    selectMode && !isBlobExpired && hasReadable ? 'cursor-pointer' : ''
                   } ${
                     isSelected
                       ? 'border-[var(--accent)] bg-[var(--accent)]/10'
@@ -1259,7 +1282,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   {selectMode && (
                     <button
                       type="button"
-                      disabled={isBlobExpired || !hasInMemoryBlob}
+                      disabled={isBlobExpired || !hasReadable}
                       onClick={(e) => {
                         e.stopPropagation();
                         toggleSelectItem(item.id);

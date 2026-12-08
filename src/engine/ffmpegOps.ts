@@ -103,8 +103,6 @@ function ffMsg(tr: string, en: string): string {
 }
 
 function assertLocalFfmpegFileSize(blob: Blob, label?: string): void {
-  // Native FFmpeg runs in a separate OS process without WASM linear-memory caps
-  if (hasNativeFfmpeg()) return;
   if (blob.size > MAX_LOCAL_FFMPEG_FILE_BYTES) {
     const sizeMb = Math.round(blob.size / (1024 * 1024));
     const maxMb = Math.round(MAX_LOCAL_FFMPEG_FILE_BYTES / (1024 * 1024));
@@ -1033,15 +1031,12 @@ async function runLocalFfmpegToolInternal(
       let outH = hasCustomCropBox ? Math.round(rotH * cropH) : rotH;
       if (targetRatio) {
         if (fitMode === 'crop') {
-          // Source isn't actually cropped to the preset: keep the source aspect
-          // and let the framing crop below trim the frame. Never scale one axis.
+          // Match resolveOutputDimensions: trim the wider axis to targetRatio without upscaling.
           const srcRatio = outW / Math.max(1, outH);
           if (srcRatio > targetRatio) {
-            outH = outW;
-            outW = Math.round(outW * targetRatio);
+            outW = Math.round(outH * targetRatio);
           } else if (srcRatio < targetRatio) {
-            outW = outH;
-            outH = Math.round(outH / targetRatio);
+            outH = Math.round(outW / targetRatio);
           }
         } else {
           const shortSide = Math.min(rotW, rotH);
@@ -1318,7 +1313,8 @@ async function runLocalFfmpegToolInternal(
         clipFadeInOverride?: number,
         clipFadeOutOverride?: number,
         clipOpacityOverride?: number,
-        clipKeyframes?: ParsedClipKeyframe[]
+        clipKeyframes?: ParsedClipKeyframe[],
+        forceFps?: number
       ): {complex: string; outPad: string} => {
         const effSpeed = clipSpeedOverride ?? speed;
         const effFadeIn = clipFadeInOverride ?? videoFadeSec;
@@ -1497,6 +1493,8 @@ async function runLocalFfmpegToolInternal(
           }
           if (forGif) {
             post.push('fps=12');
+          } else if (forceFps && forceFps > 0) {
+            post.push(`fps=${forceFps}`);
           } else if (targetFps > 0) {
             post.push(`fps=${targetFps}`);
           }
@@ -1994,7 +1992,7 @@ async function runLocalFfmpegToolInternal(
                   timelineStart: Math.max(0, Number(c.timelineStart) || 0),
                   speed: Math.min(4, Math.max(0.25, Number(c.speed) || speed)),
                   reversed: Boolean(c.reversed) || isReverse,
-                  muted: Boolean(c.muted) || mute,
+                  muted: Boolean(c.muted) || Boolean(c.audioDetached) || mute,
                   volume: Number.isFinite(Number(c.volume)) ? Number(c.volume) : volumePct,
                   fadeInSec: Math.max(0, Number(c.fadeInSec) || 0),
                   fadeOutSec: Math.max(0, Number(c.fadeOutSec) || 0),
@@ -2304,7 +2302,8 @@ async function runLocalFfmpegToolInternal(
               effFadeIn,
               seg.fadeOutSec,
               seg.opacity,
-              seg.keyframes
+              seg.keyframes,
+              effFps
             );
             const complex = seg.isFreezeFrame
               ? `${baseComplex};[${baseOutPad}]trim=duration=0.1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${segTimelineDur.toFixed(3)},trim=duration=${segTimelineDur.toFixed(3)},fps=${effFps}[vfrz]`
@@ -2576,7 +2575,22 @@ async function runLocalFfmpegToolInternal(
           ];
 
           const effectiveClipDur = trimDur > 0 ? trimDur : totalDur;
-          const keepAudio = info.hasAudio && !mute && volumePct > 0 && !isGif && !isBoomerang;
+          const singleClipMuted = Boolean(primaryClipMeta?.muted);
+          const singleClipReversed = Boolean(primaryClipMeta?.reversed) || isReverse;
+          const singleClipVol = primaryClipMeta ? primaryClipMeta.volume : volumePct;
+          const effectiveSingleVol = primaryClipMeta
+            ? Math.round((volumePct / 100) * singleClipVol)
+            : volumePct;
+          const singleClipSpeed = primaryClipMeta?.speed;
+          const singleClipFadeIn = primaryClipMeta?.fadeInSec;
+          const singleClipFadeOut = primaryClipMeta?.fadeOutSec;
+          const keepAudio =
+            info.hasAudio &&
+            !mute &&
+            !singleClipMuted &&
+            effectiveSingleVol > 0 &&
+            !isGif &&
+            !isBoomerang;
           renderedHasAudio = keepAudio;
 
           if (isLoop) {
@@ -2585,16 +2599,24 @@ async function runLocalFfmpegToolInternal(
             onProgress(0.2, outFile);
             const {complex, outPad} = buildVideoComplexGraph(
               effectiveClipDur,
-              'normal',
+              singleClipReversed ? 'reverse' : 'normal',
               false,
-              undefined,
-              undefined,
-              undefined,
+              singleClipSpeed,
+              singleClipFadeIn,
+              singleClipFadeOut,
               primaryClipMeta?.opacity,
               primaryClipMeta?.keyframes
             );
             const segAf = keepAudio
-              ? buildAudioChain(effectiveClipDur, false, undefined, undefined, undefined, undefined, willMixExternalAudio)
+              ? buildAudioChain(
+                  effectiveClipDur,
+                  singleClipReversed,
+                  effectiveSingleVol,
+                  singleClipSpeed,
+                  singleClipFadeIn,
+                  singleClipFadeOut,
+                  willMixExternalAudio
+                )
               : [];
             const gSeg = attachAudioComplex(complex, segAf, keepAudio);
             const rcSeg = await ffmpeg.exec([
@@ -2634,19 +2656,27 @@ async function runLocalFfmpegToolInternal(
             if (signal?.aborted) throw new Error('Cancelled');
             if (rcLoop !== 0) throw new Error('Video döngüsü oluşturulamadı.');
           } else {
-            const mode = isBoomerang ? 'boomerang' : isReverse ? 'reverse' : 'normal';
+            const mode = isBoomerang ? 'boomerang' : singleClipReversed ? 'reverse' : 'normal';
             const {complex, outPad} = buildVideoComplexGraph(
               effectiveClipDur,
               mode,
               isGif,
-              undefined,
-              undefined,
-              undefined,
+              singleClipSpeed,
+              singleClipFadeIn,
+              singleClipFadeOut,
               primaryClipMeta?.opacity,
               primaryClipMeta?.keyframes
             );
             const afList = keepAudio
-              ? buildAudioChain(effectiveClipDur, isReverse, undefined, undefined, undefined, undefined, willMixExternalAudio)
+              ? buildAudioChain(
+                  effectiveClipDur,
+                  singleClipReversed,
+                  effectiveSingleVol,
+                  singleClipSpeed,
+                  singleClipFadeIn,
+                  singleClipFadeOut,
+                  willMixExternalAudio
+                )
               : [];
             const gMain = attachAudioComplex(complex, afList, keepAudio);
             onProgress(0.22, outFile);
@@ -3152,11 +3182,13 @@ async function runLocalFfmpegToolInternal(
               masterBusDsp.push('alimiter=limit=0.95');
             }
             const busDspSuffix = masterBusDsp.join(',');
+            const padSuffix = renderedHasAudio ? '' : ',apad';
             if (mixPadLabels.length === 1) {
-              filterChains.push(`${mixPadLabels[0]}${busDspSuffix}[amixed]`);
+              filterChains.push(`${mixPadLabels[0]}${busDspSuffix}${padSuffix}[amixed]`);
             } else {
+              const amixDuration = renderedHasAudio ? 'first' : 'longest';
               filterChains.push(
-                `${mixPadLabels.join('')}amix=inputs=${mixPadLabels.length}:duration=first:dropout_transition=2:normalize=0,${busDspSuffix}[amixed]`
+                `${mixPadLabels.join('')}amix=inputs=${mixPadLabels.length}:duration=${amixDuration}:dropout_transition=2:normalize=0,${busDspSuffix}${padSuffix}[amixed]`
               );
             }
 

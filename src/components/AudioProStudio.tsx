@@ -422,7 +422,10 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
   }, [open, buffer, tab, playing]);
 
   const stopPlayback = () => {
-    if (playRafRef.current) cancelAnimationFrame(playRafRef.current);
+    if (playRafRef.current) {
+      cancelAnimationFrame(playRafRef.current);
+      playRafRef.current = 0;
+    }
     try {
       playSrcRef.current?.stop();
     } catch {
@@ -438,9 +441,30 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     drawVuIdle();
   };
 
+  // Ensure AudioContext & rAF loop are always released on unmount
+  useEffect(() => {
+    return () => {
+      if (playRafRef.current) {
+        cancelAnimationFrame(playRafRef.current);
+        playRafRef.current = 0;
+      }
+      try {
+        playSrcRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      playSrcRef.current = null;
+      analyserRef.current = null;
+      if (playCtxRef.current) {
+        void playCtxRef.current.close().catch(() => {});
+        playCtxRef.current = null;
+      }
+    };
+  }, []);
+
   const togglePlayback = () => {
     if (!buffer) return;
-    if (playing) {
+    if (playing || playCtxRef.current) {
       stopPlayback();
       return;
     }
@@ -563,8 +587,8 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     setPlaying(true);
 
     const tick = () => {
-      if (!playCtxRef.current) return;
-      const elapsed = playCtxRef.current.currentTime - startedAt;
+      if (playCtxRef.current !== ctx) return;
+      const elapsed = ctx.currentTime - startedAt;
       const pos = startOffset + elapsed;
       if (pos >= trimEnd) {
         setPlayhead(trimStart);

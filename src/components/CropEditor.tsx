@@ -53,6 +53,9 @@ export const CropEditor: React.FC<CropEditorProps> = ({
   const [previewSrc, setPreviewSrc] = useState<string>('');
   const [rect, setRect] = useState<CropRect>(DEFAULT_RECT);
   const [aspect, setAspect] = useState<number | null>(null);
+  const [wDraft, setWDraft] = useState<string>('');
+  const [hDraft, setHDraft] = useState<string>('');
+  const [editingDim, setEditingDim] = useState<'w' | 'h' | null>(null);
   const [bounds, setBounds] = useState<{left: number; top: number; width: number; height: number}>({
     left: 0,
     top: 0,
@@ -70,17 +73,24 @@ export const CropEditor: React.FC<CropEditorProps> = ({
   useEffect(() => {
     let active = true;
     let url = '';
-    decodeImage(file.file, 2048).then((decoded) => {
+    decodeImage(file.file).then((decoded) => {
       if (!active) {
         decoded.bitmap.close();
         return;
       }
       setImgSize({w: decoded.width, h: decoded.height});
+      const previewMax = 2048;
+      const longest = Math.max(decoded.width, decoded.height);
+      const scale = longest > previewMax ? previewMax / longest : 1;
       const canvas = document.createElement('canvas');
-      canvas.width = decoded.width;
-      canvas.height = decoded.height;
+      canvas.width = Math.max(1, Math.round(decoded.width * scale));
+      canvas.height = Math.max(1, Math.round(decoded.height * scale));
       const ctx = canvas.getContext('2d');
-      ctx?.drawImage(decoded.bitmap, 0, 0);
+      if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(decoded.bitmap, 0, 0, canvas.width, canvas.height);
+      }
       decoded.bitmap.close();
       canvas.toBlob((blob) => {
         if (!active || !blob) return;
@@ -367,10 +377,25 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                   min={16}
                   max={imgSize.w}
                   aria-label={lang === 'tr' ? 'Genişlik (px)' : 'Width (px)'}
-                  value={outPixels.w}
+                  value={editingDim === 'w' ? wDraft : outPixels.w}
+                  onFocus={() => {
+                    setEditingDim('w');
+                    setWDraft(String(outPixels.w));
+                  }}
                   onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v >= 16) applyExactPixels(v, outPixels.h);
+                    setWDraft(e.target.value);
+                  }}
+                  onBlur={() => {
+                    const parsed = Number(wDraft);
+                    setEditingDim(null);
+                    if (wDraft.trim() !== '' && Number.isFinite(parsed) && parsed > 0) {
+                      applyExactPixels(parsed, outPixels.h);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      (e.target as HTMLInputElement).blur();
+                    }
                   }}
                   className="font-mono-num h-7 w-16 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
@@ -381,10 +406,25 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                   min={16}
                   max={imgSize.h}
                   aria-label={lang === 'tr' ? 'Yükseklik (px)' : 'Height (px)'}
-                  value={outPixels.h}
+                  value={editingDim === 'h' ? hDraft : outPixels.h}
+                  onFocus={() => {
+                    setEditingDim('h');
+                    setHDraft(String(outPixels.h));
+                  }}
                   onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v >= 16) applyExactPixels(outPixels.w, v);
+                    setHDraft(e.target.value);
+                  }}
+                  onBlur={() => {
+                    const parsed = Number(hDraft);
+                    setEditingDim(null);
+                    if (hDraft.trim() !== '' && Number.isFinite(parsed) && parsed > 0) {
+                      applyExactPixels(outPixels.w, parsed);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      (e.target as HTMLInputElement).blur();
+                    }
                   }}
                   className="font-mono-num h-7 w-16 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />

@@ -2,7 +2,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.47--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.49--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Derleme Durumu](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -43,13 +43,12 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.47` (Beta) Yenilikleri
+## `v1.3.49` (Beta) Yenilikleri
 
-- **Armadillo Çark + Kademeli Başlatıcı Uyumu:** Kademeli Başlatıcı açıkken Video Düzenleyici'nin normal 8 sekmeli alt çubuğu bozulmaz ve Armadillo çarkı pasife düşmez; Kademeli Başlatıcı yalnızca Armadillo çarkı devreye girip dokunulduğunda (Video Düzenleyici kapsamı aktifse) açılır.
-- **Bağlı Ses Hızlı Ayırma Butonu & Daha Kompakt Editör Boyutları:** `"Ses videoya bağlı"` uyarısı sırasında zaman çizelgesi çubuğunda ses dalgası + makas simgeli bağlamsal **Sesi Ayır** düğmesi belirir; tüm editör kontrolleri için daha küçük boyut sınırları (`26px` / `32px`) eklendi.
-- **Titremesiz Yelpaze & Kırpılmayan Kademeli Akordeon:** Çift Katmanlı Yelpaze sabit yükseklikle titreşimsiz hale getirildi; uzun video açıklamaları kısaltılıp pencere dikey alanı (`92dvh`) dengelenerek açılışta alt kart kırpılması giderildi.
-- **Açılır Çark Tasarımında Akıllı Not & Blurlu Uyarı:** Kademeli Başlatıcı yalnızca bazı menülerde açıkken kısa dinamik bilgi satırı, tüm menülerde açıkken ise bulanıklaştırılmış kartların ortasında uyarı gösterilir.
-- **Ayarlar, Toplu Adlandırma & Android Kayıt İyileştirmeleri:** İndirme Kalkanı ve Deneysel İndirici modüllerine sağ üst **Tümünü Seç** simgesi, Toplu Adlandırma **Harf Düzeni** için modern 4 bölmeli tek satır ray, güncellenmiş araç simgeleri ve Android için **Klasöre Kaydet / ZIP Kaydet** etiketleri eklendi.
+- **77 Hatalık Tam Uygulama Stabilizasyonu & Video Ekran Kırpma Yenilemesi:** Çekirdek/Gezinme, Video & Ses Stüdyosu, Görsel/PDF/ToolFlow ve İndirici/Android Native Köprü genelinde tespit edilen 77 hata düzeltildi; Video Düzenleyici ekran kırpma aracı `44×44px` köşe / `36px` kenar dokunmatik tutamaçları, canlı `clipPath` önizlemesi ve tam dışa aktarma uyumuyla yenilendi.
+- **Video & Ses Stüdyosu Güvenilirliği:** Kayıtlı çoklu-video/PiP projelerinde ikincil medya kaybı giderildi; boşluk/dondurma/ters/bumerang oynatma kesilmeleri, tek-klip export'ta sesi ayırma/susturma/ters çevirme, sessiz videoda kısa ses kırpması (`apad`), ters `fitMode='crop'` boyut hesabı ve `AudioProStudio` `AudioContext` sızıntıları düzeltildi.
+- **Görsel, PDF & Belge İyileştirmeleri:** PDF filigranında Türkçe/Unicode çökmesi `DejaVuSans.ttf` ile çözüldü, PDF sayfa ızgarasındaki $O(N^2)$ döngü ve >60 sayfa kesilmesi giderildi; `CropEditor` serbest piksel girişi + 4096px uyumu, görsel araçlarında canlı Önce/Sonra önizleme, slider+sayı kutuları ve `ResultView` büyük fotoğraf önizlemesi eklendi.
+- **Android İndirici & Çekirdek Cilası:** `.morphpart` devam noktalarının silinmesi önlendi, SponsorBlock/Altyazı string aktarımı düzeltildi, HTTP 206 doğrulaması ve anında iptal eklendi, `AdminPanel` Debrid anahtarı maskelendi, 13/13 İndirme Kalkanı modülü görünür hale getirildi ve `JobOverlay`/Geri tuşu akışları düzeltildi.
 
 ## Geliştirme Komutları
 

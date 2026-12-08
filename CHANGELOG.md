@@ -1,5 +1,16 @@
 # Sürüm Geçmişi
 
+## [1.3.49] — Beta
+- **Video Düzenleyici Ekran Kırpma & 21 Video/Ses Stüdyosu Düzeltmesi (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `AudioProStudio.tsx`, `ffmpegOps.ts`, `videoTimelineEngine.ts`, `mediaLibraryEngine.ts`):**
+  - Ekran üstü kırpma katmanı `z-25` seviyesine çıkarıldı, `44×44px` köşe ve `36px` kenar dokunmatik tutamaçları (`touch-none`, `setPointerCapture`, `pointercancel`), canlı `clipPath` önizlemesi ve tek/çoklu klip FFmpeg export uyumu eklendi.
+  - Çoklu-video/PiP proje yüklemesinde ikincil medya blob'larının silinmesi, `<video onPause>` kaynaklı boşluk/ters/bumerang oynatma durması, tek-klip export'ta `muted`/`audioDetached`/`volume`/`reversed` yok sayılması, sessiz videoya kısa ses ekleyince videonun kesilmesi (`apad`), ters `fitMode='crop'` çözünürlük hesabı, Undo/Redo ref senkronizasyonu ve `AudioProStudio` `AudioContext`/rAF sızıntıları giderildi.
+- **16 Çekirdek, Gezinme & Ayarlar Düzeltmesi (`App.tsx`, `JobOverlay.tsx`, `SettingsScreen.tsx`, `LibraryScreen.tsx`, `ResultView.tsx`, `ExperimentalToolLauncher.tsx`):**
+  - `JobOverlay` Geri tuşundan sonra tekrar genişletilememe hatası, aktif iş sayaç sıfırlanması / Wake Lock çırpınması, 13 İndirme Kalkanı modülünün 4. fazının (`11–13`) görünmemesi, Deneysel mod açıkken Admin Panel'in boş açılması, donanım Geri tuşu modal öncelikleri ve Android `nativeUri` Kitaplık/ResultView desteği düzeltildi.
+- **18 Görsel, PDF, Belge & ToolFlow Düzeltmesi (`PdfAndArchiveProModal.tsx`, `PdfCanvasViewer.tsx`, `DocumentViewerModal.tsx`, `CropEditor.tsx`, `ImageProStudioModal.tsx`, `ImageDevelopPanel.tsx`, `ToolFlow.tsx`, `imaging.ts`, `processor.ts`, `pdfProExtras.ts`, `officeOps.ts`, `sessionDraftDb.ts`):**
+  - PDF Filigran Türkçe/Unicode çökmesi `DejaVuSans.ttf` + `fontkit` ile düzeltildi; `PdfCanvasViewer` $O(N^2)$ küçük resim döngüsü ve >60 sayfalık PDF kesilmesi giderildi; `CropEditor` serbest piksel girişi + 4096px uyumu, `ImageProStudioModal` önbellek temizliği, `DocumentViewerModal` >200 KB kırpma koruması ve `sessionDraftDb` `onabort`/`db.close()` güvenliği eklendi.
+- **22 İndirici, Android Native Köprü & Güvenlik Düzeltmesi (`MorphEnginesPlugin.java`, `prepare-android.mjs`, `linkDownloader.ts`, `morphEnginesBridge.ts`, `nativeBridge.ts`, `LinkDownloaderPro.tsx`, `AdminPanel.tsx`):**
+  - Geçerli `.morphpart` devam noktalarının silinmesi önlendi; `yt-dlp` SponsorBlock/Altyazı string aktarımı, çok parçalı HTTP `206` doğrulaması, gerçek `hlsResume`, anında soket/havuz iptali, cross-origin hassas header temizliği, `prepare-android.mjs` Groovy şifre kaçışı, `MorphDownloadService` `stopSelf()`, ve `AdminPanel` `proDlDebridApiKey` maskelemesi tamamlandı.
+
 ## [1.3.47] — Beta
 - **Video Düzenleyici — Armadillo Çark + Kademeli Başlatıcı Uyumu, Bağlı Ses Makası & Kompakt Boyutlandırma (`VideoEditor.tsx`, `MultiTrackTimeline.tsx`, `PreviewMonitor.tsx`, `StudioHeader.tsx`, `models.ts`, `themes.ts`):**
   - Kademeli Başlatıcı açıkken Video Düzenleyici'nin normal 8 sekmeli alt araç çubuğu artık 2 butonlu şeride dönüşmüyor ve Armadillo çarkı pasife düşmüyor; Kademeli Başlatıcı yalnızca Armadillo çarkı devreye girip dokunulduğunda (ve Video Düzenleyici kapsamı aktifse) açılıyor.

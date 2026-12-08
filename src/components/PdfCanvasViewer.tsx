@@ -782,8 +782,9 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
   }, [pdfDoc, totalPages, initialPage, jumpToPage]);
 
   // Lazy load thumbnail grid when Grid Drawer opens
+  const thumbsLoadedDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   useEffect(() => {
-    if (!showGridDrawer || !pdfDoc || thumbs.length >= Math.min(pdfDoc.numPages, 60)) return;
+    if (!showGridDrawer || !pdfDoc || thumbsLoadedDocRef.current === pdfDoc) return;
     let cancelled = false;
     (async () => {
       const limit = Math.min(pdfDoc.numPages, 60);
@@ -814,11 +815,14 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
           // Skip failed page thumb
         }
       }
+      if (!cancelled) {
+        thumbsLoadedDocRef.current = pdfDoc;
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [showGridDrawer, pdfDoc, thumbs.length]);
+  }, [showGridDrawer, pdfDoc]);
 
   // In-PDF real text search
   useEffect(() => {

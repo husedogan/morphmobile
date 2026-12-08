@@ -161,6 +161,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
       const histR = new Uint32Array(64);
       const histG = new Uint32Array(64);
       const histB = new Uint32Array(64);
+      const cleanData = withClippingOverlay ? new Uint8ClampedArray(data.length) : null;
 
       for (let i = 0; i < data.length; i += 4) {
         let rVal = data[i] * rec.wbR * expGain;
@@ -178,6 +179,13 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
         histR[cr >> 2]++;
         histG[cg >> 2]++;
         histB[cb >> 2]++;
+
+        if (cleanData) {
+          cleanData[i] = cr;
+          cleanData[i + 1] = cg;
+          cleanData[i + 2] = cb;
+          cleanData[i + 3] = data[i + 3];
+        }
 
         if (withClippingOverlay) {
           if (cr >= 252 && cg >= 252 && cb >= 252) {
@@ -216,15 +224,20 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
         ctx.fillRect(0, 0, w, h);
       }
 
-      return {histR, histG, histB};
+      return {histR, histG, histB, w, h, cleanData};
     },
     []
   );
+
+  const cleanPreviewRef = useRef<{w: number; h: number; data: Uint8ClampedArray} | null>(null);
 
   useEffect(() => {
     const canvas = previewCanvasRef.current;
     if (!canvas || !imgEl) return;
     const stats = renderToCanvas(canvas, imgEl, recipe, spots, showClipping, 900);
+    cleanPreviewRef.current = stats?.cleanData
+      ? {w: stats.w, h: stats.h, data: stats.cleanData}
+      : null;
     const hCanvas = histCanvasRef.current;
     if (!stats || !hCanvas) return;
     const hCtx = hCanvas.getContext('2d');
@@ -267,14 +280,25 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
     const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
 
     if (tool === 'wb') {
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
       const px = Math.min(canvas.width - 1, Math.max(0, Math.round(nx * canvas.width)));
       const py = Math.min(canvas.height - 1, Math.max(0, Math.round(ny * canvas.height)));
-      const d = ctx.getImageData(px, py, 1, 1).data;
-      const r = Math.max(12, d[0]);
-      const g = Math.max(12, d[1]);
-      const b = Math.max(12, d[2]);
+      let r: number;
+      let g: number;
+      let b: number;
+      const clean = cleanPreviewRef.current;
+      if (clean && clean.w === canvas.width && clean.h === canvas.height) {
+        const idx = (py * clean.w + px) * 4;
+        r = Math.max(12, clean.data[idx]);
+        g = Math.max(12, clean.data[idx + 1]);
+        b = Math.max(12, clean.data[idx + 2]);
+      } else {
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const d = ctx.getImageData(px, py, 1, 1).data;
+        r = Math.max(12, d[0]);
+        g = Math.max(12, d[1]);
+        b = Math.max(12, d[2]);
+      }
       const gray = (r + g + b) / 3;
       setRecipe((prev) => ({
         ...prev,

@@ -242,6 +242,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [srtQuery, setSrtQuery] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [copied, setCopied] = useState(false);
+  const [isTruncated, setIsTruncated] = useState(false);
+  const [loadingFullText, setLoadingFullText] = useState(false);
 
   const lutCanvasRef = useRef<HTMLCanvasElement>(null);
   const lutPhotoInputRef = useRef<HTMLInputElement>(null);
@@ -274,6 +276,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     let cancelled = false;
     setLoading(true);
     setErrorMsg('');
+    setIsTruncated(false);
+    setLoadingFullText(false);
     setMorphSummary(null);
     setSheetRows([]);
     setSelectedCell(null);
@@ -340,8 +344,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           }
           return;
         }
-        const text = (await file.text()).slice(0, 200000);
+        const fullText = await file.text();
+        const truncated = fullText.length > 200000;
+        const text = truncated ? fullText.slice(0, 200000) : fullText;
         if (!cancelled) {
+          setIsTruncated(truncated);
           setRawText(text);
           setDraftText(text);
         }
@@ -457,8 +464,32 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     }
   };
 
+  const handleLoadFullText = async () => {
+    if (!file) return;
+    setLoadingFullText(true);
+    try {
+      const fullText = await file.text();
+      setIsTruncated(false);
+      setRawText(fullText);
+      setDraftText(fullText);
+      onShowToast?.(isTr ? 'Tam içerik yüklendi' : 'Full content loaded');
+    } catch {
+      onShowToast?.(isTr ? 'Tam içerik yüklenemedi' : 'Could not load full content');
+    } finally {
+      setLoadingFullText(false);
+    }
+  };
+
   const handleSaveChanges = () => {
     if (!onSaveEditedBlob) return;
+    if (isTruncated) {
+      onShowToast?.(
+        isTr
+          ? 'Dosya 200 KB sınırında kırpıldığı için kaydedilemez. Önce tam içeriği yükleyin.'
+          : 'File is truncated at 200 KB. Load full content before saving.'
+      );
+      return;
+    }
     const outMime =
       ext === 'json'
         ? 'application/json'
@@ -696,13 +727,45 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 <button
                   type="button"
                   onClick={handleSaveChanges}
-                  className="morph-accent-btn flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold whitespace-nowrap shadow-sm"
+                  disabled={isTruncated}
+                  title={
+                    isTruncated
+                      ? isTr
+                        ? 'Önce tam içeriği yükleyin'
+                        : 'Load full content before saving'
+                      : undefined
+                  }
+                  className="morph-accent-btn flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold whitespace-nowrap shadow-sm disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Save className="h-3.5 w-3.5" />
                   <span>{isTr ? 'Kaydet' : 'Save'}</span>
                 </button>
               )}
             </div>
+          </div>
+        )}
+
+        {isTruncated && !loading && !errorMsg && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] font-semibold text-amber-300">
+            <span>
+              {isTr
+                ? 'Bu dosya 200 KB üzerinde olduğu için yalnızca ilk 200 KB gösteriliyor. Veri kaybını önlemek için kaydetme kilitli.'
+                : 'Showing only the first 200 KB of this file. Saving is disabled to prevent data loss.'}
+            </span>
+            <button
+              type="button"
+              onClick={handleLoadFullText}
+              disabled={loadingFullText}
+              className="rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+            >
+              {loadingFullText
+                ? isTr
+                  ? 'Yükleniyor...'
+                  : 'Loading...'
+                : isTr
+                  ? 'Tam İçeriği Yükle'
+                  : 'Load Full Content'}
+            </button>
           </div>
         )}
 

@@ -1012,6 +1012,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
     return (
       <ConfigShellJobContext.Provider value={bottomJobBar}>
       <ServerToolConfig
+        key={selectedServerTool.id}
         tool={selectedServerTool}
         files={files}
         lang={lang}
@@ -1023,6 +1024,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
             ? () => openVideoEditorStudio(selectedServerTool.id === 'video_convert' ? undefined : 'mp4')
             : undefined
         }
+        onOpenDocumentPreview={onOpenDocumentPreview}
         onRun={(opts) => onRunServer(selectedServerTool, opts)}
       />
       </ConfigShellJobContext.Provider>
@@ -1070,6 +1072,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
     return (
       <ConfigShellJobContext.Provider value={bottomJobBar}>
       <LocalToolConfig
+        key={selectedTool}
         toolId={selectedTool}
         files={files}
         lang={lang}
@@ -1722,7 +1725,7 @@ const SliderField: React.FC<{
 
   const commitDraft = (raw: string) => {
     const parsed = Number(raw);
-    if (Number.isFinite(parsed)) {
+    if (raw.trim() !== '' && Number.isFinite(parsed)) {
       const clamped = Math.max(min, Math.min(max, Math.round(parsed / step) * step));
       onChange(clamped);
       setDraft(String(clamped));
@@ -1802,9 +1805,13 @@ const MaxDimControl: React.FC<{
   const num = Number(value) || 0;
   const isCustom = num > 0 && !MAX_DIM_PRESETS.includes(String(num) as (typeof MAX_DIM_PRESETS)[number]);
   const [showBar, setShowBar] = useState(isCustom);
+  const prevIsCustomRef = useRef(isCustom);
 
   useEffect(() => {
-    if (isCustom) setShowBar(true);
+    if (isCustom && !prevIsCustomRef.current) {
+      setShowBar(true);
+    }
+    prevIsCustomRef.current = isCustom;
   }, [isCustom]);
 
   return (
@@ -1844,7 +1851,7 @@ const MaxDimControl: React.FC<{
           {value: '1080', label: '1080'},
         ]}
       />
-      {(showBar || num > 0) && (
+      {showBar && (
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)]/60 px-3 py-2.5">
           <SliderField
             label={lang === 'tr' ? 'Piksel Sınırı (uzun kenar)' : 'Pixel Limit (long edge)'}

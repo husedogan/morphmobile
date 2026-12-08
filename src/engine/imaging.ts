@@ -226,7 +226,7 @@ export async function compressImageBlob(
         ctx.putImageData(imgData, 0, 0);
       }
       let blob = await canvasToBlob(canvas, format, quality);
-      if (!maxDim && file.size > 0 && blob.size > file.size && format === ext.toLowerCase()) {
+      if (!maxDim && file.size > 0 && blob.size > file.size && format === normalizeImageFormat(ext)) {
         blob = file;
       }
       return {blob, format};
@@ -234,7 +234,8 @@ export async function compressImageBlob(
 
     let workingW = decoded.width;
     let workingH = decoded.height;
-    let bestBlob: Blob | null = null;
+    let bestUnderBudget: Blob | null = null;
+    let smallestFallback: Blob | null = null;
     const encodeFmt = format === 'png' ? 'webp' : format;
 
     for (let scaleStep = 0; scaleStep < 4; scaleStep++) {
@@ -246,8 +247,13 @@ export async function compressImageBlob(
       for (let iter = 0; iter < 5; iter++) {
         const mid = Math.round((low + high) / 2);
         const candidate = await canvasToBlob(canvas, encodeFmt, mid);
-        bestBlob = candidate;
+        if (!smallestFallback || candidate.size < smallestFallback.size) {
+          smallestFallback = candidate;
+        }
         if (candidate.size <= targetBytes) {
+          if (!bestUnderBudget || candidate.size > bestUnderBudget.size) {
+            bestUnderBudget = candidate;
+          }
           low = mid + 1;
         } else {
           high = mid - 1;
@@ -256,13 +262,14 @@ export async function compressImageBlob(
           return {blob: candidate, format: encodeFmt};
         }
       }
-      if (bestBlob && bestBlob.size <= targetBytes) {
-        return {blob: bestBlob, format: encodeFmt};
+      if (bestUnderBudget) {
+        return {blob: bestUnderBudget, format: encodeFmt};
       }
       workingW = Math.max(32, Math.round(workingW * 0.78));
       workingH = Math.max(32, Math.round(workingH * 0.78));
     }
 
+    let bestBlob: Blob | null = bestUnderBudget ?? smallestFallback;
     if (!bestBlob) {
       const {canvas, ctx} = createCanvas(decoded.width, decoded.height, needsWhiteBackdrop(encodeFmt));
       ctx.drawImage(decoded.bitmap, 0, 0);

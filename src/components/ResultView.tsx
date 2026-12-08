@@ -19,6 +19,8 @@ interface ResultViewProps {
   onNewTask: () => void;
   onKeepFiles?: () => void;
   onChainToStudio?: (target?: 'studio' | 'audio_studio' | 'image_pro' | 'pdf_pro' | 'video_editor') => void;
+  onPreviewOpenChange?: (open: boolean) => void;
+  closePreviewSignal?: number;
 }
 
 const WEB_PERSIST_LIMIT_BYTES = 100 * 1024 * 1024;
@@ -33,10 +35,13 @@ export const ResultView: React.FC<ResultViewProps> = ({
   onNewTask,
   onKeepFiles,
   onChainToStudio,
+  onPreviewOpenChange,
+  closePreviewSignal = 0,
 }) => {
   const [visibleCount, setVisibleCount] = useState(24);
   const [previewItem, setPreviewItem] = useState<{item: ExportItem; url: string} | null>(null);
   const ownedPreviewUrlRef = useRef<string | null>(null);
+  const prevCloseSignalRef = useRef<number>(closePreviewSignal);
 
   const outputBytes = result.items.reduce((sum, i) => sum + i.size, 0);
   const sourceBytes = result.sourceBytes;
@@ -82,6 +87,18 @@ export const ResultView: React.FC<ResultViewProps> = ({
       }
     };
   }, []);
+
+  useEffect(() => {
+    onPreviewOpenChange?.(Boolean(previewItem));
+  }, [previewItem, onPreviewOpenChange]);
+
+  useEffect(() => {
+    if (closePreviewSignal === prevCloseSignalRef.current) return;
+    prevCloseSignalRef.current = closePreviewSignal;
+    if (previewItem) {
+      closePreview();
+    }
+  }, [closePreviewSignal, previewItem]);
 
   useEffect(() => {
     if (!previewItem) return;
@@ -379,7 +396,8 @@ export const ResultView: React.FC<ResultViewProps> = ({
       )}
 
       {/* Output-to-Tool Chaining Strip (Item 23) */}
-      {onChainToStudio && result.items.some((i) => i.blob && i.blob.size > 0) && (
+      {onChainToStudio &&
+        result.items.some((i) => (i.blob && i.blob.size > 0) || (Boolean(i.nativeUri) && isNativeApp())) && (
         <div className="mt-5 rounded-3xl border border-[var(--accent)]/35 bg-[var(--surface)] p-3.5">
           <div className="mb-2.5 flex items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5 text-[var(--accent-text)]" />
