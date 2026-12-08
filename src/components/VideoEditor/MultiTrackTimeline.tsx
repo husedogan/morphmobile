@@ -2904,7 +2904,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               );
             })}
 
-            {/* Floating V1–A1 Seam Detach Audio Pill (appears right between video & linked audio card when user drags/trims bound audio) */}
+            {/* Floating V1–A1 Seam Detach Audio Button (centered right between video & linked audio card) */}
             {detachPromptClipId &&
               onDetachPromptAudio &&
               (() => {
@@ -2914,12 +2914,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 const startPct = Math.max(0, (promptClip.timelineStart / safeCanvasDur) * 100);
                 const widthPct = Math.max(5.5, (dur / safeCanvasDur) * 100);
                 const endPct = Math.min(100, startPct + widthPct);
-                const playheadInside =
-                  playhead >= promptClip.timelineStart && playhead <= promptClip.timelineStart + dur;
-                const rawAnchorPct = playheadInside
-                  ? (playhead / safeCanvasDur) * 100
-                  : (startPct + endPct) / 2;
-                const anchorPct = Math.min(90, Math.max(10, rawAnchorPct));
+                const anchorPct = Math.min(94, Math.max(6, (startPct + endPct) / 2));
                 return (
                   <button
                     type="button"
@@ -2933,28 +2928,51 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       'Detach Audio · Separate audio from video'
                     )}
                     aria-label={tr('Sesi Ayır', 'Detach Audio')}
-                    style={{left: `${anchorPct}%`}}
-                    className="pointer-events-auto absolute -top-3.5 z-50 flex h-6 -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-[#F43F5E]/75 bg-[#190B10]/95 px-2 text-[10px] font-bold text-[#FDA4AF] shadow-[0_4px_14px_rgba(244,63,94,0.38)] backdrop-blur-md transition-transform hover:bg-[#291019] hover:text-white active:scale-95"
+                    style={{left: `${anchorPct}%`, top: '-3px'}}
+                    className="pointer-events-auto absolute z-50 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#F43F5E]/70 bg-[#140B11]/95 shadow-[0_4px_16px_rgba(0,0,0,0.65),0_0_12px_rgba(244,63,94,0.32)] backdrop-blur-md transition-transform hover:scale-105 hover:border-[#FB7185] active:scale-95"
                   >
                     <svg
                       viewBox="0 0 24 24"
                       fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.1"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="h-3 w-3 shrink-0 text-[#FB7185]"
+                      className="h-[22px] w-[22px]"
                       aria-hidden="true"
                     >
-                      <path d="M3 10.5v3" />
-                      <path d="M6.5 7v10" />
-                      <path d="M10 9.5v5" />
-                      <circle cx="19" cy="6.5" r="2.2" />
-                      <circle cx="19" cy="17.5" r="2.2" />
-                      <path d="M17.2 8 11.5 14.5" />
-                      <path d="M17.2 16 11.5 9.5" />
+                      {/* Top: Video clip strip (rose, matching V1) */}
+                      <rect
+                        x="4.5"
+                        y="3.2"
+                        width="15"
+                        height="6"
+                        rx="1.8"
+                        fill="#FB7185"
+                        fillOpacity="0.18"
+                        stroke="#FB7185"
+                        strokeWidth="1.65"
+                      />
+                      <path d="M11 5.1 13.7 6.2 11 7.3Z" fill="#FB7185" />
+                      {/* Middle: Crisp split line + downward detach chevron */}
+                      <path
+                        d="M4 12h3.5M16.5 12H20"
+                        stroke="#FFFFFF"
+                        strokeOpacity="0.5"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M10 11.1 12 13.1 14 11.1"
+                        stroke="#FFFFFF"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      {/* Bottom: Audio waveform (emerald, matching A1) */}
+                      <path
+                        d="M6 17v2M9 15.7v4.6M12 14.8v6.4M15 15.7v4.6M18 17v2"
+                        stroke="#34D399"
+                        strokeWidth="1.85"
+                        strokeLinecap="round"
+                      />
                     </svg>
-                    <span>{tr('Sesi Ayır', 'Detach')}</span>
                   </button>
                 );
               })()}
