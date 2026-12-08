@@ -1197,7 +1197,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
 
       {/* Minimalist Matte Transport Bar — Safe 360px-412px Fit & Compact Landscape Mode */}
       <div
-        className={`relative z-30 flex shrink-0 items-center justify-between gap-0.5 bg-[#09090B] ${
+        className={`no-scrollbar relative z-30 flex shrink-0 items-center justify-between gap-0.5 overflow-x-auto bg-[#09090B] ${
           isCompactLandscape
             ? 'min-h-8 border-y border-white/[0.08] px-1.5 py-0.5'
             : isPortraitMode && !isFullscreenPreview && !(isInspectorOpen && !isExpandedWheelMode)
@@ -1213,7 +1213,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg border border-white/[0.12] bg-[#16161A] text-white transition-colors hover:bg-white/[0.14] active:scale-95 ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)]'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)]'
             }`}
           >
             {isPlaying ? (
@@ -1229,7 +1229,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
             <ChevronLeft className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
@@ -1241,7 +1241,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
             <ChevronRight className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
@@ -1250,7 +1250,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
 
         {/* Center: Crisp Tabular Timecode */}
         <div
-          className={`font-mono-num flex min-w-0 shrink-0 items-baseline gap-0.5 whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111114] px-2 py-0.5 font-bold tracking-tight ${
+          className={`font-mono-num flex min-w-0 shrink-0 items-baseline gap-0.5 whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111114] px-1.5 py-0.5 font-bold tracking-tight sm:px-2 ${
             isCompactLandscape ? 'text-[10px]' : 'text-[9.5px] min-[420px]:text-[11px] sm:gap-1 sm:text-xs'
           }`}
         >
@@ -1274,7 +1274,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
             <Undo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
@@ -1287,7 +1287,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
             <Redo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
@@ -1303,7 +1303,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg transition-colors ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             } ${
               hasKeyframeAtPlayhead
                 ? 'bg-[#F43F5E]/20 text-[#FB7185]'
@@ -1323,7 +1323,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`${showMobileMuteBtn ? 'flex' : 'hidden sm:flex'} items-center justify-center rounded-lg transition-colors ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             } ${
               project.masterMuted
                 ? 'text-rose-400'
@@ -1344,7 +1344,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
                 ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
             <Camera className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
