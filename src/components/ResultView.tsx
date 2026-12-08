@@ -200,6 +200,53 @@ export const ResultView: React.FC<ResultViewProps> = ({
         );
       })()}
 
+      {/* Immediate Hero Image Preview for Image Outputs */}
+      {(() => {
+        const heroImages = result.items.filter(
+          (it) => detectFileKind(it.name, it.mime) === 'image' && Boolean(it.previewUrl)
+        );
+        if (heroImages.length === 0) return null;
+        if (heroImages.length === 1) {
+          const imgItem = heroImages[0];
+          return (
+            <button
+              type="button"
+              onClick={() => openPreview(imgItem)}
+              aria-label={lang === 'tr' ? 'Görseli tam ekran önizle' : 'Preview image full screen'}
+              className="group relative mt-4 flex w-full items-center justify-center overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-2.5 transition-colors hover:border-[var(--accent)]/60"
+            >
+              <img
+                src={imgItem.previewUrl}
+                alt={imgItem.name}
+                className="mx-auto max-h-72 w-auto rounded-xl object-contain"
+              />
+              <span className="pointer-events-none absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-lg bg-black/65 px-2 py-1 text-[10.5px] font-bold text-white backdrop-blur-sm">
+                <Eye className="h-3 w-3" />
+                <span>{lang === 'tr' ? 'Büyüt' : 'Zoom'}</span>
+              </span>
+            </button>
+          );
+        }
+        return (
+          <div className="no-scrollbar mt-4 flex gap-2.5 overflow-x-auto pb-1">
+            {heroImages.slice(0, 12).map((imgItem) => (
+              <button
+                key={`hero-${imgItem.id}`}
+                type="button"
+                onClick={() => openPreview(imgItem)}
+                className="relative h-36 shrink-0 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1.5 transition-colors hover:border-[var(--accent)]/60"
+              >
+                <img
+                  src={imgItem.previewUrl}
+                  alt={imgItem.name}
+                  className="h-full w-auto max-w-[200px] rounded-xl object-contain"
+                />
+              </button>
+            ))}
+          </div>
+        );
+      })()}
+
       {/* Web-Only 100 MB+ Session Storage Warning (adaptive Light & Dark contrast) */}
       {hasLargeWebItem && (
         <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-3 text-xs font-medium text-[var(--warn-text)]">

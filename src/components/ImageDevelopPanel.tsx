@@ -453,7 +453,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
         <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
           <div className="flex items-center justify-between text-[11px] font-bold text-[var(--muted)]">
             <span>{isTr ? 'Fırça Boyutu' : 'Brush Size'}</span>
-            <span className="font-mono-num text-[var(--accent-text)]">{Math.round(healRadiusPct * 1000)}%</span>
+            <span className="font-mono-num text-[var(--accent-text)]">{(healRadiusPct * 100).toFixed(1)}%</span>
           </div>
           <input
             type="range"

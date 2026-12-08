@@ -2217,8 +2217,9 @@ export default function App() {
 
       if (mode === 'pinned' && wheelConfig.pinnedConvert.length > 0) {
         const cappedPinned = wheelConfig.pinnedConvert.slice(0, maxWheelSlices);
-        // B4 · C4: In "Öne Çıkardıklarım" mode, pinned items always render brightly (no passive/hatched drawing)
-        const pinnedSlices = cappedPinned.map((fmt) => toFormatSlice(fmt, true));
+        const pinnedSlices = cappedPinned.map((fmt) =>
+          toFormatSlice(fmt, compatible.length === 0 || compatibleSet.has(fmt))
+        );
         const hasMoreCompatible = compatible.some((fmt) => !cappedPinned.includes(fmt));
         const finalSlices = hasMoreCompatible
           ? [

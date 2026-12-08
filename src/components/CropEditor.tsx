@@ -136,6 +136,33 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       }
     : null;
 
+  const applyExactPixels = useCallback(
+    (nextW: number, nextH: number) => {
+      if (!imgSize || imgSize.w <= 0 || imgSize.h <= 0) return;
+      const minW = Math.max(16, Math.round(imgSize.w * 0.08));
+      const minH = Math.max(16, Math.round(imgSize.h * 0.08));
+      let wPxClamped = Math.max(minW, Math.min(imgSize.w, Math.round(nextW)));
+      let hPxClamped = Math.max(minH, Math.min(imgSize.h, Math.round(nextH)));
+      if (aspect && aspect > 0) {
+        if (Math.abs(nextW - (outPixels?.w ?? nextW)) >= Math.abs(nextH - (outPixels?.h ?? nextH))) {
+          hPxClamped = Math.max(minH, Math.min(imgSize.h, Math.round(wPxClamped / aspect)));
+          wPxClamped = Math.max(minW, Math.min(imgSize.w, Math.round(hPxClamped * aspect)));
+        } else {
+          wPxClamped = Math.max(minW, Math.min(imgSize.w, Math.round(hPxClamped * aspect)));
+          hPxClamped = Math.max(minH, Math.min(imgSize.h, Math.round(wPxClamped / aspect)));
+        }
+      }
+      const nw = wPxClamped / imgSize.w;
+      const nh = hPxClamped / imgSize.h;
+      const cx = (rect.left + rect.right) / 2;
+      const cy = (rect.top + rect.bottom) / 2;
+      const left = Math.max(0, Math.min(1 - nw, cx - nw / 2));
+      const top = Math.max(0, Math.min(1 - nh, cy - nh / 2));
+      setRect({left, top, right: left + nw, bottom: top + nh});
+    },
+    [imgSize, aspect, outPixels, rect]
+  );
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = containerRef.current;
     if (!el || bounds.width <= 1) return;
@@ -328,6 +355,44 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       {/* Bottom Controls */}
       <div className="shrink-0 border-t border-[var(--line)] bg-[var(--paper)] px-4 pb-safe pt-3 [@media(max-height:500px)]:pt-2 [@media(max-height:500px)]:pb-2">
         <div className="mx-auto max-w-xl">
+          {imgSize && outPixels && (
+            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)]/70 px-3 py-1.5">
+              <span className="text-[11px] font-semibold text-[var(--muted)]">
+                {lang === 'tr' ? 'Piksel Boyutu' : 'Pixel Size'}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={16}
+                  max={imgSize.w}
+                  aria-label={lang === 'tr' ? 'Genişlik (px)' : 'Width (px)'}
+                  value={outPixels.w}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 16) applyExactPixels(v, outPixels.h);
+                  }}
+                  className="font-mono-num h-7 w-16 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+                <span className="text-xs font-bold text-[var(--muted)]">×</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={16}
+                  max={imgSize.h}
+                  aria-label={lang === 'tr' ? 'Yükseklik (px)' : 'Height (px)'}
+                  value={outPixels.h}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 16) applyExactPixels(outPixels.w, v);
+                  }}
+                  className="font-mono-num h-7 w-16 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+                <span className="font-mono-num text-[10.5px] font-semibold text-[var(--muted)]">px</span>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
             {aspectOptions.map((opt) => {
               const active = aspect === opt.value;

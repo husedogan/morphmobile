@@ -274,9 +274,11 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
     };
     setBusy(true);
     try {
-      if (tab === 'compare' && cmpPreview) {
-        const ext = extFromMime(cmpPreview.blob.type || cmpPreview.mime, cmpFormat);
-        onExportBlob(cmpPreview.blob, `${stem}_q${cmpQuality}.${ext}`, isTr ? 'Canlı Sıkıştırma' : 'Live Compare Compress');
+      if (tab === 'compare') {
+        const preview =
+          cmpPreview ?? (await renderLiveImagePreview(file, cmpFormat, cmpQuality / 100, cmpMaxW));
+        const ext = extFromMime(preview.blob.type || preview.mime, cmpFormat);
+        onExportBlob(preview.blob, `${stem}_q${cmpQuality}.${ext}`, isTr ? 'Canlı Sıkıştırma' : 'Live Compare Compress');
         onClose();
       } else if (tab === 'target_kb') {
         const res = targetResult ?? (await compressImageToTargetKb(file, targetKb, targetFmt));
@@ -749,15 +751,17 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
           >
             {isTr ? 'Kapat' : 'Close'}
           </button>
-          <button
-            type="button"
-            disabled={!file || busy}
-            onClick={handleExportCurrent}
-            className="morph-accent-btn flex min-h-[42px] items-center gap-2 rounded-2xl px-6 text-xs font-extrabold shadow-md disabled:opacity-40"
-          >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            <span>{isTr ? 'Dışa Aktar ve Kaydet' : 'Export & Save'}</span>
-          </button>
+          {tab !== 'develop' && (
+            <button
+              type="button"
+              disabled={!file || busy}
+              onClick={handleExportCurrent}
+              className="morph-accent-btn flex min-h-[42px] items-center gap-2 rounded-2xl px-6 text-xs font-extrabold shadow-md disabled:opacity-40"
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              <span>{isTr ? 'Dışa Aktar ve Kaydet' : 'Export & Save'}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

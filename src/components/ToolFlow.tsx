@@ -92,7 +92,9 @@ import {
   SocialAspect,
   SocialFillMode,
   WatermarkPosition,
+  compressImageBlob,
   computeCollageLayout,
+  convertImageBlob,
   decodeImage,
   renderCollageToCanvas,
   renderEditedToCanvas,
@@ -876,6 +878,8 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
       <ConvertConfig
         files={files}
         format={convertFormat}
+        availableFormats={targets}
+        onChangeFormat={setConvertFormat}
         lang={lang}
         onBack={() => (directEntry ? onBack() : setConvertFormat(null))}
         onOpenVideoEditor={
@@ -1309,7 +1313,13 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                             <button
                               key={tool.id}
                               type="button"
-                              onClick={() => setSelectedTool(tool.id)}
+                              onClick={() => {
+                                if (tool.id === 'CONVERT') {
+                                  setConvertFormat(targets[0] ?? 'jpg');
+                                } else {
+                                  setSelectedTool(tool.id);
+                                }
+                              }}
                               className="flex min-h-[60px] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors hover:bg-[var(--inset)]/60 first:rounded-t-3xl last:rounded-b-3xl"
                             >
                               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
@@ -1333,7 +1343,13 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                             <button
                               key={tool.id}
                               type="button"
-                              onClick={() => setSelectedTool(tool.id)}
+                              onClick={() => {
+                                if (tool.id === 'CONVERT') {
+                                  setConvertFormat(targets[0] ?? 'jpg');
+                                } else {
+                                  setSelectedTool(tool.id);
+                                }
+                              }}
                               title={`${t(tool.titleKey, lang)} — ${t(tool.descKey, lang)}`}
                               className="flex min-h-[86px] flex-col items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-2 py-3 text-center transition-all hover:border-[var(--accent)]/60 hover:bg-[var(--inset)]/50 active:scale-[0.97]"
                             >
@@ -1693,40 +1709,335 @@ const SliderField: React.FC<{
   value: number;
   min: number;
   max: number;
+  step?: number;
   suffix?: string;
   onChange: (v: number) => void;
-}> = ({label, value, min, max, suffix = '%', onChange}) => (
-  <div>
-    <div className="mb-1.5 flex items-center justify-between text-xs">
-      <span className="font-semibold text-[var(--muted)]">{label}</span>
-      <span className="font-mono-num font-bold text-[var(--accent)]">
-        {value}
-        {suffix}
-      </span>
+}> = ({label, value, min, max, step = 1, suffix = '%', onChange}) => {
+  const [draft, setDraft] = useState(String(value));
+  const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    if (!editing) setDraft(String(value));
+  }, [value, editing]);
+
+  const commitDraft = (raw: string) => {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.max(min, Math.min(max, Math.round(parsed / step) * step));
+      onChange(clamped);
+      setDraft(String(clamped));
+    } else {
+      setDraft(String(value));
+    }
+  };
+
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+        <span className="font-semibold text-[var(--muted)]">{label}</span>
+        <div className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-1.5 py-0.5 focus-within:border-[var(--accent)]">
+          <input
+            type="number"
+            inputMode="numeric"
+            min={min}
+            max={max}
+            step={step}
+            aria-label={label}
+            value={editing ? draft : value}
+            onFocus={() => {
+              setEditing(true);
+              setDraft(String(value));
+            }}
+            onChange={(e) => {
+              const nextRaw = e.target.value;
+              setDraft(nextRaw);
+              const parsed = Number(nextRaw);
+              if (nextRaw.trim() !== '' && Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+                onChange(parsed);
+              }
+            }}
+            onBlur={() => {
+              setEditing(false);
+              commitDraft(draft);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                setEditing(false);
+                commitDraft(draft);
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+            className="font-mono-num w-12 bg-transparent text-right text-xs font-bold text-[var(--accent)] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+          />
+          {suffix.trim() && (
+            <span className="font-mono-num text-[10.5px] font-semibold text-[var(--muted)]">
+              {suffix.trim()}
+            </span>
+          )}
+        </div>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={Math.max(min, Math.min(max, value))}
+        onChange={(e) => onChange(Number(e.target.value))}
+        style={{
+          '--slider-pct': `${max > min ? ((Math.max(min, Math.min(max, value)) - min) / (max - min)) * 100 : 0}%`,
+        } as React.CSSProperties}
+        className="morph-slider"
+      />
     </div>
-    <input
-      type="range"
-      min={min}
-      max={max}
-      value={value}
-      onChange={(e) => onChange(Number(e.target.value))}
-      style={{
-        '--slider-pct': `${max > min ? ((value - min) / (max - min)) * 100 : 0}%`,
-      } as React.CSSProperties}
-      className="morph-slider"
-    />
-  </div>
-);
+  );
+};
+
+const MAX_DIM_PRESETS = ['0', '3000', '2048', '1600', '1080'] as const;
+
+const MaxDimControl: React.FC<{
+  value: string;
+  onChange: (v: string) => void;
+  lang: Lang;
+}> = ({value, onChange, lang}) => {
+  const num = Number(value) || 0;
+  const isCustom = num > 0 && !MAX_DIM_PRESETS.includes(String(num) as (typeof MAX_DIM_PRESETS)[number]);
+  const [showBar, setShowBar] = useState(isCustom);
+
+  useEffect(() => {
+    if (isCustom) setShowBar(true);
+  }, [isCustom]);
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-[var(--muted)]">{t('MaxDimension', lang)}</p>
+        <button
+          type="button"
+          onClick={() => {
+            if (!showBar && num === 0) onChange('1920');
+            setShowBar((v) => !v);
+          }}
+          className={`rounded-lg border px-2 py-0.5 text-[10.5px] font-bold transition-colors ${
+            showBar
+              ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+          }`}
+        >
+          {lang === 'tr' ? 'Özel px' : 'Custom px'}
+        </button>
+      </div>
+      <OptionPills
+        selected={isCustom ? 'custom' : value}
+        onSelect={(v) => {
+          if (v === '0') {
+            setShowBar(false);
+            onChange('0');
+          } else {
+            onChange(v);
+          }
+        }}
+        options={[
+          {value: '0', label: t('Original', lang)},
+          {value: '3000', label: '3000'},
+          {value: '2048', label: '2048'},
+          {value: '1600', label: '1600'},
+          {value: '1080', label: '1080'},
+        ]}
+      />
+      {(showBar || num > 0) && (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)]/60 px-3 py-2.5">
+          <SliderField
+            label={lang === 'tr' ? 'Piksel Sınırı (uzun kenar)' : 'Pixel Limit (long edge)'}
+            value={num > 0 ? num : 1920}
+            min={200}
+            max={4096}
+            step={10}
+            suffix=" px"
+            onChange={(v) => onChange(String(v))}
+          />
+        </div>
+      )}
+    </div>
+  );
+};
+
+const ImageLiveEstimatePreview: React.FC<{
+  file: PickedFile;
+  mode: 'convert' | 'compress';
+  format: string;
+  quality: number;
+  maxDim: number;
+  targetPercent?: number;
+  lang: Lang;
+}> = ({file, mode, format, quality, maxDim, targetPercent, lang}) => {
+  const [previewUrl, setPreviewUrl] = useState<string>('');
+  const [outSize, setOutSize] = useState<number | null>(null);
+  const [outDims, setOutDims] = useState<{w: number; h: number} | null>(null);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let objUrl = '';
+    const timer = window.setTimeout(async () => {
+      setBusy(true);
+      try {
+        let blob: Blob;
+        if (mode === 'compress') {
+          const res = await compressImageBlob(
+            file.file,
+            file.ext,
+            quality,
+            maxDim > 0 ? maxDim : undefined,
+            targetPercent && targetPercent > 0 ? targetPercent : undefined
+          );
+          blob = res.blob;
+        } else {
+          blob = await convertImageBlob(
+            file.file,
+            format,
+            quality,
+            maxDim > 0 ? maxDim : undefined
+          );
+        }
+        if (!active) return;
+        objUrl = URL.createObjectURL(blob);
+        setPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return objUrl;
+        });
+        setOutSize(blob.size);
+        try {
+          const dec = await decodeImage(blob, 4096);
+          if (active) setOutDims({w: dec.width, h: dec.height});
+          dec.bitmap.close();
+        } catch {
+          // ignore dim readout errors
+        }
+      } catch {
+        // fallback to original previewUrl
+      } finally {
+        if (active) setBusy(false);
+      }
+    }, 220);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [file, mode, format, quality, maxDim, targetPercent]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const origSize = file.size || file.file.size;
+  const savingsPct =
+    outSize !== null && origSize > 0 ? Math.round(((origSize - outSize) / origSize) * 100) : null;
+  const displayUrl = showOriginal ? file.previewUrl || previewUrl : previewUrl || file.previewUrl;
+
+  return (
+    <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-2.5">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl border border-[var(--line)] bg-[var(--surface)] p-0.5 text-[11px] font-bold">
+          <button
+            type="button"
+            onClick={() => setShowOriginal(false)}
+            className={`rounded-lg px-2.5 py-1 transition-colors ${
+              !showOriginal
+                ? 'bg-[var(--accent)] text-white shadow-sm'
+                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+            }`}
+          >
+            {lang === 'tr' ? 'Sonra' : 'After'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowOriginal(true)}
+            className={`rounded-lg px-2.5 py-1 transition-colors ${
+              showOriginal
+                ? 'bg-[var(--accent)] text-white shadow-sm'
+                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+            }`}
+          >
+            {lang === 'tr' ? 'Önce' : 'Before'}
+          </button>
+        </div>
+
+        <div className="font-mono-num flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+          {busy ? (
+            <span className="text-[var(--muted)]">
+              {lang === 'tr' ? 'Hesaplanıyor…' : 'Estimating…'}
+            </span>
+          ) : outSize !== null ? (
+            <>
+              <span className="text-[var(--muted)]">{formatBytes(origSize)}</span>
+              <span className="text-[var(--muted)]">→</span>
+              <span className="font-bold text-[var(--ink)]">{formatBytes(outSize)}</span>
+              {savingsPct !== null && savingsPct !== 0 && (
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
+                    savingsPct > 0
+                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                  }`}
+                >
+                  {savingsPct > 0 ? `-%${savingsPct}` : `+%${Math.abs(savingsPct)}`}
+                </span>
+              )}
+              {outDims && (
+                <span className="rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
+                  {outDims.w}×{outDims.h}
+                </span>
+              )}
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {displayUrl ? (
+        <div className="relative flex items-center justify-center overflow-hidden rounded-xl bg-black/25">
+          <img
+            src={displayUrl}
+            alt={file.name}
+            className="mx-auto max-h-56 w-auto rounded-xl object-contain"
+          />
+          <span className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
+            {showOriginal
+              ? lang === 'tr'
+                ? 'Orijinal'
+                : 'Original'
+              : `${mode === 'compress' ? (lang === 'tr' ? 'Sıkıştırılmış' : 'Compressed') : format.toUpperCase()}`}
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+};
 
 const ConvertConfig: React.FC<{
   files: PickedFile[];
   format: string;
+  availableFormats?: string[];
+  onChangeFormat?: (nextFmt: string) => void;
   lang: Lang;
   onBack: () => void;
   onOpenVideoEditor?: () => void;
   onOpenDocumentPreview?: (file: PickedFile) => void;
   onExport: (opts: ToolOptions) => void;
-}> = ({files, format, lang, onBack, onOpenVideoEditor, onOpenDocumentPreview, onExport}) => {
+}> = ({
+  files,
+  format,
+  availableFormats = [],
+  onChangeFormat,
+  lang,
+  onBack,
+  onOpenVideoEditor,
+  onOpenDocumentPreview,
+  onExport,
+}) => {
   const [quality, setQuality] = useState(90);
   const [videoCrf, setVideoCrf] = useState('24');
   const [maxDim, setMaxDim] = useState('0');
@@ -1737,6 +2048,11 @@ const ConvertConfig: React.FC<{
   const lossy = isRasterConvert && (format === 'jpg' || format === 'webp');
   const isVideoTranscode =
     firstKind === 'video' && ['mp4', 'mov', 'webm', 'mkv'].includes(format.toLowerCase());
+  const formatChoices = useMemo(() => {
+    const list = availableFormats.length > 0 ? [...availableFormats] : [format];
+    if (!list.includes(format)) list.unshift(format);
+    return list;
+  }, [availableFormats, format]);
 
   return (
     <ConfigShell
@@ -1754,6 +2070,19 @@ const ConvertConfig: React.FC<{
         })
       }
     >
+      {onChangeFormat && formatChoices.length > 1 && (
+        <div>
+          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+            {lang === 'tr' ? 'Hedef Format' : 'Target Format'}
+          </p>
+          <OptionPills
+            selected={format}
+            onSelect={onChangeFormat}
+            options={formatChoices.map((fmt) => ({value: fmt, label: fmt.toUpperCase()}))}
+          />
+        </div>
+      )}
+
       {(firstKind === 'video' || firstKind === 'audio') && (
         <InlineMediaPreview files={files} lang={lang} />
       )}
@@ -1777,14 +2106,25 @@ const ConvertConfig: React.FC<{
         </button>
       )}
 
-      {firstKind === 'image' && files[0]?.previewUrl && (
-        <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-2">
-          <img
-            src={files[0].previewUrl}
-            alt={files[0].name}
-            className="mx-auto max-h-56 w-auto rounded-xl object-contain"
+      {firstKind === 'image' && files[0] && (
+        isRasterConvert ? (
+          <ImageLiveEstimatePreview
+            file={files[0]}
+            mode="convert"
+            format={format}
+            quality={quality}
+            maxDim={Number(maxDim) || 0}
+            lang={lang}
           />
-        </div>
+        ) : files[0].previewUrl ? (
+          <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-2">
+            <img
+              src={files[0].previewUrl}
+              alt={files[0].name}
+              className="mx-auto max-h-56 w-auto rounded-xl object-contain"
+            />
+          </div>
+        ) : null
       )}
 
       {isVideoTranscode && (
@@ -1806,20 +2146,7 @@ const ConvertConfig: React.FC<{
         <SliderField label={t('Quality', lang)} value={quality} min={40} max={100} onChange={setQuality} />
       )}
       {isRasterConvert ? (
-        <div>
-          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('MaxDimension', lang)}</p>
-          <OptionPills
-            selected={maxDim}
-            onSelect={setMaxDim}
-            options={[
-              {value: '0', label: t('Original', lang)},
-              {value: '3000', label: '3000'},
-              {value: '2048', label: '2048'},
-              {value: '1600', label: '1600'},
-              {value: '1080', label: '1080'},
-            ]}
-          />
-        </div>
+        <MaxDimControl value={maxDim} onChange={setMaxDim} lang={lang} />
       ) : (
         <div className="divide-y divide-[var(--line)] rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
           {files.map((f, i) => (
@@ -1849,7 +2176,7 @@ const LocalToolConfig: React.FC<{
   onExport: (opts: ToolOptions) => void;
 }> = ({toolId, files, lang, showToolLabels = false, onToggleToolLabels, onBack, onOpenPdfPro, onExport}) => {
   // Compress
-  const [quality, setQuality] = useState(82);
+  const [quality, setQuality] = useState(toolId === 'COMPRESS' ? 82 : 92);
   const [maxDim, setMaxDim] = useState('0');
   const [reduction, setReduction] = useState('0');
 
@@ -2270,21 +2597,19 @@ const LocalToolConfig: React.FC<{
           </div>
         ) : (
           <>
-            <SliderField label={t('Quality', lang)} value={quality} min={40} max={100} onChange={setQuality} />
-            <div>
-              <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('MaxDimension', lang)}</p>
-              <OptionPills
-                selected={maxDim}
-                onSelect={setMaxDim}
-                options={[
-                  {value: '0', label: t('Original', lang)},
-                  {value: '3000', label: '3000'},
-                  {value: '2048', label: '2048'},
-                  {value: '1600', label: '1600'},
-                  {value: '1080', label: '1080'},
-                ]}
+            {files[0] && (
+              <ImageLiveEstimatePreview
+                file={files[0]}
+                mode="compress"
+                format={files[0].ext}
+                quality={quality}
+                maxDim={Number(maxDim) || 0}
+                targetPercent={Number(reduction) || 0}
+                lang={lang}
               />
-            </div>
+            )}
+            <SliderField label={t('Quality', lang)} value={quality} min={40} max={100} onChange={setQuality} />
+            <MaxDimControl value={maxDim} onChange={setMaxDim} lang={lang} />
             <div>
               <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('TargetReduction', lang)}</p>
               <OptionPills
@@ -2335,7 +2660,9 @@ const LocalToolConfig: React.FC<{
                 ]}
               />
             </div>
-            <SliderField label={t('Quality', lang)} value={quality} min={60} max={100} onChange={setQuality} />
+            {format !== 'png' && (
+              <SliderField label={t('Quality', lang)} value={quality} min={60} max={100} onChange={setQuality} />
+            )}
           </>
         )}
       </ConfigShell>
@@ -2411,8 +2738,8 @@ const LocalToolConfig: React.FC<{
             {showToolLabels && <span>{t('FlipVertical', lang)}</span>}
           </button>
         </div>
-        <div>
-          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('Scale', lang)}</p>
+        <div className="space-y-2.5">
+          <p className="text-xs font-semibold text-[var(--muted)]">{t('Scale', lang)}</p>
           <OptionPills
             selected={scale}
             onSelect={setScale}
@@ -2422,6 +2749,14 @@ const LocalToolConfig: React.FC<{
               {value: '50', label: '50%'},
               {value: '25', label: '25%'},
             ]}
+          />
+          <SliderField
+            label={lang === 'tr' ? 'Özel Ölçek' : 'Custom Scale'}
+            value={Number(scale) || 100}
+            min={10}
+            max={100}
+            suffix="%"
+            onChange={(v) => setScale(String(v))}
           />
         </div>
         <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
@@ -2614,7 +2949,7 @@ const LocalToolConfig: React.FC<{
             fillMode: socialFill,
             color: bgColor,
             format,
-            quality: 92,
+            quality,
           })
         }
       >
@@ -2685,6 +3020,9 @@ const LocalToolConfig: React.FC<{
             ]}
           />
         </div>
+        {format !== 'png' && (
+          <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
+        )}
       </ConfigShell>
     );
   }
@@ -2712,7 +3050,7 @@ const LocalToolConfig: React.FC<{
             style: redactStyle,
             strength: redactStrength,
             format,
-            quality: 92,
+            quality,
           })
         }
       >
@@ -2822,6 +3160,9 @@ const LocalToolConfig: React.FC<{
             ]}
           />
         </div>
+        {format !== 'png' && (
+          <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
+        )}
       </ConfigShell>
     );
   }
@@ -2842,7 +3183,7 @@ const LocalToolConfig: React.FC<{
             cols: colsN,
             rows: rowsN,
             format,
-            quality: 92,
+            quality,
           })
         }
       >
@@ -2878,6 +3219,9 @@ const LocalToolConfig: React.FC<{
             ]}
           />
         </div>
+        {format !== 'png' && (
+          <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
+        )}
       </ConfigShell>
     );
   }
@@ -3061,7 +3405,7 @@ const LocalToolConfig: React.FC<{
             radius,
             shadow,
             format,
-            quality: 92,
+            quality,
           })
         }
       >
@@ -3118,6 +3462,9 @@ const LocalToolConfig: React.FC<{
             ]}
           />
         </div>
+        {format !== 'png' && (
+          <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
+        )}
       </ConfigShell>
     );
   }
@@ -3175,7 +3522,7 @@ const LocalToolConfig: React.FC<{
             gap,
             color: bgColor,
             format,
-            quality: 92,
+            quality,
             cellTransforms: files.map((_, idx) => collageTransforms[idx] ?? {zoom: 1, panX: 0, panY: 0}),
           })
         }
@@ -3341,6 +3688,9 @@ const LocalToolConfig: React.FC<{
             ]}
           />
         </div>
+        {format !== 'png' && (
+          <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
+        )}
       </ConfigShell>
     );
   }
@@ -3774,6 +4124,9 @@ const LocalToolConfig: React.FC<{
             ]}
           />
         </div>
+        {format !== 'png' && (
+          <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
+        )}
       </ConfigShell>
     );
   }
@@ -3806,7 +4159,7 @@ const LocalToolConfig: React.FC<{
             scale: Number(wmScale) || 1,
             color: wmColor,
             format,
-            quality: 92,
+            quality,
           })
         }
       >
@@ -3916,6 +4269,9 @@ const LocalToolConfig: React.FC<{
             ]}
           />
         </div>
+        {format !== 'png' && (
+          <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
+        )}
       </ConfigShell>
     );
   }

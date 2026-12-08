@@ -391,7 +391,14 @@ export async function frameImageBlob(
 ): Promise<Blob> {
   const decoded = await decodeImage(file, 3200);
   try {
-    const canvas = renderFrameToCanvas(decoded.bitmap, opts);
+    const ratio = decoded.width / 700;
+    const scaledPad = ratio > 1 ? Math.round(opts.padding * ratio) : opts.padding;
+    const scaledRad = ratio > 1 ? Math.round(opts.radius * ratio) : opts.radius;
+    const canvas = renderFrameToCanvas(decoded.bitmap, {
+      ...opts,
+      padding: scaledPad,
+      radius: scaledRad,
+    });
     return await canvasToBlob(canvas, opts.format, opts.quality);
   } finally {
     decoded.bitmap.close();
