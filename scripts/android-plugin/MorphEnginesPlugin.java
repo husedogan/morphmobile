@@ -3124,10 +3124,10 @@ public class MorphEnginesPlugin extends Plugin {
                             metaFile.delete();
                         }
                         acceptRanges = false;
-                        useMultiChunk = false;
+                        useMulti = false;
                     }
                 }
-                if (!useMultiChunk) {
+                if (!useMulti) {
                     // Sequential single-stream download (with resume if server supports Range)
                     long existing = (acceptRanges && partFile.exists() && (totalBytes <= 0 || partFile.length() < totalBytes)) ? partFile.length() : 0L;
                     Map<String, String> hdr = new HashMap<>(userExtraHeaders);
