@@ -1498,7 +1498,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     fn();
                   }}
                   className="rounded-xl px-3 py-1.5 text-xs font-bold"
-                  style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
+                  style={{background: gradBar, color: ['minimal', 'holographic', 'terminal', 'cyber'].includes(activeTheme.id) ? '#09090B' : '#FFFFFF'}}
                 >
                   {tr('Onayla', 'Confirm')}
                 </button>
@@ -2057,7 +2057,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   disabled={diagRunning}
                   onClick={() => void runEightDiagnostics()}
                   className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-                  style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
+                  style={{background: gradBar, color: ['minimal', 'holographic', 'terminal', 'cyber'].includes(activeTheme.id) ? '#09090B' : '#FFFFFF'}}
                 >
                   <Play className="h-3.5 w-3.5" />
                   {diagRunning ? '…' : tr('Analiz Et', 'Analyze')}
@@ -2198,7 +2198,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               disabled={mediaBench.running}
               onClick={() => void runMediaBenchmark()}
               className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-              style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
+              style={{background: gradBar, color: ['minimal', 'holographic', 'terminal', 'cyber'].includes(activeTheme.id) ? '#09090B' : '#FFFFFF'}}
             >
               <Zap className="h-3.5 w-3.5" />
               {mediaBench.running ? '…' : tr('Test Et', 'Benchmark')}
@@ -2299,7 +2299,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               disabled={serverProbe.loading}
               onClick={() => void runServerProbe()}
               className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-              style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
+              style={{background: gradBar, color: ['minimal', 'holographic', 'terminal', 'cyber'].includes(activeTheme.id) ? '#09090B' : '#FFFFFF'}}
             >
               <Activity className="h-3.5 w-3.5" />
               {serverProbe.loading ? '…' : 'Ping'}
@@ -2576,7 +2576,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 onClick={handleSaveSnapshot}
                 aria-label="Save snapshot"
                 className="flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold"
-                style={{background: gradBar, color: activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF'}}
+                style={{background: gradBar, color: ['minimal', 'holographic', 'terminal', 'cyber'].includes(activeTheme.id) ? '#09090B' : '#FFFFFF'}}
               >
                 <Camera className="h-3.5 w-3.5" />
                 <span>{tr('Anlık Kayıt', 'Snap')}</span>

@@ -530,9 +530,10 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
         aria-hidden="true"
         style={{
           height: `calc(${Math.round(spacerKeep * dockHeight)}px + var(--morph-safe-bottom, 0px))`,
+          backgroundColor: remainingBarOpacity > 0.05 ? `rgba(11, 11, 14, ${remainingBarOpacity.toFixed(2)})` : 'transparent',
           transition: isResizingPreview ? 'none' : 'height 220ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
-        className="w-full shrink-0 bg-transparent"
+        className="w-full shrink-0"
       />
 
       {/* Corner Snap Zone Guides while dragging the rolled Cinema Reel FAB */}

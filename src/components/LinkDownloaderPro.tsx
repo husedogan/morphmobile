@@ -1680,7 +1680,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
             {url.trim().length > 0 && !inputValidation.valid && (
               <div className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs">
-                <p className="text-[11px] font-medium text-amber-200">
+                <p className="text-[11px] font-medium text-amber-800 dark:text-amber-200">
                   {inputValidation.reason === 'multi_url'
                     ? isTr
                       ? `${inputValidation.urls?.length || 2} bağlantı algılandı.`
@@ -2179,7 +2179,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/8 px-3 py-2 text-xs">
                 <div className="flex min-w-0 items-center gap-2">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                  <span className="text-[11px] font-medium text-amber-200">
+                  <span className="text-[11px] font-medium text-amber-800 dark:text-amber-200">
                     {inputValidation.reason === 'multi_url'
                       ? isTr
                         ? `${inputValidation.urls?.length || 2} bağlantı algılandı — tekli alanda birden fazla link var.`
@@ -2733,7 +2733,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           })}
                         </div>
                         {!isNativeApp() && (activeEngine === 'newpipe' || activeEngine === 'ytdlp_native') && (
-                          <p className="mt-1.5 text-[10.5px] leading-snug text-amber-300/90">
+                          <p className="mt-1.5 text-[10.5px] leading-snug text-amber-700 dark:text-amber-300/90">
                             {isTr
                               ? `${activeEngine === 'newpipe' ? 'NewPipe' : 'yt-dlp'} yalnızca Android APK içinde çalışır; Web modunda otomatik yedek motor devralır.`
                               : `${activeEngine === 'newpipe' ? 'NewPipe' : 'yt-dlp'} runs natively inside the Android APK; web mode falls back automatically.`}
@@ -3494,7 +3494,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       <span className="max-w-full truncate">
                         {snifferStatus || (isTr ? 'Taranıyor…' : 'Scanning…')}
                       </span>
-                      <span className="mt-0.5 text-[10.5px] font-bold text-rose-300">
+                      <span className="mt-0.5 text-[10.5px] font-bold text-rose-700 dark:text-rose-300">
                         {isTr ? 'İptal etmek için dokunun' : 'Tap to cancel'}
                       </span>
                     </>
@@ -3871,7 +3871,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 key={`${v.url}-${vIdx}`}
                                 type="button"
                                 onClick={() => runSniffedStreamDownload(s, v.url, true, v.audioUrl)}
-                                className="font-mono-num flex min-h-[42px] items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold break-normal text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                                className="font-mono-num flex min-h-[42px] items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold break-normal text-emerald-700 dark:text-emerald-300 transition-colors hover:bg-emerald-500/20"
                               >
                                 <Download className="h-3 w-3 shrink-0" />
                                 <span>{v.label}</span>
@@ -3998,7 +3998,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           })()}
           {fullUrlModalItem && (
             <div
-              className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 backdrop-blur-[2px] sm:items-center"
+              className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-3 pt-[calc(var(--morph-safe-top,0px)+0.75rem)] pb-[calc(var(--morph-safe-bottom,0px)+0.75rem)] backdrop-blur-[2px] sm:items-center"
               role="dialog"
               aria-modal="true"
               aria-label={isTr ? 'Tam Bağlantı' : 'Full Stream URL'}
@@ -4063,7 +4063,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           onClick={() => setQualitySheetOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-t-3xl border border-[var(--line)] bg-[var(--surface)] px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl sm:rounded-3xl sm:pb-5"
+            className="w-full max-w-md rounded-t-3xl border border-[var(--line)] bg-[var(--surface)] px-4 pb-[calc(var(--morph-safe-bottom,0px)+1.25rem)] pt-3 shadow-2xl sm:rounded-3xl sm:pb-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto mb-3.5 h-1.5 w-10 rounded-full bg-[var(--line)] sm:hidden" />
@@ -4148,7 +4148,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       <span
                         className={`flex h-5 w-5 items-center justify-center rounded-full border ${
                           active
-                            ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-single-ink)]'
                             : 'border-[var(--line)] bg-transparent text-transparent'
                         }`}
                       >

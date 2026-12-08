@@ -7555,7 +7555,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     {tr('Sinematik Filtreler (LUT)', 'Cinematic Filters')}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <input
                     ref={cubeLutInputRef}
                     type="file"
@@ -7566,7 +7566,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   <button
                     type="button"
                     onClick={() => cubeLutInputRef.current?.click()}
-                    className="flex items-center gap-1 rounded-md border border-[#45C5D7]/45 bg-[#45C5D7]/12 px-2 py-0.5 text-[10px] font-bold text-[#45C5D7] hover:bg-[#45C5D7]/20"
+                    className="flex min-h-[28px] items-center gap-1 rounded-md border border-[#45C5D7]/45 bg-[#45C5D7]/12 px-2 py-1 text-[10px] font-bold text-[#45C5D7] hover:bg-[#45C5D7]/20"
                   >
                     <Upload className="h-3 w-3" />
                     <span>.CUBE LUT</span>
@@ -7574,7 +7574,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   <button
                     type="button"
                     onClick={handleSaveCustomFilterPreset}
-                    className="flex items-center gap-1 rounded-md border border-[#61C995]/45 bg-[#61C995]/12 px-2 py-0.5 text-[10px] font-bold text-[#61C995] hover:bg-[#61C995]/20"
+                    className="flex min-h-[28px] items-center gap-1 rounded-md border border-[#61C995]/45 bg-[#61C995]/12 px-2 py-1 text-[10px] font-bold text-[#61C995] hover:bg-[#61C995]/20"
                   >
                     <Save className="h-3 w-3" />
                     <span>{tr('Stil Kaydet', 'Save Look')}</span>
@@ -7582,7 +7582,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   <button
                     type="button"
                     onClick={() => setSplitCompareEnabled((s) => !s)}
-                    className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                    className={`flex min-h-[28px] items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-bold transition-colors ${
                       splitCompareEnabled
                         ? 'border-[#38BDF8] bg-[#38BDF8]/18 text-[#38BDF8]'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[#38BDF8]/60 hover:text-[var(--ink)]'
@@ -7596,7 +7596,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     onClick={() =>
                       setFilterPreviewMode((m) => (m === 'sample' ? 'video' : 'sample'))
                     }
-                    className="flex items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--inset)] px-2 py-0.5 text-[10px] font-bold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                    className="flex min-h-[28px] items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--inset)] px-2 py-1 text-[10px] font-bold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
                   >
                     <ImageIcon className="h-3 w-3 text-[var(--accent)]" />
                     <span>
@@ -7621,7 +7621,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         },
                       }));
                     }}
-                    className="text-[11px] font-bold text-[var(--muted)] hover:text-[var(--accent)]"
+                    className="min-h-[28px] px-1.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--accent)]"
                   >
                     {tr('Sıfırla', 'Reset')}
                   </button>

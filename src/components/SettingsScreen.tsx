@@ -4165,7 +4165,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                 <button
                   type="submit"
-                  className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-4 text-xs font-bold text-white shadow-sm transition-transform active:scale-[0.98]"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-single-ink)] shadow-sm transition-transform active:scale-[0.98]"
                 >
                   <Lock className="h-3.5 w-3.5" />
                   <span>{lang === 'tr' ? 'Kilidi Aç' : 'Unlock'}</span>
@@ -4915,7 +4915,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 <span
                                   className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
                                     selected
-                                      ? 'bg-[var(--accent)] text-white'
+                                      ? 'bg-[var(--accent)] text-[var(--accent-single-ink)]'
                                       : 'bg-[var(--inset)] text-[var(--muted)]'
                                   }`}
                                 >
@@ -5029,7 +5029,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             <span
                               className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition-colors ${
                                 selected
-                                  ? 'bg-[var(--accent)] text-white'
+                                  ? 'bg-[var(--accent)] text-[var(--accent-single-ink)]'
                                   : 'bg-[var(--inset)] text-[var(--muted)]'
                               }`}
                             >
@@ -5554,7 +5554,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 <span
                                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
                                     selected && spinEnabled
-                                      ? 'bg-[var(--accent)] text-white'
+                                      ? 'bg-[var(--accent)] text-[var(--accent-single-ink)]'
                                       : 'bg-[var(--surface)] text-[var(--accent-text)]'
                                   }`}
                                 >
@@ -6331,7 +6331,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 <span
                                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
                                     mod.checked
-                                      ? 'bg-[var(--accent)] text-white'
+                                      ? 'bg-[var(--accent)] text-[var(--accent-single-ink)]'
                                       : 'bg-[var(--surface)] text-[var(--muted)]'
                                   }`}
                                 >
@@ -6712,8 +6712,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   <div
                                     className={`rounded-xl border px-3 py-2 text-[11px] leading-snug ${
                                       debridCheckResult.ok
-                                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                                        : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                        : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300'
                                     }`}
                                   >
                                     {debridCheckResult.ok

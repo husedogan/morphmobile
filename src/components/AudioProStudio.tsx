@@ -1289,11 +1289,12 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                             next[idx] = Number(e.target.value);
                             setEqBands(next);
                           }}
-                          className="morph-slider-v"
+                          className="morph-slider-v touch-none"
                           style={
                             {
                               writingMode: 'vertical-lr',
                               direction: 'rtl',
+                              touchAction: 'none',
                               '--slider-pct': `${((eqBands[idx] + 12) / 24) * 100}%`,
                             } as React.CSSProperties
                           }
@@ -1540,7 +1541,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] px-4 pt-3 pb-[calc(var(--morph-safe-bottom,0px)+0.75rem)]">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"

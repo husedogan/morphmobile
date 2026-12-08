@@ -452,9 +452,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
-    const menuWidth = 228;
+    const menuWidth = Math.min(vw - 16, 336);
     const left = Math.max(8, Math.min(vw - menuWidth - 8, rect.left + rect.width / 2 - menuWidth / 2));
-    const top = Math.max(12, rect.top - 52);
+    const top = Math.max(12, rect.top - 56);
     setCutMenuAnchor({top, left});
   };
 
@@ -1297,7 +1297,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               left: `${cutMenuAnchor.left}px`,
               zIndex: 9998,
             }}
-            className="flex items-center gap-1 rounded-xl border border-white/[0.14] bg-[#141418]/98 p-1 shadow-[0_12px_32px_rgba(0,0,0,0.8)] backdrop-blur-md"
+            className="flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-1 rounded-xl border border-white/[0.14] bg-[#141418]/98 p-1 shadow-[0_12px_32px_rgba(0,0,0,0.8)] backdrop-blur-md"
           >
             <button
               type="button"

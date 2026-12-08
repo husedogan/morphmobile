@@ -146,11 +146,11 @@ export const AdminSunsetVaultModal: React.FC<AdminSunsetVaultModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={lang === 'tr' ? 'Yönetici Paneli Doğrulama' : 'Admin Panel Verification'}
-      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[95] flex items-center justify-center overflow-y-auto bg-black/75 px-4 pt-[calc(var(--morph-safe-top,0px)+1rem)] pb-[calc(var(--morph-safe-bottom,0px)+1rem)] backdrop-blur-md"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-[360px] overflow-hidden rounded-3xl p-5 shadow-2xl"
+        className="relative my-auto max-h-[90dvh] w-full max-w-[360px] overflow-y-auto rounded-3xl p-5 shadow-2xl"
         style={{
           backgroundColor: '#0D0B16',
           border: '1px solid rgba(168, 85, 247, 0.36)',
@@ -372,11 +372,11 @@ export const AdminSunsetLockoutOverlay: React.FC<{lang: Lang}> = ({lang}) => {
       aria-modal="true"
       aria-live="assertive"
       aria-label={lang === 'tr' ? 'Uygulama geçici olarak kilitlendi' : 'App temporarily locked'}
-      className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-[#06050B]/96 p-6 text-center backdrop-blur-xl select-none"
+      className="fixed inset-0 z-[9999] flex flex-col items-center justify-center overflow-y-auto bg-[#06050B]/96 px-6 pt-[calc(var(--morph-safe-top,0px)+1.5rem)] pb-[calc(var(--morph-safe-bottom,0px)+1.5rem)] text-center backdrop-blur-xl select-none"
       onClick={(e) => e.stopPropagation()}
     >
       <div
-        className="flex w-full max-w-[330px] flex-col items-center rounded-3xl px-6 py-8 shadow-2xl"
+        className="my-auto flex max-h-[90dvh] w-full max-w-[330px] flex-col items-center overflow-y-auto rounded-3xl px-6 py-8 shadow-2xl"
         style={{
           backgroundColor: '#100E1B',
           border: '1px solid rgba(244, 63, 94, 0.35)',

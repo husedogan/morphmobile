@@ -672,7 +672,7 @@ export const SettingsDownloadsExtra: React.FC<{
                     <span
                       className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
                         on
-                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-single-ink)]'
                           : 'border-[var(--line)] bg-[var(--inset)]'
                       }`}
                     >
@@ -1783,7 +1783,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                     <span
                       className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
                         isPinned
-                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-single-ink)]'
                           : 'border-[var(--line)] bg-[var(--inset)]'
                       }`}
                     >
