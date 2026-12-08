@@ -210,12 +210,12 @@ if (fs.existsSync(stringsPath)) {
   console.log('Set Android app_name and title_activity_main to "Morph"');
 }
 
-// 4. Ensure adaptive icon background color (#0A1629) exists in values/colors.xml and ic_launcher_background.xml
+// 4. Ensure adaptive icon background color (#0A1423) exists in values/colors.xml and ic_launcher_background.xml
 const valuesDir = path.join(resDir, 'values');
 if (fs.existsSync(valuesDir)) {
   const bgXmlPath = path.join(valuesDir, 'ic_launcher_background.xml');
   const colorsXmlPath = path.join(valuesDir, 'colors.xml');
-  const bgXml = `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0A1629</color>\n</resources>\n`;
+  const bgXml = `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0A1423</color>\n</resources>\n`;
   if (fs.existsSync(bgXmlPath)) {
     fs.writeFileSync(bgXmlPath, bgXml, 'utf8');
   } else if (fs.existsSync(colorsXmlPath)) {
@@ -223,10 +223,10 @@ if (fs.existsSync(valuesDir)) {
     if (colors.includes('name="ic_launcher_background"')) {
       colors = colors.replace(
         /<color name="ic_launcher_background">[^<]*<\/color>/g,
-        '<color name="ic_launcher_background">#0A1629</color>'
+        '<color name="ic_launcher_background">#0A1423</color>'
       );
     } else {
-      colors = colors.replace('</resources>', '    <color name="ic_launcher_background">#0A1629</color>\n</resources>');
+      colors = colors.replace('</resources>', '    <color name="ic_launcher_background">#0A1423</color>\n</resources>');
     }
     fs.writeFileSync(colorsXmlPath, colors, 'utf8');
   } else {
