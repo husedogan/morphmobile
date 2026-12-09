@@ -42,8 +42,10 @@ import {
   TimelineAudioClip,
   TimelineTextClip,
   TimelineVideoClip,
+  audioClipTimelineDuration,
   clipTimelineDuration,
   clipTimelineEnd,
+  computeAttachedAudioRowMap,
   formatSecondsShort,
   formatSmpteTimecode,
   getClipMediaId,
@@ -222,7 +224,7 @@ interface MultiTrackTimelineProps {
   onImportVideos: (targetTrack: number) => void;
   extraTrackRows?: {audio: number; text: number; pip: number};
   onAddTrackRow?: (kind: 'audio' | 'text' | 'pip') => void;
-  onRemoveEmptyTrackRow?: (kind: 'audio' | 'text' | 'pip') => void;
+  onRemoveEmptyTrackRow?: (kind: 'audio' | 'text' | 'pip', rowIdx?: number) => void;
   onToggleSelectedLayerRow: () => void;
   onOpenFxOrColor: (tab: 'color' | 'fx') => void;
   onStartTimelineDrag: (
@@ -556,45 +558,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   );
 
   // Attached original audio segments from ALL video tracks (V1..V5) that haven't been detached yet.
-  // Each video track maps naturally to its corresponding audio lane (V1 -> A1, V2 -> A2, V3 -> A3...).
-  const attachedOrigClips = [...project.videoClips]
-    .filter((c) => !c.audioDetached && !c.isFreezeFrame)
-    .sort((a, b) => {
-      const rowDiff = getClipTrackIndex(a) - getClipTrackIndex(b);
-      if (rowDiff !== 0) return rowDiff;
-      return a.timelineStart - b.timelineStart;
-    });
-
-  const attachedOrigByAudioRow: Record<number, TimelineVideoClip[]> = {};
-  {
-    const occupiedByRow: Record<number, Array<{start: number; end: number}>> = {};
-    for (const a of independentAudios) {
-      const r = Math.max(0, Math.min(5, a.trackRow ?? 0));
-      const dur = Math.max(0.25, a.sourceEnd - a.sourceStart);
-      (occupiedByRow[r] ??= []).push({start: a.timelineStart, end: a.timelineStart + dur});
-    }
-    for (const clip of attachedOrigClips) {
-      const cStart = clip.timelineStart;
-      const cEnd = clipTimelineEnd(clip);
-      const clipTrackIdx = getClipTrackIndex(clip);
-      const preferredRow = Math.max(0, Math.min(5, clipTrackIdx));
-      let targetRow = preferredRow;
-      if (clipTrackIdx > 0) {
-        let found = -1;
-        for (let r = preferredRow; r < 6; r += 1) {
-          const spans = occupiedByRow[r] ?? [];
-          const overlaps = spans.some((s) => s.start < cEnd - 0.04 && s.end > cStart + 0.04);
-          if (!overlaps) {
-            found = r;
-            break;
-          }
-        }
-        targetRow = found >= 0 ? found : preferredRow;
-      }
-      (attachedOrigByAudioRow[targetRow] ??= []).push(clip);
-      (occupiedByRow[targetRow] ??= []).push({start: cStart, end: cEnd});
-    }
-  }
+  // Shared helper guarantees exact row parity between timeline rendering and empty-row deletion.
+  const {attachedOrigClips, byRow: attachedOrigByAudioRow} = computeAttachedAudioRowMap(
+    project.videoClips,
+    independentAudios
+  );
 
   const maxUsedAttachedAudioRow = Object.keys(attachedOrigByAudioRow).reduce(
     (m, k) => Math.max(m, Number(k)),
@@ -626,7 +594,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   );
   const canSplitAudio =
     independentAudios.some((a) => {
-      const end = a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart);
+      const end = a.timelineStart + audioClipTimelineDuration(a);
       return playhead > a.timelineStart + 0.25 && playhead < end - 0.25;
     }) ||
     attachedOrigClips.some(
@@ -674,6 +642,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     scrollLeft: 0,
     width: 420,
   });
+  const emptyRowStickyWidthPx = Math.max(
+    200,
+    Math.min(
+      Math.max(200, Math.round(trackWidthPx)),
+      Math.round(viewportWindow.width > 40 ? viewportWindow.width - 24 : trackWidthPx)
+    )
+  );
   const [, setFilmstripRevision] = useState<number>(0);
   const [scrubPopupPos, setScrubPopupPos] = useState<{x: number; y: number} | null>(null);
 
@@ -1016,7 +991,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           {rowTag}
         </span>
         {clips.length === 0 && (
-          <div className="flex h-full items-center justify-center gap-2 px-7 text-[10px] font-semibold text-[#7DD3FC]/75">
+          <div
+            style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
+            className="sticky left-0 z-10 flex h-full items-center justify-center gap-2 px-7 text-[10px] font-semibold text-[#7DD3FC]/75"
+          >
             {isDropTarget ? (
               <span>
                 {tr(`${rowTag} Metin Satırına Bırak`, `Drop onto Text Row (${rowTag})`)}
@@ -1025,8 +1003,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               <>
                 <button
                   type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => onQuickAddText(rowIdx)}
-                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#7DD3FC]/80 transition-colors hover:bg-[#38BDF8]/15 hover:text-[#BAE6FD]"
+                  className="flex items-center gap-1 rounded border border-[#38BDF8]/25 bg-[#38BDF8]/8 px-2 py-0.5 text-[#7DD3FC]/90 transition-colors hover:border-[#38BDF8]/50 hover:bg-[#38BDF8]/18 hover:text-[#BAE6FD]"
                 >
                   <Plus className="h-3 w-3" />
                   <span>{tr(`${rowTag} Metin Ekle`, `Add to ${rowTag}`)}</span>
@@ -1034,12 +1013,17 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 {isRemovableEmpty && onRemoveEmptyTrackRow && (
                   <button
                     type="button"
-                    onClick={() => onRemoveEmptyTrackRow('text')}
-                    title={tr('Boş satırı kaldır', 'Remove empty row')}
-                    aria-label={tr('Boş satırı kaldır', 'Remove empty row')}
-                    className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white after:absolute after:-inset-2 after:content-['']"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveEmptyTrackRow('text', rowIdx);
+                    }}
+                    title={tr(`${rowTag} boş satırını sil`, `Delete empty ${rowTag} row`)}
+                    aria-label={tr(`${rowTag} boş satırını sil`, `Delete empty ${rowTag} row`)}
+                    className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/12 px-2 py-0.5 text-[9.5px] font-bold text-rose-300 transition-colors hover:border-rose-400 hover:bg-rose-500/24 hover:text-white active:scale-95"
                   >
-                    <X className="h-3 w-3" />
+                    <Trash2 className="h-2.5 w-2.5 shrink-0" />
+                    <span>{tr('Satır Sil', 'Remove Row')}</span>
                   </button>
                 )}
               </>
@@ -1167,7 +1151,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   // Helper to render an Independent Audio row (A1 or A2) with 2D drag, trim handles, inner-left icon & cut-seam crossfade transitions
   const renderIndependentAudioCards = (clips: TimelineAudioClip[]) => {
     return clips.map((aItem, idx) => {
-      const aDur = Math.max(0.25, aItem.sourceEnd - aItem.sourceStart);
+      const aDur = audioClipTimelineDuration(aItem);
       const leftPct = (aItem.timelineStart / safeCanvasDur) * 100;
       const widthPct = Math.max(5.5, (aDur / safeCanvasDur) * 100);
       const isSelected = selectedLayerType === 'audio' && selectedAudioId === aItem.id;
@@ -1175,7 +1159,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       const isDetachedVideoAudio = aItem.id.startsWith('aud-detached-');
       const prev = idx > 0 ? clips[idx - 1] : null;
       const prevEnd = prev
-        ? prev.timelineStart + Math.max(0.25, prev.sourceEnd - prev.sourceStart)
+        ? prev.timelineStart + audioClipTimelineDuration(prev)
         : -99;
       const isTouchingPrev = prev ? Math.abs(aItem.timelineStart - prevEnd) < 0.2 : false;
       const hasTrans = Boolean(
@@ -2062,6 +2046,100 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     </span>
                   </button>
                 </div>
+
+                {/* Section 3: Remove Empty Track Row (any empty A1..A6 when >1 audio row, T1..T6, V1..V5 when >0 pip rows) */}
+                {onRemoveEmptyTrackRow && (() => {
+                  let emptyPipRow: number | null = null;
+                  for (let r = pipRowCount; r >= 1; r -= 1) {
+                    if (!allPipClips.some((c) => getClipTrackIndex(c) === r)) {
+                      emptyPipRow = r;
+                      break;
+                    }
+                  }
+                  if (emptyPipRow === null && pipRowCount >= 1 && v1Clips.length === 0) {
+                    emptyPipRow = 0;
+                  }
+                  let emptyTextRow: number | null = null;
+                  for (let r = textRowCount - 1; r >= 0; r -= 1) {
+                    if (!project.textClips.some((t) => (t.trackRow ?? 0) === r)) {
+                      emptyTextRow = r;
+                      break;
+                    }
+                  }
+                  let emptyAudioRow: number | null = null;
+                  const minRemovableAudioRow = audioRowCount > 1 ? 0 : 1;
+                  for (let r = audioRowCount - 1; r >= minRemovableAudioRow; r -= 1) {
+                    const hasInd = independentAudios.some((a) => (a.trackRow ?? 0) === r);
+                    const hasAtt = (attachedOrigByAudioRow[r]?.length ?? 0) > 0;
+                    if (!hasInd && !hasAtt) {
+                      emptyAudioRow = r;
+                      break;
+                    }
+                  }
+                  const hasAnyRemovable =
+                    emptyPipRow !== null || emptyTextRow !== null || emptyAudioRow !== null;
+                  if (!hasAnyRemovable) return null;
+                  return (
+                    <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={emptyAudioRow === null}
+                        title={
+                          emptyAudioRow !== null
+                            ? tr(`Boş A${emptyAudioRow + 1} Satırını Sil`, `Delete Empty A${emptyAudioRow + 1} Row`)
+                            : tr('Silinecek boş ses satırı yok', 'No empty audio row')
+                        }
+                        onClick={() => {
+                          if (emptyAudioRow !== null) onRemoveEmptyTrackRow('audio', emptyAudioRow);
+                        }}
+                        className="flex h-9 items-center justify-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-1.5 text-[10px] font-bold text-rose-300 transition-all hover:border-rose-400 hover:bg-rose-500/20 hover:text-white active:scale-95 disabled:opacity-30"
+                      >
+                        <Trash2 className="h-3 w-3 shrink-0" />
+                        <span className="font-mono-num rounded bg-black/35 px-1 text-[9px]">
+                          {emptyAudioRow !== null ? `A${emptyAudioRow + 1}` : 'A-'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={emptyTextRow === null}
+                        title={
+                          emptyTextRow !== null
+                            ? tr(`Boş T${emptyTextRow + 1} Satırını Sil`, `Delete Empty T${emptyTextRow + 1} Row`)
+                            : tr('Silinecek boş metin satırı yok', 'No empty text row')
+                        }
+                        onClick={() => {
+                          if (emptyTextRow !== null) onRemoveEmptyTrackRow('text', emptyTextRow);
+                        }}
+                        className="flex h-9 items-center justify-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-1.5 text-[10px] font-bold text-rose-300 transition-all hover:border-rose-400 hover:bg-rose-500/20 hover:text-white active:scale-95 disabled:opacity-30"
+                      >
+                        <Trash2 className="h-3 w-3 shrink-0" />
+                        <span className="font-mono-num rounded bg-black/35 px-1 text-[9px]">
+                          {emptyTextRow !== null ? `T${emptyTextRow + 1}` : 'T-'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={emptyPipRow === null}
+                        title={
+                          emptyPipRow !== null
+                            ? tr(`Boş V${emptyPipRow + 1} Satırını Sil`, `Delete Empty V${emptyPipRow + 1} Row`)
+                            : tr('Silinecek boş video satırı yok', 'No empty video row')
+                        }
+                        onClick={() => {
+                          if (emptyPipRow !== null) onRemoveEmptyTrackRow('pip', emptyPipRow);
+                        }}
+                        className="flex h-9 items-center justify-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-1.5 text-[10px] font-bold text-rose-300 transition-all hover:border-rose-400 hover:bg-rose-500/20 hover:text-white active:scale-95 disabled:opacity-30"
+                      >
+                        <Trash2 className="h-3 w-3 shrink-0" />
+                        <span className="font-mono-num rounded bg-black/35 px-1 text-[9px]">
+                          {emptyPipRow !== null ? `V${emptyPipRow + 1}` : 'V-'}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>,
@@ -2400,6 +2478,43 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 : 'bg-white/[0.03]'
             } ${trackVisibility.v1 ? 'opacity-100' : 'opacity-30'}`}
           >
+            {v1Clips.length === 0 && (
+              <>
+                <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#FDA4AF]/75">
+                  V1
+                </span>
+                <div
+                  style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
+                  className="sticky left-0 z-10 flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#FDA4AF]/85"
+                >
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => onImportVideos(0)}
+                    className="flex items-center gap-1 rounded border border-[#FB7185]/30 bg-[#F43F5E]/12 px-2 py-1 text-[#FECDD3]/95 transition-colors hover:border-[#FB7185]/60 hover:bg-[#F43F5E]/24 hover:text-white"
+                  >
+                    <Plus className="h-3 w-3 shrink-0" />
+                    <span>{tr('V1 Video Ekle', 'Add Video to V1')}</span>
+                  </button>
+                  {pipRowCount >= 1 && onRemoveEmptyTrackRow && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveEmptyTrackRow('pip', 0);
+                      }}
+                      title={tr('V1 boş satırını sil', 'Delete empty V1 row')}
+                      aria-label={tr('V1 boş satırını sil', 'Delete empty V1 row')}
+                      className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/12 px-2 py-1 text-[10px] font-bold text-rose-300 transition-colors hover:border-rose-400 hover:bg-rose-500/24 hover:text-white active:scale-95"
+                    >
+                      <Trash2 className="h-3 w-3 shrink-0" />
+                      <span>{tr('Satır Sil', 'Remove Row')}</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
             {v1Clips.map((clip, clipIdx) => {
               const dur = clipTimelineDuration(clip);
               const leftPct = (clip.timelineStart / safeCanvasDur) * 100;
@@ -2636,8 +2751,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             const isDropTarget =
               activeDragLaneHint?.kind === 'video' && activeDragLaneHint.row === pipTrackIdx;
             const rowLabel = `V${pipTrackIdx + 1}`;
-            const isRemovableEmpty =
-              rowClips.length === 0 && pipTrackIdx === pipRowCount && pipTrackIdx > maxUsedPipRow;
+            const isRemovableEmpty = rowClips.length === 0;
 
             return (
               <div
@@ -2656,7 +2770,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   {rowLabel}
                 </span>
                 {rowClips.length === 0 && (
-                  <div className="flex h-full items-center justify-center gap-1.5 px-7 text-[10px] font-bold text-[#D8B4FE]/80">
+                  <div
+                    style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
+                    className="sticky left-0 z-10 flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#D8B4FE]/80"
+                  >
                     {isDropTarget ? (
                       <>
                         <Film className="h-3.5 w-3.5 text-[#FDA4AF]" />
@@ -2671,21 +2788,27 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       <>
                         <button
                           type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
                           onClick={() => onImportVideos(pipTrackIdx)}
-                          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#D8B4FE]/80 transition-colors hover:bg-[#A855F7]/20 hover:text-white"
+                          className="flex items-center gap-1 rounded border border-[#C084FC]/28 bg-[#A855F7]/10 px-2 py-1 text-[#E9D5FF]/90 transition-colors hover:border-[#C084FC]/55 hover:bg-[#A855F7]/22 hover:text-white"
                         >
-                          <Plus className="h-3 w-3" />
+                          <Plus className="h-3 w-3 shrink-0" />
                           <span>{tr(`${rowLabel} Video / PiP Ekle`, `Add Video / PiP to ${rowLabel}`)}</span>
                         </button>
                         {isRemovableEmpty && onRemoveEmptyTrackRow && (
                           <button
                             type="button"
-                            onClick={() => onRemoveEmptyTrackRow('pip')}
-                            title={tr('Boş satırı kaldır', 'Remove empty row')}
-                            aria-label={tr('Boş satırı kaldır', 'Remove empty row')}
-                            className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white after:absolute after:-inset-2 after:content-['']"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRemoveEmptyTrackRow('pip', pipTrackIdx);
+                            }}
+                            title={tr(`${rowLabel} boş satırını sil`, `Delete empty ${rowLabel} row`)}
+                            aria-label={tr(`${rowLabel} boş satırını sil`, `Delete empty ${rowLabel} row`)}
+                            className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/12 px-2 py-1 text-[10px] font-bold text-rose-300 transition-colors hover:border-rose-400 hover:bg-rose-500/24 hover:text-white active:scale-95"
                           >
-                            <X className="h-3 w-3" />
+                            <Trash2 className="h-3 w-3 shrink-0" />
+                            <span>{tr('Satır Sil', 'Remove Row')}</span>
                           </button>
                         )}
                       </>
@@ -2911,8 +3034,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             const rowClips = project.textClips
               .filter((t) => (t.trackRow ?? 0) === rowIdx)
               .sort((a, b) => a.timelineStart - b.timelineStart);
-            const isRemovableEmpty =
-              rowClips.length === 0 && rowIdx === textRowCount - 1 && rowIdx > maxUsedTextRow;
+            const isRemovableEmpty = rowClips.length === 0;
             return renderTextRow(rowClips, rowIdx, isRemovableEmpty);
           })}
 
@@ -3159,6 +3281,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             };
 
             const a1AttachedOrig = attachedOrigByAudioRow[0] ?? [];
+            const a1HasContent = a1Audios.length > 0 || a1AttachedOrig.length > 0;
+            const isA1DropTarget =
+              activeDragLaneHint?.kind === 'audio' && activeDragLaneHint.row === 0;
+            const isA1RemovableEmpty = !a1HasContent && audioRowCount > 1;
 
             return (
               <>
@@ -3167,7 +3293,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   className={`relative rounded-lg transition-all ${
                     isCompactLandscape ? 'h-7' : 'h-9'
                   } ${
-                    activeDragLaneHint?.kind === 'audio' && activeDragLaneHint.row === 0
+                    isA1DropTarget
                       ? 'bg-[#34D399]/16 ring-1 ring-[#34D399]'
                       : 'bg-[#0C1614]/85'
                   } ${trackVisibility.a1 && !project.masterMuted ? 'opacity-100' : 'opacity-40'}`}
@@ -3175,6 +3301,47 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#6EE7B7]/70">
                     A1
                   </span>
+                  {!a1HasContent && (
+                    <div
+                      style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
+                      className="sticky left-0 z-10 flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#6EE7B7]/80"
+                    >
+                      {isA1DropTarget ? (
+                        <>
+                          <Music className="h-3.5 w-3.5" />
+                          <span>{tr('Ses Satırına Bırak (A1)', 'Drop onto Audio Row (A1)')}</span>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={() => onQuickAddAudio(0)}
+                            className="flex items-center gap-1 rounded border border-[#34D399]/30 bg-[#10B981]/10 px-2 py-0.5 text-[#A7F3D0]/95 transition-colors hover:border-[#34D399]/60 hover:bg-[#10B981]/22 hover:text-white"
+                          >
+                            <Plus className="h-3 w-3 shrink-0" />
+                            <span>{tr('A1 Ses Ekle', 'Add Audio to A1')}</span>
+                          </button>
+                          {isA1RemovableEmpty && onRemoveEmptyTrackRow && (
+                            <button
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRemoveEmptyTrackRow('audio', 0);
+                              }}
+                              title={tr('A1 boş satırını sil', 'Delete empty A1 row')}
+                              aria-label={tr('A1 boş satırını sil', 'Delete empty A1 row')}
+                              className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/12 px-2 py-0.5 text-[9.5px] font-bold text-rose-300 transition-colors hover:border-rose-400 hover:bg-rose-500/24 hover:text-white active:scale-95"
+                            >
+                              <Trash2 className="h-2.5 w-2.5 shrink-0" />
+                              <span>{tr('Satır Sil', 'Remove Row')}</span>
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
                   {renderAttachedOrigAudioCards(a1AttachedOrig)}
                   {renderDetachPromptForClips(a1AttachedOrig)}
                   {renderIndependentAudioCards(a1Audios)}
@@ -3190,8 +3357,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   const isDropTarget =
                     activeDragLaneHint?.kind === 'audio' && activeDragLaneHint.row === rowIdx;
                   const rowLabel = `A${rowIdx + 1}`;
-                  const isRemovableEmpty =
-                    !rowHasContent && rowIdx === audioRowCount - 1 && rowIdx > maxUsedAudioRow;
+                  const isRemovableEmpty = !rowHasContent && rowIdx >= 1;
 
                   return (
                     <div
@@ -3210,7 +3376,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         {rowLabel}
                       </span>
                       {!rowHasContent && (
-                        <div className="flex h-full items-center justify-center gap-1.5 px-7 text-[10px] font-bold text-[#C7D2FE]/75">
+                        <div
+                          style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
+                          className="sticky left-0 z-10 flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#C7D2FE]/75"
+                        >
                           {isDropTarget ? (
                             <>
                               <Music className="h-3.5 w-3.5" />
@@ -3225,21 +3394,27 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             <>
                               <button
                                 type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
                                 onClick={() => onQuickAddAudio(rowIdx)}
-                                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#C7D2FE]/80 transition-colors hover:bg-[#818CF8]/20 hover:text-white"
+                                className="flex items-center gap-1 rounded border border-[#818CF8]/28 bg-[#818CF8]/10 px-2 py-0.5 text-[#C7D2FE]/90 transition-colors hover:border-[#818CF8]/55 hover:bg-[#818CF8]/22 hover:text-white"
                               >
-                                <Plus className="h-3 w-3" />
+                                <Plus className="h-3 w-3 shrink-0" />
                                 <span>{tr(`${rowLabel} Ses Ekle`, `Add Audio to ${rowLabel}`)}</span>
                               </button>
                               {isRemovableEmpty && onRemoveEmptyTrackRow && (
                                 <button
                                   type="button"
-                                  onClick={() => onRemoveEmptyTrackRow('audio')}
-                                  title={tr('Boş satırı kaldır', 'Remove empty row')}
-                                  aria-label={tr('Boş satırı kaldır', 'Remove empty row')}
-                                  className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white after:absolute after:-inset-2 after:content-['']"
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onRemoveEmptyTrackRow('audio', rowIdx);
+                                  }}
+                                  title={tr(`${rowLabel} boş satırını sil`, `Delete empty ${rowLabel} row`)}
+                                  aria-label={tr(`${rowLabel} boş satırını sil`, `Delete empty ${rowLabel} row`)}
+                                  className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/12 px-2 py-0.5 text-[9.5px] font-bold text-rose-300 transition-colors hover:border-rose-400 hover:bg-rose-500/24 hover:text-white active:scale-95"
                                 >
-                                  <X className="h-3 w-3" />
+                                  <Trash2 className="h-2.5 w-2.5 shrink-0" />
+                                  <span>{tr('Satır Sil', 'Remove Row')}</span>
                                 </button>
                               )}
                             </>

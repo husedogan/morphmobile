@@ -185,6 +185,7 @@ export interface TimelineVideoClip {
   label: string;
   mediaId?: string; // defaults to PRIMARY_MEDIA_ID ('media-primary')
   trackIndex?: number; // 0 = V1 Main Track, 1..4 = V2..V5 Video / PiP Tracks
+  audioTrackRow?: number; // Optional override for attached audio display row (0..5 = A1..A6) when compacting empty audio rows
   layerMode?: 'video' | 'pip'; // 'video' (default) = full-frame clip; 'pip' = floating PiP overlay
   pipRect?: PipOverlayRect;
   sourceStart: number;
@@ -422,6 +423,7 @@ export interface NleProjectState {
   audioDsp?: AudioMasterDspSettings;
   effectMode: 'none' | 'reverse' | 'boomerang' | 'loop';
   loopCount: 2 | 3 | 4;
+  extraTrackRows?: {audio: number; text: number; pip: number};
   exportSettings: ExportProjectSettings;
 }
 
@@ -473,6 +475,12 @@ export function clipTimelineEnd(clip: TimelineVideoClip): number {
   return Number((clip.timelineStart + clipTimelineDuration(clip)).toFixed(4));
 }
 
+export function audioClipTimelineDuration(clip: TimelineAudioClip): number {
+  const rate = Math.min(4, Math.max(0.25, clip.playbackRate ?? 1));
+  const rawDur = Math.max(0.05, clip.sourceEnd - clip.sourceStart);
+  return Math.max(0.2, Number((rawDur / rate).toFixed(4)));
+}
+
 export function computeTotalTimelineDuration(
   videoClips: TimelineVideoClip[],
   fallbackDuration: number
@@ -490,6 +498,62 @@ export function getClipTrackIndex(clip: TimelineVideoClip): number {
   return typeof clip.trackIndex === 'number' && clip.trackIndex >= 1
     ? Math.min(4, Math.floor(clip.trackIndex))
     : 0;
+}
+
+export function getClipAudioTrackRow(clip: TimelineVideoClip): number {
+  if (typeof clip.audioTrackRow === 'number' && Number.isFinite(clip.audioTrackRow)) {
+    return Math.max(0, Math.min(5, Math.floor(clip.audioTrackRow)));
+  }
+  return Math.max(0, Math.min(5, getClipTrackIndex(clip)));
+}
+
+export function computeAttachedAudioRowMap(
+  videoClips: TimelineVideoClip[],
+  independentAudios: TimelineAudioClip[]
+): {
+  attachedOrigClips: TimelineVideoClip[];
+  byRow: Record<number, TimelineVideoClip[]>;
+  rowByClipId: Record<string, number>;
+} {
+  const attachedOrigClips = [...videoClips]
+    .filter((c) => !c.audioDetached && !c.isFreezeFrame)
+    .sort((a, b) => {
+      const rowDiff = getClipAudioTrackRow(a) - getClipAudioTrackRow(b);
+      if (rowDiff !== 0) return rowDiff;
+      return a.timelineStart - b.timelineStart;
+    });
+
+  const byRow: Record<number, TimelineVideoClip[]> = {};
+  const rowByClipId: Record<string, number> = {};
+  const occupiedByRow: Record<number, Array<{start: number; end: number}>> = {};
+
+  for (const a of independentAudios) {
+    const r = Math.max(0, Math.min(5, a.trackRow ?? 0));
+    const dur = audioClipTimelineDuration(a);
+    (occupiedByRow[r] ??= []).push({start: a.timelineStart, end: a.timelineStart + dur});
+  }
+
+  for (const clip of attachedOrigClips) {
+    const cStart = clip.timelineStart;
+    const cEnd = clipTimelineEnd(clip);
+    const preferredRow = getClipAudioTrackRow(clip);
+    let targetRow = preferredRow;
+    let found = -1;
+    for (let r = preferredRow; r < 6; r += 1) {
+      const spans = occupiedByRow[r] ?? [];
+      const overlaps = spans.some((s) => s.start < cEnd - 0.04 && s.end > cStart + 0.04);
+      if (!overlaps) {
+        found = r;
+        break;
+      }
+    }
+    targetRow = found >= 0 ? found : preferredRow;
+    (byRow[targetRow] ??= []).push(clip);
+    rowByClipId[clip.id] = targetRow;
+    (occupiedByRow[targetRow] ??= []).push({start: cStart, end: cEnd});
+  }
+
+  return {attachedOrigClips, byRow, rowByClipId};
 }
 
 export function getClipMediaId(clip: TimelineVideoClip): string {
@@ -905,7 +969,7 @@ export function splitVideoClipAtPlayhead(
   };
 }
 
-function relabelTrackClips(videoClips: TimelineVideoClip[]): TimelineVideoClip[] {
+export function relabelTrackClips(videoClips: TimelineVideoClip[]): TimelineVideoClip[] {
   const mainVideos = videoClips
     .filter((c) => !isClipPipOverlay(c))
     .sort((a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(a) - getClipTrackIndex(b))
@@ -1458,16 +1522,19 @@ export function intervalsOverlap(
 }
 
 export function getAttachedV1AudioIntervals(
-  videoClips: TimelineVideoClip[]
+  videoClips: TimelineVideoClip[],
+  independentAudios: TimelineAudioClip[] = []
 ): TrackTimeInterval[] {
-  return videoClips
-    .filter((c) => !c.audioDetached && !c.isFreezeFrame)
-    .map((c) => ({
-      id: `orig:${c.id}`,
-      start: c.timelineStart,
-      end: clipTimelineEnd(c),
-      trackRow: getClipTrackIndex(c),
-    }));
+  const {attachedOrigClips, rowByClipId} = computeAttachedAudioRowMap(
+    videoClips,
+    independentAudios
+  );
+  return attachedOrigClips.map((c) => ({
+    id: `orig:${c.id}`,
+    start: c.timelineStart,
+    end: clipTimelineEnd(c),
+    trackRow: rowByClipId[c.id] ?? getClipAudioTrackRow(c),
+  }));
 }
 
 /**
@@ -1558,17 +1625,20 @@ export function findAvailableAudioRow(
   excludeAudioId?: string,
   maxRow = 5
 ): number {
-  const attachedOrig = getAttachedV1AudioIntervals(videoClips);
+  const otherIndAudios = audioClips.filter(
+    (a) => a.kind !== 'original' && a.id !== excludeAudioId
+  );
+  const attachedOrig = getAttachedV1AudioIntervals(videoClips, otherIndAudios);
   return findAvailableTrackRow(
     startSec,
     endSec,
     (row) => {
-      const ind = audioClips
-        .filter((a) => a.kind !== 'original' && a.id !== excludeAudioId && (a.trackRow ?? 0) === row)
+      const ind = otherIndAudios
+        .filter((a) => (a.trackRow ?? 0) === row)
         .map((a) => ({
           id: a.id,
           start: a.timelineStart,
-          end: a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart),
+          end: a.timelineStart + audioClipTimelineDuration(a),
         }));
       const attachedOnRow = attachedOrig.filter((b) => (b.trackRow ?? 0) === row);
       return attachedOnRow.length > 0 ? [...attachedOnRow, ...ind] : ind;
@@ -1740,6 +1810,7 @@ export function toggleClipTrackLayer(
     const movedClip: TimelineVideoClip = {
       ...target,
       trackIndex: 1,
+      audioTrackRow: undefined,
       layerMode: 'video',
       timelineStart: safeStart,
     };
@@ -1766,6 +1837,7 @@ export function toggleClipTrackLayer(
     const movedClip: TimelineVideoClip = {
       ...target,
       trackIndex: 0,
+      audioTrackRow: undefined,
       layerMode: 'video',
       timelineStart: safeStart,
     };
@@ -1942,6 +2014,7 @@ export function moveVideoClip2D(
         ? {
             ...c,
             trackIndex: clampedTrack,
+            audioTrackRow: undefined,
             layerMode: nextLayerMode,
             timelineStart: clampedStart,
             pipRect: nextLayerMode === 'pip' ? c.pipRect ?? {...DEFAULT_PIP_RECT} : c.pipRect,
@@ -2121,7 +2194,7 @@ export function moveAudioClipOnTimeline(
 ): TimelineAudioClip[] {
   const target = audioClips.find((a) => a.id === audioId);
   if (!target) return audioClips;
-  const dur = Math.max(0.25, target.sourceEnd - target.sourceStart);
+  const dur = audioClipTimelineDuration(target);
   const row = Math.max(
     0,
     Math.min(5, Math.floor(targetRow !== undefined ? targetRow : target.trackRow ?? 0))
@@ -2133,7 +2206,7 @@ export function moveAudioClipOnTimeline(
       .map((a) => ({
         id: a.id,
         start: a.timelineStart,
-        end: a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart),
+        end: a.timelineStart + audioClipTimelineDuration(a),
       })),
   ];
   const safeStart = resolveNonOverlappingStart(targetStartSec, dur, sameRowBlockers, fps);
@@ -2156,7 +2229,7 @@ export function duplicateAudioClip(
 ): {audioClips: TimelineAudioClip[]; newId: string | null} {
   const orig = audioClips.find((a) => a.id === audioId);
   if (!orig) return {audioClips, newId: null};
-  const dur = Math.max(0.25, orig.sourceEnd - orig.sourceStart);
+  const dur = audioClipTimelineDuration(orig);
   const newId = `aud-${Date.now().toString(36).slice(-5)}`;
   const desiredStart = snapToFrame(orig.timelineStart + dur + 0.1, fps);
   const prefRow = orig.trackRow ?? 0;
@@ -2168,13 +2241,16 @@ export function duplicateAudioClip(
     prefRow
   );
   const blockers: TrackTimeInterval[] = [
-    ...getAttachedV1AudioIntervals(videoClips).filter((b) => (b.trackRow ?? 0) === row),
+    ...getAttachedV1AudioIntervals(
+      videoClips,
+      audioClips.filter((a) => a.kind !== 'original')
+    ).filter((b) => (b.trackRow ?? 0) === row),
     ...audioClips
       .filter((a) => a.kind !== 'original' && (a.trackRow ?? 0) === row)
       .map((a) => ({
         id: a.id,
         start: a.timelineStart,
-        end: a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart),
+        end: a.timelineStart + audioClipTimelineDuration(a),
       })),
   ];
   const safeStart = resolveNonOverlappingStart(desiredStart, dur, blockers, fps);
@@ -2199,7 +2275,7 @@ export function trimAudioClipHandle(
   const target = audioClips.find((a) => a.id === audioId);
   if (!target) return audioClips;
   const row = target.trackRow ?? 0;
-  const targetCurDur = Math.max(minDur, target.sourceEnd - target.sourceStart);
+  const targetCurDur = Math.max(minDur, audioClipTimelineDuration(target));
   const targetCurEnd = target.timelineStart + targetCurDur;
   const sameRowBlockers: TrackTimeInterval[] = [
     ...attachedV1Intervals.filter((b) => (b.trackRow ?? 0) === row),
@@ -2208,7 +2284,7 @@ export function trimAudioClipHandle(
       .map((a) => ({
         id: a.id,
         start: a.timelineStart,
-        end: a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart),
+        end: a.timelineStart + audioClipTimelineDuration(a),
       })),
   ].sort((a, b) => a.start - b.start);
 
@@ -2219,7 +2295,8 @@ export function trimAudioClipHandle(
 
   return audioClips.map((a) => {
     if (a.id !== audioId) return a;
-    const curDur = Math.max(minDur, a.sourceEnd - a.sourceStart);
+    const rate = Math.min(4, Math.max(0.25, a.playbackRate ?? 1));
+    const curDur = Math.max(minDur, audioClipTimelineDuration(a));
     const curEnd = a.timelineStart + curDur;
     if (side === 'left') {
       const minAllowedStart = prevBlocker ? prevBlocker.end : 0;
@@ -2227,21 +2304,28 @@ export function trimAudioClipHandle(
         minAllowedStart,
         Math.min(curEnd - minDur, snapToFrame(targetTimelineSec, fps))
       );
-      const delta = clampedStart - a.timelineStart;
-      const nextSourceStart = Math.max(0, snapToFrame(a.sourceStart + delta, fps));
-      const actualDelta = nextSourceStart - a.sourceStart;
+      const deltaTimeline = clampedStart - a.timelineStart;
+      const maxSourceStart = Math.max(0, a.sourceEnd - minDur * rate);
+      const nextSourceStart = Math.max(
+        0,
+        Math.min(maxSourceStart, snapToFrame(a.sourceStart + deltaTimeline * rate, fps))
+      );
+      const actualTimelineDelta = (nextSourceStart - a.sourceStart) / rate;
       return {
         ...a,
         sourceStart: nextSourceStart,
-        timelineStart: Math.max(minAllowedStart, snapToFrame(a.timelineStart + actualDelta, fps)),
+        timelineStart: Math.max(
+          minAllowedStart,
+          snapToFrame(a.timelineStart + actualTimelineDelta, fps)
+        ),
       };
     }
     const maxNeighborEnd = nextBlocker ? nextBlocker.start : Number.MAX_SAFE_INTEGER;
     const maxSourceEnd =
-      typeof a.sourceDurationSec === 'number' && a.sourceDurationSec > minDur
+      typeof a.sourceDurationSec === 'number' && a.sourceDurationSec > minDur * rate
         ? a.sourceDurationSec
-        : Math.max(a.sourceEnd, a.sourceStart + minDur);
-    const maxDurBySource = Math.max(minDur, maxSourceEnd - a.sourceStart);
+        : Math.max(a.sourceEnd, a.sourceStart + minDur * rate);
+    const maxDurBySource = Math.max(minDur, (maxSourceEnd - a.sourceStart) / rate);
     const maxDurByNeighbor = Math.max(minDur, maxNeighborEnd - a.timelineStart);
     const nextDur = Math.min(
       maxDurBySource,
@@ -2250,7 +2334,7 @@ export function trimAudioClipHandle(
     );
     return {
       ...a,
-      sourceEnd: snapToFrame(a.sourceStart + nextDur, fps),
+      sourceEnd: snapToFrame(a.sourceStart + nextDur * rate, fps),
     };
   });
 }
@@ -2267,17 +2351,21 @@ export function splitAudioClipAtPlayhead(
   const target =
     (audioId ? external.find((a) => a.id === audioId) : null) ||
     external.find((a) => {
-      const end = a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart);
+      const end = a.timelineStart + audioClipTimelineDuration(a);
       return snapped > a.timelineStart + minDur && snapped < end - minDur;
     });
   if (!target) return {audioClips, secondId: null, didSplit: false};
-  const dur = Math.max(0.25, target.sourceEnd - target.sourceStart);
+  const rate = Math.min(4, Math.max(0.25, target.playbackRate ?? 1));
+  const dur = audioClipTimelineDuration(target);
   const end = target.timelineStart + dur;
   if (snapped <= target.timelineStart + minDur || snapped >= end - minDur) {
     return {audioClips, secondId: null, didSplit: false};
   }
-  const offset = snapToFrame(snapped - target.timelineStart, fps);
-  const srcSplit = snapToFrame(target.sourceStart + offset, fps);
+  const offsetTimeline = snapToFrame(snapped - target.timelineStart, fps);
+  const srcSplit = Math.min(
+    target.sourceEnd - 0.05,
+    Math.max(target.sourceStart + 0.05, snapToFrame(target.sourceStart + offsetTimeline * rate, fps))
+  );
   const secondId = `${target.id}-b-${Date.now().toString(36).slice(-4)}`;
   const first: TimelineAudioClip = {
     ...target,

@@ -2322,6 +2322,7 @@ async function runLocalFfmpegToolInternal(
       interface ParsedSeg {
         mediaId: string;
         trackIndex: number;
+        audioTrackRow: number;
         layerMode: 'video' | 'pip';
         fullFrameOverlay?: boolean;
         isFreezeFrame: boolean;
@@ -2384,6 +2385,10 @@ async function runLocalFfmpegToolInternal(
                   })
                   .sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
                 const parsedTrackIdx = Math.max(0, Math.min(4, Math.floor(Number(c.trackIndex) || 0)));
+                const parsedAudioRow =
+                  typeof c.audioTrackRow === 'number' && Number.isFinite(c.audioTrackRow)
+                    ? Math.max(0, Math.min(5, Math.floor(c.audioTrackRow)))
+                    : parsedTrackIdx;
                 const parsedLayerMode: 'video' | 'pip' =
                   parsedTrackIdx >= 1 && c.layerMode === 'pip' ? 'pip' : 'video';
                 return {
@@ -2392,6 +2397,7 @@ async function runLocalFfmpegToolInternal(
                       ? c.mediaId
                       : PRIMARY_MEDIA_ID,
                   trackIndex: parsedTrackIdx,
+                  audioTrackRow: parsedAudioRow,
                   layerMode: parsedLayerMode,
                   isFreezeFrame: Boolean(c.isFreezeFrame),
                   pipRect: rawPip
@@ -2613,7 +2619,7 @@ async function runLocalFfmpegToolInternal(
             !isBoomerang &&
             multiSegments.some(
               (s) =>
-                !(muteOriginalAudio && s.trackIndex === 0) &&
+                !(muteOriginalAudio && s.audioTrackRow === 0) &&
                 !s.muted &&
                 s.volume > 0 &&
                 (mediaVfsMap.get(s.mediaId)?.hasAudio ?? info.hasAudio)
@@ -2744,7 +2750,7 @@ async function runLocalFfmpegToolInternal(
               !seg.isFreezeFrame &&
               anyAudio &&
               srcMeta.hasAudio &&
-              !(muteOriginalAudio && seg.trackIndex === 0) &&
+              !(muteOriginalAudio && seg.audioTrackRow === 0) &&
               !seg.muted &&
               seg.volume > 0;
             const afList = segKeepAudio
@@ -3059,7 +3065,7 @@ async function runLocalFfmpegToolInternal(
           const keepAudio =
             info.hasAudio &&
             !mute &&
-            !muteOriginalAudio &&
+            !(muteOriginalAudio && (primaryClipMeta ? primaryClipMeta.audioTrackRow === 0 : true)) &&
             !singleClipMuted &&
             effectiveSingleVol > 0 &&
             !isGif &&
@@ -3290,6 +3296,7 @@ async function runLocalFfmpegToolInternal(
             if (
               expExportPipAudio &&
               !mute &&
+              !(muteOriginalAudio && ov.audioTrackRow === 0) &&
               !isBoomerang &&
               !ov.isFreezeFrame &&
               !ov.muted &&

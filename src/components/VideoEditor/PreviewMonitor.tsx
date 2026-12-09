@@ -19,6 +19,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
+  AudioMasterDspSettings,
   DEFAULT_PIP_RECT,
   DEFAULT_WATERMARK,
   NleProjectState,
@@ -26,9 +27,11 @@ import {
   TimelineVideoClip,
   clipTimelineDuration,
   formatSmpteTimecode,
+  getClipAudioTrackRow,
   getClipTrackIndex,
   isClipPipOverlay,
 } from '../../engine/videoTimelineEngine';
+import {applyLiveAudioDsp} from '../../engine/liveAudioDsp';
 import {InterpolatedKeyframeState} from '../../engine/keyframeEngine';
 import {EvaluatedTransitionStyle} from '../../engine/previewEngine';
 import {StudioTooltipBtn} from './StudioTooltipBtn';
@@ -841,7 +844,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   isPlaying={isPlaying}
                   masterMuted={project.masterMuted}
                   masterVolume={project.masterVolume}
+                  a1Visible={trackVisibility.a1}
                   a2Visible={trackVisibility.a2}
+                  audioDsp={project.audioDsp}
                   chromaKeyEnabled={chromaOnPip}
                   chromaKeyColor={project.vfx.chromaKeyColor || '#00FF00'}
                   chromaKeySimilarity={project.vfx.chromaKeySimilarity ?? 25}
@@ -1714,7 +1719,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   : tr('Önizleme yüksekliğini ayarlamak için sürükleyin', 'Drag to resize preview height')
               }
               className={`group relative z-20 flex shrink-0 cursor-ns-resize touch-none select-none items-center justify-center gap-2 border-b border-white/[0.08] px-2 transition-[height,background-color] duration-150 after:absolute after:-top-3.5 after:-bottom-3.5 after:inset-x-4 after:content-[''] ${
-                hasInlineControls ? 'h-8' : 'h-3.5'
+                hasInlineControls ? 'h-9' : 'h-3.5'
               } ${
                 floorLockUnlocked
                   ? 'bg-[#10B981]/12 hover:bg-[#10B981]/18'
@@ -1740,7 +1745,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     e.stopPropagation();
                     onCyclePreviewHeight();
                   }}
-                  className="relative z-10 rounded-md px-2 py-0.5 text-[10px] font-bold tracking-wide text-[#FB7185] transition-colors hover:bg-[#F43F5E]/20"
+                  className="relative z-10 inline-flex h-[26px] items-center rounded-md border border-[#F43F5E]/35 bg-[#F43F5E]/12 px-2 text-[10px] font-bold tracking-wide text-[#FB7185] transition-colors hover:bg-[#F43F5E]/22"
                 >
                   {isExpandedWheelMode
                     ? tr('Sinema Çarkı · Geri aç', 'Cinema Wheel · Unroll')
@@ -1772,7 +1777,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                       ? tr('Aşağı kaydırma açık', 'Downward drag unlocked')
                       : tr('Kilidi açmak için 0.5 saniye basılı tut', 'Hold 0.5s to unlock downward drag')
                   }
-                  className={`relative z-10 ml-0.5 flex min-h-[32px] touch-none items-center gap-1 overflow-hidden rounded-md border px-2 py-1 text-[10px] font-extrabold transition-colors ${
+                  className={`relative z-10 ml-0.5 inline-flex h-[26px] min-w-[28px] shrink-0 touch-none items-center justify-center gap-1 overflow-hidden rounded-md border px-2 text-[10px] font-extrabold leading-none transition-colors ${
                     floorLockUnlocked
                       ? 'border-[#34D399]/65 bg-[#10B981]/24 text-[#6EE7B7] shadow-[0_0_10px_rgba(16,185,129,0.35)]'
                       : isHoldingFloorLock
@@ -1931,7 +1936,9 @@ interface PipLayerVideoProps {
   isPlaying: boolean;
   masterMuted: boolean;
   masterVolume: number;
+  a1Visible: boolean;
   a2Visible: boolean;
+  audioDsp?: AudioMasterDspSettings;
   chromaKeyEnabled?: boolean;
   chromaKeyColor?: string;
   chromaKeySimilarity?: number;
@@ -1949,7 +1956,9 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
   isPlaying,
   masterMuted,
   masterVolume,
+  a1Visible,
   a2Visible,
+  audioDsp,
   chromaKeyEnabled = false,
   chromaKeyColor = '#00FF00',
   chromaKeySimilarity = 25,
@@ -1974,7 +1983,14 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
   React.useEffect(() => {
     const el = localRef.current;
     if (!el) return;
+    applyLiveAudioDsp(el, audioDsp);
+  }, [audioDsp, src]);
+
+  React.useEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
     const localOffset = Math.max(0, playhead - pipClip.timelineStart);
+    const clipDur = Math.max(0.1, clipTimelineDuration(pipClip));
     const spd = Math.min(4, Math.max(0.25, pipClip.speed || 1));
     const targetSrcTime = pipClip.isFreezeFrame
       ? pipClip.sourceStart
@@ -1982,10 +1998,24 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
         ? Math.max(pipClip.sourceStart, pipClip.sourceEnd - localOffset * spd)
         : Math.min(pipClip.sourceEnd, pipClip.sourceStart + localOffset * spd);
 
-    const effVol = Math.min(1, Math.max(0, (masterVolume / 100) * (pipClip.volume / 100)));
+    let fadeGain = 1;
+    if (pipClip.fadeInSec > 0.01 && localOffset < pipClip.fadeInSec) {
+      fadeGain = Math.min(fadeGain, Math.max(0, localOffset / pipClip.fadeInSec));
+    }
+    const remSec = Math.max(0, clipDur - localOffset);
+    if (pipClip.fadeOutSec > 0.01 && remSec < pipClip.fadeOutSec) {
+      fadeGain = Math.min(fadeGain, Math.max(0, remSec / pipClip.fadeOutSec));
+    }
+
+    const audioRow = getClipAudioTrackRow(pipClip);
+    const rowVisible = audioRow === 0 ? a1Visible : a2Visible;
+    const effVol = Math.min(
+      1,
+      Math.max(0, (masterVolume / 100) * (pipClip.volume / 100) * fadeGain)
+    );
     const effMuted =
       masterMuted ||
-      !a2Visible ||
+      !rowVisible ||
       pipClip.muted ||
       pipClip.audioDetached ||
       pipClip.isFreezeFrame ||
@@ -2015,6 +2045,7 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
     isPlaying,
     masterMuted,
     masterVolume,
+    a1Visible,
     a2Visible,
   ]);
 

@@ -82,9 +82,11 @@ import {
   TimelineTextClip,
   TimelineVideoClip,
   WatermarkSettings,
+  audioClipTimelineDuration,
   autoCutSilenceIntervals,
   clipTimelineDuration,
   clipTimelineEnd,
+  computeAttachedAudioRowMap,
   computeTotalTimelineDuration,
   createAppendedVideoClip,
   createInitialNleProject,
@@ -103,6 +105,7 @@ import {
   formatSecondsShort,
   formatSmpteTimecode,
   getAttachedV1AudioIntervals,
+  getClipAudioTrackRow,
   getClipMediaId,
   getClipTrackIndex,
   insertFreezeFrameAtPlayhead,
@@ -112,6 +115,7 @@ import {
   moveTextClipOnTimeline,
   moveVideoClip2D,
   parseSrtSubtitles,
+  relabelTrackClips,
   reorderClipByStep,
   resolveOutputDimensions,
   EXPORT_RESOLUTION_SHORT_EDGE,
@@ -1716,7 +1720,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     let maxEnd = computeTotalTimelineDuration(project.videoClips, duration || 10);
     for (const a of project.audioClips) {
       if (a.kind === 'original') continue;
-      const end = a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart);
+      const end = a.timelineStart + audioClipTimelineDuration(a);
       if (end > maxEnd) maxEnd = end;
     }
     for (const t of project.textClips) {
@@ -1969,7 +1973,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const curMid = getClipMediaId(currentClip!);
       const nextMid = getClipMediaId(targetClip);
       const nextRate = Math.min(4, Math.max(0.25, targetClip.speed));
-      const targetRow = getClipTrackIndex(targetClip);
+      const targetRow = getClipAudioTrackRow(targetClip);
       const targetTrackAudioVisible = targetRow === 0 ? trackVisibility.a1 : trackVisibility.a2;
       const nextMuted =
         project.masterMuted || !targetTrackAudioVisible || targetClip.muted || project.masterVolume === 0;
@@ -2216,12 +2220,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               .filter((c) => !isClipPipOverlay(c))
               .sort((a, b) => a.timelineStart - b.timelineStart)[0];
             if (v && firstV1 && !firstV1.isFreezeFrame && !firstV1.reversed) {
-              try {
-                v.currentTime = firstV1.sourceStart;
-              } catch {
-                // Ignore
+              const entrySrc = firstV1.sourceStart;
+              const targetUrl = resolveClipVideoSrc(firstV1);
+              if (targetUrl && v.currentSrc !== targetUrl && v.src !== targetUrl) {
+                pendingSourceSeekRef.current = {time: entrySrc, autoplay: true};
+              } else {
+                try {
+                  v.currentTime = entrySrc;
+                } catch {
+                  // Ignore
+                }
+                void v.play().catch(() => {});
               }
-              void v.play().catch(() => {});
             }
             return firstV1?.timelineStart ?? 0;
           }
@@ -2410,7 +2420,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const clip = activeTimelineClip || selectedClip;
     const effSpeed = clip ? clip.speed : 1;
     const clipTrackVisible =
-      clip && getClipTrackIndex(clip) >= 1 ? trackVisibility.a2 : trackVisibility.a1;
+      clip && getClipAudioTrackRow(clip) >= 1 ? trackVisibility.a2 : trackVisibility.a1;
     const effMuted = project.masterMuted || !clipTrackVisible || (clip ? clip.muted : false);
     const hasActiveVoiceover = project.audioClips.some(
       (a) =>
@@ -2594,6 +2604,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         return;
       }
       if (mapped.clip) {
+        const targetUrl = resolveClipVideoSrc(mapped.clip);
+        if (targetUrl && v.currentSrc !== targetUrl && v.src !== targetUrl) {
+          pendingSourceSeekRef.current = {
+            time: mapped.sourceTime,
+            autoplay: !mapped.clip.isFreezeFrame && !mapped.clip.reversed,
+          };
+          setIsPlaying(true);
+          return;
+        }
         v.currentTime = mapped.sourceTime;
         if (mapped.clip.isFreezeFrame || mapped.clip.reversed) {
           v.pause();
@@ -2601,10 +2620,23 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           return;
         }
       } else {
-        const firstV1 = project.videoClips.find((c) => !isClipPipOverlay(c));
+        const firstV1 = [...project.videoClips]
+          .filter((c) => !isClipPipOverlay(c))
+          .sort((a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(b) - getClipTrackIndex(a))[0];
         if (firstV1) {
+          const entrySrc = firstV1.reversed ? firstV1.sourceEnd : firstV1.sourceStart;
+          setSelectedClipId(firstV1.id);
           setPlayhead(firstV1.timelineStart);
-          v.currentTime = firstV1.reversed ? firstV1.sourceEnd : firstV1.sourceStart;
+          const targetUrl = resolveClipVideoSrc(firstV1);
+          if (targetUrl && v.currentSrc !== targetUrl && v.src !== targetUrl) {
+            pendingSourceSeekRef.current = {
+              time: entrySrc,
+              autoplay: !firstV1.isFreezeFrame && !firstV1.reversed,
+            };
+            setIsPlaying(true);
+            return;
+          }
+          v.currentTime = entrySrc;
           if (firstV1.isFreezeFrame || firstV1.reversed) {
             v.pause();
             setIsPlaying(true);
@@ -2663,6 +2695,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     projectRef.current = snap;
     setHistoryState(nextHist);
     setProject(snap);
+    setExtraTrackRows(snap.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
     notifyStatus(tr('İşlem geri alındı.', 'Action undone.'));
   };
 
@@ -2677,6 +2710,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     projectRef.current = snap;
     setHistoryState(nextHist);
     setProject(snap);
+    setExtraTrackRows(snap.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
     notifyStatus(tr('İşlem ileri alındı.', 'Action redone.'));
   };
 
@@ -2714,11 +2748,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         vc.sourceEnd;
       const clipSpeed = Math.max(0.25, Math.min(4, vc.speed || 1));
       const detachedSpanSec = Math.max(0.25, (vc.sourceEnd - vc.sourceStart) / clipSpeed);
+      const inheritNoiseReduction = project.audioClips.some(
+        (a) => a.kind === 'original' && a.noiseReduction
+      );
+      const preferredRow = getClipAudioTrackRow(vc);
       const detachedClip: TimelineAudioClip = {
         id: newId,
         label: `${tr('Video Sesi', 'Video Audio')} · ${vc.label}`,
         kind: 'music',
-        trackRow: 0,
+        trackRow: preferredRow,
         sourceStart: vc.sourceStart,
         sourceEnd: vc.sourceEnd,
         sourceDurationSec: Math.max(assetDur, vc.sourceEnd),
@@ -2730,7 +2768,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         fadeOutSec: vc.fadeOutSec,
         transitionIn: 'none',
         transitionDurationSec: 0.4,
-        noiseReduction: false,
+        noiseReduction: inheritNoiseReduction,
         ducking: false,
         blobUrl: srcUrl,
       };
@@ -2743,7 +2781,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           nextVideoClips,
           detachedClip.timelineStart,
           detachedClip.timelineStart + detachedSpanSec,
-          0
+          preferredRow
         );
         return {
           ...prev,
@@ -2821,16 +2859,23 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             vc.sourceEnd;
           const clipSpeed = Math.max(0.25, Math.min(4, vc.speed || 1));
           const spanSec = Math.max(0.25, (vc.sourceEnd - vc.sourceStart) / clipSpeed);
+          const preferredRow = getClipAudioTrackRow(vc);
+          const inheritNoiseReduction = project.audioClips.some(
+            (a) => a.kind === 'original' && a.noiseReduction
+          );
+          nextVideoClips = project.videoClips.map((c) =>
+            c.id === v1Id ? {...c, audioDetached: true, muted: true} : c
+          );
           const detachedClip: TimelineAudioClip = {
             id: newId,
             label: `${tr('Video Sesi', 'Video Audio')} · ${vc.label}`,
             kind: 'music',
             trackRow: findAvailableAudioRow(
               project.audioClips,
-              project.videoClips,
+              nextVideoClips,
               vc.timelineStart,
               vc.timelineStart + spanSec,
-              0
+              preferredRow
             ),
             sourceStart: vc.sourceStart,
             sourceEnd: vc.sourceEnd,
@@ -2843,14 +2888,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             fadeOutSec: vc.fadeOutSec,
             transitionIn: 'none',
             transitionDurationSec: 0.4,
-            noiseReduction: false,
+            noiseReduction: inheritNoiseReduction,
             ducking: false,
             blobUrl: srcUrl,
           };
           workingAudioClips = [...project.audioClips, detachedClip];
-          nextVideoClips = project.videoClips.map((c) =>
-            c.id === v1Id ? {...c, audioDetached: true, muted: true} : c
-          );
           targetAudioId = newId;
         }
       }
@@ -2979,36 +3021,42 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             (project.mediaAssets || []).find((m) => m.id === mediaId)?.durationSec ||
             duration ||
             vc.sourceEnd;
-          const spanSec = Math.max(0.25, vc.sourceEnd - vc.sourceStart);
+          const clipSpeed = Math.max(0.25, Math.min(4, vc.speed || 1));
+          const spanSec = Math.max(0.25, (vc.sourceEnd - vc.sourceStart) / clipSpeed);
+          const preferredRow = getClipAudioTrackRow(vc);
+          const inheritNoiseReduction = project.audioClips.some(
+            (a) => a.kind === 'original' && a.noiseReduction
+          );
+          nextVideoClips = project.videoClips.map((c) =>
+            c.id === v1Id ? {...c, audioDetached: true, muted: true} : c
+          );
           const detachedClip: TimelineAudioClip = {
             id: newId,
             label: `${tr('Video Sesi', 'Video Audio')} · ${vc.label}`,
             kind: 'music',
             trackRow: findAvailableAudioRow(
               project.audioClips,
-              project.videoClips,
+              nextVideoClips,
               vc.timelineStart,
               vc.timelineStart + spanSec,
-              0
+              preferredRow
             ),
             sourceStart: vc.sourceStart,
             sourceEnd: vc.sourceEnd,
             sourceDurationSec: Math.max(assetDur, vc.sourceEnd),
             timelineStart: vc.timelineStart,
+            playbackRate: clipSpeed,
             volume: vc.volume,
             muted: vc.muted,
             fadeInSec: vc.fadeInSec,
             fadeOutSec: vc.fadeOutSec,
             transitionIn: 'none',
             transitionDurationSec: 0.4,
-            noiseReduction: false,
+            noiseReduction: inheritNoiseReduction,
             ducking: false,
             blobUrl: srcUrl,
           };
           workingAudioClips = [...project.audioClips, detachedClip];
-          nextVideoClips = project.videoClips.map((c) =>
-            c.id === v1Id ? {...c, audioDetached: true, muted: true} : c
-          );
           targetAudioId = newId;
         }
       }
@@ -3017,12 +3065,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         (targetAudioId ? workingAudioClips.find((a) => a.id === targetAudioId) : null) ||
         workingAudioClips.find((a) => {
           if (a.kind === 'original') return false;
-          const end = a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart);
+          const end = a.timelineStart + audioClipTimelineDuration(a);
           return playhead > a.timelineStart + 0.25 && playhead < end - 0.25;
         });
 
       const audEnd = targetAud
-        ? targetAud.timelineStart + Math.max(0.25, targetAud.sourceEnd - targetAud.sourceStart)
+        ? targetAud.timelineStart + audioClipTimelineDuration(targetAud)
         : 0;
       if (!targetAud || playhead <= targetAud.timelineStart + 0.25 || playhead >= audEnd - 0.25) {
         notifyStatus(
@@ -3040,7 +3088,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         side,
         playhead,
         project.fps,
-        getAttachedV1AudioIntervals(nextVideoClips)
+        getAttachedV1AudioIntervals(
+          nextVideoClips,
+          workingAudioClips.filter((a) => a.kind !== 'original' && a.id !== targetAud.id)
+        )
       );
       commitProject((prev) => ({
         ...prev,
@@ -3434,7 +3485,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const target = project.audioClips.find((a) => a.id === selectedAudioId);
       if (!target) return;
       const targetRow = target.trackRow ?? 0;
-      const shift = Math.max(0.25, target.sourceEnd - target.sourceStart);
+      const shift = Math.max(0.25, audioClipTimelineDuration(target));
       // Keep audio blobUrl and registry entry alive so Undo restores working audio.
       const remaining = project.audioClips
         .filter((a) => a.id !== selectedAudioId)
@@ -4164,13 +4215,25 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   const handleAddTrackRow = (kind: 'audio' | 'text' | 'pip') => {
     if (kind === 'audio') {
-      const maxUsed = project.audioClips
-        .filter((a) => a.kind !== 'original')
-        .reduce((m, a) => Math.max(m, a.trackRow ?? 0), 0);
-      const curCount = Math.min(6, Math.max(1, maxUsed + 1, 1 + extraTrackRows.audio));
+      const independentAudios = project.audioClips.filter((a) => a.kind !== 'original');
+      const {byRow: attachedByRow} = computeAttachedAudioRowMap(
+        project.videoClips,
+        independentAudios
+      );
+      const maxUsedInd = independentAudios.reduce((m, a) => Math.max(m, a.trackRow ?? 0), 0);
+      const maxUsedAtt = Object.keys(attachedByRow).reduce((m, k) => Math.max(m, Number(k)), 0);
+      const curCount = Math.min(
+        6,
+        Math.max(1, Math.max(maxUsedInd, maxUsedAtt) + 1, 1 + extraTrackRows.audio)
+      );
       if (curCount >= 6) return;
       const nextCount = curCount + 1;
-      setExtraTrackRows((prev) => ({...prev, audio: Math.max(prev.audio + 1, nextCount - 1)}));
+      const nextRows = {
+        ...extraTrackRows,
+        audio: Math.max(extraTrackRows.audio + 1, nextCount - 1),
+      };
+      setExtraTrackRows(nextRows);
+      commitProject((prev) => ({...prev, extraTrackRows: nextRows}));
       window.requestAnimationFrame(() => {
         const sc = timelineScrollRef.current;
         if (sc) sc.scrollTo({top: sc.scrollHeight, behavior: 'smooth'});
@@ -4186,7 +4249,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const curCount = Math.min(6, Math.max(maxUsed + 1, extraTrackRows.text));
       if (curCount >= 6) return;
       const nextCount = curCount + 1;
-      setExtraTrackRows((prev) => ({...prev, text: Math.max(prev.text + 1, nextCount)}));
+      const nextRows = {
+        ...extraTrackRows,
+        text: Math.max(extraTrackRows.text + 1, nextCount),
+      };
+      setExtraTrackRows(nextRows);
+      commitProject((prev) => ({...prev, extraTrackRows: nextRows}));
       notifyStatus(tr(`Yeni metin satırı (T${nextCount}) eklendi.`, `Added text row (T${nextCount}).`));
       return;
     }
@@ -4196,7 +4264,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const curPipCount = Math.min(4, Math.max(maxUsedPip, extraTrackRows.pip));
     if (curPipCount >= 4) return;
     const nextPipCount = curPipCount + 1;
-    setExtraTrackRows((prev) => ({...prev, pip: Math.max(prev.pip + 1, nextPipCount)}));
+    const nextRows = {
+      ...extraTrackRows,
+      pip: Math.max(extraTrackRows.pip + 1, nextPipCount),
+    };
+    setExtraTrackRows(nextRows);
+    commitProject((prev) => ({...prev, extraTrackRows: nextRows}));
     window.requestAnimationFrame(() => {
       const sc = timelineScrollRef.current;
       if (sc) sc.scrollTo({top: 0, behavior: 'smooth'});
@@ -4206,11 +4279,164 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     );
   };
 
-  const handleRemoveEmptyTrackRow = (kind: 'audio' | 'text' | 'pip') => {
-    setExtraTrackRows((prev) => ({
+  const handleRemoveEmptyTrackRow = (kind: 'audio' | 'text' | 'pip', rowIdx?: number) => {
+    if (kind === 'pip') {
+      const maxUsedPip = project.videoClips
+        .filter((c) => getClipTrackIndex(c) >= 1)
+        .reduce((m, c) => Math.max(m, getClipTrackIndex(c)), 0);
+      const curPipCount = Math.min(4, Math.max(maxUsedPip, extraTrackRows.pip));
+      if (curPipCount < 1) return;
+
+      let targetRow = rowIdx;
+      if (targetRow === undefined) {
+        for (let r = curPipCount; r >= 1; r -= 1) {
+          if (!project.videoClips.some((c) => getClipTrackIndex(c) === r)) {
+            targetRow = r;
+            break;
+          }
+        }
+        if (targetRow === undefined && !project.videoClips.some((c) => getClipTrackIndex(c) === 0)) {
+          targetRow = 0;
+        }
+      }
+      if (targetRow === undefined || targetRow < 0) return;
+      if (project.videoClips.some((c) => getClipTrackIndex(c) === targetRow)) return;
+
+      const hasHigher = project.videoClips.some((c) => getClipTrackIndex(c) > targetRow!);
+      const nextExtraPip = Math.min(
+        Math.max(0, curPipCount - 1),
+        Math.max(0, extraTrackRows.pip > 0 ? extraTrackRows.pip - 1 : 0)
+      );
+      const nextRows = {...extraTrackRows, pip: nextExtraPip};
+      setExtraTrackRows(nextRows);
+      commitProject((prev) => ({
+        ...prev,
+        extraTrackRows: nextRows,
+        videoClips: hasHigher
+          ? relabelTrackClips(
+              prev.videoClips.map((c) => {
+                const idx = getClipTrackIndex(c);
+                if (idx <= targetRow!) return c;
+                const nextIdx = idx - 1;
+                return {
+                  ...c,
+                  trackIndex: nextIdx,
+                  layerMode: nextIdx === 0 ? 'video' : c.layerMode,
+                };
+              })
+            )
+          : prev.videoClips,
+      }));
+      notifyStatus(
+        tr(`Boş V${targetRow + 1} satırı silindi.`, `Removed empty V${targetRow + 1} row.`)
+      );
+      return;
+    }
+
+    if (kind === 'text') {
+      const maxUsedText =
+        project.textClips.length > 0
+          ? project.textClips.reduce((m, t) => Math.max(m, t.trackRow ?? 0), 0)
+          : -1;
+      const curTextCount = Math.min(6, Math.max(maxUsedText + 1, extraTrackRows.text));
+      if (curTextCount < 1) return;
+
+      let targetRow = rowIdx;
+      if (targetRow === undefined) {
+        for (let r = curTextCount - 1; r >= 0; r -= 1) {
+          if (!project.textClips.some((t) => (t.trackRow ?? 0) === r)) {
+            targetRow = r;
+            break;
+          }
+        }
+      }
+      if (targetRow === undefined || targetRow < 0) return;
+      if (project.textClips.some((t) => (t.trackRow ?? 0) === targetRow)) return;
+
+      const hasHigher = project.textClips.some((t) => (t.trackRow ?? 0) > targetRow!);
+      const nextExtraText = Math.min(
+        Math.max(0, curTextCount - 1),
+        Math.max(0, extraTrackRows.text > 0 ? extraTrackRows.text - 1 : 0)
+      );
+      const nextRows = {...extraTrackRows, text: nextExtraText};
+      setExtraTrackRows(nextRows);
+      commitProject((prev) => ({
+        ...prev,
+        extraTrackRows: nextRows,
+        textClips: hasHigher
+          ? prev.textClips.map((t) => {
+              const r = t.trackRow ?? 0;
+              return r > targetRow! ? {...t, trackRow: r - 1} : t;
+            })
+          : prev.textClips,
+      }));
+      notifyStatus(
+        tr(`Boş T${targetRow + 1} satırı silindi.`, `Removed empty T${targetRow + 1} row.`)
+      );
+      return;
+    }
+
+    // Audio rows: A1..A6 (allow deleting empty A1 too whenever curAudioCount > 1 so A2 -> A1, A3 -> A2!)
+    const independentAudios = project.audioClips.filter((a) => a.kind !== 'original');
+    const {byRow: attachedByRow, rowByClipId: attachedRowByClipId} = computeAttachedAudioRowMap(
+      project.videoClips,
+      independentAudios
+    );
+    const maxUsedInd = independentAudios.reduce((m, a) => Math.max(m, a.trackRow ?? 0), 0);
+    const maxUsedAtt = Object.keys(attachedByRow).reduce((m, k) => Math.max(m, Number(k)), 0);
+    const curAudioCount = Math.min(
+      6,
+      Math.max(1, Math.max(maxUsedInd, maxUsedAtt) + 1, 1 + extraTrackRows.audio)
+    );
+    if (curAudioCount <= 1) return;
+
+    const isAudioRowOccupied = (r: number) =>
+      (attachedByRow[r]?.length ?? 0) > 0 ||
+      independentAudios.some((a) => (a.trackRow ?? 0) === r);
+
+    let targetRow = rowIdx;
+    if (targetRow === undefined) {
+      for (let r = curAudioCount - 1; r >= 0; r -= 1) {
+        if (!isAudioRowOccupied(r)) {
+          targetRow = r;
+          break;
+        }
+      }
+    }
+    if (targetRow === undefined || targetRow < 0) return;
+    if (isAudioRowOccupied(targetRow)) return;
+
+    const hasHigherInd = independentAudios.some((a) => (a.trackRow ?? 0) > targetRow!);
+    const hasHigherAtt = Object.values(attachedRowByClipId).some((r) => r > targetRow!);
+    const nextExtraAudio = Math.min(
+      Math.max(0, curAudioCount - 2),
+      Math.max(0, extraTrackRows.audio > 0 ? extraTrackRows.audio - 1 : 0)
+    );
+    const nextRows = {...extraTrackRows, audio: nextExtraAudio};
+    setExtraTrackRows(nextRows);
+    commitProject((prev) => ({
       ...prev,
-      [kind]: Math.max(0, prev[kind] - 1),
+      extraTrackRows: nextRows,
+      audioClips: hasHigherInd
+        ? prev.audioClips.map((a) => {
+            if (a.kind === 'original') return a;
+            const r = a.trackRow ?? 0;
+            return r > targetRow! ? {...a, trackRow: Math.max(0, r - 1)} : a;
+          })
+        : prev.audioClips,
+      videoClips: hasHigherAtt
+        ? prev.videoClips.map((c) => {
+            const curRow = attachedRowByClipId[c.id];
+            if (curRow !== undefined && curRow > targetRow!) {
+              return {...c, audioTrackRow: Math.max(0, curRow - 1)};
+            }
+            return c;
+          })
+        : prev.videoClips,
     }));
+    notifyStatus(
+      tr(`Boş A${targetRow + 1} satırı silindi.`, `Removed empty A${targetRow + 1} row.`)
+    );
   };
 
   const handleImportMultiVideos = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -4333,7 +4559,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             item.timelineStart,
             prev.fps,
             movedRow,
-            getAttachedV1AudioIntervals(prev.videoClips)
+            getAttachedV1AudioIntervals(
+              prev.videoClips,
+              prev.audioClips.filter((a) => a.kind !== 'original' && a.id !== targetId)
+            )
           ),
         };
       });
@@ -4429,7 +4658,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         const prevNeighbor = prev.audioClips
           .filter((a) => a.kind !== 'original' && a.id !== id && (a.trackRow ?? 0) === row)
           .find((a) => {
-            const end = a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart);
+            const end = a.timelineStart + audioClipTimelineDuration(a);
             return Math.abs(target.timelineStart - end) < 0.25;
           });
         return {
@@ -4576,6 +4805,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           draftRestoredRef.current = true;
           projectRef.current = draft.state;
           setProject(draft.state);
+          setExtraTrackRows(draft.state.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
           resetHistoryState(draft.state);
           setSelectedClipId(draft.state.videoClips[0]?.id || 'clip-main-1');
           setHasUnsavedChanges(true);
@@ -4678,6 +4908,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     setActiveDraftProjectKey(`proj:${nextState.projectId}`);
     projectRef.current = nextState;
     setProject(nextState);
+    setExtraTrackRows(nextState.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
     resetHistoryState(nextState);
     setHasUnsavedChanges(false);
     setSelectedClipId(nextState.videoClips[0]?.id || 'clip-main-1');
@@ -4939,7 +5170,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         }),
         audioClips: prev.audioClips.map((a) => {
           if (a.kind === 'original' || a.timelineStart <= 0.1) return a;
-          const durA = Math.max(0.25, a.sourceEnd - a.sourceStart);
+          const durA = audioClipTimelineDuration(a);
           const clampedStart = Math.max(
             0,
             snapToFrame(Math.min(a.timelineStart, Math.max(0, newMaxEnd - Math.min(durA, newMaxEnd))), prev.fps)
@@ -5131,7 +5362,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
       for (const a of project.audioClips) {
         if (a.kind === 'original' || a.id === excludeClipId) continue;
-        targets.push(a.timelineStart, a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart));
+        targets.push(a.timelineStart, a.timelineStart + audioClipTimelineDuration(a));
       }
       if (project.watermark && !project.watermark.fullDuration && excludeClipId !== '__watermark__') {
         targets.push(project.watermark.startSec, project.watermark.endSec);
@@ -5303,7 +5534,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         const nextVideoClips = project.videoClips.map((c) =>
           c.id === vc.id ? {...c, audioDetached: true, muted: true} : c
         );
-        const audioSpan = Math.max(0.25, vc.sourceEnd - vc.sourceStart);
+        const audioSpan = Math.max(0.25, clipTimelineDuration(vc));
         initStartSec = vc.timelineStart;
         initSpanSec = audioSpan;
         initSourceStart = vc.sourceStart;
@@ -5313,7 +5544,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           nextVideoClips,
           vc.timelineStart,
           vc.timelineStart + audioSpan,
-          0
+          getClipAudioTrackRow(vc)
         );
       } else {
         const ac = project.audioClips.find((a) => a.id === targetId);
@@ -5326,7 +5557,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           const nextVideoClips = project.videoClips.map((c) =>
             c.id === v1Fallback.id ? {...c, audioDetached: true, muted: true} : c
           );
-          const audioSpan = Math.max(0.25, v1Fallback.sourceEnd - v1Fallback.sourceStart);
+          const audioSpan = Math.max(0.25, clipTimelineDuration(v1Fallback));
           initStartSec = v1Fallback.timelineStart;
           initSpanSec = audioSpan;
           initSourceStart = v1Fallback.sourceStart;
@@ -5336,11 +5567,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             nextVideoClips,
             v1Fallback.timelineStart,
             v1Fallback.timelineStart + audioSpan,
-            0
+            getClipAudioTrackRow(v1Fallback)
           );
         } else {
           initStartSec = ac.timelineStart;
-          initSpanSec = Math.max(0.25, ac.sourceEnd - ac.sourceStart);
+          initSpanSec = audioClipTimelineDuration(ac);
           initSourceStart = ac.sourceStart;
           initSourceEnd = ac.sourceEnd;
           initRow = Math.max(0, Math.floor(ac.trackRow ?? 0));
@@ -5468,7 +5699,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               snappedStart,
               prev.fps,
               nextRow,
-              getAttachedV1AudioIntervals(prev.videoClips)
+              getAttachedV1AudioIntervals(
+                prev.videoClips,
+                prev.audioClips.filter((a) => a.kind !== 'original' && a.id !== targetId)
+              )
             ),
           }));
         } else if (mode === 'move-watermark') {
@@ -5584,7 +5818,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             mode === 'trim-audio-left' ? 'left' : 'right',
             targetEdgeSec,
             prev.fps,
-            getAttachedV1AudioIntervals(prev.videoClips)
+            getAttachedV1AudioIntervals(
+              prev.videoClips,
+              prev.audioClips.filter((a) => a.kind !== 'original' && a.id !== targetId)
+            )
           ),
         }));
       } else if (mode === 'trim-watermark-left' || mode === 'trim-watermark-right') {
@@ -6478,8 +6715,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         ? project.videoClips
         : project.videoClips.filter((c) => getClipTrackIndex(c) === 0)
     ).map((c) => {
-      // Respect A2 track visibility for V2–V5 attached audio in export without touching A1
-      if (getClipTrackIndex(c) >= 1 && !trackVisibility.a2) {
+      // Respect A1 vs A2 track visibility using the clip's real audio row (honoring Satır Sil compaction)
+      const audioRow = getClipAudioTrackRow(c);
+      if ((audioRow === 0 && !trackVisibility.a1) || (audioRow >= 1 && !trackVisibility.a2)) {
         return {...c, muted: true};
       }
       return c;
@@ -10550,7 +10788,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       ? playhead > popupAudioClip.timelineStart + 0.25 &&
         playhead <
           popupAudioClip.timelineStart +
-            Math.max(0.25, popupAudioClip.sourceEnd - popupAudioClip.sourceStart) -
+            audioClipTimelineDuration(popupAudioClip) -
             0.25
       : itemPopup?.type === 'text' && popupTextClip
         ? playhead > popupTextClip.timelineStart + 0.25 &&
