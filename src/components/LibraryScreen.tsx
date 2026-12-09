@@ -783,9 +783,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           </div>
           )}
 
-          {/* Folder / Tag Filter Bar (Single-row icon-first; long-press 3s to edit icon) */}
+          {/* Folder / Tag Filter Bar (Wrapped icon-first; long-press 3s to edit icon) */}
           {showFoldersBar && (
-          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
             {(() => {
               const AllIcon = FOLDER_ICON_OPTIONS.find((o) => o.id === allFolderIconId)?.Icon ?? LayoutGrid;
               const isHoldingAll = holdingFolderId === 'all';

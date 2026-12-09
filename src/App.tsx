@@ -4111,7 +4111,7 @@ export default function App() {
                 />
               )}
 
-            {/* Mobile Bottom Navigation Dock — shown only when Quick Wheel is off or in Simple Mode; Library is sade icon with zero text/counter */}
+            {/* Mobile Bottom Navigation Dock — shown when Quick Wheel is off or in Simple Mode */}
             {showMobileDock && (
               <nav
                 aria-label={lang === 'tr' ? 'Alt gezinme' : 'Bottom navigation'}
@@ -4148,13 +4148,14 @@ export default function App() {
                       resetNavigationFlow();
                       setTab('library');
                     }}
-                    className={`flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl px-3 transition-colors duration-150 focus:outline-none active:scale-[0.97] ${
+                    className={`flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 focus:outline-none active:scale-[0.97] ${
                       tab === 'library'
                         ? 'morph-accent-solid shadow-sm'
                         : 'text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]'
                     }`}
                   >
                     <FolderOpen className="h-[18px] w-[18px] shrink-0" />
+                    <span className="break-normal">{t('Library', lang)}</span>
                   </button>
 
                   {prefs.expBottomNavSettings && (
@@ -4169,13 +4170,14 @@ export default function App() {
                         setSettingsCategory('appearance');
                         setTab('settings');
                       }}
-                      className={`flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl px-3 transition-colors duration-150 focus:outline-none active:scale-[0.97] ${
+                      className={`flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-colors duration-150 focus:outline-none active:scale-[0.97] ${
                         tab === 'settings'
                           ? 'morph-accent-solid shadow-sm'
                           : 'text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)]'
                       }`}
                     >
                       <Settings className="h-[18px] w-[18px] shrink-0" />
+                      <span className="break-normal">{t('Settings', lang)}</span>
                     </button>
                   )}
                 </div>

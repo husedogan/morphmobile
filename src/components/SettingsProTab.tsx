@@ -1675,7 +1675,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               <p className="mb-2 text-[11px] font-bold text-[var(--ink)]">
                 {isTr ? 'Varsayılan Hedef Sıkıştırma' : 'Default Target Size'}
               </p>
-              <div className="grid grid-cols-3 min-[400px]:grid-cols-5 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+              <div className="grid grid-cols-5 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
                 {[150, 300, 500, 1024, 2048].map((kb) => {
                   const active = (prefs.proImageDefaultTargetKb ?? 500) === kb;
                   return (
@@ -1684,7 +1684,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onChangePrefs((p) => ({...p, proImageDefaultTargetKb: kb}))}
-                      className={`min-h-[40px] rounded-lg border px-1 font-mono-num text-[10.5px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                      className={`min-h-[40px] min-w-0 rounded-lg border px-0.5 font-mono-num text-[10px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] sm:px-1 sm:text-[10.5px] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                           : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'

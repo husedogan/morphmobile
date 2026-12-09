@@ -503,7 +503,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
               <button
                 type="button"
                 onClick={onClearFiles}
-                className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/10"
+                className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--danger)]/35 bg-[var(--danger)]/[0.06] px-3 text-xs font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)]/60 hover:bg-[var(--danger)]/12"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>{t('Clear', lang)}</span>
@@ -586,7 +586,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                             type="button"
                             onClick={() => onPreviewFile?.(file)}
                             aria-label={t('Preview', lang)}
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--accent-text)]"
+                            className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
                           >
                             <Eye className="h-4 w-4" />
                           </button>
@@ -598,7 +598,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                               disabled={idx === 0}
                               onClick={() => onMoveFile(idx, -1)}
                               aria-label={t('MoveUp', lang)}
-                              className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)] disabled:opacity-25"
+                              className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--accent)]/60 hover:text-[var(--ink)] disabled:opacity-30"
                             >
                               <ArrowUp className="h-4 w-4" />
                             </button>
@@ -607,7 +607,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                               disabled={idx === files.length - 1}
                               onClick={() => onMoveFile(idx, 1)}
                               aria-label={t('MoveDown', lang)}
-                              className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)] disabled:opacity-25"
+                              className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--accent)]/60 hover:text-[var(--ink)] disabled:opacity-30"
                             >
                               <ArrowDown className="h-4 w-4" />
                             </button>
@@ -617,7 +617,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                           type="button"
                           onClick={() => onRemoveFile(file.id)}
                           aria-label={t('Remove', lang)}
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
+                          className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--danger)]/50 hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
                         >
                           <X className="h-4 w-4" />
                         </button>

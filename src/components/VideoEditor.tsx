@@ -148,6 +148,7 @@ import {
   removeAudioClipBlob,
 } from '../engine/audioEngine';
 import {decodeAudioBlob, detectAudioBeats} from '../engine/audioProOps';
+import {applyLiveAudioDsp, resumeLiveAudioDspContext} from '../engine/liveAudioDsp';
 import {interpolateClipKeyframes} from '../engine/keyframeEngine';
 import {
   deleteNleProjectIdb,
@@ -656,7 +657,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const importTargetTrackRef = useRef<number>(0);
   const preferredAudioRowRef = useRef<number | null>(null);
   const hasInitializedMetadataRef = useRef<boolean>(false);
-  const pendingSourceSeekRef = useRef<{time: number; autoplay: boolean} | null>(null);
+  const pendingSourceSeekRef = useRef<{
+    time: number;
+    autoplay: boolean;
+    playbackRate?: number;
+    muted?: boolean;
+    volume?: number;
+  } | null>(null);
   // SEAM RE-ENTRY LOCK: after crossing a V1 seam we set currentTime + setPlayhead ASYNC. Until the
   // render lands, `activeTimelineClip` still maps to the outgoing clip, so the very next
   // `timeupdate` can re-enter the branch and re-issue the same seek. On 3+ clip timelines that
@@ -664,6 +671,58 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   // The lock ignores timeupdates for one async tick after a seam hop.
   const seamHopLockRef = useRef(false);
   const seamHopLockTimerRef = useRef<number | null>(null);
+  const transitionUnderlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [underlayMeta, setUnderlayMeta] = useState<{
+    forClipId: string;
+    hasFrame: boolean;
+    sourceSwapPending: boolean;
+  }>({forClipId: '', hasFrame: false, sourceSwapPending: false});
+  const captureOutgoingFrameForClip = useCallback(
+    (v: HTMLVideoElement | null, nextClipId: string, isCrossSource: boolean) => {
+      const canvas = transitionUnderlayCanvasRef.current;
+      if (!v || !canvas || v.readyState < 2 || v.videoWidth <= 0 || v.videoHeight <= 0) {
+        if (isCrossSource) {
+          setUnderlayMeta({forClipId: nextClipId, hasFrame: false, sourceSwapPending: true});
+        }
+        return;
+      }
+      try {
+        const maxDim = 960;
+        const longest = Math.max(v.videoWidth, v.videoHeight);
+        const scale = longest > maxDim ? maxDim / longest : 1;
+        const w = Math.max(2, Math.round(v.videoWidth * scale));
+        const h = Math.max(2, Math.round(v.videoHeight * scale));
+        if (canvas.width !== w) canvas.width = w;
+        if (canvas.height !== h) canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(v, 0, 0, w, h);
+        setUnderlayMeta({
+          forClipId: nextClipId,
+          hasFrame: true,
+          sourceSwapPending: isCrossSource,
+        });
+      } catch {
+        // Gracefully ignore cross-origin or tainted frame errors
+      }
+    },
+    []
+  );
+  const handleVideoFrameReady = useCallback(() => {
+    setUnderlayMeta((prev) =>
+      prev.sourceSwapPending ? {...prev, sourceSwapPending: false} : prev
+    );
+  }, []);
+  useEffect(() => {
+    if (!underlayMeta.sourceSwapPending) return;
+    const timer = window.setTimeout(() => {
+      setUnderlayMeta((prev) =>
+        prev.sourceSwapPending ? {...prev, sourceSwapPending: false} : prev
+      );
+    }, 550);
+    return () => window.clearTimeout(timer);
+  }, [underlayMeta.sourceSwapPending, underlayMeta.forClipId]);
   const suppressVideoPauseRef = useRef(false);
   const suppressVideoPauseTimerRef = useRef<number | null>(null);
   const isSpecialClockActiveRef = useRef(false);
@@ -725,6 +784,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [isSnappingPreview, setIsSnappingPreview] = useState<boolean>(false);
   const [filterPreviewMode, setFilterPreviewMode] = useState<'sample' | 'video'>('sample');
   const [showGrid, setShowGrid] = useState(false);
+  const [showSafeArea, setShowSafeArea] = useState(false);
   const [compareOriginal, setCompareOriginal] = useState(false);
   const [splitCompareEnabled, setSplitCompareEnabled] = useState(false);
   const [splitComparePct, setSplitComparePct] = useState(50);
@@ -1341,11 +1401,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     };
   }, []);
 
-  // Revoke all imported external audio & voiceover Blob URLs on editor unmount
+  // Revoke all imported external audio, voiceover & secondary V2-V5 video Blob URLs on editor unmount
   useEffect(() => {
     return () => {
       audioObjectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       audioObjectUrlsRef.current.clear();
+      clearSecondaryMediaBlobs();
     };
   }, []);
 
@@ -1770,13 +1831,25 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const pending = pendingSourceSeekRef.current;
       if (pending) {
         pendingSourceSeekRef.current = null;
+        if (pending.playbackRate !== undefined) {
+          v.playbackRate = pending.playbackRate;
+        }
+        if (pending.muted !== undefined) {
+          v.muted = pending.muted;
+        }
+        if (pending.volume !== undefined) {
+          v.volume = pending.volume;
+        }
         try {
           v.currentTime = Math.max(0, Math.min(v.duration || 3600, pending.time));
         } catch {
           // Ignore seek errors
         }
         if (pending.autoplay) {
+          lockSeamHop(90);
           void v.play().catch(() => {});
+        } else {
+          seamHopLockRef.current = false;
         }
       }
       return;
@@ -1843,11 +1916,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   };
 
   // Keep HTML5 <video> element synchronized with multi-source & multi-clip V1 timeline
-  const handleTimeUpdate = () => {
+  const handleTimeUpdate = (forceAtEnd = false) => {
     const v = videoRef.current;
     if (!v || !isPlaying || isInGap) return;
-    // A seam hop already scheduled setPlayhead/currentTime; swallow updates until it lands.
-    if (seamHopLockRef.current) return;
+    // A seam hop already scheduled setPlayhead/currentTime or the element is mid-seek; wait until it lands.
+    if (!forceAtEnd && (seamHopLockRef.current || v.seeking)) return;
     // GUARD: On a seam the playhead jumps to the next clip's timelineStart while the <video>
     // still holds the previous clip's sourceEnd. activeTimelineClip is derived from playhead, so
     // it flips to the NEXT clip at that instant — srcTime is then BELOW nextClip.sourceStart and
@@ -1865,7 +1938,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       Boolean(currentClip) &&
       !currentClip!.isFreezeFrame &&
       !currentClip!.reversed &&
-      srcNow >= currentClip!.sourceEnd - 0.035;
+      (forceAtEnd || v.ended || srcNow >= currentClip!.sourceEnd - 0.035);
 
     if (currentClip?.isFreezeFrame || currentClip?.reversed) {
       // Special-clock clips do not advance the element; keep the original branch behaviour.
@@ -1887,16 +1960,116 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (project.effectMode === 'boomerang' && boomerangPhaseRef.current === 'backward') return;
 
     const srcTime = v.currentTime;
-    const clipOffset = (srcTime - currentClip.sourceStart) / currentClip.speed;
+    const clipOffset = Math.max(0, (srcTime - currentClip.sourceStart) / currentClip.speed);
     const nextTimelineTime = Math.max(0, currentClip.timelineStart + clipOffset);
+    const currentEnd = clipTimelineEnd(currentClip);
 
-    if (srcTime >= currentClip.sourceEnd - 0.035) {
-      const mainSorted = project.videoClips
-        .filter((c) => !isClipPipOverlay(c))
-        .sort((a, b) => a.timelineStart - b.timelineStart);
-      const curIdx = mainSorted.findIndex((c) => c.id === currentClip.id);
-      const nextClip = curIdx >= 0 && curIdx + 1 < mainSorted.length ? mainSorted[curIdx + 1] : null;
-      const currentEnd = clipTimelineEnd(currentClip);
+    // Helper: hand off main <video> playback cleanly to a target clip at an exact targetTimelinePos
+    const handoffMainPlaybackTo = (targetClip: TimelineVideoClip, targetTimelinePos: number) => {
+      const curMid = getClipMediaId(currentClip!);
+      const nextMid = getClipMediaId(targetClip);
+      const nextRate = Math.min(4, Math.max(0.25, targetClip.speed));
+      const targetRow = getClipTrackIndex(targetClip);
+      const targetTrackAudioVisible = targetRow === 0 ? trackVisibility.a1 : trackVisibility.a2;
+      const nextMuted =
+        project.masterMuted || !targetTrackAudioVisible || targetClip.muted || project.masterVolume === 0;
+      const nextVol = Math.min(
+        1,
+        Math.max(0, (project.masterVolume / 100) * (targetClip.volume / 100))
+      );
+      const localOffset = Math.max(0, targetTimelinePos - targetClip.timelineStart);
+      const entrySource = targetClip.isFreezeFrame
+        ? targetClip.sourceStart
+        : targetClip.reversed
+          ? Math.max(targetClip.sourceStart, targetClip.sourceEnd - localOffset * nextRate)
+          : Math.min(targetClip.sourceEnd, targetClip.sourceStart + localOffset * nextRate);
+
+      captureOutgoingFrameForClip(v, targetClip.id, curMid !== nextMid);
+      lockSeamHop(curMid !== nextMid ? 900 : 120);
+      setSelectedClipId(targetClip.id);
+      setPlayhead(targetTimelinePos);
+      v.playbackRate = nextRate;
+      v.muted = nextMuted;
+      v.volume = nextVol;
+      if (targetClip.isFreezeFrame || targetClip.reversed) {
+        pauseVideoForSpecialClock(v);
+        if (curMid !== nextMid) {
+          pendingSourceSeekRef.current = {
+            time: entrySource,
+            autoplay: false,
+            playbackRate: nextRate,
+            muted: nextMuted,
+            volume: nextVol,
+          };
+        } else {
+          v.currentTime = entrySource;
+        }
+        return;
+      }
+      if (curMid !== nextMid) {
+        pendingSourceSeekRef.current = {
+          time: entrySource,
+          autoplay: true,
+          playbackRate: nextRate,
+          muted: nextMuted,
+          volume: nextVol,
+        };
+      } else {
+        if (
+          Math.abs(v.currentTime - entrySource) > 0.04 ||
+          v.currentTime < targetClip.sourceStart ||
+          v.paused ||
+          v.ended
+        ) {
+          v.currentTime = entrySource;
+        }
+        if (v.paused || v.ended) {
+          void v.play().catch(() => {});
+        }
+      }
+    };
+
+    const visibleMainClips = project.videoClips.filter(
+      (c) => !isClipPipOverlay(c) && (trackVisibility.v2 || getClipTrackIndex(c) === 0)
+    );
+
+    // Check if an overlapping higher-track normal clip (e.g. V2 over V1) begins during currentClip
+    if (!forceAtEnd && !v.ended && srcTime < currentClip.sourceEnd - 0.035) {
+      const curTrack = getClipTrackIndex(currentClip);
+      const incomingOverlap = visibleMainClips
+        .filter(
+          (c) =>
+            c.id !== currentClip!.id &&
+            getClipTrackIndex(c) > curTrack &&
+            c.timelineStart > currentClip!.timelineStart + 0.02 &&
+            c.timelineStart < currentEnd - 0.02 &&
+            nextTimelineTime >= c.timelineStart - 0.035
+        )
+        .sort((a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(b) - getClipTrackIndex(a))[0];
+      if (incomingOverlap) {
+        handoffMainPlaybackTo(incomingOverlap, incomingOverlap.timelineStart);
+        return;
+      }
+    }
+
+    if (forceAtEnd || v.ended || srcTime >= currentClip.sourceEnd - 0.035) {
+      // First check if an underlying/overlapping visible clip (e.g., V1 continuing beneath a finished V2 clip) is active right after currentEnd
+      const resumeClip = findMainVideoClipAtTime(
+        visibleMainClips.filter((c) => c.id !== currentClip!.id),
+        currentEnd + 0.015
+      );
+      if (resumeClip && currentEnd + 0.015 < clipTimelineEnd(resumeClip) - 0.02) {
+        handoffMainPlaybackTo(resumeClip, Number((currentEnd + 0.015).toFixed(4)));
+        return;
+      }
+
+      const mainSorted = [...visibleMainClips].sort(
+        (a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(b) - getClipTrackIndex(a)
+      );
+      const nextClip =
+        mainSorted.find(
+          (c) => c.id !== currentClip!.id && c.timelineStart >= currentEnd - 0.04
+        ) ?? null;
 
       if (nextClip) {
         // If there is a real black gap before nextClip, step into gap so rAF clock plays black accurately
@@ -1906,33 +2079,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           setPlayhead(Number((currentEnd + 0.02).toFixed(4)));
           return;
         }
-        const curMid = getClipMediaId(currentClip);
-        const nextMid = getClipMediaId(nextClip);
-        lockSeamHop();
-        setSelectedClipId(nextClip.id);
-        setPlayhead(nextClip.timelineStart);
-        v.playbackRate = Math.min(4, Math.max(0.25, nextClip.speed));
-        v.muted = project.masterMuted || nextClip.muted || project.masterVolume === 0;
-        v.volume = Math.min(
-          1,
-          Math.max(0, (project.masterVolume / 100) * (nextClip.volume / 100))
-        );
-        if (nextClip.isFreezeFrame || nextClip.reversed) {
-          pauseVideoForSpecialClock(v);
-          const entrySource = nextClip.reversed ? nextClip.sourceEnd : nextClip.sourceStart;
-          if (curMid !== nextMid) {
-            pendingSourceSeekRef.current = {time: entrySource, autoplay: false};
-          } else {
-            v.currentTime = entrySource;
-          }
-          return;
-        }
-        if (curMid !== nextMid) {
-          pendingSourceSeekRef.current = {time: nextClip.sourceStart, autoplay: true};
-        } else {
-          v.currentTime = nextClip.sourceStart;
-          void v.play().catch(() => {});
-        }
+        handoffMainPlaybackTo(nextClip, nextClip.timelineStart);
       } else if (project.effectMode === 'boomerang') {
         lockSeamHop();
         boomerangPhaseRef.current = 'backward';
@@ -1942,20 +2089,41 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         const firstClip = mainSorted[0];
         const curMid = getClipMediaId(currentClip);
         const firstMid = getClipMediaId(firstClip);
-        lockSeamHop();
+        const firstRate = Math.min(4, Math.max(0.25, firstClip.speed));
+        const firstMuted = project.masterMuted || firstClip.muted || project.masterVolume === 0;
+        const firstVol = Math.min(
+          1,
+          Math.max(0, (project.masterVolume / 100) * (firstClip.volume / 100))
+        );
+        captureOutgoingFrameForClip(v, firstClip.id, curMid !== firstMid);
+        lockSeamHop(curMid !== firstMid ? 900 : 120);
         setSelectedClipId(firstClip.id);
         setPlayhead(firstClip.timelineStart);
-        v.playbackRate = Math.min(4, Math.max(0.25, firstClip.speed));
+        v.playbackRate = firstRate;
+        v.muted = firstMuted;
+        v.volume = firstVol;
         const entrySource = firstClip.reversed ? firstClip.sourceEnd : firstClip.sourceStart;
         if (firstClip.isFreezeFrame || firstClip.reversed) {
           pauseVideoForSpecialClock(v);
           if (curMid !== firstMid) {
-            pendingSourceSeekRef.current = {time: entrySource, autoplay: false};
+            pendingSourceSeekRef.current = {
+              time: entrySource,
+              autoplay: false,
+              playbackRate: firstRate,
+              muted: firstMuted,
+              volume: firstVol,
+            };
           } else {
             v.currentTime = entrySource;
           }
         } else if (curMid !== firstMid) {
-          pendingSourceSeekRef.current = {time: entrySource, autoplay: true};
+          pendingSourceSeekRef.current = {
+            time: entrySource,
+            autoplay: true,
+            playbackRate: firstRate,
+            muted: firstMuted,
+            volume: firstVol,
+          };
         } else {
           v.currentTime = entrySource;
           void v.play().catch(() => {});
@@ -1976,6 +2144,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     } else {
       setPlayhead(Math.min(totalTimelineDur, nextTimelineTime));
     }
+  };
+
+  const handleVideoEnded = () => {
+    handleTimeUpdate(true);
   };
 
   const handleTimeUpdateRef = useRef(handleTimeUpdate);
@@ -2005,11 +2177,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     let rafId = 0;
     const pollEnd = () => {
       const v = videoRef.current;
-      if (v && !v.paused && !seamHopLockRef.current) {
+      if (v && !v.paused && !v.seeking && !seamHopLockRef.current) {
         const clip = activeTimelineClip;
-        if (clip && v.currentTime >= clip.sourceEnd - 0.025) {
-          handleTimeUpdateRef.current();
-          return;
+        if (clip && (v.ended || v.currentTime >= clip.sourceEnd - 0.025)) {
+          handleTimeUpdateRef.current(v.ended);
         }
       }
       rafId = window.requestAnimationFrame(pollEnd);
@@ -2238,7 +2409,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (!v) return;
     const clip = activeTimelineClip || selectedClip;
     const effSpeed = clip ? clip.speed : 1;
-    const effMuted = project.masterMuted || !trackVisibility.a1 || (clip ? clip.muted : false);
+    const clipTrackVisible =
+      clip && getClipTrackIndex(clip) >= 1 ? trackVisibility.a2 : trackVisibility.a1;
+    const effMuted = project.masterMuted || !clipTrackVisible || (clip ? clip.muted : false);
     const hasActiveVoiceover = project.audioClips.some(
       (a) =>
         a.kind === 'voiceover' &&
@@ -2266,15 +2439,23 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     v.playbackRate = Math.min(4, Math.max(0.25, effSpeed));
     v.muted = effMuted || effVol <= 0.005;
     v.volume = Math.min(1, Math.max(0, effVol));
+    applyLiveAudioDsp(v, project.audioDsp);
+    applyLiveAudioDsp(v2VideoRef.current, project.audioDsp);
+    if (isPlaying) {
+      resumeLiveAudioDspContext();
+    }
   }, [
     project.masterMuted,
     project.masterVolume,
     project.audioDucking,
     project.audioClips,
+    project.audioDsp,
     trackVisibility.a1,
+    trackVisibility.a2,
     activeTimelineClip,
     selectedClip,
     playhead,
+    isPlaying,
   ]);
 
   // Synchronize external music & voiceover HTMLAudio elements with live preview playback
@@ -2330,6 +2511,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       el.muted =
         project.masterMuted || !isRowVisible || aClip.muted || vol <= 0.005;
       el.volume = vol;
+      applyLiveAudioDsp(el, project.audioDsp);
 
       if (isPlaying && inRange && !el.muted) {
         if (Math.abs(el.currentTime - targetTime) > 0.28) {
@@ -2362,6 +2544,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
   }, [
     project.audioClips,
+    project.audioDsp,
     project.masterMuted,
     project.masterVolume,
     project.audioDucking,
@@ -5326,9 +5509,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           : mode === 'trim-left'
             ? Math.max(0, Math.min(initSourceEnd - 0.25, initSourceStart + deltaSourceSec))
             : Math.max(initSourceStart + 0.25, Math.min(maxSrcDur, initSourceEnd + deltaSourceSec));
-        applyDragProject((prev) => ({
-          ...prev,
-          videoClips: trimVideoClipHandle(
+        let nextTrimmedClip: TimelineVideoClip | undefined;
+        applyDragProject((prev) => {
+          const nextVideoClips = trimVideoClipHandle(
             prev.videoClips,
             targetId!,
             mode === 'trim-left' ? 'left' : 'right',
@@ -5336,8 +5519,29 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             maxSrcDur,
             prev.fps,
             true
-          ),
-        }));
+          );
+          nextTrimmedClip = nextVideoClips.find((c) => c.id === targetId);
+          return {
+            ...prev,
+            videoClips: nextVideoClips,
+          };
+        });
+        // Live Trim Frame Scrubbing: show the exact incoming/outgoing cut frame on the monitor while dragging handles
+        if (nextTrimmedClip && !isClipPipOverlay(nextTrimmedClip)) {
+          const edgeTimelineSec =
+            mode === 'trim-left'
+              ? nextTrimmedClip.timelineStart
+              : Math.max(nextTrimmedClip.timelineStart, clipTimelineEnd(nextTrimmedClip) - 0.02);
+          setPlayhead(edgeTimelineSec);
+          const v = videoRef.current;
+          if (v && !v.seeking && Math.abs(v.currentTime - targetSourceSec) > 0.025) {
+            try {
+              v.currentTime = Math.max(0, Math.min(v.duration || maxSrcDur, targetSourceSec));
+            } catch {
+              // Ignore seek before metadata ready
+            }
+          }
+        }
       } else if ((mode === 'trim-text-left' || mode === 'trim-text-right') && targetId) {
         const rawEdgeSec =
           mode === 'trim-text-left'
@@ -5866,9 +6070,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   const previewTransform = useMemo(() => {
     if (compareOriginal) return 'none';
+    const stabScale = project.vfx.stabilization ? 1.06 : 1;
     const effZoom =
       (interpolatedKeyframe.hasKeyframes ? interpolatedKeyframe.zoom : project.zoom) *
-      evaluatedTransition.extraScale;
+      evaluatedTransition.extraScale *
+      stabScale;
     const effRot =
       project.rotateDeg + (interpolatedKeyframe.hasKeyframes ? interpolatedKeyframe.rotation : 0);
     const tx =
@@ -5888,10 +6094,58 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     project.zoom,
     project.canvasPosX,
     project.canvasPosY,
+    project.vfx.stabilization,
     interpolatedKeyframe,
     evaluatedTransition,
     compareOriginal,
   ]);
+
+  const outgoingCssFilter = useMemo(() => {
+    if (compareOriginal) return 'none';
+    const parts: string[] = [];
+    const base = buildCssFilterFromGrading(project.colorGrading, project.vfx.motionBlur);
+    if (base && base !== 'none') parts.push(base);
+    const visualFxFilter = buildVisualFxCssFilter(
+      project.vfx.visualFx,
+      project.vfx.visualFxIntensity ?? 75
+    );
+    if (visualFxFilter) parts.push(visualFxFilter);
+    return parts.length > 0 ? parts.join(' ') : 'none';
+  }, [
+    project.colorGrading,
+    project.vfx.motionBlur,
+    project.vfx.visualFx,
+    project.vfx.visualFxIntensity,
+    compareOriginal,
+  ]);
+
+  const outgoingTransform = useMemo(() => {
+    if (compareOriginal) return 'none';
+    const sx = (project.flipH ? -1 : 1) * project.zoom;
+    const sy = (project.flipV ? -1 : 1) * project.zoom;
+    const tx = project.canvasPosX ?? 0;
+    const ty = project.canvasPosY ?? 0;
+    return `translate(${tx.toFixed(2)}%, ${ty.toFixed(2)}%) rotate(${project.rotateDeg.toFixed(1)}deg) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
+  }, [
+    project.rotateDeg,
+    project.flipH,
+    project.flipV,
+    project.zoom,
+    project.canvasPosX,
+    project.canvasPosY,
+    compareOriginal,
+  ]);
+
+  const showTransitionUnderlay = Boolean(
+    underlayMeta.hasFrame &&
+      activeTimelineClip &&
+      underlayMeta.forClipId === activeTimelineClip.id &&
+      !isInGap &&
+      trackVisibility.v1 &&
+      (underlayMeta.sourceSwapPending ||
+        (evaluatedTransition.activeTransition !== 'none' &&
+          evaluatedTransition.activeTransition !== 'fade'))
+  );
 
   const targetDimensions = useMemo(() => {
     // Shared with the export pipeline (ffmpegOps) — same numbers, same guarantees.
@@ -6045,11 +6299,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     []
   );
 
-  // Render ALL timed text/caption clips with exact timeline windows for FFmpeg export
+  // Render ALL timed text/caption clips with exact timeline windows & animation presets for FFmpeg export
   const buildTimedTextOverlays = useCallback((): Array<{
     pngDataUrl: string;
     startSec: number;
     endSec: number;
+    animation: string;
   }> => {
     const activeTexts = project.textClips
       .filter((tItem) => tItem.text.trim().length > 0 && tItem.durationSec > 0.05)
@@ -6057,13 +6312,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (activeTexts.length === 0) return [];
     const cw = Math.min(1920, Math.max(320, targetDimensions.w));
     const ch = Math.min(1920, Math.max(320, targetDimensions.h));
-    const list: Array<{pngDataUrl: string; startSec: number; endSec: number}> = [];
+    const list: Array<{pngDataUrl: string; startSec: number; endSec: number; animation: string}> = [];
     for (const tItem of activeTexts) {
       const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
       if (!pngDataUrl) continue;
       const startSec = Math.max(0, Number(tItem.timelineStart.toFixed(3)));
       const endSec = Number((startSec + Math.max(0.1, tItem.durationSec)).toFixed(3));
-      list.push({pngDataUrl, startSec, endSec});
+      list.push({pngDataUrl, startSec, endSec, animation: tItem.animation ?? 'none'});
     }
     return list;
   }, [project.textClips, renderSingleTextClipPng, targetDimensions]);
@@ -6211,8 +6466,6 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     action: 'export' | 'snapshot' | 'extract_audio' | 'split',
     watermarkPngOverride?: string
   ): Record<string, string> => {
-    const firstClip = project.videoClips[0];
-    const lastClip = project.videoClips[project.videoClips.length - 1];
     const g = project.colorGrading;
     const vfx = project.vfx;
     const exp = project.exportSettings;
@@ -6220,12 +6473,27 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const wm = project.watermark ?? DEFAULT_WATERMARK;
     const timedTextOverlays = trackVisibility.t1 ? buildTimedTextOverlays() : [];
     const maskPng = buildMaskOverlayPngDataUrl();
-    const effectiveVideoClips = trackVisibility.v2
-      ? project.videoClips
-      : project.videoClips.filter((c) => getClipTrackIndex(c) === 0);
-    const effectiveAudioClips = project.audioClips.map((a) =>
-      a.kind !== 'original' && !trackVisibility.a2 ? {...a, muted: true} : a
-    );
+    const effectiveVideoClips = (
+      trackVisibility.v2
+        ? project.videoClips
+        : project.videoClips.filter((c) => getClipTrackIndex(c) === 0)
+    ).map((c) => {
+      // Respect A2 track visibility for V2–V5 attached audio in export without touching A1
+      if (getClipTrackIndex(c) >= 1 && !trackVisibility.a2) {
+        return {...c, muted: true};
+      }
+      return c;
+    });
+    const sortedMainClips = effectiveVideoClips
+      .filter((c) => !isClipPipOverlay(c))
+      .sort((a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(b) - getClipTrackIndex(a));
+    const firstClip = sortedMainClips[0] ?? effectiveVideoClips[0];
+    const lastClip = sortedMainClips[sortedMainClips.length - 1] ?? effectiveVideoClips[effectiveVideoClips.length - 1];
+    const effectiveAudioClips = project.audioClips.map((a) => {
+      const row = a.trackRow ?? (a.kind === 'original' ? 0 : 1);
+      const isRowVisible = row === 0 ? trackVisibility.a1 : trackVisibility.a2;
+      return !isRowVisible ? {...a, muted: true} : a;
+    });
 
     const payload: Record<string, string> = {
       action,
@@ -6273,23 +6541,26 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       chromaKeyEnabled: vfx.chromaKeyEnabled ? '1' : '0',
       chromaKeyColor: vfx.chromaKeyColor,
       chromaKeySimilarity: String(vfx.chromaKeySimilarity),
-      noiseReduction: project.audioClips.some((a) => a.noiseReduction) ? '1' : '0',
+      noiseReduction: project.audioClips.some((a) => a.kind === 'original' && a.noiseReduction)
+        ? '1'
+        : '0',
       eqBass: String(dsp.eqBass),
       eqMid: String(dsp.eqMid),
       eqTreble: String(dsp.eqTreble),
       audioCompressor: dsp.compressor ? '1' : '0',
       audioLimiter: dsp.limiter ? '1' : '0',
-      speed: String(selectedClip?.speed ?? 1),
+      speed: String(firstClip?.speed ?? 1),
       effect: project.effectMode,
       loopCount: String(project.loopCount),
-      videoFadeSec: String(selectedClip?.fadeInSec ?? 0),
-      videoFadeInSec: String(selectedClip?.fadeInSec ?? 0),
-      videoFadeOutSec: String(selectedClip?.fadeOutSec ?? 0),
-      mute: project.masterMuted || !trackVisibility.a1 ? '1' : '0',
+      videoFadeSec: String(firstClip?.fadeInSec ?? 0),
+      videoFadeInSec: String(firstClip?.fadeInSec ?? 0),
+      videoFadeOutSec: String(firstClip?.fadeOutSec ?? 0),
+      mute: project.masterMuted ? '1' : '0',
+      muteOriginalAudio: !trackVisibility.a1 ? '1' : '0',
       volume: String(project.masterVolume),
-      audioFadeSec: String(selectedClip?.fadeInSec ?? 0),
-      audioFadeInSec: String(selectedClip?.fadeInSec ?? 0),
-      audioFadeOutSec: String(selectedClip?.fadeOutSec ?? 0),
+      audioFadeSec: String(firstClip?.fadeInSec ?? 0),
+      audioFadeInSec: String(firstClip?.fadeInSec ?? 0),
+      audioFadeOutSec: String(firstClip?.fadeOutSec ?? 0),
       resolution: exp.resolution,
       quality: exp.qualityCrf,
       format: exp.format,
@@ -9895,6 +10166,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       splitCompareEnabled={splitCompareEnabled}
       hasUnsavedChanges={hasUnsavedChanges}
       showGrid={showGrid}
+      showSafeArea={showSafeArea}
       showMobileGridBtn={expVideoMobileGridInHeader}
       isPortraitMode={isPortraitMode}
       isCompactLandscape={isCompactLandscape}
@@ -9908,6 +10180,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       onSetCompareOriginal={setCompareOriginal}
       onToggleSplitCompare={() => setSplitCompareEnabled((s) => !s)}
       onToggleGrid={() => setShowGrid((g) => !g)}
+      onToggleSafeArea={() => setShowSafeArea((s) => !s)}
       onToggleOrientation={toggleOrientationLock}
       onOpenShortcuts={isDesktopWeb ? () => setShowShortcutsModal(true) : undefined}
       onOpenCascadingLauncher={
@@ -9962,6 +10235,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       splitCompareEnabled={splitCompareEnabled}
       splitComparePct={splitComparePct}
       showGrid={showGrid}
+      showSafeArea={showSafeArea}
       showMobileMuteBtn={expVideoMobileMuteInTransport}
       isCropTabActive={activeTab === 'transform' && (!isPortraitMode || isInspectorOpen)}
       isWatermarkTabActive={activeTab === 'watermark' && (!isPortraitMode || isInspectorOpen)}
@@ -9979,15 +10253,28 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       evaluatedTransition={evaluatedTransition}
       cssFilter={cssFilter}
       previewTransform={previewTransform}
+      transitionUnderlayCanvasRef={transitionUnderlayCanvasRef}
+      showTransitionUnderlay={showTransitionUnderlay}
+      outgoingCssFilter={outgoingCssFilter}
+      outgoingTransform={outgoingTransform}
       statusBanner={statusBanner}
       canUndo={canUndo}
       canRedo={canRedo}
       hasKeyframeAtPlayhead={hasKeyframeAtPlayhead}
       onTogglePlay={togglePlay}
       onLoadedMetadata={handleLoadedMetadata}
-      onTimeUpdate={handleTimeUpdate}
+      onVideoFrameReady={handleVideoFrameReady}
+      onTimeUpdate={() => handleTimeUpdate(false)}
+      onEnded={handleVideoEnded}
       onSetPlaying={(playing) => {
-        if (!playing && (suppressVideoPauseRef.current || isSpecialClockActiveRef.current)) {
+        if (
+          !playing &&
+          (suppressVideoPauseRef.current ||
+            isSpecialClockActiveRef.current ||
+            seamHopLockRef.current ||
+            Boolean(pendingSourceSeekRef.current?.autoplay) ||
+            Boolean(videoRef.current?.ended && isPlaying))
+        ) {
           return;
         }
         if (!playing) {
@@ -10313,14 +10600,27 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (!seamTarget) return;
     const previewStart = Math.max(0, seamTarget.startSec - 0.55);
     setSeamTransition(null);
+    const curMid = activeTimelineClip ? getClipMediaId(activeTimelineClip) : PRIMARY_MEDIA_ID;
+    const mapped = timelineToSourceTime(project.videoClips, previewStart, 0);
+    const nextMid = mapped.clip ? getClipMediaId(mapped.clip) : curMid;
     seekTimelineTo(previewStart);
     const v = videoRef.current;
     if (v) {
-      const mapped = timelineToSourceTime(project.videoClips, previewStart, 0);
       if (mapped.clip && !mapped.isInGap) {
-        v.currentTime = mapped.sourceTime;
+        if (curMid !== nextMid) {
+          lockSeamHop(900);
+          pendingSourceSeekRef.current = {
+            time: mapped.sourceTime,
+            autoplay: true,
+            playbackRate: Math.min(4, Math.max(0.25, mapped.clip.speed)),
+          };
+        } else {
+          v.currentTime = mapped.sourceTime;
+          void v.play().catch(() => {});
+        }
+      } else {
+        void v.play().catch(() => {});
       }
-      void v.play().catch(() => {});
     }
     setIsPlaying(true);
   };

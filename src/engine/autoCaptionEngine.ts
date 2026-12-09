@@ -189,6 +189,13 @@ export async function extractMonoWavForTranscription(
     throw new Error('Tarayıcı ses çözümlemeyi (AudioContext) desteklemiyor.');
   }
 
+  const MAX_CAPTION_DECODE_BYTES = 220 * 1024 * 1024;
+  if (sourceFile.size > MAX_CAPTION_DECODE_BYTES) {
+    throw new Error(
+      'Video dosyası doğrudan ses çözümleme için çok büyük (220 MB sınırı). Önce sesi ayırıp veya Proxy oluşturup tekrar deneyin.'
+    );
+  }
+
   const arrayBuffer = await sourceFile.arrayBuffer();
   const decodeCtx = new AudioCtx();
   let decoded: AudioBuffer;
@@ -480,6 +487,28 @@ export function downloadVttFile(textClips: TimelineTextClip[], baseFileName: str
   return true;
 }
 
+function resolveCaptionApiUrl(path: string): string {
+  const envBase =
+    typeof import.meta !== 'undefined'
+      ? String((import.meta as unknown as {env?: Record<string, string>}).env?.VITE_API_BASE_URL || '').trim()
+      : '';
+  let customBase = '';
+  try {
+    customBase = (localStorage.getItem('morph_api_base_url') || '').trim();
+  } catch {
+    customBase = '';
+  }
+  const base = (customBase || envBase).replace(/\/+$/, '');
+  if (base) return `${base}${path}`;
+  return path;
+}
+
+function isRunningInNativeLocalOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  const proto = window.location?.protocol || '';
+  return proto === 'capacitor:' || proto === 'file:';
+}
+
 export async function requestAutoCaptions(params: {
   audioBase64: string;
   mimeType: string;
@@ -488,11 +517,27 @@ export async function requestAutoCaptions(params: {
   density: CaptionDensityMode;
   speechWindows: SpeechWindow[];
 }): Promise<{segments: CaptionSegment[]; rawText: string}> {
-  const res = await fetch('/api/captions/transcribe', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(params),
-  });
+  const url = resolveCaptionApiUrl('/api/captions/transcribe');
+  if (url.startsWith('/') && isRunningInNativeLocalOrigin()) {
+    throw new Error(
+      'Otomatik Altyazı sunucu bağlantısı gerektirir. Android uygulamasında bu özellik için geçerli bir sunucu adresi tanımlı olmalıdır; çevrimdışı modda SRT/VTT içe aktarabilirsiniz.'
+    );
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('İnternet bağlantısı yok. Çevrimdışı modda SRT/VTT altyazı içe aktarabilirsiniz.');
+  }
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(params),
+    });
+  } catch {
+    throw new Error(
+      'Altyazı sunucusuna ulaşılamadı. İnternet bağlantınızı veya sunucu durumunu kontrol edin.'
+    );
+  }
   const data = (await res.json().catch(() => ({}))) as {
     segments?: CaptionSegment[];
     rawText?: string;
@@ -511,11 +556,25 @@ export async function requestTranslateCaptions(params: {
   segments: Array<{id: string; text: string}>;
   targetLanguage: string;
 }): Promise<Array<{id: string; text: string}>> {
-  const res = await fetch('/api/captions/translate', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(params),
-  });
+  const url = resolveCaptionApiUrl('/api/captions/translate');
+  if (url.startsWith('/') && isRunningInNativeLocalOrigin()) {
+    throw new Error(
+      'Altyazı çevirisi sunucu bağlantısı gerektirir. Android uygulamasında geçerli bir sunucu adresi tanımlı olmalıdır.'
+    );
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('İnternet bağlantısı yok; altyazı çevirisi yapılamadı.');
+  }
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(params),
+    });
+  } catch {
+    throw new Error('Çeviri sunucusuna ulaşılamadı. Bağlantınızı kontrol edin.');
+  }
   const data = (await res.json().catch(() => ({}))) as {
     translations?: Array<{id: string; text: string}>;
     detail?: string;

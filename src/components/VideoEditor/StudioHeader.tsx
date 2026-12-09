@@ -8,6 +8,7 @@ import {
   Keyboard,
   MoreHorizontal,
   Save,
+  Scan,
   Share,
   Smartphone,
   Sparkles,
@@ -30,6 +31,7 @@ interface StudioHeaderProps {
   splitCompareEnabled?: boolean;
   hasUnsavedChanges?: boolean;
   showGrid: boolean;
+  showSafeArea?: boolean;
   showMobileGridBtn?: boolean;
   isPortraitMode: boolean;
   isCompactLandscape?: boolean;
@@ -40,6 +42,7 @@ interface StudioHeaderProps {
   onSetCompareOriginal: (active: boolean) => void;
   onToggleSplitCompare?: () => void;
   onToggleGrid: () => void;
+  onToggleSafeArea?: () => void;
   onToggleOrientation: () => void;
   onOpenShortcuts?: () => void;
   onOpenCascadingLauncher?: () => void;
@@ -66,6 +69,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   splitCompareEnabled = false,
   hasUnsavedChanges = false,
   showGrid,
+  showSafeArea = false,
   showMobileGridBtn = true,
   isPortraitMode,
   isCompactLandscape = false,
@@ -76,6 +80,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   onSetCompareOriginal,
   onToggleSplitCompare,
   onToggleGrid,
+  onToggleSafeArea,
   onToggleOrientation,
   onOpenShortcuts,
   onOpenCascadingLauncher,
@@ -110,6 +115,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
     splitCompareEnabled ||
     compareOriginal ||
     (showMobileGridBtn && showGrid) ||
+    showSafeArea ||
     !isPortraitMode;
 
   return (
@@ -344,6 +350,29 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
                   </button>
                 )}
 
+                {onToggleSafeArea && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleSafeArea();
+                      setMoreOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                      showSafeArea
+                        ? 'bg-emerald-500/16 text-emerald-300'
+                        : 'text-white/85 hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Scan className="h-3.5 w-3.5 shrink-0" />
+                      <span>{tr('Güvenli Alan Rehberi', 'Safe Area Guide')}</span>
+                    </span>
+                    <span className="text-[10px] font-bold opacity-70">
+                      {showSafeArea ? tr('Açık', 'On') : tr('Kapalı', 'Off')}
+                    </span>
+                  </button>
+                )}
+
                 <div className="my-1 h-px bg-white/[0.08]" />
 
                 <button
@@ -472,6 +501,21 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           >
             <Grid className="h-4 w-4" />
           </StudioTooltipBtn>
+
+          {onToggleSafeArea && (
+            <StudioTooltipBtn
+              tooltip={tr('Sosyal Medya Güvenli Alan Rehberi', 'Social Safe Area Guide')}
+              placement="bottom"
+              onClick={onToggleSafeArea}
+              className={`flex h-[var(--ve-btn-size,38px)] w-[var(--ve-btn-size,38px)] shrink-0 items-center justify-center rounded-xl transition-colors ${
+                showSafeArea
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'text-white/70 hover:bg-white/[0.07] hover:text-white'
+              }`}
+            >
+              <Scan className="h-4 w-4" />
+            </StudioTooltipBtn>
+          )}
 
           <StudioTooltipBtn
             tooltip={tr('Dikey / Yatay Stüdyo Düzeni', 'Portrait / Landscape Studio')}

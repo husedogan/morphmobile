@@ -556,7 +556,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   );
 
   // Attached original audio segments from ALL video tracks (V1..V5) that haven't been detached yet.
-  // V1 clips remain on A1 (row 0); V2+ clips stay visible on A1 when non-overlapping or auto-route to A2..A6 when overlapping.
+  // Each video track maps naturally to its corresponding audio lane (V1 -> A1, V2 -> A2, V3 -> A3...).
   const attachedOrigClips = [...project.videoClips]
     .filter((c) => !c.audioDetached && !c.isFreezeFrame)
     .sort((a, b) => {
@@ -577,10 +577,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       const cStart = clip.timelineStart;
       const cEnd = clipTimelineEnd(clip);
       const clipTrackIdx = getClipTrackIndex(clip);
-      let targetRow = 0;
+      const preferredRow = Math.max(0, Math.min(5, clipTrackIdx));
+      let targetRow = preferredRow;
       if (clipTrackIdx > 0) {
         let found = -1;
-        for (let r = 0; r < 6; r += 1) {
+        for (let r = preferredRow; r < 6; r += 1) {
           const spans = occupiedByRow[r] ?? [];
           const overlaps = spans.some((s) => s.start < cEnd - 0.04 && s.end > cStart + 0.04);
           if (!overlaps) {
@@ -588,7 +589,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             break;
           }
         }
-        targetRow = found >= 0 ? found : Math.min(5, clipTrackIdx);
+        targetRow = found >= 0 ? found : preferredRow;
       }
       (attachedOrigByAudioRow[targetRow] ??= []).push(clip);
       (occupiedByRow[targetRow] ??= []).push({start: cStart, end: cEnd});
@@ -1132,8 +1133,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 </div>
               </div>
 
-              {/* Cut-Seam Transition Button between touching text clips */}
-              {isTouchingPrev && (
+              {/* Cut-Seam Transition Button between touching text clips or when transition is active */}
+              {(isTouchingPrev || hasTrans) && (
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
@@ -1312,7 +1313,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           </div>
 
           {/* Cut-Seam Audio Transition / Crossfade Button */}
-          {isTouchingPrev && (
+          {(isTouchingPrev || hasTrans) && (
             <button
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
@@ -2414,10 +2415,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               const isSecondarySource = mediaId !== PRIMARY_MEDIA_ID;
               const secThumb = isSecondarySource ? assetThumbMap.get(mediaId) : undefined;
               const secName = isSecondarySource ? assetNameMap.get(mediaId) : undefined;
-              const prevClip = clipIdx > 0 ? v1Clips[clipIdx - 1] : null;
-              const isTouchingPrev = prevClip
-                ? Math.abs(clip.timelineStart - clipTimelineEnd(prevClip)) < 0.12
-                : false;
+              const hasActiveTransition = clip.transitionIn !== 'none';
+              const isTouchingPrev = project.videoClips.some(
+                (other) =>
+                  other.id !== clip.id &&
+                  !isClipPipOverlay(other) &&
+                  Math.abs(clip.timelineStart - clipTimelineEnd(other)) < 0.12
+              );
 
               return (
                 <React.Fragment key={clip.id}>
@@ -2577,9 +2581,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     </div>
                   </div>
 
-                  {/* Interactive Cut Seam Transition Marker between touching V1 clips.
+                  {/* Interactive Cut Seam Transition Marker between touching video clips (including cross-row V1<->V2) or active transitions.
                       Rendered at z-40 strictly above z-30 clip trim handles with an expanded touch hit area. */}
-                  {isTouchingPrev && renderedWidthPx >= 28 && (
+                  {(hasActiveTransition || (isTouchingPrev && renderedWidthPx >= 28)) && (
                     <button
                       type="button"
                       onPointerDown={(e) => {
@@ -2698,9 +2702,17 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   const isPip = isClipPipOverlay(clip);
                   const assetThumb = assetThumbMap.get(getClipMediaId(clip));
                   const prev = idx > 0 ? rowClips[idx - 1] : null;
-                  const isTouchingPrev = prev
-                    ? Math.abs(clip.timelineStart - clipTimelineEnd(prev)) < 0.12
-                    : false;
+                  const hasActiveTransition = clip.transitionIn !== 'none';
+                  const isTouchingPrev = isPip
+                    ? prev
+                      ? Math.abs(clip.timelineStart - clipTimelineEnd(prev)) < 0.12
+                      : false
+                    : project.videoClips.some(
+                        (other) =>
+                          other.id !== clip.id &&
+                          !isClipPipOverlay(other) &&
+                          Math.abs(clip.timelineStart - clipTimelineEnd(other)) < 0.12
+                      );
 
                   return (
                     <React.Fragment key={clip.id}>
@@ -2843,7 +2855,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         </div>
                       </div>
 
-                      {isTouchingPrev && renderedWidthPx >= 28 && (
+                      {(hasActiveTransition || (isTouchingPrev && renderedWidthPx >= 28)) && (
                         <button
                           type="button"
                           onPointerDown={(e) => {
@@ -2860,19 +2872,28 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             onOpenSeamTransition('video', clip.id);
                           }}
                           style={{left: `${Math.min(98, Math.max(2, leftPct))}%`}}
-                          aria-label={
-                            clip.transitionIn !== 'none'
+                          title={
+                            hasActiveTransition
                               ? `${clip.transitionIn.toUpperCase()} (${clip.transitionDurationSec.toFixed(1)}s)`
                               : tr('Video Geçiş Efekti Ekle', 'Add Video Cut Transition')
                           }
-                          className={`absolute top-1/2 z-40 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md after:absolute after:-inset-2.5 after:content-[''] ${
-                            clip.transitionIn !== 'none'
-                              ? 'border-[#C084FC] bg-[#24123D] text-[#E9D5FF]'
-                              : 'border-white/35 bg-[#141418] text-white/85 hover:border-[#C084FC]'
+                          aria-label={
+                            hasActiveTransition
+                              ? `${clip.transitionIn.toUpperCase()} (${clip.transitionDurationSec.toFixed(1)}s)`
+                              : tr('Video Geçiş Efekti Ekle', 'Add Video Cut Transition')
+                          }
+                          className={`absolute top-1/2 z-40 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-md transition-transform active:scale-90 after:absolute after:-inset-2.5 after:content-[''] ${
+                            hasActiveTransition
+                              ? isPip
+                                ? 'border-[#C084FC] bg-[#24123D] text-[#E9D5FF]'
+                                : 'border-[#F43F5E] bg-[#281018] text-[#FB7185]'
+                              : isPip
+                                ? 'border-white/35 bg-[#141418] text-white/85 hover:border-[#C084FC]'
+                                : 'border-white/40 bg-[#141418] text-white/90 hover:border-[#F43F5E] hover:text-[#FB7185]'
                           }`}
                         >
-                          {clip.transitionIn !== 'none' ? (
-                            <Sparkles className="h-2.5 w-2.5" />
+                          {hasActiveTransition ? (
+                            <Sparkles className="h-3 w-3" />
                           ) : (
                             <Plus className="h-3 w-3" />
                           )}
@@ -2984,9 +3005,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
                     }}
                     className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md ${
-                      isSelected
-                        ? 'z-20 cursor-grab touch-none bg-[#10362B] ring-2 ring-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing'
-                        : 'z-10 cursor-grab bg-[#0F241F] ring-1 ring-[#34D399]/35 hover:ring-[#34D399]/70'
+                      isV2Plus
+                        ? isSelected
+                          ? 'z-20 cursor-grab touch-none border-l-[3px] border-l-[#38BDF8] bg-[#123047] ring-2 ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.35)] active:cursor-grabbing'
+                          : 'z-10 cursor-grab border-l-[3px] border-l-[#38BDF8]/80 bg-[#0E2030] ring-1 ring-[#38BDF8]/40 hover:ring-[#38BDF8]/75'
+                        : isSelected
+                          ? 'z-20 cursor-grab touch-none bg-[#10362B] ring-2 ring-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing'
+                          : 'z-10 cursor-grab bg-[#0F241F] ring-1 ring-[#34D399]/35 hover:ring-[#34D399]/70'
                     }`}
                   >
                     {/* Waveform Bars */}
@@ -2997,7 +3022,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             key={bi}
                             style={{height: `${Math.max(16, Math.round(bar * 84))}%`}}
                             className={`flex-1 rounded-full ${
-                              isClipMuted ? 'bg-rose-400/45' : 'bg-[#34D399]/80'
+                              isClipMuted
+                                ? 'bg-rose-400/45'
+                                : isV2Plus
+                                  ? 'bg-[#38BDF8]/80'
+                                  : 'bg-[#34D399]/80'
                             }`}
                           />
                         ))
@@ -3010,24 +3039,27 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
                     {/* Inner-Left Audio Icon + Label */}
                     <div
-                      className={`pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1 overflow-hidden pl-2.5 text-[9.5px] font-bold text-[#A7F3D0] ${
-                        isSelected && widthPct >= 20 ? 'pr-8' : 'pr-2.5'
-                      }`}
+                      className={`pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden pl-2 text-[9.5px] font-bold ${
+                        isV2Plus ? 'text-[#E0F2FE]' : 'text-[#A7F3D0]'
+                      } ${isSelected && widthPct >= 20 ? 'pr-8' : 'pr-2.5'}`}
                     >
-                      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-[#34D399]/22 text-[#34D399]">
+                      <span
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded ${
+                          isV2Plus
+                            ? 'bg-[#38BDF8]/22 text-[#7DD3FC]'
+                            : 'bg-[#34D399]/22 text-[#34D399]'
+                        }`}
+                      >
                         {isClipMuted ? (
                           <VolumeX className="h-2.5 w-2.5 text-rose-400" />
                         ) : (
                           <AudioLines className="h-2.5 w-2.5" />
                         )}
                       </span>
-                      {isV2Plus && (
-                        <span className="shrink-0 rounded bg-[#F43F5E]/25 px-1 py-[0.5px] text-[7.5px] font-black leading-none text-[#FDA4AF]">
-                          V{clipTrackIdx + 1}
-                        </span>
-                      )}
                       <span className="truncate drop-shadow-[0_1px_1px_rgba(0,0,0,0.75)]">
-                        {tr('Video Sesi', 'Video Audio')} · {clip.label}
+                        {isV2Plus
+                          ? `${clip.label} · V${clipTrackIdx + 1} ${tr('Sesi', 'Audio')}`
+                          : `${tr('Video Sesi', 'Video Audio')} · ${clip.label}`}
                       </span>
                       {widthPct >= (isSelected ? 34 : 24) && (
                         <span className="font-mono-num ml-auto shrink-0 rounded bg-black/40 px-1 py-[1px] text-[8px] opacity-90">
@@ -3047,7 +3079,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         }}
                         title={tr('Ses İşlemleri', 'Audio Actions')}
                         aria-label={tr('Ses İşlemleri', 'Audio Actions')}
-                        className="absolute right-2 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/80 text-[#34D399] hover:bg-black after:absolute after:-inset-2 after:content-['']"
+                        className={`absolute right-2 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/80 hover:bg-black after:absolute after:-inset-2 after:content-[''] ${
+                          isV2Plus ? 'text-[#7DD3FC]' : 'text-[#34D399]'
+                        }`}
                       >
                         <MoreHorizontal className="h-2.5 w-2.5" />
                       </button>

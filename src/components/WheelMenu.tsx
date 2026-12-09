@@ -1327,7 +1327,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
 
   return (
     <div
-      className="no-touch-callout fixed inset-0 z-50 flex flex-col items-center justify-end gap-3 overflow-hidden pb-[calc(var(--morph-safe-bottom)+5.5rem)] px-safe sm:justify-center sm:pb-0 [@media(max-height:540px)]:justify-center [@media(max-height:540px)]:gap-1.5 [@media(max-height:540px)]:pt-[calc(var(--morph-safe-top)+0.25rem)] [@media(max-height:540px)]:pb-[calc(var(--morph-safe-bottom)+0.25rem)]"
+      className="no-touch-callout fixed inset-0 z-50 flex flex-col items-center justify-end gap-2 overflow-hidden pb-[calc(var(--morph-safe-bottom)+5.5rem)] px-safe sm:justify-center sm:pb-0 [@media(max-height:540px)]:justify-center [@media(max-height:540px)]:gap-1 [@media(max-height:540px)]:pt-[calc(var(--morph-safe-top)+0.25rem)] [@media(max-height:540px)]:pb-[calc(var(--morph-safe-bottom)+0.25rem)]"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) {
           backdropDownRef.current = true;
@@ -1374,12 +1374,18 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
 
       {(title || canTopCustomize) && (
         <div
-          className="relative z-10 flex max-w-[94vw] flex-wrap items-center justify-center gap-2"
+          className={`relative z-20 flex max-w-[94vw] flex-wrap items-center justify-center gap-2 ${
+            menuStyle === 'cyber_hex'
+              ? '-mb-4 [@media(max-height:540px)]:-mb-2.5'
+              : menuStyle === 'eightgen'
+                ? '-mb-3 [@media(max-height:540px)]:-mb-2'
+                : ''
+          }`}
           onClick={(e) => e.stopPropagation()}
           onPointerUp={(e) => e.stopPropagation()}
         >
           {title && (
-            <div className="flex min-h-[40px] items-center gap-2 truncate rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-xs font-bold tracking-wide text-[var(--ink)] shadow-lg whitespace-nowrap">
+            <div className="flex min-h-[42px] items-center gap-2 truncate rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-xs font-bold tracking-wide text-[var(--ink)] shadow-lg whitespace-nowrap">
               <span>{title}</span>
             </div>
           )}
@@ -1391,7 +1397,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
                 installGhostClickShield();
                 onOpenCustomize?.();
               }}
-              className="flex min-h-[48px] items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-xs font-semibold text-[var(--ink)] shadow-lg transition-colors hover:border-[var(--accent)] whitespace-nowrap"
+              className="flex min-h-[42px] items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-xs font-semibold text-[var(--ink)] shadow-lg transition-colors hover:border-[var(--accent)] whitespace-nowrap"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent-text)]" />
               <span>{lang === 'tr' ? 'Özelleştir' : 'Customize'}</span>

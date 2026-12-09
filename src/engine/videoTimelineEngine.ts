@@ -510,14 +510,31 @@ export function findMainVideoClipAtTime(
       (a, b) =>
         getClipTrackIndex(b) - getClipTrackIndex(a) || a.timelineStart - b.timelineStart
     );
+  // Half-open [start, end) pass: at any exact seam T where Clip A ends and Clip B starts,
+  // T belongs to the incoming Clip B rather than trapping playback on the finished Clip A.
+  for (const c of candidates) {
+    const start = c.timelineStart;
+    const end = clipTimelineEnd(c);
+    if (timelineSec >= start - 0.001 && timelineSec < end - 0.001) {
+      return c;
+    }
+  }
+  // Boundary fallback (e.g. playhead parked at exact end of last clip)
+  let boundaryMatch: TimelineVideoClip | null = null;
   for (const c of candidates) {
     const start = c.timelineStart;
     const end = clipTimelineEnd(c);
     if (timelineSec >= start - 0.002 && timelineSec <= end + 0.002) {
-      return c;
+      if (
+        !boundaryMatch ||
+        (getClipTrackIndex(c) === getClipTrackIndex(boundaryMatch) &&
+          c.timelineStart >= boundaryMatch.timelineStart)
+      ) {
+        boundaryMatch = c;
+      }
     }
   }
-  return null;
+  return boundaryMatch;
 }
 
 export function findVideoClipAtTime(
@@ -534,11 +551,19 @@ export function findVideoClipAtTime(
   for (const c of sorted) {
     const start = c.timelineStart;
     const end = clipTimelineEnd(c);
-    if (timelineSec >= start - 0.002 && timelineSec <= end + 0.002) {
+    if (timelineSec >= start - 0.001 && timelineSec < end - 0.001) {
       return c;
     }
   }
-  return null;
+  let boundaryMatch: TimelineVideoClip | null = null;
+  for (const c of sorted) {
+    const start = c.timelineStart;
+    const end = clipTimelineEnd(c);
+    if (timelineSec >= start - 0.002 && timelineSec <= end + 0.002) {
+      boundaryMatch = c;
+    }
+  }
+  return boundaryMatch;
 }
 
 export function findOverlayVideoClipAtTime(
@@ -554,11 +579,25 @@ export function findOverlayVideoClipAtTime(
   for (const c of overlays) {
     const start = c.timelineStart;
     const end = clipTimelineEnd(c);
-    if (timelineSec >= start - 0.002 && timelineSec <= end + 0.002) {
+    if (timelineSec >= start - 0.001 && timelineSec < end - 0.001) {
       return c;
     }
   }
-  return null;
+  let boundaryMatch: TimelineVideoClip | null = null;
+  for (const c of overlays) {
+    const start = c.timelineStart;
+    const end = clipTimelineEnd(c);
+    if (timelineSec >= start - 0.002 && timelineSec <= end + 0.002) {
+      if (
+        !boundaryMatch ||
+        (getClipTrackIndex(c) === getClipTrackIndex(boundaryMatch) &&
+          c.timelineStart >= boundaryMatch.timelineStart)
+      ) {
+        boundaryMatch = c;
+      }
+    }
+  }
+  return boundaryMatch;
 }
 
 export function findAllOverlayVideoClipsAtTime(
@@ -1404,6 +1443,7 @@ export interface TrackTimeInterval {
   id?: string;
   start: number;
   end: number;
+  trackRow?: number;
 }
 
 const OVERLAP_EPS = 0.015;
@@ -1421,11 +1461,12 @@ export function getAttachedV1AudioIntervals(
   videoClips: TimelineVideoClip[]
 ): TrackTimeInterval[] {
   return videoClips
-    .filter((c) => getClipTrackIndex(c) === 0 && !c.audioDetached && !c.isFreezeFrame)
+    .filter((c) => !c.audioDetached && !c.isFreezeFrame)
     .map((c) => ({
       id: `orig:${c.id}`,
       start: c.timelineStart,
       end: clipTimelineEnd(c),
+      trackRow: getClipTrackIndex(c),
     }));
 }
 
@@ -1529,7 +1570,8 @@ export function findAvailableAudioRow(
           start: a.timelineStart,
           end: a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart),
         }));
-      return row === 0 ? [...attachedOrig, ...ind] : ind;
+      const attachedOnRow = attachedOrig.filter((b) => (b.trackRow ?? 0) === row);
+      return attachedOnRow.length > 0 ? [...attachedOnRow, ...ind] : ind;
     },
     preferredRow,
     0,
@@ -2085,7 +2127,7 @@ export function moveAudioClipOnTimeline(
     Math.min(5, Math.floor(targetRow !== undefined ? targetRow : target.trackRow ?? 0))
   );
   const sameRowBlockers: TrackTimeInterval[] = [
-    ...(row === 0 ? attachedV1Intervals : []),
+    ...attachedV1Intervals.filter((b) => (b.trackRow ?? 0) === row),
     ...audioClips
       .filter((a) => a.kind !== 'original' && a.id !== audioId && (a.trackRow ?? 0) === row)
       .map((a) => ({
@@ -2126,7 +2168,7 @@ export function duplicateAudioClip(
     prefRow
   );
   const blockers: TrackTimeInterval[] = [
-    ...(row === 0 ? getAttachedV1AudioIntervals(videoClips) : []),
+    ...getAttachedV1AudioIntervals(videoClips).filter((b) => (b.trackRow ?? 0) === row),
     ...audioClips
       .filter((a) => a.kind !== 'original' && (a.trackRow ?? 0) === row)
       .map((a) => ({
@@ -2160,7 +2202,7 @@ export function trimAudioClipHandle(
   const targetCurDur = Math.max(minDur, target.sourceEnd - target.sourceStart);
   const targetCurEnd = target.timelineStart + targetCurDur;
   const sameRowBlockers: TrackTimeInterval[] = [
-    ...(row === 0 ? attachedV1Intervals : []),
+    ...attachedV1Intervals.filter((b) => (b.trackRow ?? 0) === row),
     ...audioClips
       .filter((a) => a.kind !== 'original' && a.id !== audioId && (a.trackRow ?? 0) === row)
       .map((a) => ({

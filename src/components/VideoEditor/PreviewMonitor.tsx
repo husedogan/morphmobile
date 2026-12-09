@@ -102,6 +102,7 @@ interface PreviewMonitorProps {
   splitCompareEnabled: boolean;
   splitComparePct: number;
   showGrid: boolean;
+  showSafeArea?: boolean;
   showMobileMuteBtn?: boolean;
   isCropTabActive: boolean;
   isWatermarkTabActive?: boolean;
@@ -120,13 +121,19 @@ interface PreviewMonitorProps {
   evaluatedTransition: EvaluatedTransitionStyle;
   cssFilter: string;
   previewTransform: string;
+  transitionUnderlayCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
+  showTransitionUnderlay?: boolean;
+  outgoingCssFilter?: string;
+  outgoingTransform?: string;
   statusBanner: string | null;
   canUndo: boolean;
   canRedo: boolean;
   hasKeyframeAtPlayhead: boolean;
   onTogglePlay: () => void;
   onLoadedMetadata: () => void;
+  onVideoFrameReady?: () => void;
   onTimeUpdate: () => void;
+  onEnded?: () => void;
   onSetPlaying: (playing: boolean) => void;
   isLargeVideo?: boolean;
   playbackError?: string | null;
@@ -194,6 +201,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   splitCompareEnabled,
   splitComparePct,
   showGrid,
+  showSafeArea = false,
   showMobileMuteBtn = true,
   isCropTabActive,
   isWatermarkTabActive = false,
@@ -212,13 +220,19 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   evaluatedTransition,
   cssFilter,
   previewTransform,
+  transitionUnderlayCanvasRef,
+  showTransitionUnderlay = false,
+  outgoingCssFilter,
+  outgoingTransform,
   statusBanner,
   canUndo,
   canRedo,
   hasKeyframeAtPlayhead,
   onTogglePlay,
   onLoadedMetadata,
+  onVideoFrameReady,
   onTimeUpdate,
+  onEnded,
   onSetPlaying,
   isLargeVideo = false,
   playbackError = null,
@@ -494,6 +508,43 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     );
   };
 
+  const blurBgVideoRef = React.useRef<HTMLVideoElement | null>(null);
+  const mirrorVideoRef = React.useRef<HTMLVideoElement | null>(null);
+
+  React.useEffect(() => {
+    const main = videoRef.current;
+    if (!main) return;
+    const syncAuxVideo = (aux: HTMLVideoElement | null) => {
+      if (!aux) return;
+      if (Math.abs(aux.currentTime - main.currentTime) > 0.12) {
+        try {
+          aux.currentTime = main.currentTime;
+        } catch {
+          // Ignore seek before metadata ready
+        }
+      }
+      if (aux.playbackRate !== main.playbackRate) {
+        aux.playbackRate = main.playbackRate;
+      }
+      if (!main.paused && isPlaying && aux.paused) {
+        void aux.play().catch(() => {});
+      } else if ((main.paused || !isPlaying) && !aux.paused) {
+        aux.pause();
+      }
+    };
+    if (isBlurFillActive) syncAuxVideo(blurBgVideoRef.current);
+    if (activeVisualFx === 'mirror' && !isInGap) syncAuxVideo(mirrorVideoRef.current);
+  }, [playhead, isPlaying, isBlurFillActive, activeVisualFx, isInGap, videoRef]);
+
+  const chromaKeyActive = Boolean(project.vfx.chromaKeyEnabled) && !compareOriginal && !isInGap;
+  const hasActivePipOverlays = trackVisibility.v2 && resolvedPipList.length > 0;
+  const chromaOnMain = chromaKeyActive && !hasActivePipOverlays;
+  const chromaOnPip = chromaKeyActive && hasActivePipOverlays;
+  const isVerticalSafeArea =
+    project.aspectRatio === '9:16' ||
+    (project.aspectRatio === 'free' &&
+      Boolean(videoMeta && videoMeta.h > videoMeta.w * 1.15));
+
   return (
     <div
       data-preview-monitor-root="true"
@@ -542,26 +593,29 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
         >
           {isBlurFillActive && (
             <video
+              ref={blurBgVideoRef}
               src={blurBgVideoSrc}
               muted
               playsInline
               poster={TRANSPARENT_POSTER}
-              ref={(el) => {
-                const main = videoRef.current;
-                if (el && main && Math.abs(el.currentTime - main.currentTime) > 0.12) {
-                  el.currentTime = main.currentTime;
-                }
-                if (el && main) {
-                  if (el.playbackRate !== main.playbackRate) {
-                    el.playbackRate = main.playbackRate;
-                  }
-                  if (!main.paused && el.paused) void el.play().catch(() => {});
-                  else if (main.paused && !el.paused) el.pause();
-                }
-              }}
               className="morph-nle-video pointer-events-none absolute inset-0 z-0 h-full w-full scale-110 object-cover opacity-50 blur-xl"
             />
           )}
+
+          {/* Outgoing-Frame Transition Underlay: holds previous clip's last frame during Dissolve/Slide/Wipe/Zoom/Blur and cross-source decode */}
+          <canvas
+            ref={transitionUnderlayCanvasRef}
+            aria-hidden="true"
+            style={{
+              opacity: showTransitionUnderlay ? 1 : 0,
+              filter: outgoingCssFilter ?? cssFilter,
+              transform: outgoingTransform ?? 'none',
+              clipPath: customCropClipPath,
+            }}
+            className={`pointer-events-none absolute inset-0 z-[1] h-full w-full ${
+              isCropFillActive ? 'object-cover' : 'object-contain'
+            }`}
+          />
 
           {/* V1 Primary Video Layer (Wrapped for live Shake / Zoom-Pulse FX, Mask Clip & Free Canvas Drag) */}
           {activePreviewVideoSrc && (
@@ -623,21 +677,53 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   if (!freePositionMode) onTogglePlay();
                 }}
                 onLoadedMetadata={onLoadedMetadata}
+                onLoadedData={onVideoFrameReady}
+                onCanPlay={onVideoFrameReady}
                 onTimeUpdate={onTimeUpdate}
+                onEnded={onEnded}
                 onPlay={() => onSetPlaying(true)}
                 onPause={() => onSetPlaying(false)}
                 style={{
-                  opacity: v1Opacity,
+                  opacity: chromaOnMain ? 0 : v1Opacity,
                   filter: cssFilter,
                   transform: previewTransform,
                   clipPath: customCropClipPath,
                 }}
                 className={`morph-nle-video h-full w-full ${
-                  project.fitMode === 'blur' ? '' : 'bg-black'
+                  project.fitMode === 'blur' || showTransitionUnderlay || chromaOnMain ? '' : 'bg-black'
                 } ${isCropFillActive ? 'object-cover' : 'object-contain'} transition-transform duration-100 ${
                   freePositionMode ? 'pointer-events-none' : 'cursor-pointer'
                 }`}
               />
+              {chromaOnMain && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    opacity: v1Opacity,
+                    backgroundImage:
+                      'linear-gradient(45deg, #1b1d24 25%, transparent 25%), linear-gradient(-45deg, #1b1d24 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1b1d24 75%), linear-gradient(-45deg, transparent 75%, #1b1d24 75%)',
+                    backgroundSize: '16px 16px',
+                    backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+                    backgroundColor: '#111318',
+                  }}
+                  className="pointer-events-none absolute inset-0 z-[2]"
+                >
+                  <ChromaKeyCanvasOverlay
+                    videoElRef={videoRef}
+                    enabled={chromaOnMain}
+                    keyColorHex={project.vfx.chromaKeyColor || '#00FF00'}
+                    similarity={project.vfx.chromaKeySimilarity ?? 25}
+                    isPlaying={isPlaying}
+                    playhead={playhead}
+                    style={{
+                      filter: cssFilter,
+                      transform: previewTransform,
+                      clipPath: customCropClipPath,
+                    }}
+                    className={`h-full w-full ${isCropFillActive ? 'object-cover' : 'object-contain'}`}
+                  />
+                </div>
+              )}
               {/* Live Split Mirror FX reflection */}
               {playbackError && (
                 <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2.5 bg-black/85 p-4 text-center backdrop-blur-sm">
@@ -674,23 +760,11 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   className="pointer-events-none absolute inset-0 overflow-hidden"
                 >
                   <video
+                    ref={mirrorVideoRef}
                     src={activePreviewVideoSrc}
                     muted
                     playsInline
                     poster={TRANSPARENT_POSTER}
-                    ref={(el) => {
-                      const main = videoRef.current;
-                      if (el && main && Math.abs(el.currentTime - main.currentTime) > 0.12) {
-                        el.currentTime = main.currentTime;
-                      }
-                      if (el && main) {
-                        if (el.playbackRate !== main.playbackRate) {
-                          el.playbackRate = main.playbackRate;
-                        }
-                        if (!main.paused && el.paused) void el.play().catch(() => {});
-                        else if (main.paused && !el.paused) el.pause();
-                      }
-                    }}
                     style={{
                       opacity: v1Opacity,
                       filter: cssFilter,
@@ -768,6 +842,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   masterMuted={project.masterMuted}
                   masterVolume={project.masterVolume}
                   a2Visible={trackVisibility.a2}
+                  chromaKeyEnabled={chromaOnPip}
+                  chromaKeyColor={project.vfx.chromaKeyColor || '#00FF00'}
+                  chromaKeySimilarity={project.vfx.chromaKeySimilarity ?? 25}
                   onStartPipDrag={onStartPipDrag}
                 />
               );
@@ -917,10 +994,41 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
 
           {/* Rule of Thirds Grid */}
           {showGrid && (
-            <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
+            <div className="pointer-events-none absolute inset-0 z-18 grid grid-cols-3 grid-rows-3">
               {Array.from({length: 9}).map((_, i) => (
                 <div key={i} className="border border-white/15" />
               ))}
+            </div>
+          )}
+
+          {/* Social Safe Area Guide (9:16 Reels / TikTok / Shorts UI Danger Zones or Broadcast Title Safe) */}
+          {showSafeArea && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-19 overflow-hidden">
+              {isVerticalSafeArea ? (
+                <>
+                  {/* Top status / search danger zone */}
+                  <div className="absolute inset-x-0 top-0 h-[11%] border-b border-dashed border-amber-400/65 bg-amber-500/10" />
+                  {/* Right like/comment/share rail danger zone */}
+                  <div className="absolute bottom-[22%] right-0 top-[42%] w-[17%] border-l border-t border-dashed border-rose-400/70 bg-rose-500/12" />
+                  {/* Bottom caption & audio bar danger zone */}
+                  <div className="absolute inset-x-0 bottom-0 h-[22%] border-t border-dashed border-rose-400/70 bg-rose-500/12" />
+                  {/* Safe inner outline */}
+                  <div className="absolute bottom-[22%] left-[5%] right-[17%] top-[11%] rounded-sm border border-dashed border-emerald-400/70">
+                    <span className="absolute left-1.5 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[8.5px] font-bold tracking-wide text-emerald-300">
+                      {tr('Reels / TikTok Güvenli Alan', 'Reels / TikTok Safe Zone')}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="absolute inset-[5%] border border-dashed border-amber-400/45" />
+                  <div className="absolute inset-[10%] border border-dashed border-emerald-400/70">
+                    <span className="absolute left-1.5 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[8.5px] font-bold tracking-wide text-emerald-300">
+                      {tr('Başlık Güvenli Alanı', 'Title Safe Area')}
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -1703,6 +1811,115 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   );
 };
 
+function parseHexColorRgb(hex: string): [number, number, number] {
+  const clean = (hex || '#00FF00').replace('#', '').trim();
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    return [Number.isFinite(r) ? r : 0, Number.isFinite(g) ? g : 255, Number.isFinite(b) ? b : 0];
+  }
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return [Number.isFinite(r) ? r : 0, Number.isFinite(g) ? g : 255, Number.isFinite(b) ? b : 0];
+}
+
+interface ChromaKeyCanvasOverlayProps {
+  videoElRef: React.RefObject<HTMLVideoElement | null>;
+  enabled: boolean;
+  keyColorHex: string;
+  similarity: number;
+  isPlaying: boolean;
+  playhead: number;
+  className?: string;
+  style?: React.CSSProperties;
+}
+
+const ChromaKeyCanvasOverlay: React.FC<ChromaKeyCanvasOverlayProps> = ({
+  videoElRef,
+  enabled,
+  keyColorHex,
+  similarity,
+  isPlaying,
+  playhead,
+  className,
+  style,
+}) => {
+  const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+
+  React.useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let rafId = 0;
+    const [kr, kg, kb] = parseHexColorRgb(keyColorHex);
+    const simNorm = Math.min(0.6, Math.max(0.05, (Number(similarity) || 25) / 100));
+    const blendSpan = 0.1;
+    const maxDist = 441.67295593;
+
+    const renderFrame = () => {
+      const video = videoElRef.current;
+      const canvas = canvasRef.current;
+      if (!video || !canvas || video.readyState < 2 || video.videoWidth < 2 || video.videoHeight < 2) {
+        return;
+      }
+      const maxEdge = 320;
+      const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+      const tw = Math.max(2, Math.round(video.videoWidth * scale));
+      const th = Math.max(2, Math.round(video.videoHeight * scale));
+      if (canvas.width !== tw || canvas.height !== th) {
+        canvas.width = tw;
+        canvas.height = th;
+      }
+      const ctx = canvas.getContext('2d', {willReadFrequently: true});
+      if (!ctx) return;
+      try {
+        ctx.drawImage(video, 0, 0, tw, th);
+        const frame = ctx.getImageData(0, 0, tw, th);
+        const data = frame.data;
+        for (let i = 0; i < data.length; i += 4) {
+          const dr = data[i] - kr;
+          const dg = data[i + 1] - kg;
+          const db = data[i + 2] - kb;
+          const distNorm = Math.sqrt(dr * dr + dg * dg + db * db) / maxDist;
+          if (distNorm <= simNorm) {
+            data[i + 3] = 0;
+          } else if (distNorm < simNorm + blendSpan) {
+            const factor = (distNorm - simNorm) / blendSpan;
+            data[i + 3] = Math.round(data[i + 3] * factor);
+          }
+        }
+        ctx.putImageData(frame, 0, 0);
+      } catch {
+        // Ignore cross-origin tainted frame
+      }
+    };
+
+    renderFrame();
+    if (isPlaying) {
+      const tick = () => {
+        if (cancelled) return;
+        renderFrame();
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+    }
+
+    const vid = videoElRef.current;
+    const onSeeked = () => renderFrame();
+    vid?.addEventListener('seeked', onSeeked);
+    vid?.addEventListener('loadeddata', onSeeked);
+    return () => {
+      cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      vid?.removeEventListener('seeked', onSeeked);
+      vid?.removeEventListener('loadeddata', onSeeked);
+    };
+  }, [enabled, keyColorHex, similarity, isPlaying, playhead, videoElRef]);
+
+  return <canvas ref={canvasRef} style={style} className={className} />;
+};
+
 interface PipLayerVideoProps {
   pipClip: TimelineVideoClip;
   src: string;
@@ -1715,6 +1932,9 @@ interface PipLayerVideoProps {
   masterMuted: boolean;
   masterVolume: number;
   a2Visible: boolean;
+  chromaKeyEnabled?: boolean;
+  chromaKeyColor?: string;
+  chromaKeySimilarity?: number;
   onStartPipDrag: (e: React.PointerEvent, clipId: string) => void;
 }
 
@@ -1730,6 +1950,9 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
   masterMuted,
   masterVolume,
   a2Visible,
+  chromaKeyEnabled = false,
+  chromaKeyColor = '#00FF00',
+  chromaKeySimilarity = 25,
   onStartPipDrag,
 }) => {
   const localRef = React.useRef<HTMLVideoElement | null>(null);
@@ -1806,8 +2029,10 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
         opacity: Math.max(0.1, pipClip.opacity / 100),
         zIndex: zOrder,
       }}
-      className={`absolute cursor-move overflow-hidden rounded-md bg-black shadow-2xl touch-none ${
-        isSelected ? 'ring-2 ring-[#A855F7]' : 'ring-1 ring-white/35'
+      className={`absolute cursor-move overflow-hidden rounded-md touch-none ${
+        chromaKeyEnabled ? 'bg-transparent' : 'bg-black shadow-2xl'
+      } ${
+        isSelected ? 'ring-2 ring-[#A855F7]' : chromaKeyEnabled ? 'ring-1 ring-emerald-400/45' : 'ring-1 ring-white/35'
       }`}
     >
       <video
@@ -1816,8 +2041,21 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
         playsInline
         preload="metadata"
         poster={TRANSPARENT_POSTER}
-        className="morph-nle-video pointer-events-none h-full w-full object-cover"
+        className={`morph-nle-video pointer-events-none h-full w-full object-cover ${
+          chromaKeyEnabled ? 'opacity-0' : ''
+        }`}
       />
+      {chromaKeyEnabled && (
+        <ChromaKeyCanvasOverlay
+          videoElRef={localRef}
+          enabled={chromaKeyEnabled}
+          keyColorHex={chromaKeyColor}
+          similarity={chromaKeySimilarity}
+          isPlaying={isPlaying}
+          playhead={playhead}
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        />
+      )}
     </div>
   );
 };

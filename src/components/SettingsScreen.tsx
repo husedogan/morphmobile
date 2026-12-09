@@ -2698,7 +2698,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   );
                 })()}
 
-                {/* Outer Shape (16 — 4x4 grid across all viewports) */}
+                {/* Outer Shape (10 — 5x2 grid across all viewports) */}
                 <div className="mt-4 border-t border-[var(--line)]/70 pt-3.5">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[var(--ink)]">

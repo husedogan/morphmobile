@@ -39,7 +39,7 @@ export const VIDEO_TRANSITION_OPTIONS: Array<{
   labelTr: string;
   labelEn: string;
 }> = [
-  {id: 'none', labelTr: 'Keskin Kesim', labelEn: 'Hard Cut'},
+  {id: 'none', labelTr: 'Geçiş Yok', labelEn: 'No Transition'},
   {id: 'fade', labelTr: 'Kararma (Fade)', labelEn: 'Fade Black'},
   {id: 'dissolve', labelTr: 'Erime (Dissolve)', labelEn: 'Cross Dissolve'},
   {id: 'slide', labelTr: 'Kaydırma (Slide)', labelEn: 'Slide Left'},
@@ -53,7 +53,7 @@ export const AUDIO_TRANSITION_OPTIONS: Array<{
   labelTr: string;
   labelEn: string;
 }> = [
-  {id: 'none', labelTr: 'Keskin Geçiş', labelEn: 'Hard Cut'},
+  {id: 'none', labelTr: 'Geçiş Yok', labelEn: 'No Transition'},
   {id: 'dissolve', labelTr: 'Yumuşak Crossfade', labelEn: 'Smooth Crossfade'},
   {id: 'fade', labelTr: 'Fade In / Out', labelEn: 'Fade In / Out'},
   {id: 'blur', labelTr: 'Uzun Yumuşak Erime', labelEn: 'Long Soft Blend'},
@@ -64,7 +64,7 @@ export const TEXT_TRANSITION_OPTIONS: Array<{
   labelTr: string;
   labelEn: string;
 }> = [
-  {id: 'none', labelTr: 'Keskin', labelEn: 'None'},
+  {id: 'none', labelTr: 'Geçiş Yok', labelEn: 'No Transition'},
   {id: 'fade', labelTr: 'Belirerek (Fade)', labelEn: 'Fade In'},
   {id: 'slide', labelTr: 'Yukarı Kaydır (Slide)', labelEn: 'Slide Up'},
   {id: 'zoom', labelTr: 'Pop / Yakınlaş', labelEn: 'Pop / Zoom'},
@@ -717,27 +717,42 @@ export const TransitionPickerPopup: React.FC<TransitionPickerPopupProps> = ({
             </div>
           )}
 
-          <div className="flex items-center gap-2">
-            {onPreviewTransition && (
+          <div className="space-y-2">
+            {currentTransition !== 'none' && (
               <button
                 type="button"
                 onClick={() => {
+                  onUpdateTransition(targetType, targetId, 'none', 0.5);
                   onClose();
-                  onPreviewTransition();
                 }}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] py-2.5 text-xs font-bold text-white/90 hover:bg-white/[0.1]"
+                className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/12 px-3 py-2 text-xs font-bold text-rose-300 transition-colors hover:bg-rose-500/22"
               >
-                <Sparkles className="h-3.5 w-3.5 text-[#FB7185]" />
-                <span>{tr('Geçişi Oynat', 'Play Seam')}</span>
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{tr('Geçişi Kaldır', 'Remove Transition')}</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-[1.3] rounded-xl bg-[#F43F5E] py-2.5 text-xs font-extrabold text-white hover:bg-[#FB7185]"
-            >
-              {tr('Uygula & Kapat', 'Apply & Done')}
-            </button>
+            <div className="flex items-center gap-2">
+              {onPreviewTransition && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onPreviewTransition();
+                  }}
+                  className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 py-2 text-xs font-bold text-white/90 hover:bg-white/[0.1]"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[#FB7185]" />
+                  <span>{tr('Geçişi Oynat', 'Play Seam')}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[42px] flex-[1.3] rounded-xl border border-[#F43F5E] bg-[#F43F5E] px-3 py-2 text-xs font-extrabold text-white hover:bg-[#FB7185]"
+              >
+                {tr('Uygula & Kapat', 'Apply & Done')}
+              </button>
+            </div>
           </div>
         </div>
       </div>

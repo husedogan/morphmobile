@@ -51,6 +51,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const [imgSize, setImgSize] = useState<{w: number; h: number} | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string>('');
+  const [decodeError, setDecodeError] = useState<boolean>(false);
   const [rect, setRect] = useState<CropRect>(DEFAULT_RECT);
   const [aspect, setAspect] = useState<number | null>(null);
   const [wDraft, setWDraft] = useState<string>('');
@@ -73,31 +74,42 @@ export const CropEditor: React.FC<CropEditorProps> = ({
   useEffect(() => {
     let active = true;
     let url = '';
-    decodeImage(file.file).then((decoded) => {
-      if (!active) {
+    setDecodeError(false);
+    setPreviewSrc('');
+    setImgSize(null);
+    decodeImage(file.file)
+      .then((decoded) => {
+        if (!active) {
+          decoded.bitmap.close();
+          return;
+        }
+        setImgSize({w: decoded.width, h: decoded.height});
+        const previewMax = 2048;
+        const longest = Math.max(decoded.width, decoded.height);
+        const scale = longest > previewMax ? previewMax / longest : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(decoded.width * scale));
+        canvas.height = Math.max(1, Math.round(decoded.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(decoded.bitmap, 0, 0, canvas.width, canvas.height);
+        }
         decoded.bitmap.close();
-        return;
-      }
-      setImgSize({w: decoded.width, h: decoded.height});
-      const previewMax = 2048;
-      const longest = Math.max(decoded.width, decoded.height);
-      const scale = longest > previewMax ? previewMax / longest : 1;
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(decoded.width * scale));
-      canvas.height = Math.max(1, Math.round(decoded.height * scale));
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(decoded.bitmap, 0, 0, canvas.width, canvas.height);
-      }
-      decoded.bitmap.close();
-      canvas.toBlob((blob) => {
-        if (!active || !blob) return;
-        url = URL.createObjectURL(blob);
-        setPreviewSrc(url);
-      }, 'image/jpeg', 0.92);
-    });
+        canvas.toBlob((blob) => {
+          if (!active) return;
+          if (!blob) {
+            setDecodeError(true);
+            return;
+          }
+          url = URL.createObjectURL(blob);
+          setPreviewSrc(url);
+        }, 'image/jpeg', 0.92);
+      })
+      .catch(() => {
+        if (active) setDecodeError(true);
+      });
     return () => {
       active = false;
       if (url) URL.revokeObjectURL(url);
@@ -280,7 +292,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
             <button
               type="button"
               onClick={onBack}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full hover:bg-[var(--inset)]"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[var(--line)] bg-[var(--surface)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--inset)]"
               aria-label={t('Back', lang)}
             >
               <ArrowLeft className="h-5 w-5" />
@@ -355,6 +367,24 @@ export const CropEditor: React.FC<CropEditorProps> = ({
               <span className="absolute -right-[2px] top-1/2 h-7 w-[3px] -translate-y-1/2 rounded-full bg-white/90 shadow" />
             </div>
           </>
+        ) : decodeError ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+            <p className="text-sm font-semibold text-[var(--ink)]">
+              {lang === 'tr' ? 'Görsel okunamadı' : 'Unable to decode image'}
+            </p>
+            <p className="max-w-xs text-xs text-[var(--muted)]">
+              {lang === 'tr'
+                ? 'Dosya bozuk veya desteklenmeyen bir görsel biçiminde olabilir.'
+                : 'The file may be corrupted or in an unsupported image format.'}
+            </p>
+            <button
+              type="button"
+              onClick={onBack}
+              className="min-h-[42px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+            >
+              {t('Back', lang)}
+            </button>
+          </div>
         ) : (
           <div className="flex h-full items-center justify-center text-sm text-[var(--muted)]">
             {t('Working', lang)}
@@ -433,7 +463,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 [@media(max-height:560px)]:flex [@media(max-height:560px)]:flex-nowrap [@media(max-height:560px)]:gap-1.5 [@media(max-height:560px)]:overflow-x-auto [@media(max-height:560px)]:pb-0.5">
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 [@media(max-height:560px)]:grid-cols-6 [@media(max-height:560px)]:gap-1.5">
             {aspectOptions.map((opt) => {
               const active = aspect === opt.value;
               return (
@@ -446,7 +476,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                       setRect(rectForAspect(opt.value, imgSize.w, imgSize.h));
                     }
                   }}
-                  className={`min-h-[42px] w-full rounded-xl border px-2 text-xs font-semibold whitespace-nowrap transition-colors [@media(max-height:560px)]:min-h-[36px] [@media(max-height:560px)]:w-auto [@media(max-height:560px)]:shrink-0 [@media(max-height:560px)]:px-3 ${
+                  className={`min-h-[42px] w-full rounded-xl border px-2 text-xs font-semibold whitespace-nowrap transition-colors [@media(max-height:560px)]:min-h-[38px] [@media(max-height:560px)]:px-1.5 ${
                     active
                       ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--ink)]'
                       : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
