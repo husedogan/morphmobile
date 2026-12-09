@@ -131,8 +131,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           onClick={onBack}
           className={`flex shrink-0 items-center justify-center rounded-lg text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white ${
             isCompactLandscape
-              ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-              : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)]'
+              ? 'h-7 w-7'
+              : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tl-btn,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)]'
           }`}
         >
           <ChevronLeft className={isCompactLandscape ? 'h-4 w-4' : 'h-4 w-4 sm:h-5 sm:w-5'} />
@@ -169,8 +169,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
               aria-label={tr('Orijinal Önizlemeyi Kapat', 'Exit Original Preview')}
               className={`flex shrink-0 items-center justify-center rounded-lg bg-[#F43F5E]/20 text-[#FB7185] transition-colors ${
                 isCompactLandscape
-                  ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                  : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
+                  ? 'h-7 w-7'
+                  : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tl-btn,30px)]'
               }`}
             >
               <Eye className="h-4 w-4" />
@@ -187,8 +187,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             onClick={onSaveProject}
             className={`relative flex shrink-0 items-center justify-center rounded-lg text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white ${
               isCompactLandscape
-                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tl-btn,30px)]'
             }`}
           >
             <Save className="h-4 w-4" />
@@ -206,8 +206,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
               aria-expanded={moreOpen}
               className={`relative flex shrink-0 items-center justify-center rounded-lg transition-colors ${
                 isCompactLandscape
-                  ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                  : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
+                  ? 'h-7 w-7'
+                  : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tl-btn,30px)]'
               } ${
                 moreOpen
                   ? 'bg-white/[0.12] text-white'
@@ -508,8 +508,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             onClick={onOpenCascadingLauncher}
             className={`flex shrink-0 items-center justify-center rounded-lg border border-[var(--accent)]/45 bg-[var(--accent)]/15 text-[var(--accent)] transition-all hover:bg-[var(--accent)]/25 active:scale-95 sm:rounded-xl ${
               isCompactLandscape
-                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)] sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)]'
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tl-btn,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)]'
             }`}
           >
             <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -521,8 +521,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           placement="bottom"
           align="right"
           onClick={onExport}
-          className={`morph-accent-btn flex min-w-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-extrabold transition-transform active:scale-95 sm:ml-1 sm:rounded-lg sm:px-3 sm:text-xs ${
-            isCompactLandscape ? 'min-h-[36px]' : 'min-h-[36px] h-[var(--ve-tl-btn,36px)] sm:h-[var(--ve-btn-size,36px)]'
+          className={`morph-accent-btn flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-extrabold transition-transform active:scale-95 sm:ml-1 sm:rounded-lg sm:px-3 sm:text-xs ${
+            isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,30px)] sm:h-[var(--ve-btn-size,34px)]'
           }`}
         >
           <Share className="h-3.5 w-3.5 shrink-0" />

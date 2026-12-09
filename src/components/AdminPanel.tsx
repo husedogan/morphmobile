@@ -1087,14 +1087,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     void refreshAsyncStats();
   }, [refreshAsyncStats]);
 
-  const autoDiagTriggeredRef = React.useRef(false);
-  useEffect(() => {
-    if (activeTab === 'diagnostics' && !autoDiagTriggeredRef.current && !readiness && !diagRunning) {
-      autoDiagTriggeredRef.current = true;
-      void runEightDiagnostics();
-    }
-  }, [activeTab, readiness, diagRunning]);
-
   useEffect(() => {
     const pushLog = (kind: 'error' | 'rejection', message: string) => {
       const ts = new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
@@ -2050,8 +2042,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {activeTab === 'overview' && (
         <div className="space-y-3">
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
-            <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2.5">
-              <div className="rounded-xl p-3" style={insetStyle}>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="min-w-0 rounded-xl p-2.5 sm:p-3" style={insetStyle}>
                 <RadialGauge
                   pct={fpsPct}
                   label="FPS"
@@ -2069,7 +2061,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-col justify-between rounded-xl p-3" style={insetStyle}>
+              <div className="flex min-w-0 flex-col justify-between rounded-xl p-2.5 sm:p-3" style={insetStyle}>
                 <RadialGauge
                   pct={heapPct}
                   label="JS Heap"
@@ -2446,10 +2438,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       : tr('Standart', 'Standard');
 
               return (
-                <div className="mt-3.5 grid grid-cols-2 min-[400px]:grid-cols-3 gap-2">
+                <div className="mt-3.5 grid grid-cols-3 gap-2">
                   {/* Screen Dimensions */}
                   <div
-                    className="col-span-2 min-[400px]:col-span-1 flex flex-col items-center justify-center rounded-xl px-2 py-2.5 text-center"
+                    className="flex min-w-0 flex-col items-center justify-center rounded-xl px-2 py-2.5 text-center"
                     style={{
                       background: `linear-gradient(180deg, ${activeTheme.card} 0%, ${activeTheme.inset} 100%)`,
                       border: `1px solid ${activeTheme.border}`,

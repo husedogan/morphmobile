@@ -1146,7 +1146,7 @@ export interface VideoEditorSizingPrefs {
 
 export const VE_SIZING_BOUNDS = {
   dockTabHeight: {min: 32, max: 56, step: 2, def: 44},
-  controlBtnSize: {min: 26, max: 44, step: 2, def: 38},
+  controlBtnSize: {min: 26, max: 44, step: 2, def: 34},
   colorSwatchSize: {min: 24, max: 44, step: 2, def: 34},
   watermarkGridHeight: {min: 28, max: 48, step: 2, def: 40},
 } as const;

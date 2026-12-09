@@ -1442,8 +1442,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             onClick={onTogglePlay}
             className={`flex items-center justify-center rounded-lg border border-white/[0.12] bg-[#16161A] text-white transition-colors hover:bg-white/[0.14] active:scale-95 ${
               isCompactLandscape
-                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                : 'min-h-[44px] min-w-[44px] sm:h-[var(--ve-btn-size,44px)] sm:w-[var(--ve-btn-size,44px)]'
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
             }`}
           >
             {isPlaying ? (
@@ -1458,8 +1458,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             onClick={() => onStepFrame(-1)}
             className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
-                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
             }`}
           >
             <ChevronLeft className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
@@ -1470,8 +1470,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             onClick={() => onStepFrame(1)}
             className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
-                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
             }`}
           >
             <ChevronRight className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
@@ -1503,8 +1503,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             disabled={!canUndo}
             className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
               isCompactLandscape
-                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
             }`}
           >
             <Undo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
@@ -1516,8 +1516,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             disabled={!canRedo}
             className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
               isCompactLandscape
-                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
             }`}
           >
             <Redo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
@@ -1532,8 +1532,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             onClick={onQuickToggleKeyframe}
             className={`flex items-center justify-center rounded-lg transition-colors ${
               isCompactLandscape
-                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
             } ${
               hasKeyframeAtPlayhead
                 ? 'bg-[#F43F5E]/20 text-[#FB7185]'
@@ -1552,8 +1552,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             onClick={onToggleMute}
             className={`${showMobileMuteBtn ? 'flex' : 'hidden sm:flex'} items-center justify-center rounded-lg transition-colors ${
               isCompactLandscape
-                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
             } ${
               project.masterMuted
                 ? 'text-rose-400'
@@ -1573,8 +1573,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             onClick={onCaptureSnapshot}
             className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
-                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
             }`}
           >
             <Camera className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
@@ -1761,7 +1761,12 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
 
     const effVol = Math.min(1, Math.max(0, (masterVolume / 100) * (pipClip.volume / 100)));
     const effMuted =
-      masterMuted || !a2Visible || pipClip.muted || pipClip.isFreezeFrame || effVol <= 0.005;
+      masterMuted ||
+      !a2Visible ||
+      pipClip.muted ||
+      pipClip.audioDetached ||
+      pipClip.isFreezeFrame ||
+      effVol <= 0.005;
     el.muted = effMuted;
     el.volume = effVol;
     el.playbackRate = spd;

@@ -382,7 +382,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [storageEstimate, setStorageEstimate] = useState<{usage: number; quota: number} | null>(null);
 
   useEffect(() => {
-    if (category !== 'system' && category !== 'storage') return;
+    if (category !== 'storage') return;
     let alive = true;
     listNleProjectsIdb()
       .then((list) => {
@@ -2025,16 +2025,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 },
               ]
             : []),
-          {
-            id: 'system-storage',
-            tab: dedicatedStorageTab ? 'storage' : 'system',
-            tabLabelTr: dedicatedStorageTab ? 'Depolama' : 'Sistem',
-            tabLabelEn: dedicatedStorageTab ? 'Storage' : 'System',
-            titleTr: 'Depolama Özeti, Kitaplık & Video Projeleri',
-            titleEn: 'Storage Overview, Library & Video Projects',
-            keywordsTr: 'depolama kitaplık temizle tümünü sil video projeleri alan kota önbellek',
-            keywordsEn: 'storage library clear all video projects quota cache breakdown',
-          },
+          ...(dedicatedStorageTab
+            ? [
+                {
+                  id: 'system-storage',
+                  tab: 'storage' as const,
+                  tabLabelTr: 'Depolama',
+                  tabLabelEn: 'Storage',
+                  titleTr: 'Depolama Özeti, Kitaplık & Video Projeleri',
+                  titleEn: 'Storage Overview, Library & Video Projects',
+                  keywordsTr: 'depolama kitaplık temizle tümünü sil video projeleri alan kota önbellek',
+                  keywordsEn: 'storage library clear all video projects quota cache breakdown',
+                },
+              ]
+            : []),
           {
             id: 'system-updates',
             tab: 'system',
@@ -7572,9 +7576,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </div>
             </div>
           </section>
-
-          {/* Storage Overview, Library Breakdown & Video Projects (shown in System tab when Dedicated Storage Tab is off) */}
-          {!dedicatedStorageTab && renderStorageSections()}
 
           {/* Equal-Width Developer Card with permanent 8s Cloud Easter Egg */}
           <div

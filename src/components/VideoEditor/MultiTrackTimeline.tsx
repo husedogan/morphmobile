@@ -555,7 +555,54 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     )
   );
 
-  const maxUsedAudioRow = independentAudios.reduce((m, a) => Math.max(m, a.trackRow ?? 0), 0);
+  // Attached original audio segments from ALL video tracks (V1..V5) that haven't been detached yet.
+  // V1 clips remain on A1 (row 0); V2+ clips stay visible on A1 when non-overlapping or auto-route to A2..A6 when overlapping.
+  const attachedOrigClips = [...project.videoClips]
+    .filter((c) => !c.audioDetached && !c.isFreezeFrame)
+    .sort((a, b) => {
+      const rowDiff = getClipTrackIndex(a) - getClipTrackIndex(b);
+      if (rowDiff !== 0) return rowDiff;
+      return a.timelineStart - b.timelineStart;
+    });
+
+  const attachedOrigByAudioRow: Record<number, TimelineVideoClip[]> = {};
+  {
+    const occupiedByRow: Record<number, Array<{start: number; end: number}>> = {};
+    for (const a of independentAudios) {
+      const r = Math.max(0, Math.min(5, a.trackRow ?? 0));
+      const dur = Math.max(0.25, a.sourceEnd - a.sourceStart);
+      (occupiedByRow[r] ??= []).push({start: a.timelineStart, end: a.timelineStart + dur});
+    }
+    for (const clip of attachedOrigClips) {
+      const cStart = clip.timelineStart;
+      const cEnd = clipTimelineEnd(clip);
+      const clipTrackIdx = getClipTrackIndex(clip);
+      let targetRow = 0;
+      if (clipTrackIdx > 0) {
+        let found = -1;
+        for (let r = 0; r < 6; r += 1) {
+          const spans = occupiedByRow[r] ?? [];
+          const overlaps = spans.some((s) => s.start < cEnd - 0.04 && s.end > cStart + 0.04);
+          if (!overlaps) {
+            found = r;
+            break;
+          }
+        }
+        targetRow = found >= 0 ? found : Math.min(5, clipTrackIdx);
+      }
+      (attachedOrigByAudioRow[targetRow] ??= []).push(clip);
+      (occupiedByRow[targetRow] ??= []).push({start: cStart, end: cEnd});
+    }
+  }
+
+  const maxUsedAttachedAudioRow = Object.keys(attachedOrigByAudioRow).reduce(
+    (m, k) => Math.max(m, Number(k)),
+    0
+  );
+  const maxUsedAudioRow = Math.max(
+    independentAudios.reduce((m, a) => Math.max(m, a.trackRow ?? 0), 0),
+    maxUsedAttachedAudioRow
+  );
   const audioRowCount = Math.min(
     6,
     Math.max(
@@ -565,9 +612,6 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       activeDragLaneHint?.kind === 'audio' ? activeDragLaneHint.row + 1 : 1
     )
   );
-
-  // Attached original audio segments from V1 clips that haven't been detached yet
-  const attachedOrigV1Clips = v1Clips.filter((c) => !c.audioDetached && !c.isFreezeFrame);
 
   const watermark = project.watermark ?? DEFAULT_WATERMARK;
   const hasWatermark = watermark.mode !== 'none';
@@ -584,7 +628,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       const end = a.timelineStart + Math.max(0.25, a.sourceEnd - a.sourceStart);
       return playhead > a.timelineStart + 0.25 && playhead < end - 0.25;
     }) ||
-    attachedOrigV1Clips.some(
+    attachedOrigClips.some(
       (c) => playhead > c.timelineStart + 0.25 && playhead < clipTimelineEnd(c) - 0.25
     );
 
@@ -1543,7 +1587,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         <div
           key="split_cut"
           className={`flex shrink-0 items-center gap-[2px] rounded-lg border border-white/[0.09] bg-white/[0.03] p-[2px] ${
-            isCompactLandscape ? 'min-h-[36px]' : 'min-h-[36px] h-[var(--ve-tl-btn,36px)]'
+            isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,30px)]'
           }`}
         >
           <StudioTooltipBtn
@@ -1554,7 +1598,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             align="left"
             onClick={onSplit}
             className={`relative flex shrink-0 items-center justify-center rounded-[6px] transition-colors after:absolute after:-inset-1 after:content-[''] ${
-              isCompactLandscape ? 'h-8 w-8' : 'min-h-[32px] min-w-[32px] h-[var(--ve-tl-inner,32px)] w-[var(--ve-tl-inner,32px)]'
+              isCompactLandscape
+                ? 'h-6 w-6'
+                : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
             } ${
               canSplitActiveLayer
                 ? 'bg-[#F43F5E]/20 text-[#FB7185] hover:bg-[#F43F5E]/30'
@@ -1574,7 +1620,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             align="left"
             onClick={openCutMenuFromButton}
             className={`relative flex shrink-0 items-center justify-center rounded-[6px] transition-colors after:absolute after:-inset-1 after:content-[''] ${
-              isCompactLandscape ? 'h-8 w-8' : 'min-h-[32px] min-w-[32px] h-[var(--ve-tl-inner,32px)] w-[var(--ve-tl-inner,32px)]'
+              isCompactLandscape
+                ? 'h-6 w-6'
+                : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
             } ${
               cutMenuAnchor || sideHandleTrimMode
                 ? 'bg-[#FB923C]/28 text-[#FDBA74] ring-1 ring-[#FB923C]/50'
@@ -1609,8 +1657,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         disabled={meta.disabled}
         className={`flex shrink-0 items-center justify-center rounded-lg border transition-colors disabled:opacity-30 ${
           isCompactLandscape
-            ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
-            : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
+            ? 'h-7 w-7'
+            : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tl-btn-w,30px)] sm:w-[var(--ve-tl-btn,30px)]'
         } ${toolVisualClass}`}
       >
         <Icon className="h-3.5 w-3.5" />
@@ -2100,11 +2148,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       <div
         className={`relative z-20 flex shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0E0E11] ${
           isCompactLandscape
-            ? 'min-h-10 gap-1 px-1.5 py-0.5'
-            : 'min-h-[42px] h-[var(--ve-tl-bar-h,42px)] gap-1 px-1.5 sm:gap-1.5 sm:px-2'
+            ? 'h-8 gap-1 px-1.5'
+            : 'h-[var(--ve-tl-bar-h,36px)] gap-1 px-1.5 sm:gap-1.5 sm:px-2'
         }`}
       >
-        <div className="no-scrollbar morph-scroll-fade-x flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-0.5 sm:gap-1.5 sm:pr-1">
+        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-0.5 sm:gap-1.5 sm:pr-1">
           {/* Active Layer Indicator (Icon-Only so all pinned tools incl. Magnet fit cleanly on 360px+) */}
           <span
             title={tr(`Aktif Katman: ${activeLayerMeta.label}`, `Active Layer: ${activeLayerMeta.label}`)}
@@ -2115,7 +2163,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               backgroundColor: `${activeLayerMeta.color}14`,
             }}
             className={`flex shrink-0 items-center justify-center rounded-lg border ${
-              isCompactLandscape ? 'h-9 w-9 min-h-[36px] min-w-[36px]' : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tl-btn-w,30px)] sm:w-[var(--ve-tl-btn,30px)]'
             }`}
           >
             <ActiveLayerIcon className="h-3.5 w-3.5" />
@@ -2138,7 +2188,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             }
             aria-label={tr('Medya ve Satır Ekle', 'Add Media and Track Row')}
             className={`flex items-center justify-center rounded-lg border transition-all active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-              isCompactLandscape ? 'h-9 w-9 min-h-[36px] min-w-[36px]' : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tl-btn-w,30px)] sm:w-[var(--ve-tl-btn,30px)]'
             } ${
               fabAnchor
                 ? 'border-[#F43F5E] bg-[#F43F5E] text-white shadow-[0_0_12px_rgba(244,63,94,0.45)]'
@@ -2168,7 +2220,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             }
             aria-expanded={Boolean(trayAnchor)}
             className={`relative flex items-center justify-center rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-              isCompactLandscape ? 'h-9 w-9 min-h-[36px] min-w-[36px]' : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
+              isCompactLandscape
+                ? 'h-7 w-7'
+                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tl-btn-w,30px)] sm:w-[var(--ve-tl-btn,30px)]'
             } ${
               trayAnchor
                 ? 'border-[#38BDF8]/50 bg-[#38BDF8]/18 text-[#38BDF8]'
@@ -2188,7 +2242,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           {/* Dedicated Timeline Magnifier Zoom Controls */}
           <div
             className={`flex items-center rounded-lg border border-white/[0.09] bg-white/[0.03] p-[2px] ${
-              isCompactLandscape ? 'min-h-[36px]' : 'min-h-[36px] h-[var(--ve-tl-btn,36px)]'
+              isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,30px)]'
             }`}
           >
             <StudioTooltipBtn
@@ -2200,7 +2254,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               disabled={timelineZoom <= 0.25}
               onClick={onZoomOut}
               className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 after:absolute after:-inset-1 after:content-[''] ${
-                isCompactLandscape ? 'h-8 w-8' : 'min-h-[32px] min-w-[32px] h-[var(--ve-tl-inner,32px)] w-[var(--ve-tl-inner,32px)]'
+                isCompactLandscape
+                  ? 'h-6 w-6'
+                  : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
               }`}
             >
               <ZoomOut className="h-3.5 w-3.5" />
@@ -2214,7 +2270,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               align="right"
               onClick={onResetZoom}
               className={`relative flex items-center justify-center gap-[2px] rounded-[6px] px-1 transition-colors hover:bg-white/[0.08] after:absolute after:-inset-1 after:content-[''] ${
-                isCompactLandscape ? 'h-8' : 'min-h-[32px] h-[var(--ve-tl-inner,32px)] sm:px-1.5'
+                isCompactLandscape ? 'h-6' : 'h-[var(--ve-tl-inner,26px)] sm:px-1.5'
               }`}
             >
               {[0, 1, 2, 3].map((idx) => (
@@ -2236,7 +2292,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               disabled={timelineZoom >= 8}
               onClick={onZoomIn}
               className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 after:absolute after:-inset-1 after:content-[''] ${
-                isCompactLandscape ? 'h-8 w-8' : 'min-h-[32px] min-w-[32px] h-[var(--ve-tl-inner,32px)] w-[var(--ve-tl-inner,32px)]'
+                isCompactLandscape
+                  ? 'h-6 w-6'
+                  : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
               }`}
             >
               <ZoomIn className="h-3.5 w-3.5" />
@@ -2898,254 +2956,271 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             </div>
           )}
 
-          {/* LANE A1: PRIMARY AUDIO (Attached Original Video Audio Cards + Row-0 Independent Audio — Zero Overlap!) */}
-          <div
-            className={`relative rounded-lg transition-all ${
-              isCompactLandscape ? 'h-7' : 'h-9'
-            } ${
-              activeDragLaneHint?.kind === 'audio' && activeDragLaneHint.row === 0
-                ? 'bg-[#34D399]/16 ring-1 ring-[#34D399]'
-                : 'bg-[#0C1614]/85'
-            } ${trackVisibility.a1 && !project.masterMuted ? 'opacity-100' : 'opacity-40'}`}
-          >
-            <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#6EE7B7]/70">
-              A1
-            </span>
-            {/* Attached Original Audio Cards (Dragging or trimming automatically detaches them into independent clips!) */}
-            {attachedOrigV1Clips.map((clip) => {
-              const dur = clipTimelineDuration(clip);
-              const leftPct = (clip.timelineStart / safeCanvasDur) * 100;
-              const widthPct = Math.max(5.5, (dur / safeCanvasDur) * 100);
-              const origVirtualId = `orig:${clip.id}`;
-              const isSelected = selectedLayerType === 'audio' && selectedAudioId === origVirtualId;
-              const isClipMuted = project.masterMuted || !trackVisibility.a1 || clip.muted;
-              const clipBars = getClipWaveformSlice(clip.sourceStart, clip.sourceEnd);
-
-              return (
-                <div
-                  key={`a1-${clip.id}`}
-                  onPointerDown={(e) => onStartTimelineDrag(e, 'move-audio', origVirtualId)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectAudioClip(origVirtualId);
-                  }}
-                  style={{
-                    left: `${Math.min(94, Math.max(0, leftPct))}%`,
-                    width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
-                  }}
-                  className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md ${
-                    isSelected
-                      ? 'z-20 cursor-grab touch-none bg-[#10362B] ring-2 ring-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing'
-                      : 'z-10 cursor-grab bg-[#0F241F] ring-1 ring-[#34D399]/35 hover:ring-[#34D399]/70'
-                  }`}
-                >
-                  {/* Waveform Bars */}
-                  <div className="pointer-events-none absolute inset-0 flex items-center gap-[1.5px] px-4 opacity-32">
-                    {waveformStatus === 'ready' && clipBars.length > 0 ? (
-                      clipBars.slice(0, 44).map((bar, bi) => (
-                        <div
-                          key={bi}
-                          style={{height: `${Math.max(16, Math.round(bar * 84))}%`}}
-                          className={`flex-1 rounded-full ${
-                            isClipMuted ? 'bg-rose-400/45' : 'bg-[#34D399]/80'
-                          }`}
-                        />
-                      ))
-                    ) : (
-                      <div className="h-[2px] w-full rounded-full bg-white/15" />
-                    )}
-                  </div>
-
-                  {/* Bound Video Audio stays synced to its video clip; no auto-detach trim handles */}
-
-                  {/* Inner-Left Audio Icon + Label */}
-                  <div
-                    className={`pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1 overflow-hidden pl-2.5 text-[9.5px] font-bold text-[#A7F3D0] ${
-                      isSelected && widthPct >= 20 ? 'pr-8' : 'pr-2.5'
-                    }`}
-                  >
-                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-[#34D399]/22 text-[#34D399]">
-                      {isClipMuted ? (
-                        <VolumeX className="h-2.5 w-2.5 text-rose-400" />
-                      ) : (
-                        <AudioLines className="h-2.5 w-2.5" />
-                      )}
-                    </span>
-                    <span className="truncate drop-shadow-[0_1px_1px_rgba(0,0,0,0.75)]">
-                      {tr('Video Sesi', 'Video Audio')} · {clip.label}
-                    </span>
-                    {widthPct >= (isSelected ? 34 : 24) && (
-                      <span className="font-mono-num ml-auto shrink-0 rounded bg-black/40 px-1 py-[1px] text-[8px] opacity-90">
-                        {formatSecondsShort(dur)}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Quick Menu on Selected Attached Audio */}
-                  {isSelected && widthPct >= 20 && (
-                    <button
-                      type="button"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenItemPopup('audio', origVirtualId);
-                      }}
-                      title={tr('Ses İşlemleri', 'Audio Actions')}
-                      aria-label={tr('Ses İşlemleri', 'Audio Actions')}
-                      className="absolute right-2 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/80 text-[#34D399] hover:bg-black after:absolute after:-inset-2 after:content-['']"
-                    >
-                      <MoreHorizontal className="h-2.5 w-2.5" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-
-            {/* Floating V1–A1 Seam Detach Audio Button (centered right between video & linked audio card) */}
-            {detachPromptClipId &&
-              onDetachPromptAudio &&
-              (() => {
-                const promptClip = attachedOrigV1Clips.find((c) => c.id === detachPromptClipId);
-                if (!promptClip) return null;
-                const dur = clipTimelineDuration(promptClip);
-                const startPct = Math.max(0, (promptClip.timelineStart / safeCanvasDur) * 100);
+          {/* LANE A1 + DYNAMIC EXTRA AUDIO LANES (Attached Original Video Audio from V1..V5 + Independent Audio) */}
+          {(() => {
+            const renderAttachedOrigAudioCards = (clips: TimelineVideoClip[]) =>
+              clips.map((clip) => {
+                const dur = clipTimelineDuration(clip);
+                const leftPct = (clip.timelineStart / safeCanvasDur) * 100;
                 const widthPct = Math.max(5.5, (dur / safeCanvasDur) * 100);
-                const endPct = Math.min(100, startPct + widthPct);
-                const anchorPct = Math.min(94, Math.max(6, (startPct + endPct) / 2));
+                const origVirtualId = `orig:${clip.id}`;
+                const isSelected = selectedLayerType === 'audio' && selectedAudioId === origVirtualId;
+                const clipTrackIdx = getClipTrackIndex(clip);
+                const isV2Plus = clipTrackIdx > 0;
+                const laneAudible = isV2Plus ? trackVisibility.a2 : trackVisibility.a1;
+                const isClipMuted = project.masterMuted || !laneAudible || clip.muted;
+                const clipBars = getClipWaveformSlice(clip.sourceStart, clip.sourceEnd);
+
                 return (
-                  <button
-                    type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
+                  <div
+                    key={`orig-audio-${clip.id}`}
+                    onPointerDown={(e) => onStartTimelineDrag(e, 'move-audio', origVirtualId)}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDetachPromptAudio(promptClip.id);
+                      onSelectAudioClip(origVirtualId);
                     }}
-                    title={tr(
-                      'Sesi Ayır · Sesi videodan bağımsız katmana ayır',
-                      'Detach Audio · Separate audio from video'
-                    )}
-                    aria-label={tr('Sesi Ayır', 'Detach Audio')}
-                    style={{left: `${anchorPct}%`, top: '-3px'}}
-                    className="pointer-events-auto absolute z-50 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#F43F5E]/70 bg-[#140B11]/95 shadow-[0_4px_16px_rgba(0,0,0,0.65),0_0_12px_rgba(244,63,94,0.32)] backdrop-blur-md transition-transform hover:scale-105 hover:border-[#FB7185] active:scale-95"
+                    style={{
+                      left: `${Math.min(94, Math.max(0, leftPct))}%`,
+                      width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
+                    }}
+                    className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md ${
+                      isSelected
+                        ? 'z-20 cursor-grab touch-none bg-[#10362B] ring-2 ring-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing'
+                        : 'z-10 cursor-grab bg-[#0F241F] ring-1 ring-[#34D399]/35 hover:ring-[#34D399]/70'
+                    }`}
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      className="h-[22px] w-[22px]"
-                      aria-hidden="true"
+                    {/* Waveform Bars */}
+                    <div className="pointer-events-none absolute inset-0 flex items-center gap-[1.5px] px-4 opacity-32">
+                      {waveformStatus === 'ready' && clipBars.length > 0 ? (
+                        clipBars.slice(0, 44).map((bar, bi) => (
+                          <div
+                            key={bi}
+                            style={{height: `${Math.max(16, Math.round(bar * 84))}%`}}
+                            className={`flex-1 rounded-full ${
+                              isClipMuted ? 'bg-rose-400/45' : 'bg-[#34D399]/80'
+                            }`}
+                          />
+                        ))
+                      ) : (
+                        <div className="h-[2px] w-full rounded-full bg-white/15" />
+                      )}
+                    </div>
+
+                    {/* Bound Video Audio stays synced to its video clip; no auto-detach trim handles */}
+
+                    {/* Inner-Left Audio Icon + Label */}
+                    <div
+                      className={`pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1 overflow-hidden pl-2.5 text-[9.5px] font-bold text-[#A7F3D0] ${
+                        isSelected && widthPct >= 20 ? 'pr-8' : 'pr-2.5'
+                      }`}
                     >
-                      {/* Top: Video clip strip (rose, matching V1) */}
-                      <rect
-                        x="4.5"
-                        y="3.2"
-                        width="15"
-                        height="6"
-                        rx="1.8"
-                        fill="#FB7185"
-                        fillOpacity="0.18"
-                        stroke="#FB7185"
-                        strokeWidth="1.65"
-                      />
-                      <path d="M11 5.1 13.7 6.2 11 7.3Z" fill="#FB7185" />
-                      {/* Middle: Crisp split line + downward detach chevron */}
-                      <path
-                        d="M4 12h3.5M16.5 12H20"
-                        stroke="#FFFFFF"
-                        strokeOpacity="0.5"
-                        strokeWidth="1.4"
-                        strokeLinecap="round"
-                      />
-                      <path
-                        d="M10 11.1 12 13.1 14 11.1"
-                        stroke="#FFFFFF"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      {/* Bottom: Audio waveform (emerald, matching A1) */}
-                      <path
-                        d="M6 17v2M9 15.7v4.6M12 14.8v6.4M15 15.7v4.6M18 17v2"
-                        stroke="#34D399"
-                        strokeWidth="1.85"
-                        strokeLinecap="round"
-                      />
-                    </svg>
-                  </button>
-                );
-              })()}
-
-            {/* Independent Row-0 Audio Clips (Detached Original Audio, Music, Voiceover) */}
-            {renderIndependentAudioCards(a1Audios)}
-          </div>
-
-          {/* DYNAMIC EXTRA AUDIO LANES (A2, A3, A4, A5, A6 — Never overlap on same row!) */}
-          {extraAudioRowIndices.map((rowIdx) => {
-            const rowAudios = independentAudios
-              .filter((a) => (a.trackRow ?? 0) === rowIdx)
-              .sort((a, b) => a.timelineStart - b.timelineStart);
-            const isDropTarget =
-              activeDragLaneHint?.kind === 'audio' && activeDragLaneHint.row === rowIdx;
-            const rowLabel = `A${rowIdx + 1}`;
-            const isRemovableEmpty =
-              rowAudios.length === 0 && rowIdx === audioRowCount - 1 && rowIdx > maxUsedAudioRow;
-
-            return (
-              <div
-                key={`audio-row-${rowIdx}`}
-                className={`relative rounded-lg transition-all ${
-                  isCompactLandscape ? 'h-7' : 'h-9'
-                } ${
-                  isDropTarget
-                    ? 'bg-[#818CF8]/22 ring-1 ring-[#818CF8]'
-                    : rowIdx % 2 === 1
-                      ? 'bg-[#12122A]/80'
-                      : 'bg-[#0F1B24]/80'
-                } ${trackVisibility.a2 && !project.masterMuted ? 'opacity-100' : 'opacity-35'}`}
-              >
-                <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#A5B4FC]/75">
-                  {rowLabel}
-                </span>
-                {rowAudios.length === 0 && (
-                  <div className="flex h-full items-center justify-center gap-1.5 px-7 text-[10px] font-bold text-[#C7D2FE]/75">
-                    {isDropTarget ? (
-                      <>
-                        <Music className="h-3.5 w-3.5" />
-                        <span>
-                          {tr(
-                            `Ses Satırına Bırak (${rowLabel})`,
-                            `Drop onto Audio Row (${rowLabel})`
-                          )}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onQuickAddAudio(rowIdx)}
-                          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#C7D2FE]/80 transition-colors hover:bg-[#818CF8]/20 hover:text-white"
-                        >
-                          <Plus className="h-3 w-3" />
-                          <span>{tr(`${rowLabel} Ses Ekle`, `Add Audio to ${rowLabel}`)}</span>
-                        </button>
-                        {isRemovableEmpty && onRemoveEmptyTrackRow && (
-                          <button
-                            type="button"
-                            onClick={() => onRemoveEmptyTrackRow('audio')}
-                            title={tr('Boş satırı kaldır', 'Remove empty row')}
-                            aria-label={tr('Boş satırı kaldır', 'Remove empty row')}
-                            className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white after:absolute after:-inset-2 after:content-['']"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
+                      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-[#34D399]/22 text-[#34D399]">
+                        {isClipMuted ? (
+                          <VolumeX className="h-2.5 w-2.5 text-rose-400" />
+                        ) : (
+                          <AudioLines className="h-2.5 w-2.5" />
                         )}
-                      </>
+                      </span>
+                      {isV2Plus && (
+                        <span className="shrink-0 rounded bg-[#F43F5E]/25 px-1 py-[0.5px] text-[7.5px] font-black leading-none text-[#FDA4AF]">
+                          V{clipTrackIdx + 1}
+                        </span>
+                      )}
+                      <span className="truncate drop-shadow-[0_1px_1px_rgba(0,0,0,0.75)]">
+                        {tr('Video Sesi', 'Video Audio')} · {clip.label}
+                      </span>
+                      {widthPct >= (isSelected ? 34 : 24) && (
+                        <span className="font-mono-num ml-auto shrink-0 rounded bg-black/40 px-1 py-[1px] text-[8px] opacity-90">
+                          {formatSecondsShort(dur)}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Quick Menu on Selected Attached Audio */}
+                    {isSelected && widthPct >= 20 && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenItemPopup('audio', origVirtualId);
+                        }}
+                        title={tr('Ses İşlemleri', 'Audio Actions')}
+                        aria-label={tr('Ses İşlemleri', 'Audio Actions')}
+                        className="absolute right-2 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/80 text-[#34D399] hover:bg-black after:absolute after:-inset-2 after:content-['']"
+                      >
+                        <MoreHorizontal className="h-2.5 w-2.5" />
+                      </button>
                     )}
                   </div>
-                )}
-                {renderIndependentAudioCards(rowAudios)}
-              </div>
+                );
+              });
+
+            const renderDetachPromptForClips = (clips: TimelineVideoClip[]) => {
+              if (!detachPromptClipId || !onDetachPromptAudio) return null;
+              const promptClip = clips.find((c) => c.id === detachPromptClipId);
+              if (!promptClip) return null;
+              const dur = clipTimelineDuration(promptClip);
+              const startPct = Math.max(0, (promptClip.timelineStart / safeCanvasDur) * 100);
+              const widthPct = Math.max(5.5, (dur / safeCanvasDur) * 100);
+              const endPct = Math.min(100, startPct + widthPct);
+              const anchorPct = Math.min(94, Math.max(6, (startPct + endPct) / 2));
+              return (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDetachPromptAudio(promptClip.id);
+                  }}
+                  title={tr(
+                    'Sesi Ayır · Sesi videodan bağımsız katmana ayır',
+                    'Detach Audio · Separate audio from video'
+                  )}
+                  aria-label={tr('Sesi Ayır', 'Detach Audio')}
+                  style={{left: `${anchorPct}%`, top: '-3px'}}
+                  className="pointer-events-auto absolute z-50 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#F43F5E]/70 bg-[#140B11]/95 shadow-[0_4px_16px_rgba(0,0,0,0.65),0_0_12px_rgba(244,63,94,0.32)] backdrop-blur-md transition-transform hover:scale-105 hover:border-[#FB7185] active:scale-95"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    className="h-[22px] w-[22px]"
+                    aria-hidden="true"
+                  >
+                    <rect
+                      x="4.5"
+                      y="3.2"
+                      width="15"
+                      height="6"
+                      rx="1.8"
+                      fill="#FB7185"
+                      fillOpacity="0.18"
+                      stroke="#FB7185"
+                      strokeWidth="1.65"
+                    />
+                    <path d="M11 5.1 13.7 6.2 11 7.3Z" fill="#FB7185" />
+                    <path
+                      d="M4 12h3.5M16.5 12H20"
+                      stroke="#FFFFFF"
+                      strokeOpacity="0.5"
+                      strokeWidth="1.4"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d="M10 11.1 12 13.1 14 11.1"
+                      stroke="#FFFFFF"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M6 17v2M9 15.7v4.6M12 14.8v6.4M15 15.7v4.6M18 17v2"
+                      stroke="#34D399"
+                      strokeWidth="1.85"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+              );
+            };
+
+            const a1AttachedOrig = attachedOrigByAudioRow[0] ?? [];
+
+            return (
+              <>
+                {/* LANE A1: PRIMARY AUDIO (Attached Original Video Audio Cards + Row-0 Independent Audio — Zero Overlap!) */}
+                <div
+                  className={`relative rounded-lg transition-all ${
+                    isCompactLandscape ? 'h-7' : 'h-9'
+                  } ${
+                    activeDragLaneHint?.kind === 'audio' && activeDragLaneHint.row === 0
+                      ? 'bg-[#34D399]/16 ring-1 ring-[#34D399]'
+                      : 'bg-[#0C1614]/85'
+                  } ${trackVisibility.a1 && !project.masterMuted ? 'opacity-100' : 'opacity-40'}`}
+                >
+                  <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#6EE7B7]/70">
+                    A1
+                  </span>
+                  {renderAttachedOrigAudioCards(a1AttachedOrig)}
+                  {renderDetachPromptForClips(a1AttachedOrig)}
+                  {renderIndependentAudioCards(a1Audios)}
+                </div>
+
+                {/* DYNAMIC EXTRA AUDIO LANES (A2, A3, A4, A5, A6 — Never overlap on same row!) */}
+                {extraAudioRowIndices.map((rowIdx) => {
+                  const rowAudios = independentAudios
+                    .filter((a) => (a.trackRow ?? 0) === rowIdx)
+                    .sort((a, b) => a.timelineStart - b.timelineStart);
+                  const rowAttachedOrig = attachedOrigByAudioRow[rowIdx] ?? [];
+                  const rowHasContent = rowAudios.length > 0 || rowAttachedOrig.length > 0;
+                  const isDropTarget =
+                    activeDragLaneHint?.kind === 'audio' && activeDragLaneHint.row === rowIdx;
+                  const rowLabel = `A${rowIdx + 1}`;
+                  const isRemovableEmpty =
+                    !rowHasContent && rowIdx === audioRowCount - 1 && rowIdx > maxUsedAudioRow;
+
+                  return (
+                    <div
+                      key={`audio-row-${rowIdx}`}
+                      className={`relative rounded-lg transition-all ${
+                        isCompactLandscape ? 'h-7' : 'h-9'
+                      } ${
+                        isDropTarget
+                          ? 'bg-[#818CF8]/22 ring-1 ring-[#818CF8]'
+                          : rowIdx % 2 === 1
+                            ? 'bg-[#12122A]/80'
+                            : 'bg-[#0F1B24]/80'
+                      } ${trackVisibility.a2 && !project.masterMuted ? 'opacity-100' : 'opacity-35'}`}
+                    >
+                      <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#A5B4FC]/75">
+                        {rowLabel}
+                      </span>
+                      {!rowHasContent && (
+                        <div className="flex h-full items-center justify-center gap-1.5 px-7 text-[10px] font-bold text-[#C7D2FE]/75">
+                          {isDropTarget ? (
+                            <>
+                              <Music className="h-3.5 w-3.5" />
+                              <span>
+                                {tr(
+                                  `Ses Satırına Bırak (${rowLabel})`,
+                                  `Drop onto Audio Row (${rowLabel})`
+                                )}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onQuickAddAudio(rowIdx)}
+                                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#C7D2FE]/80 transition-colors hover:bg-[#818CF8]/20 hover:text-white"
+                              >
+                                <Plus className="h-3 w-3" />
+                                <span>{tr(`${rowLabel} Ses Ekle`, `Add Audio to ${rowLabel}`)}</span>
+                              </button>
+                              {isRemovableEmpty && onRemoveEmptyTrackRow && (
+                                <button
+                                  type="button"
+                                  onClick={() => onRemoveEmptyTrackRow('audio')}
+                                  title={tr('Boş satırı kaldır', 'Remove empty row')}
+                                  aria-label={tr('Boş satırı kaldır', 'Remove empty row')}
+                                  className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white after:absolute after:-inset-2 after:content-['']"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                      {renderAttachedOrigAudioCards(rowAttachedOrig)}
+                      {renderDetachPromptForClips(rowAttachedOrig)}
+                      {renderIndependentAudioCards(rowAudios)}
+                    </div>
+                  );
+                })}
+              </>
             );
-          })}
+          })()}
 
           {/* OPTIONAL ACTIVE FX / COLOR INDICATOR BAR */}
           {hasActiveLookOrFx && (
