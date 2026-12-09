@@ -1,5 +1,12 @@
 # Sürüm Geçmişi
 
+## [1.3.51] — Beta
+- **53 Maddelik Mobil Öncelikli Tasarım & UI/UX Cilası (7 Kritik · 23 Yüksek · 17 Orta · 6 Düşük):**
+  - **Video & Ses Stüdyosu:** Renk araç çubuğu ve Kesme menüsü 360px taşmaları giderildi; tüm `<24px` zaman çizelgesi/önizleme tutamaçlarına geniş dokunmatik alan eklendi; `StudioHeader` butonları ve `ArmadilloReelDock` alt safe-area zemini eşitlendi; çelişkili çift Lift/Gamma/Gain kaldırıldı; `AudioProStudio` `.morph-studio-dark`, `touch-action: none` dikey EQ ve `pb-safe` footer ile yenilendi; `--ve-dock-icon` & `--ve-dock-font` `StudioDock`'a bağlandı.
+  - **Çekirdek, Kitaplık & Çarklar:** 360px çoklu dosya satırı, Kitaplık 6'lı ızgara ve renk noktaları, Yelpaze etiket taşması, Çark modal alt butonları, `JobOverlay` kapsül iptali, Toast/ErrorView katman sırası, yatay safe-area koruması ve tam ekran PDF modal sarıcıları düzeltildi.
+  - **Görsel, PDF & Belge Modalları:** Koyu temada görünmez imza silme `×` butonu, 200 KB kırpma uyarı kontrastı, PDF çizim çubuğu taşması, `ImageDevelopPanel` %50 donuk slider dolguları, `CropEditor` & `ToolFlow` klavye/safe-area uyumu, `ImageProStudioModal` kaydırılabilir 5 sekme + Açık Tema dama tahtası ve `DocumentViewerModal` sarılabilir `Kaydet` çubuğu tamamlandı.
+  - **Ayarlar, İndirici, Admin & CSS:** Tüm alt pencereler `var(--morph-safe-*)`'a geçirildi; Açık Tema & Monokrom Koyu kontrast hataları (`var(--accent-single-ink)`, `dark:` tonları) giderildi; global `.morph-slider` dokunmatik alanı `36px`'e genişletildi; 360px Türkçe segman/ızgara taşmaları ve tek dokunuş Pro switch ergonomisi düzeltildi.
+
 ## [1.3.49] — Beta
 - **Video Düzenleyici Ekran Kırpma & 21 Video/Ses Stüdyosu Düzeltmesi (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `AudioProStudio.tsx`, `ffmpegOps.ts`, `videoTimelineEngine.ts`, `mediaLibraryEngine.ts`):**
   - Ekran üstü kırpma katmanı `z-25` seviyesine çıkarıldı, `44×44px` köşe ve `36px` kenar dokunmatik tutamaçları (`touch-none`, `setPointerCapture`, `pointercancel`), canlı `clipPath` önizlemesi ve tek/çoklu klip FFmpeg export uyumu eklendi.

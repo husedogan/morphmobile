@@ -2,7 +2,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.49--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.51--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -43,12 +43,11 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.49` (Beta)
+## What's New in `v1.3.51` (Beta)
 
-- **77-Bug Full-App Stabilization & Video Screen Crop Overhaul:** Fixed all 77 verified audit findings across Core/Navigation, Video & Audio Studio, Image/PDF/ToolFlow, and Downloader/Android Native Bridge, plus redesigned the Video Editor's on-screen crop with generous `44×44px` corner / `36px` edge touch handles, live `clipPath` preview, and full export parity.
-- **Video & Audio Studio Reliability:** Preserved secondary V1/PiP media blobs on project reload, prevented `<video onPause>` from halting gap/freeze/reverse/boomerang playback, honored single-clip mute/detach/volume/reverse on export, padded external audio on silent videos (`apad`), fixed inverted `fitMode='crop'` dimensions, and eliminated `AudioProStudio` `AudioContext`/rAF leaks.
-- **Image, PDF & Document Fixes:** Fixed Turkish/Unicode PDF watermarks with bundled `DejaVuSans.ttf`, eliminated the `PdfCanvasViewer` $O(N^2)$ thumbnail loop, preserved >60-page PDFs on organize/sign, added free-typing draft px inputs + 4096px parity in `CropEditor`, added live Before/After previews & slider+number controls across image tools, and added immediate hero image previews in `ResultView`.
-- **Android Downloader & Core Polish:** Preserved valid resumable `.morphpart` checkpoints, fixed SponsorBlock/Subtitles string passthrough, enforced HTTP 206 verification & instant socket/pool cancellation, masked `proDlDebridApiKey` in Admin exports, rendered all 13/13 Download Shield switches, and fixed `JobOverlay` re-expand + Hardware Back modal handling.
+- **53-Item Mobile-First UI/UX Polish Pass:** Resolved all 7 Critical, 23 High, 17 Medium, and 6 Low mobile design findings across 360–412px portrait, compact landscape, Light/Dark/Monochrome themes, and Android safe areas.
+- **Video & Audio Mobile Ergonomics:** Wrapped Video Editor Color toolbar & Cut menu on 360px, expanded <24px timeline/preview/inspector hit targets, aligned StudioHeader & Armadillo safe-area backing, removed duplicate Lift/Gamma/Gain sliders, locked `AudioProStudio` dark theme with `touch-action: none` vertical EQ & safe-bottom footer, and wired `--ve-dock-icon`/`--ve-dock-font` into `StudioDock`.
+- **Android Safe-Area, Contrast & Touch Targets:** Switched all bottom sheets/modals (`LinkDownloaderPro`, `AdminSunsetVault`, `ImageProStudioModal`, `PdfCanvasViewer`, `ToolFlow`) to `var(--morph-safe-*)`, fixed Light-Mode & Monochrome-Dark contrast failures (`var(--accent-single-ink)`, `dark:` variants), expanded global `.morph-slider` touch area to `36px`, and made 360px Turkish grids/tabs/toolbars cleanly responsive.
 
 ## Development Commands
 
