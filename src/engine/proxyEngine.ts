@@ -45,6 +45,19 @@ function setProxyCacheEntry(
   proxyUrlCache.set(key, entry);
 }
 
+export function clearProxyCache(): void {
+  for (const entry of proxyUrlCache.values()) {
+    if (entry?.url) {
+      try {
+        URL.revokeObjectURL(entry.url);
+      } catch {
+        // Ignore revoke errors
+      }
+    }
+  }
+  proxyUrlCache.clear();
+}
+
 /**
  * Evaluates video resolution, file size, and mobile device RAM hints
  * to recommend creating a lightweight 480p/720p proxy for smooth timeline scrubbing.

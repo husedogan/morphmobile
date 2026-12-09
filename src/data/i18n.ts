@@ -805,6 +805,8 @@ const DICT: Record<string, {tr: string; en: string}> = {
   VeLandscapeToggle: {tr: 'Ekranı Yan / Dik Çevir', en: 'Toggle Landscape / Portrait'},
   VeRotateLeft90: {tr: '90° Sol', en: '90° Left'},
   VeRotateRight90: {tr: '90° Sağ', en: '90° Right'},
+  LinkDownloadTitle: {tr: 'Bağlantıdan İndir', en: 'Download from Link'},
+  CustomizeWheel: {tr: 'Çarkı Özelleştir', en: 'Customize Wheel'},
 };
 
 export function t(key: string, lang: Lang): string {

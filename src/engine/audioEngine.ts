@@ -31,6 +31,10 @@ export function removeAudioClipBlob(clipId: string): void {
   audioClipBlobRegistry.delete(clipId);
 }
 
+export function clearAudioClipBlobs(): void {
+  audioClipBlobRegistry.clear();
+}
+
 export function cloneAudioClipBlob(fromClipId: string, toClipId: string): void {
   const entry = audioClipBlobRegistry.get(fromClipId);
   if (!entry || !toClipId) return;

@@ -1,5 +1,13 @@
 # Sürüm Geçmişi
 
+## [1.3.57] — Beta
+- **Çoklu Katman Video, Geçişler, Chroma Key & Canlı Ses DSP (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `ffmpegOps.ts`, `liveAudioDsp.ts`, `autoCaptionEngine.ts`):**
+  - `origin/main` üzerindeki çoklu katman ses yönlendirmesi, responsive düzen, geçiş alt-kare katmanı, canlı Chroma Key, canlı Web Audio DSP ve Android/çevrimdışı Otomatik Altyazı iyileştirmeleri `v1.3.57-beta` sürümünde birleştirildi.
+- **Derleme, i18n & Önbellek İyileştirmeleri (`i18n.ts`, `audioEngine.ts`, `proxyEngine.ts`, `vite.config.ts`):**
+  - Eksik `LinkDownloadTitle` ve `CustomizeWheel` TR/EN i18n anahtarları eklendi.
+  - `clearAudioClipBlobs()` ve `clearProxyCache()` bellek temizleme yardımcıları eklendi.
+  - `vite.config.ts` `__dirname` → `import.meta.dirname` geçişi yapıldı ve büyük referans JPG'ler PWA precache dışına alındı.
+
 ## [1.3.55] — Beta
 - **Video Editörü Kapsamlı Düzeltmeleri (37 İşlevsel Hata · 11 UX/Erişilebilirlik İyileştirmesi):**
   - Atomik `{entries, index}` Geri Al / İleri Al (`Undo/Redo`), duraklatma anında canlı `playhead` senkronu, varsayılan dışa aktarımda `JobOverlay` ilerleme/iptal + doğrudan `ResultView` açılışı.

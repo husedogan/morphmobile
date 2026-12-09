@@ -2,7 +2,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.55--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.57--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -43,10 +43,10 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.55` (Beta)
+## What's New in `v1.3.57` (Beta)
 
-- **37 Video Editor Bug Fixes & 11 UX/A11y Upgrades:** Fixed atomic Undo/Redo history, pause `playhead` sync (`1 Kare İleri` & `Böl`), default `JobOverlay` progress + `ResultView` export flow, 5-min WASM watchdog + 3× RAM copy removal, `-movflags +faststart`, single-clip GIF palette, timeline-aware MP3 extraction, `.morph` source video rebinding, 3D `.cube` LUT gray-diagonal sampling, `blur`/`crop`/`orig` cropBox WYSIWYG preview, Fade In/Out preview, live T1 text animations & alignment, speed ripple + unified Reverse, `2×/3×/4×` loop selector, and 360px touch targets/contrast/ARIA.
-- **Settings Functional, Dead-Control & Contrast Overhaul:** Removed dead toggles (`quickEnginePicker`, `expSnifferInAppBrowser`, `expSnifferMiniPreview`), wired `dlTokenRefresh`, `expSnifferNativeFetch`, `expSnifferHlsMux`, and empty SponsorBlock arrays, exposed Storage/Projects in the normal System tab, expanded AdminPanel JSON import validation, fixed `Dark + Monokrom` `--accent-ink`/`--accent-single-ink` contrast (`#09090B`), fixed desktop `MorphTabBar` passive tab labels, and upgraded slider CSS, search coverage, confirmation guards, and ARIA labels.
+- **Multi-Track Video, Transitions, Chroma Key & Live Audio DSP:** Refined responsive layouts, timeline V1–V5 / A1–A6 audio routing, underlay transition canvas, live Chroma Key preview + FFmpeg export parity, live Web Audio API DSP (`liveAudioDsp.ts`), and Android/offline Auto Captions error handling.
+- **Build, i18n & Cache Hardening:** Added missing `LinkDownloadTitle`/`CustomizeWheel` i18n keys, exported `clearAudioClipBlobs`/`clearProxyCache` helpers, migrated `vite.config.ts` to `import.meta.dirname`, and excluded large reference JPGs from PWA precache.
 
 ## Development Commands
 

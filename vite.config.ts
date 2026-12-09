@@ -5,7 +5,7 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as {
+const pkg = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf8')) as {
   version?: string;
 };
 
@@ -65,7 +65,7 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf,mjs}'],
-          globIgnores: ['ffmpeg/**', 'android-icons/**', 'ic_launcher*.png'],
+          globIgnores: ['ffmpeg/**', 'android-icons/**', 'ic_launcher*.png', '**/nle_filter_reference_*.jpg', '**/lut_reference_scene_*.jpg'],
           navigateFallbackDenylist: [/^\/api\//, /^\/ffmpeg\//],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           runtimeCaching: [
@@ -125,13 +125,13 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
-          const ffmpegCoreDir = path.resolve(__dirname, 'node_modules/@ffmpeg/core/dist/esm');
+          const ffmpegCoreDir = path.resolve(import.meta.dirname, 'node_modules/@ffmpeg/core/dist/esm');
           const distFfmpegDir = path.resolve(distDir, 'ffmpeg');
           if (fs.existsSync(distDir) && fs.existsSync(ffmpegCoreDir)) {
             fs.mkdirSync(distFfmpegDir, {recursive: true});
@@ -179,7 +179,7 @@ export default defineConfig(() => {
     },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
