@@ -112,6 +112,7 @@ import {
   moveTextClipOnTimeline,
   moveVideoClip2D,
   parseSrtSubtitles,
+  reorderClipByStep,
   resolveOutputDimensions,
   EXPORT_RESOLUTION_SHORT_EDGE,
   setVideoClipLayerMode,
@@ -456,12 +457,27 @@ function buildCssFilterFromGrading(
   const lift = g.lift ?? 0;
   const gamma = g.gamma ?? 0;
   const gain = g.gain ?? 0;
+  const tint = g.tint ?? 0;
+  const highlights = g.highlights ?? 0;
+  const shadows = g.shadows ?? 0;
+  const sharpness = g.sharpness ?? 0;
 
   const b = Math.max(
     0.2,
-    1 + (brightness + exposure * 0.65 + gamma * 0.45 + lift * 0.25 + gain * 0.35) / 100
+    1 +
+      (brightness +
+        exposure * 0.65 +
+        gamma * 0.45 +
+        lift * 0.25 +
+        gain * 0.35 +
+        highlights * 0.18 +
+        shadows * 0.22) /
+        100
   );
-  const c = Math.max(0.2, 1 + (contrast + (gain - lift) * 0.3) / 100);
+  const c = Math.max(
+    0.2,
+    1 + (contrast + (gain - lift) * 0.3 + (highlights - shadows) * 0.16 + sharpness * 0.18) / 100
+  );
   const s = Math.max(0, 1 + saturation / 100);
   const parts = [
     `brightness(${b.toFixed(2)})`,
@@ -470,8 +486,10 @@ function buildCssFilterFromGrading(
   ];
   if (temperature > 0) {
     parts.push(`sepia(${(temperature / 110).toFixed(2)})`);
-  } else if (temperature < 0) {
-    parts.push(`hue-rotate(${Math.round(temperature * 0.45)}deg)`);
+  }
+  const hueDeg = Math.round((temperature < 0 ? temperature * 0.45 : 0) + tint * 0.45);
+  if (hueDeg !== 0) {
+    parts.push(`hue-rotate(${hueDeg}deg)`);
   }
   if (motionBlur > 5) {
     parts.push(`blur(${(motionBlur / 45).toFixed(2)}px)`);
@@ -1075,12 +1093,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [project, setProject] = useState<NleProjectState>(() =>
     initialImportedProject ?? createInitialNleProject(file.name, 10, 30, lang === 'tr')
   );
-  const [history, setHistory] = useState<NleProjectState[]>(() =>
-    initialImportedProject ? [initialImportedProject] : []
-  );
-  const [historyIdx, setHistoryIdx] = useState(initialImportedProject ? 0 : -1);
+  const [historyState, setHistoryState] = useState<{
+    entries: NleProjectState[];
+    index: number;
+  }>(() => ({
+    entries: initialImportedProject ? [initialImportedProject] : [],
+    index: initialImportedProject ? 0 : -1,
+  }));
+  const history = historyState.entries;
+  const historyIdx = historyState.index;
   const projectRef = useRef<NleProjectState>(project);
-  const historyIdxRef = useRef<number>(historyIdx);
+  const historyStateRef = useRef(historyState);
+  historyStateRef.current = historyState;
+  const [customLookNameInput, setCustomLookNameInput] = useState('');
   const audioObjectUrlsRef = useRef<Set<string>>(new Set());
   const desktopKeyActionsRef = useRef<{
     togglePlay: () => void;
@@ -1105,7 +1130,6 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     []
   );
   projectRef.current = project;
-  historyIdxRef.current = historyIdx;
 
   const [selectedClipId, setSelectedClipId] = useState<string>(
     () => initialImportedProject?.videoClips[0]?.id || 'clip-main-1'
@@ -1137,6 +1161,22 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
   }, [detachPromptClipId, project.videoClips]);
 
+  const resetHistoryState = useCallback((entry: NleProjectState) => {
+    const next = {entries: [entry], index: 0};
+    historyStateRef.current = next;
+    setHistoryState(next);
+  }, []);
+
+  const pushHistoryEntry = useCallback((entry: NleProjectState) => {
+    setHistoryState((prev) => {
+      const sliced = prev.entries.slice(0, prev.index + 1);
+      const nextEntries = [...sliced.slice(-35), entry];
+      const nextState = {entries: nextEntries, index: nextEntries.length - 1};
+      historyStateRef.current = nextState;
+      return nextState;
+    });
+  }, []);
+
   const commitProject = useCallback(
     (updater: NleProjectState | ((prev: NleProjectState) => NleProjectState)) => {
       const prev = projectRef.current;
@@ -1144,32 +1184,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const updated = {...next, updatedAt: Date.now()};
       projectRef.current = updated;
       setProject(updated);
-      const curIdx = historyIdxRef.current;
-      setHistory((h) => {
-        const sliced = h.slice(0, curIdx + 1);
-        const nextHist = [...sliced.slice(-35), updated];
-        historyIdxRef.current = nextHist.length - 1;
-        return nextHist;
-      });
-      setHistoryIdx(historyIdxRef.current);
+      pushHistoryEntry(updated);
       setHasUnsavedChanges(true);
     },
-    []
+    [pushHistoryEntry]
   );
 
   const commitDragSnapshot = useCallback(() => {
     const snap = {...projectRef.current, updatedAt: Date.now()};
     projectRef.current = snap;
-    const curIdx = historyIdxRef.current;
-    setHistory((h) => {
-      const sliced = h.slice(0, curIdx + 1);
-      const nextHist = [...sliced.slice(-35), snap];
-      historyIdxRef.current = nextHist.length - 1;
-      return nextHist;
-    });
-    setHistoryIdx(historyIdxRef.current);
+    pushHistoryEntry(snap);
     setHasUnsavedChanges(true);
-  }, []);
+  }, [pushHistoryEntry]);
 
   // Sync device orientation and viewport dimensions + enforce Portrait Lock on mobile devices
   useEffect(() => {
@@ -1512,10 +1538,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     };
   }, [file, relinkedVideoUrl]);
 
-  // Desktop-web-only keyboard shortcuts (Escape, ?, Ctrl/Cmd+Z, Ctrl/Cmd+Y, Space)
-  // Never active on native mobile or touch devices
+  // Keyboard shortcuts: Escape works on all devices; ?, Ctrl/Cmd+Z, Ctrl/Cmd+Y, Space, Arrows on desktop web
   useEffect(() => {
-    if (!isDesktopWeb) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isTyping =
@@ -1557,6 +1581,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         return;
       }
 
+      if (!isDesktopWeb) return;
       if (isTyping) return;
 
       if (e.key === '?' && !isPortraitMode) {
@@ -1805,9 +1830,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         initialProj.effectMode = initialPreset.effect;
       }
     }
+    projectRef.current = initialProj;
     setProject(initialProj);
-    setHistory([initialProj]);
-    setHistoryIdx(0);
+    resetHistoryState(initialProj);
     setSelectedClipId(initialProj.videoClips[0]?.id || 'clip-main-1');
     setPlayhead(0);
     try {
@@ -2059,7 +2084,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             if (v && !firstClip.isFreezeFrame && !firstClip.reversed) {
               const entrySrc = firstClip.sourceStart;
               pendingSourceSeekRef.current = {time: entrySrc, autoplay: true};
-              if (getClipMediaId(firstClip) === PRIMARY_MEDIA_ID) {
+              const targetUrl = resolveClipVideoSrc(firstClip);
+              if (targetUrl && (v.currentSrc === targetUrl || v.src === targetUrl)) {
                 try {
                   v.currentTime = entrySrc;
                 } catch {
@@ -2115,11 +2141,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             time: mapped.sourceTime,
             autoplay: !nextMain.isFreezeFrame && !nextMain.reversed,
           };
+          const targetUrl = resolveClipVideoSrc(nextMain);
           if (
             v &&
             !nextMain.isFreezeFrame &&
             !nextMain.reversed &&
-            getClipMediaId(nextMain) === PRIMARY_MEDIA_ID
+            targetUrl &&
+            (v.currentSrc === targetUrl || v.src === targetUrl)
           ) {
             try {
               v.currentTime = mapped.sourceTime;
@@ -2144,28 +2172,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     project.effectMode,
   ]);
 
-  // Synchronize V2 Overlay/PiP <video> and Split-Screen Original Comparison <video>
+  // Synchronize Split-Screen Original Comparison <video> (PipLayerVideo owns V2-V5 sync)
   useEffect(() => {
-    const v2 = v2VideoRef.current;
-    if (v2 && activeV2Clip && trackVisibility.v2) {
-      const mappedV2 = timelineToSourceTime(project.videoClips, playhead, 1);
-      v2.playbackRate = Math.min(4, Math.max(0.25, activeV2Clip.speed));
-      if (Math.abs(v2.currentTime - mappedV2.sourceTime) > 0.22) {
-        try {
-          v2.currentTime = mappedV2.sourceTime;
-        } catch {
-          // Ignore seek before metadata ready
-        }
-      }
-      if (isPlaying && v2.paused) {
-        void v2.play().catch(() => {});
-      } else if (!isPlaying && !v2.paused) {
-        v2.pause();
-      }
-    } else if (v2 && !v2.paused) {
-      v2.pause();
-    }
-
     const cv = compareVideoRef.current;
     const mainV = videoRef.current;
     if (cv && mainV && splitCompareEnabled && !isInGap) {
@@ -2236,10 +2244,25 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         a.kind === 'voiceover' &&
         !a.muted &&
         playhead >= a.timelineStart &&
-        playhead <= a.timelineStart + Math.max(0.2, a.sourceEnd - a.sourceStart)
+        playhead <=
+          a.timelineStart + Math.max(0.2, (a.sourceEnd - a.sourceStart) / Math.max(0.25, a.playbackRate ?? 1))
     );
     const duckFactor = project.audioDucking && hasActiveVoiceover ? 0.55 : 1;
-    const effVol = (project.masterVolume / 100) * ((clip ? clip.volume : 100) / 100) * duckFactor;
+    let mainFadeGain = 1;
+    if (clip) {
+      const clipDur = Math.max(0.1, clipTimelineDuration(clip));
+      const localT = Math.max(0, playhead - clip.timelineStart);
+      const fadeIn = Math.max(0, clip.fadeInSec ?? 0);
+      const fadeOut = Math.max(0, clip.fadeOutSec ?? 0);
+      if (fadeIn > 0.01 && localT < fadeIn) {
+        mainFadeGain = Math.min(mainFadeGain, Math.max(0, localT / fadeIn));
+      }
+      if (fadeOut > 0.01 && localT > clipDur - fadeOut) {
+        mainFadeGain = Math.min(mainFadeGain, Math.max(0, (clipDur - localT) / fadeOut));
+      }
+    }
+    const effVol =
+      (project.masterVolume / 100) * ((clip ? clip.volume : 100) / 100) * duckFactor * mainFadeGain;
     v.playbackRate = Math.min(4, Math.max(0.25, effSpeed));
     v.muted = effMuted || effVol <= 0.005;
     v.volume = Math.min(1, Math.max(0, effVol));
@@ -2263,7 +2286,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         a.kind === 'voiceover' &&
         !a.muted &&
         playhead >= a.timelineStart &&
-        playhead <= a.timelineStart + Math.max(0.2, a.sourceEnd - a.sourceStart)
+        playhead <=
+          a.timelineStart + Math.max(0.2, (a.sourceEnd - a.sourceStart) / Math.max(0.25, a.playbackRate ?? 1))
     );
 
     for (const aClip of project.audioClips) {
@@ -2277,18 +2301,30 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         map.set(aClip.id, el);
       }
 
-      const clipDur = Math.max(0.2, aClip.sourceEnd - aClip.sourceStart);
+      const rate = Math.min(4, Math.max(0.25, aClip.playbackRate ?? 1));
+      const clipDur = Math.max(0.2, (aClip.sourceEnd - aClip.sourceStart) / rate);
+      const localT = Math.max(0, playhead - aClip.timelineStart);
       const inRange =
         playhead >= aClip.timelineStart && playhead < aClip.timelineStart + clipDur;
-      const targetTime = aClip.sourceStart + Math.max(0, playhead - aClip.timelineStart);
+      const targetTime = aClip.sourceStart + localT * rate;
+      el.playbackRate = rate;
 
       const duckMult =
         aClip.kind === 'music' && (project.audioDucking || aClip.ducking) && hasActiveVoiceover
           ? 0.45
           : 1;
+      let audFadeGain = 1;
+      const aFadeIn = Math.max(0, aClip.fadeInSec ?? 0);
+      const aFadeOut = Math.max(0, aClip.fadeOutSec ?? 0);
+      if (aFadeIn > 0.01 && localT < aFadeIn) {
+        audFadeGain = Math.min(audFadeGain, Math.max(0, localT / aFadeIn));
+      }
+      if (aFadeOut > 0.01 && localT > clipDur - aFadeOut) {
+        audFadeGain = Math.min(audFadeGain, Math.max(0, (clipDur - localT) / aFadeOut));
+      }
       const vol = Math.min(
         1,
-        Math.max(0, (project.masterVolume / 100) * (aClip.volume / 100) * duckMult)
+        Math.max(0, (project.masterVolume / 100) * (aClip.volume / 100) * duckMult * audFadeGain)
       );
       const isRowVisible = (aClip.trackRow ?? 0) === 0 ? trackVisibility.a1 : trackVisibility.a2;
       el.muted =
@@ -2345,6 +2381,25 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     };
   }, []);
 
+  const syncPlayheadFromLiveVideo = useCallback((): number => {
+    const v = videoRef.current;
+    if (!v || isSpecialClockActiveRef.current || isInGap) return playhead;
+    const clip =
+      activeTimelineClip ?? findMainVideoClipAtTime(projectRef.current.videoClips, playhead);
+    if (!clip || clip.isFreezeFrame || clip.reversed) return playhead;
+    const srcTime = v.currentTime;
+    if (!Number.isFinite(srcTime)) return playhead;
+    if (srcTime < clip.sourceStart - 0.1 || srcTime > clip.sourceEnd + 0.1) return playhead;
+    const speed = Math.max(0.25, clip.speed || 1);
+    const clampedSrc = Math.max(clip.sourceStart, Math.min(clip.sourceEnd, srcTime));
+    const liveTimelineTime = Math.min(
+      totalTimelineDur,
+      Math.max(0, clip.timelineStart + (clampedSrc - clip.sourceStart) / speed)
+    );
+    setPlayhead(liveTimelineTime);
+    return liveTimelineTime;
+  }, [playhead, isInGap, activeTimelineClip, totalTimelineDur]);
+
   const togglePlay = () => {
     const v = videoRef.current;
     if (!v) return;
@@ -2392,41 +2447,52 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       setIsPlaying(true);
     } else {
       v.pause();
+      syncPlayheadFromLiveVideo();
       setIsPlaying(false);
     }
   };
 
   const stepFrame = (deltaFrames: number) => {
     const v = videoRef.current;
-    if (v && !v.paused) {
-      v.pause();
-      setIsPlaying(false);
+    let basePlayhead = playhead;
+    if (v) {
+      if (!v.paused) {
+        v.pause();
+        setIsPlaying(false);
+      }
+      basePlayhead = syncPlayheadFromLiveVideo();
     }
     const frameDur = 1 / project.fps;
-    seekTimelineTo(playhead + deltaFrames * frameDur);
+    seekTimelineTo(basePlayhead + deltaFrames * frameDur);
   };
 
   const canUndo = historyIdx > 0;
   const canRedo = historyIdx >= 0 && historyIdx < history.length - 1;
 
   const handleUndo = () => {
-    if (!canUndo) return;
-    const nextIdx = historyIdx - 1;
-    const snap = history[nextIdx];
-    historyIdxRef.current = nextIdx;
+    const cur = historyStateRef.current;
+    if (cur.index <= 0) return;
+    const nextIdx = cur.index - 1;
+    const snap = cur.entries[nextIdx];
+    if (!snap) return;
+    const nextHist = {entries: cur.entries, index: nextIdx};
+    historyStateRef.current = nextHist;
     projectRef.current = snap;
-    setHistoryIdx(nextIdx);
+    setHistoryState(nextHist);
     setProject(snap);
     notifyStatus(tr('İşlem geri alındı.', 'Action undone.'));
   };
 
   const handleRedo = () => {
-    if (!canRedo) return;
-    const nextIdx = historyIdx + 1;
-    const snap = history[nextIdx];
-    historyIdxRef.current = nextIdx;
+    const cur = historyStateRef.current;
+    if (cur.index < 0 || cur.index >= cur.entries.length - 1) return;
+    const nextIdx = cur.index + 1;
+    const snap = cur.entries[nextIdx];
+    if (!snap) return;
+    const nextHist = {entries: cur.entries, index: nextIdx};
+    historyStateRef.current = nextHist;
     projectRef.current = snap;
-    setHistoryIdx(nextIdx);
+    setHistoryState(nextHist);
     setProject(snap);
     notifyStatus(tr('İşlem ileri alındı.', 'Action redone.'));
   };
@@ -2463,6 +2529,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         (project.mediaAssets || []).find((m) => m.id === mediaId)?.durationSec ||
         duration ||
         vc.sourceEnd;
+      const clipSpeed = Math.max(0.25, Math.min(4, vc.speed || 1));
+      const detachedSpanSec = Math.max(0.25, (vc.sourceEnd - vc.sourceStart) / clipSpeed);
       const detachedClip: TimelineAudioClip = {
         id: newId,
         label: `${tr('Video Sesi', 'Video Audio')} · ${vc.label}`,
@@ -2472,6 +2540,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         sourceEnd: vc.sourceEnd,
         sourceDurationSec: Math.max(assetDur, vc.sourceEnd),
         timelineStart: vc.timelineStart,
+        playbackRate: clipSpeed,
         volume: vc.volume,
         muted: vc.muted,
         fadeInSec: vc.fadeInSec,
@@ -2490,7 +2559,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           prev.audioClips,
           nextVideoClips,
           detachedClip.timelineStart,
-          detachedClip.timelineStart + Math.max(0.25, detachedClip.sourceEnd - detachedClip.sourceStart),
+          detachedClip.timelineStart + detachedSpanSec,
           0
         );
         return {
@@ -2515,9 +2584,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   );
 
   const handleSplitAtPlayhead = () => {
+    const splitPlayhead = syncPlayheadFromLiveVideo();
     // 1. Active Text Layer Split
     if (selectedLayerType === 'text') {
-      const res = splitTextClipAtPlayhead(project.textClips, selectedTextId, playhead, project.fps);
+      const res = splitTextClipAtPlayhead(project.textClips, selectedTextId, splitPlayhead, project.fps);
       if (!res.didSplit) {
         notifyStatus(
           tr(
@@ -2531,8 +2601,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       if (res.secondId) setSelectedTextId(res.secondId);
       notifyStatus(
         tr(
-          `Metin ${formatSmpteTimecode(playhead, project.fps)} karesinde ikiye bölündü.`,
-          `Text split at ${formatSmpteTimecode(playhead, project.fps)}.`
+          `Metin ${formatSmpteTimecode(splitPlayhead, project.fps)} karesinde ikiye bölündü.`,
+          `Text split at ${formatSmpteTimecode(splitPlayhead, project.fps)}.`
         )
       );
       return;
@@ -2547,7 +2617,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       if (targetAudioId && targetAudioId.startsWith('orig:')) {
         const v1Id = targetAudioId.slice(5);
         const vc = project.videoClips.find((c) => c.id === v1Id);
-        if (vc && playhead > vc.timelineStart + 0.25 && playhead < clipTimelineEnd(vc) - 0.25) {
+        if (vc && splitPlayhead > vc.timelineStart + 0.25 && splitPlayhead < clipTimelineEnd(vc) - 0.25) {
           const newId = `aud-detached-${Date.now().toString(36).slice(-5)}`;
           const mediaId = getClipMediaId(vc);
           const secAsset = mediaId === PRIMARY_MEDIA_ID ? undefined : getMediaAssetBlob(mediaId);
@@ -2566,7 +2636,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             (project.mediaAssets || []).find((m) => m.id === mediaId)?.durationSec ||
             duration ||
             vc.sourceEnd;
-          const spanSec = Math.max(0.25, vc.sourceEnd - vc.sourceStart);
+          const clipSpeed = Math.max(0.25, Math.min(4, vc.speed || 1));
+          const spanSec = Math.max(0.25, (vc.sourceEnd - vc.sourceStart) / clipSpeed);
           const detachedClip: TimelineAudioClip = {
             id: newId,
             label: `${tr('Video Sesi', 'Video Audio')} · ${vc.label}`,
@@ -2582,6 +2653,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             sourceEnd: vc.sourceEnd,
             sourceDurationSec: Math.max(assetDur, vc.sourceEnd),
             timelineStart: vc.timelineStart,
+            playbackRate: clipSpeed,
             volume: vc.volume,
             muted: vc.muted,
             fadeInSec: vc.fadeInSec,
@@ -2600,7 +2672,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         }
       }
 
-      const res = splitAudioClipAtPlayhead(workingAudioClips, targetAudioId, playhead, project.fps);
+      const res = splitAudioClipAtPlayhead(workingAudioClips, targetAudioId, splitPlayhead, project.fps);
       if (!res.didSplit) {
         notifyStatus(
           tr(
@@ -2621,8 +2693,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       if (res.secondId) setSelectedAudioId(res.secondId);
       notifyStatus(
         tr(
-          `Ses ${formatSmpteTimecode(playhead, project.fps)} karesinde ikiye bölündü.`,
-          `Audio split at ${formatSmpteTimecode(playhead, project.fps)}.`
+          `Ses ${formatSmpteTimecode(splitPlayhead, project.fps)} karesinde ikiye bölündü.`,
+          `Audio split at ${formatSmpteTimecode(splitPlayhead, project.fps)}.`
         )
       );
       return;
@@ -2632,7 +2704,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const res = splitVideoClipAtPlayhead(
       project.videoClips,
       selectedClip?.id || null,
-      playhead,
+      splitPlayhead,
       project.fps
     );
     if (!res.didSplit) {
@@ -2850,24 +2922,38 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               : (nextTargetClip.sourceStart - targetClip.sourceStart) / speed
           )
         : 0;
+    const isV1Main = !isClipPipOverlay(targetClip) && getClipTrackIndex(targetClip) === 0;
+    const v1Sorted = project.videoClips
+      .filter((c) => !isClipPipOverlay(c) && getClipTrackIndex(c) === 0)
+      .sort((a, b) => a.timelineStart - b.timelineStart);
+    const isLeadingV1Cut = side === 'left' && isV1Main && v1Sorted[0]?.id === targetClip.id;
+    const isTrailingV1Cut =
+      side === 'right' && isV1Main && v1Sorted[v1Sorted.length - 1]?.id === targetClip.id;
+    const shouldSyncAudio = isLeadingV1Cut || isTrailingV1Cut;
+
     const syncAudioForVideoTrim = (auds: TimelineAudioClip[]): TimelineAudioClip[] => {
+      if (!shouldSyncAudio) return auds;
       return auds
         .map((a) => {
           if (a.kind === 'original') return a;
-          const aLen = Math.max(0.25, a.sourceEnd - a.sourceStart);
+          const aRate = Math.max(0.25, a.playbackRate ?? 1);
+          const aLen = Math.max(0.25, (a.sourceEnd - a.sourceStart) / aRate);
           const aEnd = a.timelineStart + aLen;
           if (side === 'right') {
             if (a.timelineStart >= newVideoEnd - 0.05) return null;
             if (aEnd > newVideoEnd + 0.01) {
-              const nextEnd = Math.max(a.sourceStart + 0.25, a.sourceStart + (newVideoEnd - a.timelineStart));
+              const nextEnd = Math.max(
+                a.sourceStart + 0.25,
+                a.sourceStart + (newVideoEnd - a.timelineStart) * aRate
+              );
               return {...a, sourceEnd: snapToFrame(nextEnd, project.fps)};
             }
             return a;
           } else {
-            // Left trim: trim audio overlapping the cut point & shift with V1 leading ripple
+            // Left trim on leading V1 clip: trim audio overlapping the cut point & shift with V1 leading ripple
             if (aEnd <= playhead + 0.05) return null;
             if (a.timelineStart < playhead && aEnd > playhead) {
-              const cutAmt = playhead - a.timelineStart;
+              const cutAmt = (playhead - a.timelineStart) * aRate;
               const nextSrcStart = Math.min(a.sourceEnd - 0.25, a.sourceStart + cutAmt);
               const nextTlStart =
                 prevClipStart <= 0.001 ? 0 : snapToFrame(playhead, project.fps);
@@ -2895,9 +2981,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }));
     setSelectedClipId(targetClip.id);
     notifyStatus(
-      side === 'left'
-        ? tr('Video ve sesin imleçten solu kesildi.', 'Video & audio trimmed from left at playhead.')
-        : tr('Video ve sesin imleçten sağı kesildi.', 'Video & audio trimmed from right at playhead.')
+      shouldSyncAudio
+        ? side === 'left'
+          ? tr('Video ve sesin imleçten solu kesildi.', 'Video & audio trimmed from left at playhead.')
+          : tr('Video ve sesin imleçten sağı kesildi.', 'Video & audio trimmed from right at playhead.')
+        : side === 'left'
+          ? tr('Klibin imleçten solu kesildi.', 'Clip trimmed from left at playhead.')
+          : tr('Klibin imleçten sağı kesildi.', 'Clip trimmed from right at playhead.')
     );
   };
 
@@ -3298,10 +3388,43 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const url = URL.createObjectURL(f);
     audioObjectUrlsRef.current.add(url);
     const aud = document.createElement('audio');
-    aud.src = url;
+    let settled = false;
+    const cleanupFailed = (msg: string) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(loadTimer);
+      aud.src = '';
+      audioObjectUrlsRef.current.delete(url);
+      URL.revokeObjectURL(url);
+      preferredAudioRowRef.current = null;
+      notifyStatus(msg);
+    };
+    const loadTimer = window.setTimeout(() => {
+      cleanupFailed(
+        tr(
+          `"${f.name}" ses dosyası zaman aşımına uğradı veya okunamadı.`,
+          `Audio file "${f.name}" timed out or could not be decoded.`
+        )
+      );
+    }, 10000);
+    aud.addEventListener(
+      'error',
+      () => {
+        cleanupFailed(
+          tr(
+            `"${f.name}" desteklenmeyen veya bozuk bir ses dosyası.`,
+            `"${f.name}" is an unsupported or corrupted audio file.`
+          )
+        );
+      },
+      {once: true}
+    );
     aud.addEventListener(
       'loadedmetadata',
       () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(loadTimer);
         const dur = Number.isFinite(aud.duration) && aud.duration > 0 ? aud.duration : 15;
         const clipId = `aud-music-${Date.now()}`;
         registerAudioClipBlob(clipId, f, f.name);
@@ -3350,6 +3473,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       },
       {once: true}
     );
+    aud.src = url;
   };
 
   const handleToggleVoiceover = async () => {
@@ -3706,13 +3830,26 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
   };
 
+  const getClipSourceDurationBound = (c: TimelineVideoClip): number => {
+    const mid = getClipMediaId(c);
+    const assetDur = Number((project.mediaAssets || []).find((m) => m.id === mid)?.durationSec);
+    if (Number.isFinite(assetDur) && assetDur > 0) return assetDur;
+    if (mid === PRIMARY_MEDIA_ID && Number.isFinite(duration) && duration > 0) return duration;
+    return c.sourceEnd;
+  };
+
   const handleSlipSelectedClip = (deltaSec: number) => {
     if (!selectedClip) return;
     const span = selectedClip.sourceEnd - selectedClip.sourceStart;
-    const maxEnd = Math.max(selectedClip.sourceEnd, duration || selectedClip.sourceEnd);
-    const nextStart = Math.max(0, Math.min(maxEnd - span, selectedClip.sourceStart + deltaSec));
+    const assetMax = getClipSourceDurationBound(selectedClip);
+    const minStart = Math.max(0, selectedClip.lockedSourceStart ?? 0);
+    const maxEnd =
+      typeof selectedClip.lockedSourceEnd === 'number'
+        ? Math.min(assetMax, selectedClip.lockedSourceEnd)
+        : assetMax;
+    const nextStart = Math.max(minStart, Math.min(maxEnd - span, selectedClip.sourceStart + deltaSec));
     const nextEnd = nextStart + span;
-    if (Math.abs(nextStart - selectedClip.sourceStart) < 0.01) {
+    if (nextEnd > maxEnd + 0.001 || Math.abs(nextStart - selectedClip.sourceStart) < 0.01) {
       notifyStatus(tr('Klip kaynak sınırına ulaştı.', 'Clip reached source boundary.'));
       return;
     }
@@ -3742,9 +3879,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
     const cur = v1[idx];
     const next = v1[idx + 1];
+    const curAssetMax = getClipSourceDurationBound(cur);
+    const curMaxEnd =
+      typeof cur.lockedSourceEnd === 'number' ? Math.min(curAssetMax, cur.lockedSourceEnd) : curAssetMax;
+    const nextMinStart = Math.max(0, next.lockedSourceStart ?? 0);
     const curNewSourceEnd = cur.sourceEnd + deltaSec * (cur.speed || 1);
     const nextNewSourceStart = next.sourceStart + deltaSec * (next.speed || 1);
-    if (curNewSourceEnd - cur.sourceStart < 0.25 || next.sourceEnd - nextNewSourceStart < 0.25 || nextNewSourceStart < 0) {
+    if (
+      curNewSourceEnd - cur.sourceStart < 0.25 ||
+      curNewSourceEnd > curMaxEnd + 0.001 ||
+      next.sourceEnd - nextNewSourceStart < 0.25 ||
+      nextNewSourceStart < nextMinStart - 0.001
+    ) {
       notifyStatus(tr('Ek yeri daha fazla kaydırılamıyor.', 'Cannot roll edit point further.'));
       return;
     }
@@ -4246,10 +4392,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         if (draft && draft.state && Array.isArray(draft.state.videoClips) && draft.state.videoClips.length > 0) {
           draftRestoredRef.current = true;
           projectRef.current = draft.state;
-          historyIdxRef.current = 0;
           setProject(draft.state);
-          setHistory([draft.state]);
-          setHistoryIdx(0);
+          resetHistoryState(draft.state);
           setSelectedClipId(draft.state.videoClips[0]?.id || 'clip-main-1');
           setHasUnsavedChanges(true);
           notifyStatus(
@@ -4316,37 +4460,31 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
   };
 
-  const handleLoadProject = async (summary: SavedNleProjectSummary) => {
-    const loaded = await loadNleProjectIdb(summary.projectId);
-    const nextState = loaded?.state ?? summary.state;
-    // RELINK GUARD: the editor was opened with some [file] and its blob URL is the PRIMARY_MEDIA_ID
-    // source. Opening a saved project used to swap only the timeline state (clips still point at
-    // sourceStart/sourceEnd of the project's own video) while <video> kept playing the file the
-    // editor was launched with. When that file was shorter than the saved clips the seam branch
-    // (`srcTime >= sourceEnd - 0.035`) never fired and playback froze at the wrong video's end.
+  const applyLoadedProjectWithSource = (
+    nextState: NleProjectState,
+    sourceVideoBlob?: Blob | null,
+    fallbackName?: string
+  ) => {
     // Rebind the project's bundled source video to PRIMARY_MEDIA_ID so timeline time == element time.
-    if (loaded?.sourceVideoBlob && loaded.sourceVideoBlob.size > 0) {
+    if (sourceVideoBlob && sourceVideoBlob.size > 0) {
       const sourceName =
         nextState.sourceFileName ||
-        (loaded.sourceVideoBlob instanceof File ? loaded.sourceVideoBlob.name : `${summary.projectName}.mp4`);
-      registerMediaAssetBlob(PRIMARY_MEDIA_ID, loaded.sourceVideoBlob, sourceName);
-      // Export/snapshot must read THIS project's media. The App-level `files` still holds the file
-      // the editor was launched with, so without this the trim ranges of the project were applied to
-      // the wrong (usually shorter) video and every snapshot past that duration failed.
+        (sourceVideoBlob instanceof File
+          ? sourceVideoBlob.name
+          : `${fallbackName || nextState.projectName || 'project'}.mp4`);
+      registerMediaAssetBlob(PRIMARY_MEDIA_ID, sourceVideoBlob, sourceName);
       projectSourceFileRef.current =
-        loaded.sourceVideoBlob instanceof File
-          ? loaded.sourceVideoBlob
-          : new File([loaded.sourceVideoBlob], sourceName, {
-              type: loaded.sourceVideoBlob.type || 'video/mp4',
+        sourceVideoBlob instanceof File
+          ? sourceVideoBlob
+          : new File([sourceVideoBlob], sourceName, {
+              type: sourceVideoBlob.type || 'video/mp4',
             });
-      const nextUrl = URL.createObjectURL(loaded.sourceVideoBlob);
+      const nextUrl = URL.createObjectURL(sourceVideoBlob);
       const prevUrl = pendingRelinkSrcRef.current;
       pendingRelinkSrcRef.current = nextUrl;
       if (prevUrl && prevUrl !== nextUrl) URL.revokeObjectURL(prevUrl);
       setRelinkedVideoUrl(nextUrl);
       setIsProxyEnabled(false);
-      // A saved project restores its own V1/PiP assets; drop only stale blobs from the previous
-      // project while preserving every mediaId referenced by the newly loaded project.
       const keepIds = new Set<string>([
         ...(nextState.mediaAssets ?? []).map((m) => m.id),
         ...nextState.videoClips.map((c) => getClipMediaId(c)),
@@ -4356,22 +4494,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     skipNextDraftRestoreRef.current = true;
     setActiveDraftProjectKey(`proj:${nextState.projectId}`);
     projectRef.current = nextState;
-    historyIdxRef.current = 0;
     setProject(nextState);
-    setHistory([nextState]);
-    setHistoryIdx(0);
+    resetHistoryState(nextState);
     setHasUnsavedChanges(false);
     setSelectedClipId(nextState.videoClips[0]?.id || 'clip-main-1');
     setShowProjectsModal(false);
-    // The restored project's source often loads before its blob URL reaches <video>. That
-    // `loadedmetadata` ran while `initialImportedProject` was still null and rebuilt a fresh
-    // single-clip project from the launch file (Duration "00:00:24"), so the opened timeline existed
-    // only in state. Mark metadata as done and let the already-loaded element stand for the project
-    // source; handleLoadedMetadata only re-applies a pending seek from here on.
     hasInitializedMetadataRef.current = true;
     if (typeof nextState.videoClips[0]?.timelineStart === 'number') {
       setPlayhead(nextState.videoClips[0].timelineStart);
     }
+  };
+
+  const handleLoadProject = async (summary: SavedNleProjectSummary) => {
+    const loaded = await loadNleProjectIdb(summary.projectId);
+    const nextState = loaded?.state ?? summary.state;
+    applyLoadedProjectWithSource(nextState, loaded?.sourceVideoBlob, summary.projectName);
 
     // #3: Detect corrupted/short bundled source media (e.g. legacy 0.8s launch file saved over a 5s project)
     const maxClipSourceEnd = nextState.videoClips.reduce(
@@ -4444,13 +4581,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     setIsBusyPackage(true);
     try {
       const imported = await importMorphPackage(f);
-      setProject(imported.project);
-      setHistory([imported.project]);
-      setHistoryIdx(0);
-      setSelectedClipId(imported.project.videoClips[0]?.id || 'clip-main-1');
+      applyLoadedProjectWithSource(
+        imported.project,
+        imported.sourceVideoBlob,
+        imported.project.projectName
+      );
       const list = await listNleProjectsIdb();
       setSavedProjects(list);
-      setShowProjectsModal(false);
       notifyStatus(
         tr(
           `"${imported.project.projectName}" içe aktarıldı (${imported.restoredAudioCount} ses geri yüklendi).`,
@@ -4678,13 +4815,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const handleSaveCustomFilterPreset = () => {
     const idx = customColorPresets.length + 1;
     const defaultName = tr(`Stil #${idx}`, `Look #${idx}`);
-    const updated = saveCustomColorPreset(defaultName, project.colorGrading, 'custom');
+    const finalName = customLookNameInput.trim() || defaultName;
+    const updated = saveCustomColorPreset(finalName, project.colorGrading, 'custom');
     setCustomColorPresets(updated);
     setActiveCustomPresetId(updated[0]?.id ?? null);
+    setCustomLookNameInput('');
     notifyStatus(
       tr(
-        `"${defaultName}" özel renk stili kaydedildi.`,
-        `Saved custom color look "${defaultName}".`
+        `"${finalName}" özel renk stili kaydedildi.`,
+        `Saved custom color look "${finalName}".`
       )
     );
   };
@@ -4893,7 +5032,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const trackRect = track?.getBoundingClientRect();
     const trackWidthPx = Math.max(140, trackRect?.width || 320);
     const trackLeftPx = trackRect?.left ?? 0;
-    const dragCanvasDur = Math.max(4, canvasDuration);
+    const dragCanvasDur = Math.max(0.5, canvasDuration, totalTimelineDur);
     const startClientX = e.clientX;
     const startClientY = e.clientY;
     const initZoom = timelineZoom;
@@ -4933,6 +5072,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     let initSourceStart = 0;
     let initSourceEnd = duration || 10;
     let initSpeed = 1;
+    let initReversed = false;
     let initRow = 0;
     let maxSrcDur = Math.max(duration || 10, 1);
 
@@ -4944,6 +5084,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       initSourceStart = vc.sourceStart;
       initSourceEnd = vc.sourceEnd;
       initSpeed = Math.max(0.25, vc.speed || 1);
+      initReversed = Boolean(vc.reversed);
       initRow = getClipTrackIndex(vc);
       const mediaId = getClipMediaId(vc);
       const assetMeta = (project.mediaAssets || []).find((m) => m.id === mediaId);
@@ -5178,8 +5319,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           return;
         }
         const deltaSourceSec = deltaSec * initSpeed;
-        const targetSourceSec =
-          mode === 'trim-left'
+        const targetSourceSec = initReversed
+          ? mode === 'trim-left'
+            ? Math.max(initSourceStart + 0.25, Math.min(maxSrcDur, initSourceEnd - deltaSourceSec))
+            : Math.max(0, Math.min(initSourceEnd - 0.25, initSourceStart - deltaSourceSec))
+          : mode === 'trim-left'
             ? Math.max(0, Math.min(initSourceEnd - 0.25, initSourceStart + deltaSourceSec))
             : Math.max(initSourceStart + 0.25, Math.min(maxSrcDur, initSourceEnd + deltaSourceSec));
         applyDragProject((prev) => ({
@@ -5347,14 +5491,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           mode === 'trim-audio-left' ||
           mode === 'trim-audio-right');
       if (didMutate && mode !== 'playhead' && !isZoomSideDrag) {
-        setHasUnsavedChanges(true);
-        const latest = projectRef.current;
-        const baseIdx = historyIdxRef.current;
-        const nextHistory = [...history.slice(0, baseIdx + 1).slice(-35), latest];
-        const nextIdx = nextHistory.length - 1;
-        historyIdxRef.current = nextIdx;
-        setHistory(nextHistory);
-        setHistoryIdx(nextIdx);
+        commitDragSnapshot();
       }
     };
 
@@ -6097,6 +6234,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       playheadSec: String(
         timelineToSourceTime(project.videoClips, playhead).sourceTime.toFixed(3)
       ),
+      timelinePlayheadSec: String(playhead.toFixed(3)),
       splitSec: String(
         timelineToSourceTime(project.videoClips, playhead).sourceTime.toFixed(3)
       ),
@@ -6145,9 +6283,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       effect: project.effectMode,
       loopCount: String(project.loopCount),
       videoFadeSec: String(selectedClip?.fadeInSec ?? 0),
+      videoFadeInSec: String(selectedClip?.fadeInSec ?? 0),
+      videoFadeOutSec: String(selectedClip?.fadeOutSec ?? 0),
       mute: project.masterMuted || !trackVisibility.a1 ? '1' : '0',
       volume: String(project.masterVolume),
       audioFadeSec: String(selectedClip?.fadeInSec ?? 0),
+      audioFadeInSec: String(selectedClip?.fadeInSec ?? 0),
+      audioFadeOutSec: String(selectedClip?.fadeOutSec ?? 0),
       resolution: exp.resolution,
       quality: exp.qualityCrf,
       format: exp.format,
@@ -6160,12 +6302,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       audioClipsJson: JSON.stringify(effectiveAudioClips),
     };
     if (timedTextOverlays.length > 0) {
-      payload.textOverlaysJson = JSON.stringify(timedTextOverlays);
       if (action === 'snapshot') {
-        const atPlayhead = timedTextOverlays.find(
+        const activeAtPlayhead = timedTextOverlays.filter(
           (ov) => playhead >= ov.startSec && playhead <= ov.endSec
         );
-        if (atPlayhead) payload.overlayPng = atPlayhead.pngDataUrl;
+        if (activeAtPlayhead.length > 0) {
+          payload.textOverlaysJson = JSON.stringify(activeAtPlayhead);
+          payload.overlayPng = activeAtPlayhead[0].pngDataUrl;
+        }
+      } else {
+        payload.textOverlaysJson = JSON.stringify(timedTextOverlays);
       }
     }
     if (maskPng) {
@@ -6203,10 +6349,27 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
       const payload = buildPayload(action, wmPng || undefined);
       setShowExportConfirm(false);
+      let exportFile: File | undefined = projectSourceFileRef.current ?? undefined;
       if (action === 'snapshot') {
+        const mapped = timelineToSourceTime(project.videoClips, playhead, 0);
+        const snapClip = mapped.clip ?? activeTimelineClip ?? selectedClip;
+        if (snapClip) {
+          const snapMediaId = getClipMediaId(snapClip);
+          if (snapMediaId !== PRIMARY_MEDIA_ID) {
+            const secAsset = getMediaAssetBlob(snapMediaId);
+            if (secAsset?.blob) {
+              exportFile =
+                secAsset.blob instanceof File
+                  ? secAsset.blob
+                  : new File([secAsset.blob], secAsset.fileName || `${snapMediaId}.mp4`, {
+                      type: secAsset.blob.type || 'video/mp4',
+                    });
+            }
+          }
+        }
         notifyStatus(tr('Kare yakalanıyor…', 'Capturing frame…'));
       }
-      onExport(payload, projectSourceFileRef.current ?? undefined);
+      onExport(payload, exportFile);
     } finally {
       setIsPreparingExport(false);
     }
@@ -6418,9 +6581,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         key={realIdx}
                         type="button"
                         onClick={() => {
-                          historyIdxRef.current = realIdx;
+                          const nextHist = {entries: historyStateRef.current.entries, index: realIdx};
+                          historyStateRef.current = nextHist;
                           projectRef.current = snap;
-                          setHistoryIdx(realIdx);
+                          setHistoryState(nextHist);
                           setProject(snap);
                           notifyStatus(tr(`Geçmiş adım #${realIdx + 1} yüklendi.`, `Restored step #${realIdx + 1}.`));
                         }}
@@ -7000,7 +7164,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => onExport(buildPayload('extract_audio'))}
+                    onClick={() => void executeExport('extract_audio')}
                     className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent)] hover:border-[var(--accent)]"
                   >
                     <Download className="h-3 w-3" />
@@ -7009,62 +7173,131 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <NleSlider
-                  label={tr('Ses Seviyesi', 'Volume')}
-                  value={project.masterVolume}
-                  min={0}
-                  max={200}
-                  step={5}
-                  defaultValue={100}
-                  valueText={`${project.masterVolume}%`}
-                  onChange={(val) =>
-                    commitProject((prev) => ({
-                      ...prev,
-                      masterVolume: val,
-                      masterMuted: val === 0,
-                    }))
-                  }
-                />
+              {(() => {
+                const activeExtAudio =
+                  selectedLayerType === 'audio' && selectedAudioId
+                    ? project.audioClips.find(
+                        (a) => a.id === selectedAudioId && a.kind !== 'original'
+                      ) ?? null
+                    : null;
+                return (
+                  <div className="space-y-2">
+                    {activeExtAudio && (
+                      <div className="flex items-center justify-between rounded-lg border border-sky-400/25 bg-sky-500/10 px-2.5 py-1 text-[10.5px] font-bold text-sky-300">
+                        <span className="truncate">
+                          {tr('Düzenlenen Ses Kartı:', 'Editing Audio Clip:')} A
+                          {(activeExtAudio.trackRow ?? 1) + 1} · {activeExtAudio.label}
+                        </span>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <NleSlider
+                        label={
+                          activeExtAudio
+                            ? tr('Kart Ses Seviyesi', 'Clip Volume')
+                            : tr('Ses Seviyesi', 'Volume')
+                        }
+                        value={activeExtAudio ? activeExtAudio.volume : project.masterVolume}
+                        min={0}
+                        max={200}
+                        step={5}
+                        defaultValue={100}
+                        valueText={`${activeExtAudio ? activeExtAudio.volume : project.masterVolume}%`}
+                        onChange={(val) => {
+                          if (activeExtAudio) {
+                            commitProject((prev) => ({
+                              ...prev,
+                              audioClips: prev.audioClips.map((a) =>
+                                a.id === activeExtAudio.id
+                                  ? {...a, volume: val, muted: val === 0}
+                                  : a
+                              ),
+                            }));
+                            return;
+                          }
+                          commitProject((prev) => ({
+                            ...prev,
+                            masterVolume: val,
+                            masterMuted: val === 0,
+                          }));
+                        }}
+                      />
 
-                <NleSlider
-                  label="Fade In"
-                  value={selectedClip?.fadeInSec ?? 0}
-                  min={0}
-                  max={4}
-                  step={0.2}
-                  defaultValue={0}
-                  valueText={`${(selectedClip?.fadeInSec ?? 0).toFixed(1)}s`}
-                  onChange={(val) => {
-                    if (!selectedClip) return;
-                    commitProject((prev) => ({
-                      ...prev,
-                      videoClips: prev.videoClips.map((c) =>
-                        c.id === selectedClip.id ? {...c, fadeInSec: val} : c
-                      ),
-                    }));
-                  }}
-                />
+                      <NleSlider
+                        label="Fade In"
+                        value={
+                          activeExtAudio
+                            ? activeExtAudio.fadeInSec ?? 0
+                            : selectedClip?.fadeInSec ?? 0
+                        }
+                        min={0}
+                        max={4}
+                        step={0.2}
+                        defaultValue={0}
+                        valueText={`${(
+                          activeExtAudio
+                            ? activeExtAudio.fadeInSec ?? 0
+                            : selectedClip?.fadeInSec ?? 0
+                        ).toFixed(1)}s`}
+                        onChange={(val) => {
+                          if (activeExtAudio) {
+                            commitProject((prev) => ({
+                              ...prev,
+                              audioClips: prev.audioClips.map((a) =>
+                                a.id === activeExtAudio.id ? {...a, fadeInSec: val} : a
+                              ),
+                            }));
+                            return;
+                          }
+                          if (!selectedClip) return;
+                          commitProject((prev) => ({
+                            ...prev,
+                            videoClips: prev.videoClips.map((c) =>
+                              c.id === selectedClip.id ? {...c, fadeInSec: val} : c
+                            ),
+                          }));
+                        }}
+                      />
 
-                <NleSlider
-                  label="Fade Out"
-                  value={selectedClip?.fadeOutSec ?? 0}
-                  min={0}
-                  max={4}
-                  step={0.2}
-                  defaultValue={0}
-                  valueText={`${(selectedClip?.fadeOutSec ?? 0).toFixed(1)}s`}
-                  onChange={(val) => {
-                    if (!selectedClip) return;
-                    commitProject((prev) => ({
-                      ...prev,
-                      videoClips: prev.videoClips.map((c) =>
-                        c.id === selectedClip.id ? {...c, fadeOutSec: val} : c
-                      ),
-                    }));
-                  }}
-                />
-              </div>
+                      <NleSlider
+                        label="Fade Out"
+                        value={
+                          activeExtAudio
+                            ? activeExtAudio.fadeOutSec ?? 0
+                            : selectedClip?.fadeOutSec ?? 0
+                        }
+                        min={0}
+                        max={4}
+                        step={0.2}
+                        defaultValue={0}
+                        valueText={`${(
+                          activeExtAudio
+                            ? activeExtAudio.fadeOutSec ?? 0
+                            : selectedClip?.fadeOutSec ?? 0
+                        ).toFixed(1)}s`}
+                        onChange={(val) => {
+                          if (activeExtAudio) {
+                            commitProject((prev) => ({
+                              ...prev,
+                              audioClips: prev.audioClips.map((a) =>
+                                a.id === activeExtAudio.id ? {...a, fadeOutSec: val} : a
+                              ),
+                            }));
+                            return;
+                          }
+                          if (!selectedClip) return;
+                          commitProject((prev) => ({
+                            ...prev,
+                            videoClips: prev.videoClips.map((c) =>
+                              c.id === selectedClip.id ? {...c, fadeOutSec: val} : c
+                            ),
+                          }));
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <button
@@ -7559,14 +7792,30 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     <Upload className="h-3 w-3" />
                     <span>.CUBE LUT</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveCustomFilterPreset}
-                    className="flex min-h-[28px] items-center gap-1 rounded-md border border-[#61C995]/45 bg-[#61C995]/12 px-2 py-1 text-[10px] font-bold text-[#61C995] hover:bg-[#61C995]/20"
-                  >
-                    <Save className="h-3 w-3" />
-                    <span>{tr('Stil Kaydet', 'Save Look')}</span>
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={customLookNameInput}
+                      onChange={(e) => setCustomLookNameInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveCustomFilterPreset();
+                        }
+                      }}
+                      placeholder={tr('Stil adı…', 'Look name…')}
+                      aria-label={tr('Özel renk stili adı', 'Custom color look name')}
+                      className="min-h-[28px] w-24 rounded-md border border-[var(--line)] bg-[var(--inset)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[#61C995] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveCustomFilterPreset}
+                      className="flex min-h-[28px] items-center gap-1 rounded-md border border-[#61C995]/45 bg-[#61C995]/12 px-2 py-1 text-[10px] font-bold text-[#61C995] hover:bg-[#61C995]/20"
+                    >
+                      <Save className="h-3 w-3" />
+                      <span>{tr('Stil Kaydet', 'Save Look')}</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setSplitCompareEnabled((s) => !s)}
@@ -8020,6 +8269,152 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     </select>
                   </div>
 
+                  {/* Text Alignment + Start/Duration Stepper Controls */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div className="flex items-center justify-between gap-1.5 rounded-lg border border-white/[0.06] bg-[var(--inset)] px-2 py-1">
+                      <span className="text-[10px] font-bold text-[var(--muted)]">
+                        {tr('Hizala', 'Align')}
+                      </span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['left', 'center', 'right'] as const).map((al) => (
+                          <button
+                            key={al}
+                            type="button"
+                            onClick={() =>
+                              commitProject((prev) => ({
+                                ...prev,
+                                textClips: prev.textClips.map((tItem) =>
+                                  tItem.id === selectedTextClip.id ? {...tItem, align: al} : tItem
+                                ),
+                              }))
+                            }
+                            className={`min-h-[28px] rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                              selectedTextClip.align === al
+                                ? 'morph-accent-solid border-transparent'
+                                : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                            }`}
+                          >
+                            {al === 'left'
+                              ? tr('Sol', 'Left')
+                              : al === 'center'
+                                ? tr('Orta', 'Mid')
+                                : tr('Sağ', 'Right')}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1.5 rounded-lg border border-white/[0.06] bg-[var(--inset)] px-2 py-1">
+                      <span className="text-[10px] font-bold text-[var(--muted)]">
+                        {tr('Başlangıç', 'Start')}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            commitProject((prev) => ({
+                              ...prev,
+                              textClips: prev.textClips.map((tItem) =>
+                                tItem.id === selectedTextClip.id
+                                  ? {
+                                      ...tItem,
+                                      timelineStart: Math.max(
+                                        0,
+                                        Number((tItem.timelineStart - 0.25).toFixed(2))
+                                      ),
+                                    }
+                                  : tItem
+                              ),
+                            }))
+                          }
+                          className="font-mono-num min-h-[28px] rounded bg-white/[0.08] px-2 text-[10px] font-bold text-white hover:bg-white/[0.16]"
+                        >
+                          -0.25s
+                        </button>
+                        <span className="font-mono-num min-w-[38px] text-center text-[10.5px] font-bold text-white/90">
+                          {selectedTextClip.timelineStart.toFixed(2)}s
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            commitProject((prev) => ({
+                              ...prev,
+                              textClips: prev.textClips.map((tItem) =>
+                                tItem.id === selectedTextClip.id
+                                  ? {
+                                      ...tItem,
+                                      timelineStart: Math.min(
+                                        Math.max(0, totalTimelineDur - 0.25),
+                                        Number((tItem.timelineStart + 0.25).toFixed(2))
+                                      ),
+                                    }
+                                  : tItem
+                              ),
+                            }))
+                          }
+                          className="font-mono-num min-h-[28px] rounded bg-white/[0.08] px-2 text-[10px] font-bold text-white hover:bg-white/[0.16]"
+                        >
+                          +0.25s
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1.5 rounded-lg border border-white/[0.06] bg-[var(--inset)] px-2 py-1">
+                      <span className="text-[10px] font-bold text-[var(--muted)]">
+                        {tr('Süre', 'Duration')}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            commitProject((prev) => ({
+                              ...prev,
+                              textClips: prev.textClips.map((tItem) =>
+                                tItem.id === selectedTextClip.id
+                                  ? {
+                                      ...tItem,
+                                      durationSec: Math.max(
+                                        0.25,
+                                        Number((tItem.durationSec - 0.25).toFixed(2))
+                                      ),
+                                    }
+                                  : tItem
+                              ),
+                            }))
+                          }
+                          className="font-mono-num min-h-[28px] rounded bg-white/[0.08] px-2 text-[10px] font-bold text-white hover:bg-white/[0.16]"
+                        >
+                          -0.25s
+                        </button>
+                        <span className="font-mono-num min-w-[38px] text-center text-[10.5px] font-bold text-white/90">
+                          {selectedTextClip.durationSec.toFixed(2)}s
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            commitProject((prev) => ({
+                              ...prev,
+                              textClips: prev.textClips.map((tItem) =>
+                                tItem.id === selectedTextClip.id
+                                  ? {
+                                      ...tItem,
+                                      durationSec: Math.min(
+                                        Math.max(0.5, totalTimelineDur),
+                                        Number((tItem.durationSec + 0.25).toFixed(2))
+                                      ),
+                                    }
+                                  : tItem
+                              ),
+                            }))
+                          }
+                          className="font-mono-num min-h-[28px] rounded bg-white/[0.08] px-2 text-[10px] font-bold text-white hover:bg-white/[0.16]"
+                        >
+                          +0.25s
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Free Text Positioning Toggle & Coordinate Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[var(--inset)] px-2.5 py-1.5">
                     <div className="flex items-center gap-2">
@@ -8377,12 +8772,38 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     type="button"
                     onClick={() => {
                       if (!selectedClip) return;
-                      commitProject((prev) => ({
-                        ...prev,
-                        videoClips: prev.videoClips.map((c) =>
-                          c.id === selectedClip.id ? {...c, speed: s} : c
-                        ),
-                      }));
+                      commitProject((prev) => {
+                        const target = prev.videoClips.find((c) => c.id === selectedClip.id);
+                        if (!target) return prev;
+                        const oldDur = clipTimelineDuration(target);
+                        const newDur = Math.max(
+                          0.15,
+                          (target.sourceEnd - target.sourceStart) / Math.max(0.25, s)
+                        );
+                        const deltaDur = newDur - oldDur;
+                        const targetTrack = getClipTrackIndex(target);
+                        const targetEnd = target.timelineStart + oldDur;
+                        return {
+                          ...prev,
+                          videoClips: prev.videoClips.map((c) => {
+                            if (c.id === target.id) return {...c, speed: s};
+                            if (
+                              Math.abs(deltaDur) > 0.001 &&
+                              getClipTrackIndex(c) === targetTrack &&
+                              c.timelineStart >= targetEnd - 0.05
+                            ) {
+                              return {
+                                ...c,
+                                timelineStart: Math.max(
+                                  0,
+                                  snapToFrame(c.timelineStart + deltaDur, prev.fps)
+                                ),
+                              };
+                            }
+                            return c;
+                          }),
+                        };
+                      });
                     }}
                     className={`font-mono-num rounded-lg border py-1.5 text-xs font-bold transition-colors ${
                       (selectedClip?.speed ?? 1) === s
@@ -8413,9 +8834,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       commitProject((prev) => ({
                         ...prev,
                         effectMode: ef.id,
-                        videoClips: prev.videoClips.map((c) =>
-                          c.id === selectedClip?.id ? {...c, reversed: ef.id === 'reverse'} : c
-                        ),
+                        videoClips: prev.videoClips.map((c) => ({
+                          ...c,
+                          reversed: ef.id === 'reverse',
+                        })),
                       }))
                     }
                     className={`rounded-lg border py-2 text-xs font-bold transition-colors ${
@@ -8428,6 +8850,35 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   </button>
                 ))}
               </div>
+
+              {project.effectMode === 'loop' && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[var(--inset)] px-2.5 py-1.5">
+                  <span className="text-[11px] font-bold text-[var(--muted)]">
+                    {tr('Döngü Tekrar Sayısı', 'Loop Repeat Count')}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {([2, 3, 4] as const).map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() =>
+                          commitProject((prev) => ({
+                            ...prev,
+                            loopCount: cnt,
+                          }))
+                        }
+                        className={`font-mono-num min-h-[30px] rounded-md border px-2.5 text-[11px] font-bold transition-colors ${
+                          project.loopCount === cnt
+                            ? 'morph-accent-solid border-transparent'
+                            : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
+                        {cnt}×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Visual Mask & VFX Preview Cards */}
               <div className="pt-1">
@@ -8616,7 +9067,29 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     step={2}
                     defaultValue={0}
                     valueText={`${kfPosX > 0 ? '+' : ''}${kfPosX}%`}
-                    onChange={setKfPosX}
+                    onChange={(val) => {
+                      setKfPosX(val);
+                      if (!selectedClip) return;
+                      const rel = Math.max(0, playhead - selectedClip.timelineStart);
+                      const existing = selectedClip.keyframes.find(
+                        (kf) => Math.abs(kf.timeOffsetSec - rel) <= 0.15
+                      );
+                      if (existing) {
+                        commitProject((prev) => ({
+                          ...prev,
+                          videoClips: prev.videoClips.map((c) =>
+                            c.id === selectedClip.id
+                              ? {
+                                  ...c,
+                                  keyframes: c.keyframes.map((k) =>
+                                    k.id === existing.id ? {...k, posX: val} : k
+                                  ),
+                                }
+                              : c
+                          ),
+                        }));
+                      }
+                    }}
                   />
                   <NleSlider
                     label={tr('Konum Y', 'Pos Y')}
@@ -8626,7 +9099,29 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     step={2}
                     defaultValue={0}
                     valueText={`${kfPosY > 0 ? '+' : ''}${kfPosY}%`}
-                    onChange={setKfPosY}
+                    onChange={(val) => {
+                      setKfPosY(val);
+                      if (!selectedClip) return;
+                      const rel = Math.max(0, playhead - selectedClip.timelineStart);
+                      const existing = selectedClip.keyframes.find(
+                        (kf) => Math.abs(kf.timeOffsetSec - rel) <= 0.15
+                      );
+                      if (existing) {
+                        commitProject((prev) => ({
+                          ...prev,
+                          videoClips: prev.videoClips.map((c) =>
+                            c.id === selectedClip.id
+                              ? {
+                                  ...c,
+                                  keyframes: c.keyframes.map((k) =>
+                                    k.id === existing.id ? {...k, posY: val} : k
+                                  ),
+                                }
+                              : c
+                          ),
+                        }));
+                      }
+                    }}
                   />
                   <NleSlider
                     label={tr('Eğim / Döndür', 'Tilt / Rot')}
@@ -8636,7 +9131,29 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     step={5}
                     defaultValue={0}
                     valueText={`${kfRotation}°`}
-                    onChange={setKfRotation}
+                    onChange={(val) => {
+                      setKfRotation(val);
+                      if (!selectedClip) return;
+                      const rel = Math.max(0, playhead - selectedClip.timelineStart);
+                      const existing = selectedClip.keyframes.find(
+                        (kf) => Math.abs(kf.timeOffsetSec - rel) <= 0.15
+                      );
+                      if (existing) {
+                        commitProject((prev) => ({
+                          ...prev,
+                          videoClips: prev.videoClips.map((c) =>
+                            c.id === selectedClip.id
+                              ? {
+                                  ...c,
+                                  keyframes: c.keyframes.map((k) =>
+                                    k.id === existing.id ? {...k, rotation: val} : k
+                                  ),
+                                }
+                              : c
+                          ),
+                        }));
+                      }
+                    }}
                   />
                 </div>
 
@@ -8693,7 +9210,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         key={mp.id}
                         type="button"
                         onClick={() => {
-                          const clipDur = Math.max(0.8, selectedClip.sourceEnd - selectedClip.sourceStart);
+                          const clipDur = Math.max(0.8, clipTimelineDuration(selectedClip));
                           const kfs = mp.build(clipDur);
                           commitProject((prev) => ({
                             ...prev,
@@ -9172,6 +9689,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     <div className="rounded-lg border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-[11px] font-bold text-[var(--muted)]">
                       GIF (Palette)
                     </div>
+                  ) : project.exportSettings.format === 'webm' ? (
+                    <div className="rounded-lg border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-[11px] font-bold text-[var(--muted)]">
+                      VP8 (WebM)
+                    </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-1.5">
                       {(
@@ -9219,7 +9740,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
                 <button
                   type="button"
-                  disabled={isPreparingExport}
+                  disabled={isPreparingExport || project.videoClips.length === 0}
                   onClick={() => void executeExport('export')}
                   className="morph-accent-btn flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-extrabold shadow-md transition-transform active:scale-[0.98] disabled:opacity-60"
                 >
@@ -9402,6 +9923,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     <PreviewMonitor
       isTr={isTr}
       project={project}
+      videoMeta={videoMeta}
       videoRef={videoRef}
       v2VideoRef={v2VideoRef}
       compareVideoRef={compareVideoRef}
@@ -9467,6 +9989,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       onSetPlaying={(playing) => {
         if (!playing && (suppressVideoPauseRef.current || isSpecialClockActiveRef.current)) {
           return;
+        }
+        if (!playing) {
+          syncPlayheadFromLiveVideo();
         }
         setIsPlaying(playing);
       }}
@@ -10193,6 +10718,26 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         onOpenTransition={() => {
           if (popupVideoClip) setSeamTransition({type: 'video', id: popupVideoClip.id});
         }}
+        onReorderLeft={
+          popupVideoClip
+            ? () => {
+                commitProject((prev) => ({
+                  ...prev,
+                  videoClips: reorderClipByStep(prev.videoClips, popupVideoClip.id, -1, prev.fps),
+                }));
+              }
+            : undefined
+        }
+        onReorderRight={
+          popupVideoClip
+            ? () => {
+                commitProject((prev) => ({
+                  ...prev,
+                  videoClips: reorderClipByStep(prev.videoClips, popupVideoClip.id, 1, prev.fps),
+                }));
+              }
+            : undefined
+        }
         onDeleteKeepGap={handleNormalDelete}
         onRippleDelete={handleRippleDelete}
       />
@@ -10267,9 +10812,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
       {/* Safe Unsaved-Changes Exit Confirmation Dialog */}
       {showUnsavedExitDialog && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center overflow-y-auto bg-black/75 p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ve-unsaved-exit-title"
+          className="fixed inset-0 z-[130] flex items-center justify-center overflow-y-auto bg-black/75 p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] backdrop-blur-sm"
+        >
           <div className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#141418] p-4 shadow-2xl">
-            <h3 className="text-sm font-extrabold text-white">
+            <h3 id="ve-unsaved-exit-title" className="text-sm font-extrabold text-white">
               {tr('Kaydedilmemiş Değişiklikler Var', 'Unsaved Changes')}
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed text-white/65">

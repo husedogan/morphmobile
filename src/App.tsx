@@ -296,6 +296,8 @@ export default function App() {
   const draftHydratedRef = useRef(false);
   const [library, setLibrary] = useState<ExportItem[]>([]);
   const [job, setJob] = useState<JobState>({status: 'idle'});
+  const [activeVideoStudioJob, setActiveVideoStudioJob] = useState(false);
+  const videoStudioAutoExpandRef = useRef(false);
   const [jobOverlayExpanded, setJobOverlayExpanded] = useState(false);
   const [collapseJobSignal, setCollapseJobSignal] = useState(0);
   const [expandJobSignal, setExpandJobSignal] = useState(0);
@@ -348,6 +350,22 @@ export default function App() {
   const [isLandscapeFixedWheel, setIsLandscapeFixedWheel] = useState<boolean>(() =>
     isLandscapeFixedWheelViewport()
   );
+
+  // Auto-expand JobOverlay once when a VideoEditor (video_studio) export starts so progress + Cancel
+  // are always visible above the z-[70] fullscreen VideoEditor even with expJobFloatingDefault: false.
+  useEffect(() => {
+    if (!activeVideoStudioJob || job.status !== 'running') {
+      videoStudioAutoExpandRef.current = false;
+      if (activeVideoStudioJob && job.status !== 'running') {
+        setActiveVideoStudioJob(false);
+      }
+      return;
+    }
+    if (!videoStudioAutoExpandRef.current) {
+      videoStudioAutoExpandRef.current = true;
+      setExpandJobSignal((n) => n + 1);
+    }
+  }, [activeVideoStudioJob, job.status]);
 
   useEffect(() => {
     const syncWheelAnchor = () => {
@@ -1333,6 +1351,7 @@ export default function App() {
       activeLinkJobRequestRef.current = null;
       jobPausedRef.current = false;
       setJobPaused(false);
+      setActiveVideoStudioJob(false);
       setAltBarDoneResult(null);
       const ctrl = new AbortController();
       abortRef.current = ctrl;
@@ -1451,24 +1470,26 @@ export default function App() {
   const handleRunServer = useCallback(
     async (tool: ServerToolDef, options: Record<string, string>, sourceFile?: File) => {
       const title = lang === 'tr' ? tool.titleTr : tool.titleEn;
+      const isVideoStudio = tool.id === 'video_studio';
       abortRef.current?.abort();
       activeLinkJobRequestRef.current = null;
       jobPausedRef.current = false;
       setJobPaused(false);
       setAltBarDoneResult(null);
+      setActiveVideoStudioJob(isVideoStudio);
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       setJob({
         status: 'running',
         title,
         progress: 0.05,
-        step: serverReady ? t('Uploading', lang) : t('Working', lang),
+        step: serverReady && !isVideoStudio ? t('Uploading', lang) : t('Working', lang),
         canCancel: true,
       });
 
       let transientPicked: PickedFile | null = null;
       try {
-        if (serverReady && tool.id !== 'video_studio') {
+        if (serverReady && !isVideoStudio) {
           const jobId = await submitServerJob(
             prefs.serverUrl,
             prefs.serverToken,
@@ -1482,14 +1503,13 @@ export default function App() {
           return;
         }
 
-        const effectiveOptions =
-          tool.id === 'video_studio'
-            ? {
-                ...options,
-                expExportPipAudio: prefs.expExportPipAudio === false ? '0' : '1',
-                expExportOverlapNormalVideo: prefs.expExportOverlapNormalVideo === false ? '0' : '1',
-              }
-            : options;
+        const effectiveOptions = isVideoStudio
+          ? {
+              ...options,
+              expExportPipAudio: prefs.expExportPipAudio === false ? '0' : '1',
+              expExportOverlapNormalVideo: prefs.expExportOverlapNormalVideo === false ? '0' : '1',
+            }
+          : options;
 
         transientPicked = sourceFile ? buildPickedFile(sourceFile) : null;
         const result = await runEmbeddedMediaTool(
@@ -1516,12 +1536,15 @@ export default function App() {
           );
         }
         prependLibraryItems(result.items);
-        if (tool.id === 'video_studio' && options.action === 'snapshot') {
+        if (isVideoStudio && options.action === 'snapshot') {
           showToast(
             lang === 'tr' ? 'Kare yakalandı · Kitaplıkta' : 'Frame captured · In library'
           );
         }
-        if (!prefs.expJobFloatingDefault && toolModeRef.current) {
+        if (isVideoStudio) {
+          setAltBarDoneResult(null);
+          setJob({status: 'done', result});
+        } else if (!prefs.expJobFloatingDefault && toolModeRef.current) {
           setJob({status: 'idle'});
           setAltBarDoneResult(result);
         } else {
@@ -1538,6 +1561,9 @@ export default function App() {
           message: errorText(err, t('ProcessFailed', lang)),
         });
       } finally {
+        if (abortRef.current === ctrl) {
+          setActiveVideoStudioJob(false);
+        }
         if (transientPicked?.previewUrl) {
           URL.revokeObjectURL(transientPicked.previewUrl);
         }
@@ -1602,6 +1628,7 @@ export default function App() {
       } else {
         jobPausedRef.current = false;
         setJobPaused(false);
+        setActiveVideoStudioJob(false);
         setAltBarDoneResult(null);
         activeLinkJobRequestRef.current = {url, options};
         abortRef.current?.abort();
@@ -2092,6 +2119,7 @@ export default function App() {
   const handleCancelJob = useCallback(() => {
     jobPausedRef.current = false;
     setJobPaused(false);
+    setActiveVideoStudioJob(false);
     activeLinkJobRequestRef.current = null;
     abortRef.current?.abort();
     handleCancelQueueDownloads();
@@ -4384,7 +4412,7 @@ export default function App() {
       <JobOverlay
         job={job}
         lang={lang}
-        floatingDefault={prefs.expJobFloatingDefault === true}
+        floatingDefault={prefs.expJobFloatingDefault === true || activeVideoStudioJob}
         detailedMetrics={Boolean(prefs.expJobDetailedMetrics)}
         detailLevel={prefs.expJobDetailLevel}
         technicalUnlocked={Boolean(prefs.devJobTechnicalMode)}

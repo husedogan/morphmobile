@@ -52,7 +52,16 @@ import {
   Zap,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
-import {DevColorVisionMode, Prefs} from '../data/models';
+import {
+  AudioEffectModelId,
+  DevColorVisionMode,
+  DownloadShieldKey,
+  Prefs,
+  WheelConfigPrefs,
+  WheelDisplayMode,
+  clampVideoEditorSizing,
+  normalizeWheelMenuStyle,
+} from '../data/models';
 import {clearFilmstripCache, getFilmstripCacheStats} from '../engine/filmstripEngine';
 import {DEFAULT_PREFS} from '../engine/libraryDb';
 import {isNativeApp, probeNativeFfmpegAvailable, saveOrDownloadBlob} from '../engine/nativeBridge';
@@ -276,32 +285,506 @@ function validateImportedPrefsPatch(raw: unknown): Partial<Prefs> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
   const patch: Partial<Prefs> = {};
+  const setField = <K extends keyof Prefs>(key: K, val: Prefs[K]) => {
+    (patch as Record<string, unknown>)[key] = val;
+  };
+
   const boolKeys: Array<keyof Prefs> = [
-    'devPerfHud',
-    'devCloudEasterEggEnabled',
+    'simpleMode',
+    'showQuickWheel',
     'reducedMotion',
     'hapticsEnabled',
+    'showIntegratedEngines',
     'showToolLabels',
     'downloadWifiOnly',
     'autoFallbackEngine',
-    'expDedicatedStorageTab',
-    'expUiSounds',
-    'expAmbientAurora',
-    'expTerminal',
+    'quickEnginePicker',
+    'devCloudEasterEggEnabled',
+    'devOledBlack',
+    'devPerfHud',
+    'devLayoutWireframe',
+    'devTouchHitboxOverlay',
+    'devPixelGrid',
+    'devCrtScanlines',
+    'devRtlMirror',
+    'devJobTechnicalMode',
+    'expSpinningGear',
     'expWheelBurnEffect',
     'expWheelSpinEnabled',
-    'devJobTechnicalMode',
-    'simpleMode',
+    'expArmadilloReel',
+    'expArmadilloHideOnFullPreview',
+    'expArmadilloHideOnPlay',
+    'expVideoMobileGridInHeader',
+    'expVideoMobileMuteInTransport',
+    'expVideoExtraTimecodes',
+    'expWheelCenterHoldCustomize',
+    'expTouchTooltips',
+    'expLegacySliders',
+    'expAltLauncher',
+    'expAltLauncherForMain',
+    'expAltLauncherForMenus',
+    'expAltLauncherForVideo',
+    'expAltLauncherLabelsEnabled',
+    'expAltLauncherShowDesc',
+    'expAmbientAurora',
+    'expTerminal',
+    'expUiSounds',
+    'expBottomNavSettings',
+    'expDlSmartDetect',
+    'expDlQualitySheet',
+    'expDlErrorAdvisor',
+    'expJobFloatingDefault',
+    'expSettingsSearch',
+    'expJobDetailedMetrics',
+    'expProDownloader',
+    'expDlShowQueueTab',
+    'expDlShowSnifferTab',
+    'expDlShowStudioHandoff',
+    'expDlShowEngineBar',
+    'expDlShowSpeedAndFolder',
+    'expDlShowTrimTool',
+    'expDlShowSponsorBlock',
+    'expDlShowSubtitlesAndCookie',
+    'expDlShowSupportedIcons',
+    'expDlShowHistoryBtn',
+    'expSnifferIframeFollow',
+    'expSnifferCustomHeaders',
+    'expSnifferNativeFetch',
+    'expSnifferHlsMux',
+    'expSnifferInAppBrowser',
+    'expSnifferSizeProbe',
+    'expSnifferMiniPreview',
+    'expSnifferKeepResults',
+    'expSnifferShowUaToggle',
+    'expSnifferShowCurlTool',
+    'expSnifferShowStatusBar',
+    'dlFullHeaders',
+    'dlDualCookies',
+    'dlAdBlockShield',
+    'dlDomGrabber',
+    'dlSmartRanker',
+    'dlHlsFmp4Aes',
+    'dlManifestCache',
+    'dlHlsResume',
+    'dlNativeDash',
+    'dlTokenRefresh',
+    'dlAutoNetworkResume',
+    'dlIntegrityGuard',
+    'dlAutoFallbackChain',
+    'expExportPipAudio',
+    'expExportOverlapNormalVideo',
+    'expAudioLiveDspPreview',
+    'expAudioMultiFormatExport',
+    'expDedicatedStorageTab',
+    'expFolderLabels',
+    'proShowStudioSuitesBar',
+    'proShowPinnedRecentStrip',
+    'proShowResultChainBar',
+    'proShowClipboardBanner',
+    'proDlLivePreview',
+    'proDlSponsorBlockDefault',
+    'proDlEmbedMetadata',
+    'proDlSaveHistory',
+    'proDlRangeAccel',
+    'proDlRangeResumeCache',
+    'proDlAutoCategorize',
+    'proAudioNormalizeDefault',
+    'proAudioCompressorDefault',
+    'expDlExtraCloudResolvers',
+    'expDlDebridBridge',
+    'proLibShowStorageSummary',
+    'proLibShowFoldersBar',
   ];
   for (const k of boolKeys) {
     if (typeof obj[k] === 'boolean') {
       (patch as Record<string, unknown>)[k] = obj[k];
     }
   }
-  if (obj.lang === 'tr' || obj.lang === 'en') patch.lang = obj.lang;
-  if (typeof obj.concurrentFragments === 'number' && obj.concurrentFragments >= 1 && obj.concurrentFragments <= 16) {
-    patch.concurrentFragments = Math.round(obj.concurrentFragments);
+
+  // Optional nested downloadShield object compatibility
+  if (obj.downloadShield && typeof obj.downloadShield === 'object' && !Array.isArray(obj.downloadShield)) {
+    const ds = obj.downloadShield as Record<string, unknown>;
+    const shieldKeys: DownloadShieldKey[] = [
+      'dlFullHeaders',
+      'dlDualCookies',
+      'dlAdBlockShield',
+      'dlDomGrabber',
+      'dlSmartRanker',
+      'dlHlsFmp4Aes',
+      'dlManifestCache',
+      'dlHlsResume',
+      'dlNativeDash',
+      'dlTokenRefresh',
+      'dlAutoNetworkResume',
+      'dlIntegrityGuard',
+      'dlAutoFallbackChain',
+    ];
+    for (const sk of shieldKeys) {
+      if (typeof ds[sk] === 'boolean' && patch[sk] === undefined) {
+        patch[sk] = ds[sk];
+      }
+    }
   }
+
+  // Known enums & strings
+  if (obj.theme === 'system' || obj.theme === 'dark' || obj.theme === 'light') patch.theme = obj.theme;
+  if (typeof obj.preset === 'string' && obj.preset.trim().length > 0 && obj.preset.length <= 64) {
+    patch.preset = obj.preset.trim();
+  }
+  if (obj.lang === 'tr' || obj.lang === 'en') patch.lang = obj.lang;
+  if (
+    obj.screenOrientationLock === 'auto' ||
+    obj.screenOrientationLock === 'portrait' ||
+    obj.screenOrientationLock === 'landscape'
+  ) {
+    patch.screenOrientationLock = obj.screenOrientationLock;
+  }
+  if (obj.wheelSide === 'left' || obj.wheelSide === 'center' || obj.wheelSide === 'right') {
+    patch.wheelSide = obj.wheelSide;
+  }
+  if (obj.uiScale === 'compact' || obj.uiScale === 'default' || obj.uiScale === 'large') {
+    patch.uiScale = obj.uiScale;
+  }
+  if (obj.cornerStyle === 'sharp' || obj.cornerStyle === 'balanced' || obj.cornerStyle === 'soft') {
+    patch.cornerStyle = obj.cornerStyle;
+  }
+  if (
+    obj.downloadEngine === 'builtin' ||
+    obj.downloadEngine === 'newpipe' ||
+    obj.downloadEngine === 'ytdlp_native' ||
+    obj.downloadEngine === 'cobalt'
+  ) {
+    patch.downloadEngine = obj.downloadEngine;
+  }
+  if (
+    obj.preferredVideoQuality === 'best' ||
+    obj.preferredVideoQuality === '1080p' ||
+    obj.preferredVideoQuality === '720p' ||
+    obj.preferredVideoQuality === '480p' ||
+    obj.preferredVideoQuality === '360p'
+  ) {
+    patch.preferredVideoQuality = obj.preferredVideoQuality;
+  }
+  if (obj.lastEngineAction === 'update' || obj.lastEngineAction === 'manage') {
+    patch.lastEngineAction = obj.lastEngineAction;
+  }
+  if (
+    obj.lastEngineSegment === 'ffmpeg' ||
+    obj.lastEngineSegment === 'office' ||
+    obj.lastEngineSegment === 'link' ||
+    obj.lastEngineSegment === null
+  ) {
+    patch.lastEngineSegment = obj.lastEngineSegment;
+  }
+  if (
+    obj.devFontFamily === 'default' ||
+    obj.devFontFamily === 'mono' ||
+    obj.devFontFamily === 'serif' ||
+    obj.devFontFamily === 'system'
+  ) {
+    patch.devFontFamily = obj.devFontFamily;
+  }
+  if (
+    obj.devColorVisionMode === 'none' ||
+    obj.devColorVisionMode === 'grayscale' ||
+    obj.devColorVisionMode === 'high_contrast' ||
+    obj.devColorVisionMode === 'protanopia' ||
+    obj.devColorVisionMode === 'deuteranopia' ||
+    obj.devColorVisionMode === 'invert'
+  ) {
+    patch.devColorVisionMode = obj.devColorVisionMode;
+  }
+  if (obj.expWheelSpinTrigger === 'always' || obj.expWheelSpinTrigger === 'press') {
+    patch.expWheelSpinTrigger = obj.expWheelSpinTrigger;
+  }
+  if (
+    obj.expAltLauncherStyle === 'cascade_sheet' ||
+    obj.expAltLauncherStyle === 'radial_fan' ||
+    obj.expAltLauncherStyle === 'orbit_tree' ||
+    obj.expAltLauncherStyle === 'pill_rail' ||
+    obj.expAltLauncherStyle === 'command_deck'
+  ) {
+    patch.expAltLauncherStyle = obj.expAltLauncherStyle;
+  }
+  if (
+    obj.expAltLauncherLabelMode === 'wrap' ||
+    obj.expAltLauncherLabelMode === 'marquee' ||
+    obj.expAltLauncherLabelMode === 'cloud' ||
+    obj.expAltLauncherLabelMode === 'compact' ||
+    obj.expAltLauncherLabelMode === 'hidden'
+  ) {
+    patch.expAltLauncherLabelMode = obj.expAltLauncherLabelMode;
+  }
+  if (
+    obj.expAltLauncherTextSize === 'sm' ||
+    obj.expAltLauncherTextSize === 'md' ||
+    obj.expAltLauncherTextSize === 'lg'
+  ) {
+    patch.expAltLauncherTextSize = obj.expAltLauncherTextSize;
+  }
+  if (
+    obj.expUiSoundProfile === 'mechanical' ||
+    obj.expUiSoundProfile === 'water_drop' ||
+    obj.expUiSoundProfile === 'glass_chime' ||
+    obj.expUiSoundProfile === 'wood_marimba' ||
+    obj.expUiSoundProfile === 'cyber_pulse' ||
+    obj.expUiSoundProfile === 'soft_pop'
+  ) {
+    patch.expUiSoundProfile = obj.expUiSoundProfile;
+  }
+  if (
+    obj.expTabTransition === 'classic' ||
+    obj.expTabTransition === 'glide' ||
+    obj.expTabTransition === 'spring' ||
+    obj.expTabTransition === 'liquid' ||
+    obj.expTabTransition === 'soft' ||
+    obj.expTabTransition === 'instant'
+  ) {
+    patch.expTabTransition = obj.expTabTransition;
+  }
+  if (
+    obj.expJobDetailLevel === 'standard' ||
+    obj.expJobDetailLevel === 'detailed' ||
+    obj.expJobDetailLevel === 'technical'
+  ) {
+    patch.expJobDetailLevel = obj.expJobDetailLevel;
+  }
+  if (obj.expSnifferBrowserMode === 'mobile' || obj.expSnifferBrowserMode === 'desktop') {
+    patch.expSnifferBrowserMode = obj.expSnifferBrowserMode;
+  }
+  if (
+    obj.proDlDefaultSubtitles === 'off' ||
+    obj.proDlDefaultSubtitles === 'tr' ||
+    obj.proDlDefaultSubtitles === 'en' ||
+    obj.proDlDefaultSubtitles === 'auto'
+  ) {
+    patch.proDlDefaultSubtitles = obj.proDlDefaultSubtitles;
+  }
+  if (
+    obj.proImageDefaultFormat === 'webp' ||
+    obj.proImageDefaultFormat === 'jpeg' ||
+    obj.proImageDefaultFormat === 'avif' ||
+    obj.proImageDefaultFormat === 'png'
+  ) {
+    patch.proImageDefaultFormat = obj.proImageDefaultFormat;
+  }
+  if (
+    obj.proDlDebridProvider === 'none' ||
+    obj.proDlDebridProvider === 'realdebrid' ||
+    obj.proDlDebridProvider === 'alldebrid'
+  ) {
+    patch.proDlDebridProvider = obj.proDlDebridProvider;
+  }
+
+  // String fields with safe bounds
+  const plainStrings: Array<
+    [
+      keyof Pick<
+        Prefs,
+        | 'serverUrl'
+        | 'serverToken'
+        | 'cobaltUrl'
+        | 'cobaltApiKey'
+        | 'proDlDebridApiKey'
+        | 'proDlDefaultQuality'
+        | 'proDlDefaultAudioQuality'
+        | 'proAudioDefaultEq'
+        | 'devCustomCss'
+      >,
+      number,
+    ]
+  > = [
+    ['serverUrl', 512],
+    ['serverToken', 512],
+    ['cobaltUrl', 512],
+    ['cobaltApiKey', 512],
+    ['proDlDebridApiKey', 512],
+    ['proDlDefaultQuality', 32],
+    ['proDlDefaultAudioQuality', 32],
+    ['proAudioDefaultEq', 64],
+    ['devCustomCss', 16384],
+  ];
+  for (const [key, maxLen] of plainStrings) {
+    const v = obj[key];
+    if (typeof v === 'string' && v.length <= maxLen) {
+      setField(key, v);
+    }
+  }
+
+  // Wheel style identifiers
+  if (typeof obj.wheelIconStyle === 'string' && obj.wheelIconStyle.length <= 40) {
+    patch.wheelIconStyle = obj.wheelIconStyle as Prefs['wheelIconStyle'];
+  }
+  if (typeof obj.wheelInnerStyle === 'string' && obj.wheelInnerStyle.length <= 40) {
+    patch.wheelInnerStyle = obj.wheelInnerStyle as Prefs['wheelInnerStyle'];
+  }
+  if (typeof obj.wheelMenuStyle === 'string') {
+    patch.wheelMenuStyle = normalizeWheelMenuStyle(obj.wheelMenuStyle).style;
+  }
+  if (typeof obj.expWheelBurnStyle === 'string' && obj.expWheelBurnStyle.length <= 40) {
+    patch.expWheelBurnStyle = obj.expWheelBurnStyle as Prefs['expWheelBurnStyle'];
+  }
+  if (obj.expWheelShape === null || (typeof obj.expWheelShape === 'string' && obj.expWheelShape.length <= 40)) {
+    patch.expWheelShape = obj.expWheelShape as Prefs['expWheelShape'];
+  }
+  if (typeof obj.expWheelSpinMode === 'string' && obj.expWheelSpinMode.length <= 40) {
+    patch.expWheelSpinMode = obj.expWheelSpinMode as Prefs['expWheelSpinMode'];
+  }
+
+  // Hex color overrides (or null)
+  const hexKeys: Array<
+    keyof Pick<
+      Prefs,
+      | 'devCustomAccent'
+      | 'devCustomAccentEnd'
+      | 'devCustomPaper'
+      | 'devCustomSurface'
+      | 'devCustomInk'
+      | 'devCustomLine'
+    >
+  > = [
+    'devCustomAccent',
+    'devCustomAccentEnd',
+    'devCustomPaper',
+    'devCustomSurface',
+    'devCustomInk',
+    'devCustomLine',
+  ];
+  for (const hk of hexKeys) {
+    const v = obj[hk];
+    if (v === null || (typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v.trim()))) {
+      setField(hk, v === null ? null : v.trim().toUpperCase());
+    }
+  }
+
+  // Clamped numeric settings
+  const clampInt = (v: unknown, min: number, max: number): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.round(v))) : null;
+  const clampFloat = (v: unknown, min: number, max: number): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : null;
+
+  const cf = clampInt(obj.concurrentFragments, 1, 8);
+  if (cf !== null) patch.concurrentFragments = cf;
+
+  const cellLim = clampInt(obj.cellularLimitMb, 10, 10000);
+  if (cellLim !== null) patch.cellularLimitMb = cellLim;
+
+  if (
+    obj.proDlRangeConnections === 2 ||
+    obj.proDlRangeConnections === 4 ||
+    obj.proDlRangeConnections === 6 ||
+    obj.proDlRangeConnections === 8
+  ) {
+    patch.proDlRangeConnections = obj.proDlRangeConnections;
+  }
+  if (obj.proDlQueueConcurrency === 1 || obj.proDlQueueConcurrency === 2 || obj.proDlQueueConcurrency === 3) {
+    patch.proDlQueueConcurrency = obj.proDlQueueConcurrency;
+  }
+  const silenceDb = clampInt(obj.proAudioSilenceThresholdDb, -80, -5);
+  if (silenceDb !== null) patch.proAudioSilenceThresholdDb = silenceDb;
+
+  const imgQ = clampInt(obj.proImageDefaultQuality, 1, 100);
+  if (imgQ !== null) patch.proImageDefaultQuality = imgQ;
+
+  const imgKb = clampInt(obj.proImageDefaultTargetKb, 10, 50000);
+  if (imgKb !== null) patch.proImageDefaultTargetKb = imgKb;
+
+  const bgTol = clampInt(obj.proImageBgTolerance, 0, 100);
+  if (bgTol !== null) patch.proImageBgTolerance = bgTol;
+
+  const fontScale = clampInt(obj.devGlobalFontScale, 75, 150);
+  if (fontScale !== null) patch.devGlobalFontScale = fontScale;
+
+  const letterSp = clampFloat(obj.devLetterSpacing, -2, 6);
+  if (letterSp !== null) patch.devLetterSpacing = letterSp;
+
+  if (obj.devGlobalRadius === null) {
+    patch.devGlobalRadius = null;
+  } else {
+    const rad = clampInt(obj.devGlobalRadius, 0, 32);
+    if (rad !== null) patch.devGlobalRadius = rad;
+  }
+  if (obj.devGlassBlur === null) {
+    patch.devGlassBlur = null;
+  } else {
+    const blur = clampInt(obj.devGlassBlur, 0, 40);
+    if (blur !== null) patch.devGlassBlur = blur;
+  }
+  const animSpd = clampFloat(obj.devAnimationSpeed, 0.25, 3);
+  if (animSpd !== null) patch.devAnimationSpeed = animSpd;
+
+  const hueRot = clampInt(obj.devGlobalHueRotate, -180, 180);
+  if (hueRot !== null) patch.devGlobalHueRotate = hueRot;
+
+  // Arrays
+  const isStringArray = (v: unknown): v is string[] =>
+    Array.isArray(v) && v.every((item) => typeof item === 'string' && item.length <= 120);
+
+  if (isStringArray(obj.mainWheelItems) && obj.mainWheelItems.length > 0 && obj.mainWheelItems.length <= 24) {
+    patch.mainWheelItems = obj.mainWheelItems;
+  }
+  const validSuites = new Set(['audio_studio', 'image_pro', 'pdf_organize', 'archive', 'pipeline']);
+  if (Array.isArray(obj.proSuitesOrder)) {
+    const filtered = obj.proSuitesOrder.filter(
+      (s): s is 'audio_studio' | 'image_pro' | 'pdf_organize' | 'archive' | 'pipeline' =>
+        typeof s === 'string' && validSuites.has(s)
+    );
+    if (filtered.length > 0) patch.proSuitesOrder = filtered;
+  }
+  if (isStringArray(obj.proHiddenSuites) && obj.proHiddenSuites.length <= 20) {
+    patch.proHiddenSuites = obj.proHiddenSuites;
+  }
+  const rawSbCats = obj.proDlSponsorBlockCats ?? obj.proDlSponsorBlockCategories;
+  if (isStringArray(rawSbCats) && rawSbCats.length <= 20) {
+    patch.proDlSponsorBlockCats = rawSbCats;
+  }
+  const validAudioFx = new Set<AudioEffectModelId>([
+    'warm_tape',
+    'lofi_chill',
+    'subtle_echo',
+    'noise_reduction_lite',
+    'vocal_enhancer',
+  ]);
+  if (Array.isArray(obj.proAudioEffectQueue)) {
+    patch.proAudioEffectQueue = obj.proAudioEffectQueue.filter(
+      (x): x is AudioEffectModelId => typeof x === 'string' && validAudioFx.has(x as AudioEffectModelId)
+    );
+  }
+
+  // Nested objects: wheelConfig & videoEditorSizing
+  if (obj.wheelConfig && typeof obj.wheelConfig === 'object' && !Array.isArray(obj.wheelConfig)) {
+    const wc = obj.wheelConfig as Record<string, unknown>;
+    const isWheelMode = (v: unknown): v is WheelDisplayMode => v === 'smart' || v === 'pinned' || v === 'all';
+    const nextWc: Partial<WheelConfigPrefs> = {};
+    if (isWheelMode(wc.mode)) nextWc.mode = wc.mode;
+    if (isWheelMode(wc.modeConvert)) nextWc.modeConvert = wc.modeConvert;
+    if (isWheelMode(wc.modeTools)) nextWc.modeTools = wc.modeTools;
+    if (isWheelMode(wc.modeActions)) nextWc.modeActions = wc.modeActions;
+    if (typeof wc.styleConvert === 'string') nextWc.styleConvert = normalizeWheelMenuStyle(wc.styleConvert).style;
+    if (typeof wc.styleTools === 'string') nextWc.styleTools = normalizeWheelMenuStyle(wc.styleTools).style;
+    if (typeof wc.styleActions === 'string') nextWc.styleActions = normalizeWheelMenuStyle(wc.styleActions).style;
+    if (typeof wc.styleMain === 'string') nextWc.styleMain = normalizeWheelMenuStyle(wc.styleMain).style;
+    if (isStringArray(wc.pinnedConvert) && wc.pinnedConvert.length <= 32) nextWc.pinnedConvert = wc.pinnedConvert;
+    if (isStringArray(wc.pinnedTools) && wc.pinnedTools.length <= 32) nextWc.pinnedTools = wc.pinnedTools;
+    if (isStringArray(wc.pinnedActions) && wc.pinnedActions.length <= 32) nextWc.pinnedActions = wc.pinnedActions;
+    if (Object.keys(nextWc).length > 0) {
+      patch.wheelConfig = {
+        ...DEFAULT_PREFS.wheelConfig!,
+        ...nextWc,
+      };
+    }
+  }
+
+  if (obj.videoEditorSizing && typeof obj.videoEditorSizing === 'object' && !Array.isArray(obj.videoEditorSizing)) {
+    const ves = obj.videoEditorSizing as Record<string, unknown>;
+    const hasValidKey = ['dockTabHeight', 'controlBtnSize', 'colorSwatchSize', 'watermarkGridHeight'].some(
+      (k) => typeof ves[k] === 'number' && Number.isFinite(ves[k] as number)
+    );
+    if (hasValidKey) {
+      patch.videoEditorSizing = clampVideoEditorSizing(ves as Prefs['videoEditorSizing']);
+    }
+  }
+
   return Object.keys(patch).length > 0 ? patch : null;
 }
 

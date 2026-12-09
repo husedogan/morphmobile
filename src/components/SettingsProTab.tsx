@@ -407,7 +407,7 @@ export const SettingsDownloadsExtra: React.FC<{
                   setResumeCacheCount(0);
                   onShowToast?.(isTr ? 'Yarım kalan önbellek temizlendi.' : 'Resume cache cleared.');
                 }}
-                className="min-h-[34px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--danger)] transition-colors hover:border-[var(--danger)]"
+                className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--danger)] transition-colors hover:border-[var(--danger)]"
               >
                 {isTr ? 'Temizle' : 'Clear'}
               </button>
@@ -450,7 +450,7 @@ export const SettingsDownloadsExtra: React.FC<{
                         setAutoCatRules(next);
                         saveAutoCategoryRules(next);
                       }}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      className="flex min-h-[36px] min-w-0 flex-1 items-center gap-2.5 text-left"
                     >
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -469,6 +469,11 @@ export const SettingsDownloadsExtra: React.FC<{
                     <select
                       value={rule.folderId}
                       disabled={!rule.enabled}
+                      aria-label={
+                        isTr
+                          ? `${rule.labelTr} hedef klasörü`
+                          : `${rule.labelEn} target folder`
+                      }
                       onChange={(e) => {
                         const chosenId = e.target.value;
                         const foundFolder = folders.find((f) => f.id === chosenId);
@@ -485,7 +490,7 @@ export const SettingsDownloadsExtra: React.FC<{
                         setAutoCatRules(next);
                         saveAutoCategoryRules(next);
                       }}
-                      className="min-h-[34px] min-w-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--ink)] disabled:opacity-40"
+                      className="min-h-[36px] min-w-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--ink)] disabled:opacity-40"
                     >
                       {!folders.some((f) => f.id === rule.folderId) && (
                         <option value={rule.folderId}>{rule.folderName}</option>
@@ -687,16 +692,21 @@ export const SettingsDownloadsExtra: React.FC<{
 
           {/* Saved Cookie Profile + Queue & History Cleanup */}
           <div className="space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
-            <label className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+            <label
+              htmlFor="morph-pro-cookie-profile"
+              className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]"
+            >
               <Cookie className="h-3.5 w-3.5 text-[var(--accent)]" />
               {isTr ? 'Kayıtlı Çerez (Cookie) Profili' : 'Saved Cookie Profile'}
             </label>
             <div className="flex gap-2">
               <input
+                id="morph-pro-cookie-profile"
                 type="password"
                 value={cookieDraft}
                 onChange={(e) => setCookieDraft(e.target.value)}
                 placeholder="sessionid=...; csrftoken=..."
+                aria-label={isTr ? 'Kayıtlı Çerez (Cookie) Profili' : 'Saved Cookie Profile'}
                 className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
               <button
@@ -904,7 +914,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                       disabled={idx === 0}
                       onClick={() => moveSuite(idx, -1)}
                       className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-30"
-                      aria-label="Move Up"
+                      aria-label={isTr ? 'Yukarı Taşı' : 'Move Up'}
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
                     </button>
@@ -913,7 +923,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                       disabled={idx === suitesOrder.length - 1}
                       onClick={() => moveSuite(idx, 1)}
                       className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-30"
-                      aria-label="Move Down"
+                      aria-label={isTr ? 'Aşağı Taşı' : 'Move Down'}
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
                     </button>
@@ -925,6 +935,15 @@ export const SettingsStudioLayoutCard: React.FC<{
                           ? 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
                           : 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)]'
                       }`}
+                      aria-label={
+                        isHidden
+                          ? isTr
+                            ? `${meta.tr} modülünü göster`
+                            : `Show ${meta.en}`
+                          : isTr
+                            ? `${meta.tr} modülünü gizle`
+                            : `Hide ${meta.en}`
+                      }
                       title={isHidden ? (isTr ? 'Göster' : 'Show') : isTr ? 'Gizle' : 'Hide'}
                     >
                       {isHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -1024,6 +1043,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
                 placeholder={isTr ? 'Yeni klasör adı…' : 'New folder name…'}
+                aria-label={isTr ? 'Yeni klasör adı' : 'New folder name'}
                 className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
               <button
@@ -1263,7 +1283,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 <button
                   type="button"
                   onClick={() => patchSizing(DEFAULT_VE_SIZING)}
-                  className="flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
+                  className="flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>{isTr ? 'Sıfırla' : 'Reset'}</span>
@@ -1342,7 +1362,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                       <button
                         type="button"
                         disabled={cur <= b.min}
-                        aria-label={`${labelTr} -`}
+                        aria-label={`${isTr ? labelTr : labelEn} -`}
                         onClick={() => patchSizing({[key]: Math.max(b.min, cur - b.step)})}
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-35"
                       >
@@ -1354,6 +1374,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                         max={b.max}
                         step={b.step}
                         value={cur}
+                        aria-label={isTr ? labelTr : labelEn}
                         onChange={(e) => patchSizing({[key]: Number(e.target.value)})}
                         style={{'--slider-pct': `${pct}%`} as React.CSSProperties}
                         className="morph-slider flex-1"
@@ -1361,7 +1382,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                       <button
                         type="button"
                         disabled={cur >= b.max}
-                        aria-label={`${labelTr} +`}
+                        aria-label={`${isTr ? labelTr : labelEn} +`}
                         onClick={() => patchSizing({[key]: Math.min(b.max, cur + b.step)})}
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]/50 disabled:opacity-35"
                       >
@@ -1837,6 +1858,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                       setPipelines(safe);
                     }}
                     className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                    aria-label={isTr ? `${pipe.name} tarifini sil` : `Delete ${pipe.name} pipeline`}
                     title={isTr ? 'Tarifi Sil' : 'Delete Pipeline'}
                   >
                     <Trash2 className="h-3.5 w-3.5" />

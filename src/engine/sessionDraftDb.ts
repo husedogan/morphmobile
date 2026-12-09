@@ -40,16 +40,67 @@ function openDraftDb(): Promise<IDBDatabase> {
       reject(new Error('IndexedDB unavailable'));
       return;
     }
-    const req = indexedDB.open(DRAFT_DB_NAME, DRAFT_DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(DRAFT_STORE)) {
-        db.createObjectStore(DRAFT_STORE, {keyPath: 'key'});
+    let settled = false;
+    const finishResolve = (db: IDBDatabase) => {
+      if (settled) {
+        try {
+          db.close();
+        } catch {
+          // Ignore late close error
+        }
+        return;
       }
+      settled = true;
+      resolve(db);
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Failed to open draft DB'));
+    const finishReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    const timer = globalThis.setTimeout(
+      () => finishReject(new Error('Timed out opening draft DB')),
+      3500
+    );
+    try {
+      const req = indexedDB.open(DRAFT_DB_NAME, DRAFT_DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(DRAFT_STORE)) {
+          db.createObjectStore(DRAFT_STORE, {keyPath: 'key'});
+        }
+      };
+      req.onsuccess = () => {
+        globalThis.clearTimeout(timer);
+        finishResolve(req.result);
+      };
+      req.onerror = () => {
+        globalThis.clearTimeout(timer);
+        finishReject(req.error || new Error('Failed to open draft DB'));
+      };
+      req.onblocked = () => {
+        globalThis.clearTimeout(timer);
+        finishReject(new Error('Draft DB open blocked'));
+      };
+    } catch (err) {
+      globalThis.clearTimeout(timer);
+      finishReject(err instanceof Error ? err : new Error('Failed to open draft DB'));
+    }
   });
+}
+
+function stripTransientDraftBlobUrls(state: NleProjectState): NleProjectState {
+  return {
+    ...state,
+    audioClips: Array.isArray(state.audioClips)
+      ? state.audioClips.map((a) => {
+          if (!a.blobUrl || !a.blobUrl.startsWith('blob:')) return a;
+          const clone = {...a};
+          delete clone.blobUrl;
+          return clone;
+        })
+      : [],
+  };
 }
 
 export async function clearSessionDraft(): Promise<void> {
@@ -196,7 +247,7 @@ export async function saveActiveNleDraft(
       key: ACTIVE_NLE_KEY,
       sourceKey,
       savedAt: Date.now(),
-      state,
+      state: stripTransientDraftBlobUrls(state),
     };
     try {
       await new Promise<void>((resolve, reject) => {

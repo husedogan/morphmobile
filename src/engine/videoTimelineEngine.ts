@@ -216,6 +216,7 @@ export interface TimelineAudioClip {
   sourceEnd: number;
   sourceDurationSec?: number; // Real source audio file length (prevents infinite right-trim)
   timelineStart: number;
+  playbackRate?: number;
   volume: number;
   muted: boolean;
   fadeInSec: number;
@@ -302,7 +303,7 @@ export interface VisualEffectsSettings {
   chromaKeyEnabled: boolean;
   chromaKeyColor: string;
   chromaKeySimilarity: number;
-  maskShape: 'none' | 'circle' | 'rect' | 'linear';
+  maskShape: 'none' | 'circle' | 'rect';
   bgRemoveStrength: number;
   visualFx?: VideoVisualFxPreset;
   visualFxIntensity?: number; // 10..100
@@ -996,11 +997,22 @@ export function trimVideoClipHandle(
       const maxEnd = moved.timelineStart + Math.max(minDur, (nextStart - moved.timelineStart));
       if (moved.timelineStart + clipTimelineDuration(moved) > maxEnd + 0.001) {
         const allowedSourceSpan = Math.max(minDur, (maxEnd - moved.timelineStart) * speed);
-        const cappedEnd = snapToFrame(
-          Math.max(updatedMoved.sourceStart + minDur, updatedMoved.sourceStart + allowedSourceSpan),
-          fps
-        );
-        v1Sorted[movedIndex] = {...moved, sourceEnd: Math.min(updatedMoved.sourceEnd, cappedEnd)};
+        if (updatedMoved.reversed) {
+          const cappedStart = snapToFrame(
+            Math.min(updatedMoved.sourceEnd - minDur, updatedMoved.sourceEnd - allowedSourceSpan),
+            fps
+          );
+          v1Sorted[movedIndex] = {
+            ...moved,
+            sourceStart: Math.max(updatedMoved.sourceStart, cappedStart),
+          };
+        } else {
+          const cappedEnd = snapToFrame(
+            Math.max(updatedMoved.sourceStart + minDur, updatedMoved.sourceStart + allowedSourceSpan),
+            fps
+          );
+          v1Sorted[movedIndex] = {...moved, sourceEnd: Math.min(updatedMoved.sourceEnd, cappedEnd)};
+        }
       }
     }
     if (side === 'left' && movedIndex > 0) {
@@ -1008,15 +1020,27 @@ export function trimVideoClipHandle(
       if (moved.timelineStart < prevEnd - 0.001) {
         const speed = Math.max(0.25, updatedMoved.speed || 1);
         const backSec = (prevEnd - moved.timelineStart) * speed;
-        const cappedStart = snapToFrame(
-          Math.min(updatedMoved.sourceEnd - minDur, updatedMoved.sourceStart + backSec),
-          fps
-        );
-        v1Sorted[movedIndex] = {
-          ...moved,
-          sourceStart: Math.max(updatedMoved.sourceStart, cappedStart),
-          timelineStart: prevEnd,
-        };
+        if (updatedMoved.reversed) {
+          const cappedEnd = snapToFrame(
+            Math.max(updatedMoved.sourceStart + minDur, updatedMoved.sourceEnd - backSec),
+            fps
+          );
+          v1Sorted[movedIndex] = {
+            ...moved,
+            sourceEnd: Math.min(updatedMoved.sourceEnd, cappedEnd),
+            timelineStart: prevEnd,
+          };
+        } else {
+          const cappedStart = snapToFrame(
+            Math.min(updatedMoved.sourceEnd - minDur, updatedMoved.sourceStart + backSec),
+            fps
+          );
+          v1Sorted[movedIndex] = {
+            ...moved,
+            sourceStart: Math.max(updatedMoved.sourceStart, cappedStart),
+            timelineStart: prevEnd,
+          };
+        }
       }
     }
   }
@@ -1030,6 +1054,14 @@ export function trimVideoClipHandle(
   return relabelTrackClips([...resolvedV1, ...v2Clips]);
 }
 
+export function canDeleteVideoClip(clips: TimelineVideoClip[], clipId: string): boolean {
+  const target = clips.find((c) => c.id === clipId);
+  if (!target) return false;
+  if (isClipPipOverlay(target)) return true;
+  const mainNonPipCount = clips.filter((c) => !isClipPipOverlay(c)).length;
+  return mainNonPipCount > 1;
+}
+
 export function deleteClipKeepGap(
   videoClips: TimelineVideoClip[],
   clipId: string
@@ -1038,12 +1070,10 @@ export function deleteClipKeepGap(
   if (!target) {
     return {clips: videoClips, nextSelectedId: videoClips[0]?.id ?? null, didDelete: false};
   }
-  const targetTrack = getClipTrackIndex(target);
-  const v1Count = videoClips.filter((c) => getClipTrackIndex(c) === 0).length;
-  if (targetTrack === 0 && v1Count <= 1) {
+  if (!canDeleteVideoClip(videoClips, clipId)) {
     return {
       clips: videoClips,
-      nextSelectedId: videoClips[0]?.id ?? null,
+      nextSelectedId: target.id,
       didDelete: false,
       reason: 'Ana video katmanındaki tek klip silinemez. Önce klibi bölün veya yeni klip ekleyin.',
     };
@@ -1083,9 +1113,8 @@ export function deleteClipRipple(
   }
   const targetTrack = getClipTrackIndex(target);
   const targetIsPip = isClipPipOverlay(target);
-  const mainNonPipCount = videoClips.filter((c) => !isClipPipOverlay(c)).length;
 
-  if (!targetIsPip && mainNonPipCount <= 1) {
+  if (!canDeleteVideoClip(videoClips, clipId)) {
     return {
       videoClips,
       textClips,

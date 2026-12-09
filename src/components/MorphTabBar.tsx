@@ -244,7 +244,7 @@ export function MorphTabBar<T extends string = string>({
                   : {color: customTheme.muted}
                 : {}),
             }}
-            className={`relative flex items-center justify-center rounded-xl py-2 text-xs font-semibold whitespace-nowrap break-normal [word-break:normal] [overflow-wrap:normal] [hyphens:none] focus:outline-none active:scale-[0.97] ${buttonSizeClasses} ${
+            className={`relative flex items-center justify-center rounded-xl py-2 text-xs font-semibold whitespace-nowrap break-normal [word-break:normal] [overflow-wrap:normal] [hyphens:none] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] active:scale-[0.97] ${buttonSizeClasses} ${
               active
                 ? customTheme
                   ? 'border shadow-sm'
@@ -260,6 +260,10 @@ export function MorphTabBar<T extends string = string>({
 
             <span
               className={`grid items-center [grid-template-columns:var(--tab-cols)] ml-[var(--tab-ml)] opacity-[var(--tab-op)] ${
+                showLabelNow
+                  ? '[--tab-cols:1fr] [--tab-ml:0.4rem] [--tab-op:1]'
+                  : '[--tab-cols:0fr] [--tab-ml:0px] [--tab-op:0]'
+              } ${
                 wideExpand
                   ? isCrowded
                     ? 'md:[--tab-cols:1fr] md:[--tab-ml:0.45rem] md:[--tab-op:1]'
@@ -267,11 +271,8 @@ export function MorphTabBar<T extends string = string>({
                   : ''
               }`}
               style={{
-                '--tab-cols': showLabelNow ? '1fr' : '0fr',
-                '--tab-ml': showLabelNow ? '0.4rem' : '0px',
-                '--tab-op': showLabelNow ? 1 : 0,
                 transition: alwaysShowLabels ? 'none' : timing.labelTransition,
-              } as React.CSSProperties}
+              }}
             >
               <span className="min-w-0 overflow-hidden whitespace-nowrap break-normal [word-break:normal] [overflow-wrap:normal] [hyphens:none]">
                 {item.label}

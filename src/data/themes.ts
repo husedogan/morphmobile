@@ -592,7 +592,7 @@ function contrastRatio(lumA: number, lumB: number): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-const DARK_INK = '#0B101B';
+const DARK_INK = '#09090B';
 const LIGHT_INK = '#FFFFFF';
 const LIGHT_INK_LUM = 1.0;
 
@@ -616,7 +616,7 @@ function isNearWhiteAchromatic(hex: string): boolean {
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const saturation = max === 0 ? 0 : (max - min) / max;
-  return hexLuminance(hex) > 0.62 && saturation < 0.14;
+  return hexLuminance(hex) >= 0.5 && saturation < 0.14;
 }
 
 function ensureAccentTextContrast(accentHex: string, surfaceHex: string, isDark: boolean): string {
@@ -671,7 +671,7 @@ export function applyThemeTokens(
   };
 
   const useDarkInkOnLightMono =
-    isNearWhiteAchromatic(palette.accent) && isNearWhiteAchromatic(palette.accentEnd);
+    hexLuminance(palette.accent) >= 0.55 || isNearWhiteAchromatic(palette.accent);
   const accentInk = useDarkInkOnLightMono ? DARK_INK : LIGHT_INK;
   const accentSingleInk = useDarkInkOnLightMono ? DARK_INK : LIGHT_INK;
   const accentBtnStart = useDarkInkOnLightMono

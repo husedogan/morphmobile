@@ -595,6 +595,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         ? canSplitAudio
         : canSplitVideo;
 
+  const nonPipVideoCount = project.videoClips.filter((c) => !isClipPipOverlay(c)).length;
+
   const canDeleteActive =
     selectedLayerType === 'text'
       ? Boolean(selectedTextId && project.textClips.some((t) => t.id === selectedTextId))
@@ -603,8 +605,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         : selectedLayerType === 'watermark'
           ? hasWatermark
           : Boolean(
-              selectedClip &&
-                (getClipTrackIndex(selectedClip) >= 1 || v1Clips.length > 1)
+              selectedClip && (isClipPipOverlay(selectedClip) || nonPipVideoCount > 1)
             );
 
   const activeLayerMeta =
@@ -991,7 +992,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     onClick={() => onRemoveEmptyTrackRow('text')}
                     title={tr('Boş satırı kaldır', 'Remove empty row')}
                     aria-label={tr('Boş satırı kaldır', 'Remove empty row')}
-                    className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/40 hover:bg-white/10 hover:text-white/85 after:absolute after:-inset-2 after:content-['']"
+                    className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white after:absolute after:-inset-2 after:content-['']"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -1031,7 +1032,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 {/* Left Trim Handle */}
                 <div
                   onPointerDown={(e) => onStartTimelineDrag(e, 'trim-text-left', tItem.id)}
-                  className={`absolute inset-y-0 left-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${
+                  className={`absolute inset-y-0 left-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-2 after:inset-y-0 after:content-[''] ${
                     isSelected ? 'bg-white text-[#07131C]' : 'bg-black/30 text-[#BAE6FD]'
                   }`}
                 >
@@ -1079,7 +1080,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 {/* Right Trim Handle */}
                 <div
                   onPointerDown={(e) => onStartTimelineDrag(e, 'trim-text-right', tItem.id)}
-                  className={`absolute inset-y-0 right-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${
+                  className={`absolute inset-y-0 right-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-2 after:inset-y-0 after:content-[''] ${
                     isSelected ? 'bg-white text-[#07131C]' : 'bg-black/30 text-[#BAE6FD]'
                   }`}
                 >
@@ -1197,7 +1198,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   onStartTimelineDrag(e, 'trim-audio-left', aItem.id);
                 }}
                 style={{width: `${audioHandleWidthPx}px`}}
-                className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${isNarrowAudio ? 'after:inset-x-0' : 'after:-inset-x-1'} ${handleColor}`}
+                className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${isNarrowAudio ? 'after:inset-x-0' : 'after:-inset-x-2'} ${handleColor}`}
               >
                 <ChevronLeft className="h-2.5 w-2.5 stroke-[3]" />
               </div>
@@ -1259,7 +1260,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   onStartTimelineDrag(e, 'trim-audio-right', aItem.id);
                 }}
                 style={{width: `${audioHandleWidthPx}px`}}
-                className={`absolute inset-y-0 right-0 z-20 flex cursor-ew-resize touch-none items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${isNarrowAudio ? 'after:inset-x-0' : 'after:-inset-x-1'} ${handleColor}`}
+                className={`absolute inset-y-0 right-0 z-20 flex cursor-ew-resize touch-none items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${isNarrowAudio ? 'after:inset-x-0' : 'after:-inset-x-2'} ${handleColor}`}
               >
                 <ChevronRight className="h-2.5 w-2.5 stroke-[3]" />
               </div>
@@ -1542,7 +1543,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         <div
           key="split_cut"
           className={`flex shrink-0 items-center gap-[2px] rounded-lg border border-white/[0.09] bg-white/[0.03] p-[2px] ${
-            isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,34px)]'
+            isCompactLandscape ? 'min-h-[36px]' : 'min-h-[36px] h-[var(--ve-tl-btn,36px)]'
           }`}
         >
           <StudioTooltipBtn
@@ -1552,12 +1553,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             )}
             align="left"
             onClick={onSplit}
-            className={`flex shrink-0 items-center justify-center rounded-[6px] transition-colors ${
-              isCompactLandscape ? 'h-[22px] w-6' : 'h-[var(--ve-tl-inner,28px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,28px)]'
+            className={`relative flex shrink-0 items-center justify-center rounded-[6px] transition-colors after:absolute after:-inset-1 after:content-[''] ${
+              isCompactLandscape ? 'h-8 w-8' : 'min-h-[32px] min-w-[32px] h-[var(--ve-tl-inner,32px)] w-[var(--ve-tl-inner,32px)]'
             } ${
               canSplitActiveLayer
                 ? 'bg-[#F43F5E]/20 text-[#FB7185] hover:bg-[#F43F5E]/30'
-                : 'text-white/55 hover:bg-white/[0.08] hover:text-[#FB7185]'
+                : 'text-white/65 hover:bg-white/[0.08] hover:text-[#FB7185]'
             }`}
           >
             <SquareSplitHorizontal className="h-3.5 w-3.5" />
@@ -1572,14 +1573,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             )}
             align="left"
             onClick={openCutMenuFromButton}
-            className={`flex shrink-0 items-center justify-center rounded-[6px] transition-colors ${
-              isCompactLandscape ? 'h-[22px] w-6' : 'h-[var(--ve-tl-inner,28px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,28px)]'
+            className={`relative flex shrink-0 items-center justify-center rounded-[6px] transition-colors after:absolute after:-inset-1 after:content-[''] ${
+              isCompactLandscape ? 'h-8 w-8' : 'min-h-[32px] min-w-[32px] h-[var(--ve-tl-inner,32px)] w-[var(--ve-tl-inner,32px)]'
             } ${
               cutMenuAnchor || sideHandleTrimMode
                 ? 'bg-[#FB923C]/28 text-[#FDBA74] ring-1 ring-[#FB923C]/50'
                 : canSplitActiveLayer
                   ? 'bg-[#FB923C]/14 text-[#FB923C] hover:bg-[#FB923C]/24'
-                  : 'text-white/55 hover:bg-white/[0.08] hover:text-[#FB923C]'
+                  : 'text-white/65 hover:bg-white/[0.08] hover:text-[#FB923C]'
             }`}
           >
             <Scissors className="h-3.5 w-3.5" />
@@ -1607,7 +1608,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         onClick={meta.onRun}
         disabled={meta.disabled}
         className={`flex shrink-0 items-center justify-center rounded-lg border transition-colors disabled:opacity-30 ${
-          isCompactLandscape ? 'h-7 w-7' : 'h-[var(--ve-tl-btn,34px)] w-[var(--ve-tl-btn-w,32px)] sm:w-[var(--ve-tl-btn,34px)]'
+          isCompactLandscape
+            ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+            : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
         } ${toolVisualClass}`}
       >
         <Icon className="h-3.5 w-3.5" />
@@ -1747,7 +1750,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             disabled={idx === 0}
                             onClick={() => movePinnedToolOrder(id, -1)}
                             title={tr('Sola al', 'Move left')}
-                            className="flex h-8 w-8 items-center justify-center rounded text-white/60 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                            aria-label={tr('Sola al', 'Move left')}
+                            className="flex h-8 w-8 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
                           >
                             <ChevronLeft className="h-3.5 w-3.5" />
                           </button>
@@ -1756,7 +1760,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             disabled={idx === pinnedTools.length - 1}
                             onClick={() => movePinnedToolOrder(id, 1)}
                             title={tr('Sağa al', 'Move right')}
-                            className="flex h-8 w-8 items-center justify-center rounded text-white/60 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                            aria-label={tr('Sağa al', 'Move right')}
+                            className="flex h-8 w-8 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
                           >
                             <ChevronRight className="h-3.5 w-3.5" />
                           </button>
@@ -1778,7 +1783,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 {/* Section 2: In Hidden Tray */}
                 {hiddenTools.length > 0 && (
                   <div className="space-y-1 pt-0.5">
-                    <p className="px-1 text-[9.5px] font-extrabold uppercase tracking-wider text-white/45">
+                    <p className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-white/65">
                       {tr(`Gizli Tepside (${hiddenTools.length})`, `In Hidden Tray (${hiddenTools.length})`)}
                     </p>
                     {hiddenTools.map((id) => {
@@ -1827,7 +1832,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     <Plus className="h-3 w-3 shrink-0 text-[#38BDF8]" />
                     <span className="truncate">{tr('Alt Ekleme Çubuğu', 'Bottom Quick-Add Bar')}</span>
                   </div>
-                  <p className="truncate text-[9px] font-medium text-white/45">
+                  <p className="truncate text-[10px] font-medium text-white/65">
                     {tr('+ Video, + PiP, + Ses, + Metin', '+ Video, + PiP, + Audio, + Text')}
                   </p>
                 </div>
@@ -1885,7 +1890,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               <button
                 type="button"
                 onClick={() => setFabAnchor(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-md text-white/55 hover:bg-white/10 hover:text-white"
+                aria-label={tr('Kapat', 'Close')}
+                className="flex h-8 w-8 items-center justify-center rounded-md text-white/65 hover:bg-white/10 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -2078,7 +2084,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     className="h-full w-full object-contain"
                   />
                 ) : (
-                  <div className="flex h-full w-full items-center justify-center text-[10px] font-semibold text-white/45">
+                  <div className="flex h-full w-full items-center justify-center text-[10.5px] font-semibold text-white/65">
                     {formatSecondsShort(playhead)}
                   </div>
                 )}
@@ -2094,11 +2100,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       <div
         className={`relative z-20 flex shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0E0E11] ${
           isCompactLandscape
-            ? 'h-8 gap-1 px-1.5'
-            : 'h-[var(--ve-tl-bar-h,40px)] gap-1 px-1.5 sm:gap-1.5 sm:px-2'
+            ? 'min-h-10 gap-1 px-1.5 py-0.5'
+            : 'min-h-[42px] h-[var(--ve-tl-bar-h,42px)] gap-1 px-1.5 sm:gap-1.5 sm:px-2'
         }`}
       >
-        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-0.5 sm:gap-1.5 sm:pr-1">
+        <div className="no-scrollbar morph-scroll-fade-x flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-0.5 sm:gap-1.5 sm:pr-1">
           {/* Active Layer Indicator (Icon-Only so all pinned tools incl. Magnet fit cleanly on 360px+) */}
           <span
             title={tr(`Aktif Katman: ${activeLayerMeta.label}`, `Active Layer: ${activeLayerMeta.label}`)}
@@ -2109,7 +2115,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               backgroundColor: `${activeLayerMeta.color}14`,
             }}
             className={`flex shrink-0 items-center justify-center rounded-lg border ${
-              isCompactLandscape ? 'h-7 w-7' : 'h-[var(--ve-tl-btn,34px)] w-[var(--ve-tl-btn-w,32px)] sm:w-[var(--ve-tl-btn,34px)]'
+              isCompactLandscape ? 'h-9 w-9 min-h-[36px] min-w-[36px]' : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
             }`}
           >
             <ActiveLayerIcon className="h-3.5 w-3.5" />
@@ -2131,8 +2137,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 : tr('Medya, Katman & Satır Ekle', 'Add Media, Layer & Track Row')
             }
             aria-label={tr('Medya ve Satır Ekle', 'Add Media and Track Row')}
-            className={`flex items-center justify-center rounded-lg border transition-all active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-[#F43F5E]/60 ${
-              isCompactLandscape ? 'h-7 w-7' : 'h-[var(--ve-tl-btn,34px)] w-[var(--ve-tl-btn-w,32px)] sm:w-[var(--ve-tl-btn,34px)]'
+            className={`flex items-center justify-center rounded-lg border transition-all active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              isCompactLandscape ? 'h-9 w-9 min-h-[36px] min-w-[36px]' : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
             } ${
               fabAnchor
                 ? 'border-[#F43F5E] bg-[#F43F5E] text-white shadow-[0_0_12px_rgba(244,63,94,0.45)]'
@@ -2155,12 +2161,18 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 ? tr('Gizli Öğeleri Kapat', 'Close Hidden Tools')
                 : tr('Gizli Öğeleri Göster & Düzenle', 'Show Hidden Tools & Customize')
             }
-            className={`relative flex items-center justify-center rounded-lg border transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/35 ${
-              isCompactLandscape ? 'h-7 w-7' : 'h-[var(--ve-tl-btn,34px)] w-[var(--ve-tl-btn-w,32px)] sm:w-[var(--ve-tl-btn,34px)]'
+            aria-label={
+              trayAnchor
+                ? tr('Gizli Öğeleri Kapat', 'Close Hidden Tools')
+                : tr('Gizli Öğeleri Göster & Düzenle', 'Show Hidden Tools & Customize')
+            }
+            aria-expanded={Boolean(trayAnchor)}
+            className={`relative flex items-center justify-center rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              isCompactLandscape ? 'h-9 w-9 min-h-[36px] min-w-[36px]' : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
             } ${
               trayAnchor
                 ? 'border-[#38BDF8]/50 bg-[#38BDF8]/18 text-[#38BDF8]'
-                : 'border-white/[0.09] bg-white/[0.03] text-white/65 hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white'
+                : 'border-white/[0.09] bg-white/[0.03] text-white/70 hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white'
             }`}
           >
             <ChevronUp
@@ -2176,7 +2188,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           {/* Dedicated Timeline Magnifier Zoom Controls */}
           <div
             className={`flex items-center rounded-lg border border-white/[0.09] bg-white/[0.03] p-[2px] ${
-              isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,34px)]'
+              isCompactLandscape ? 'min-h-[36px]' : 'min-h-[36px] h-[var(--ve-tl-btn,36px)]'
             }`}
           >
             <StudioTooltipBtn
@@ -2187,8 +2199,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               align="right"
               disabled={timelineZoom <= 0.25}
               onClick={onZoomOut}
-              className={`flex items-center justify-center rounded-[6px] text-white/65 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 ${
-                isCompactLandscape ? 'h-[22px] w-6' : 'h-[var(--ve-tl-inner,28px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,28px)]'
+              className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 after:absolute after:-inset-1 after:content-[''] ${
+                isCompactLandscape ? 'h-8 w-8' : 'min-h-[32px] min-w-[32px] h-[var(--ve-tl-inner,32px)] w-[var(--ve-tl-inner,32px)]'
               }`}
             >
               <ZoomOut className="h-3.5 w-3.5" />
@@ -2201,15 +2213,15 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               )}
               align="right"
               onClick={onResetZoom}
-              className={`flex items-center justify-center gap-[2px] rounded-[6px] px-0.5 min-[400px]:px-1 transition-colors hover:bg-white/[0.08] ${
-                isCompactLandscape ? 'h-[22px]' : 'h-[var(--ve-tl-inner,28px)] sm:px-1.5'
+              className={`relative flex items-center justify-center gap-[2px] rounded-[6px] px-1 transition-colors hover:bg-white/[0.08] after:absolute after:-inset-1 after:content-[''] ${
+                isCompactLandscape ? 'h-8' : 'min-h-[32px] h-[var(--ve-tl-inner,32px)] sm:px-1.5'
               }`}
             >
               {[0, 1, 2, 3].map((idx) => (
                 <span
                   key={idx}
                   className={`h-2.5 w-[2.5px] rounded-full transition-colors ${
-                    idx <= zoomStepIndex ? 'bg-[#FB7185]' : 'bg-white/20'
+                    idx <= zoomStepIndex ? 'bg-[#FB7185]' : 'bg-white/25'
                   }`}
                 />
               ))}
@@ -2223,8 +2235,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               align="right"
               disabled={timelineZoom >= 8}
               onClick={onZoomIn}
-              className={`flex items-center justify-center rounded-[6px] text-white/65 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 ${
-                isCompactLandscape ? 'h-[22px] w-6' : 'h-[var(--ve-tl-inner,28px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,28px)]'
+              className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 after:absolute after:-inset-1 after:content-[''] ${
+                isCompactLandscape ? 'h-8 w-8' : 'min-h-[32px] min-w-[32px] h-[var(--ve-tl-inner,32px)] w-[var(--ve-tl-inner,32px)]'
               }`}
             >
               <ZoomIn className="h-3.5 w-3.5" />
@@ -2302,7 +2314,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           <div
             onPointerDown={beginPlayheadScrubWithPopup}
             title={tr('Zamanı kaydırmak için cetveli sürükleyin', 'Drag ruler to scrub playhead')}
-            className={`font-mono-num sticky top-0 z-30 flex cursor-ew-resize touch-none items-end justify-between border-b border-white/[0.08] bg-[#0B0B0E]/95 px-1 pb-1 text-[9px] font-medium text-white/50 backdrop-blur-xs hover:bg-white/[0.04] ${
+            className={`font-mono-num sticky top-0 z-30 flex cursor-ew-resize touch-none items-end justify-between border-b border-white/[0.08] bg-[#0B0B0E]/95 px-1 pb-1 text-[9.5px] font-medium text-white/65 backdrop-blur-xs hover:bg-white/[0.04] ${
               isCompactLandscape ? 'h-5' : 'h-6'
             }`}
           >
@@ -2446,36 +2458,64 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         handles overlap completely, so the right edge could never be grabbed again.
                         Cap both the handle width AND its hit-area bleed by the real card width; the
                         right handle stays on top so "extend back" always wins in the overlap zone. */}
-                    {/* Wide Tactile "<" Left Trim Handle */}
+                    {/* Wide Tactile Left Side Handle (Zoom when !sideHandleTrimMode, Trim when sideHandleTrimMode) */}
                     <div
                       onPointerDown={(e) => onStartTimelineDrag(e, 'trim-left', clip.id)}
+                      title={
+                        sideHandleTrimMode
+                          ? tr('Sol kenarı kırp', 'Trim left edge')
+                          : tr(
+                              'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
+                              'Drag to zoom timeline (Cut → Edge Trim to trim)'
+                            )
+                      }
                       style={{
                         width: `min(20px, max(4px, ${renderedWidthPx / 2}px))`,
                         minWidth: 0,
                       }}
-                      className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden transition-colors after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-1.5'} ${
+                      className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden transition-colors after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-2'} ${
                         isSelected
-                          ? 'bg-[#F43F5E] text-white'
+                          ? sideHandleTrimMode
+                            ? 'bg-[#FB923C] text-black'
+                            : 'bg-[#F43F5E] text-white'
                           : 'bg-white/15 text-white/75 hover:bg-white/30'
                       }`}
                     >
-                      <ChevronLeft className="h-3.5 w-3.5 shrink-0 stroke-[3]" />
+                      {sideHandleTrimMode ? (
+                        <ChevronLeft className="h-3.5 w-3.5 shrink-0 stroke-[3]" />
+                      ) : (
+                        <ZoomIn className="h-3 w-3 shrink-0 opacity-90" />
+                      )}
                     </div>
 
-                    {/* Wide Tactile ">" Right Trim Handle */}
+                    {/* Wide Tactile Right Side Handle (Zoom when !sideHandleTrimMode, Trim when sideHandleTrimMode) */}
                     <div
                       onPointerDown={(e) => onStartTimelineDrag(e, 'trim-right', clip.id)}
+                      title={
+                        sideHandleTrimMode
+                          ? tr('Sağ kenarı kırp', 'Trim right edge')
+                          : tr(
+                              'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
+                              'Drag to zoom timeline (Cut → Edge Trim to trim)'
+                            )
+                      }
                       style={{
                         width: `min(20px, max(4px, ${renderedWidthPx / 2}px))`,
                         minWidth: 0,
                       }}
-                      className={`absolute inset-y-0 right-0 z-30 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden transition-colors after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-1.5'} ${
+                      className={`absolute inset-y-0 right-0 z-30 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden transition-colors after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-2'} ${
                         isSelected
-                          ? 'bg-[#F43F5E] text-white'
+                          ? sideHandleTrimMode
+                            ? 'bg-[#FB923C] text-black'
+                            : 'bg-[#F43F5E] text-white'
                           : 'bg-white/15 text-white/75 hover:bg-white/30'
                       }`}
                     >
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 stroke-[3]" />
+                      {sideHandleTrimMode ? (
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 stroke-[3]" />
+                      ) : (
+                        <ZoomIn className="h-3 w-3 shrink-0 opacity-90" />
+                      )}
                     </div>
                   </div>
 
@@ -2581,7 +2621,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             onClick={() => onRemoveEmptyTrackRow('pip')}
                             title={tr('Boş satırı kaldır', 'Remove empty row')}
                             aria-label={tr('Boş satırı kaldır', 'Remove empty row')}
-                            className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/40 hover:bg-white/10 hover:text-white/85 after:absolute after:-inset-2 after:content-['']"
+                            className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white after:absolute after:-inset-2 after:content-['']"
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -2691,8 +2731,16 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         )}
                         <div
                           onPointerDown={(e) => onStartTimelineDrag(e, 'trim-left', clip.id)}
+                          title={
+                            sideHandleTrimMode
+                              ? tr('Sol kenarı kırp', 'Trim left edge')
+                              : tr(
+                                  'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
+                                  'Drag to zoom timeline (Cut → Edge Trim to trim)'
+                                )
+                          }
                           style={{width: `min(18px, max(4px, ${renderedWidthPx / 2}px))`}}
-                          className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${
+                          className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-2'} ${
                             isPip
                               ? isSelected
                                 ? 'bg-[#C084FC] text-black'
@@ -2702,12 +2750,24 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                                 : 'bg-white/20 text-white'
                           }`}
                         >
-                          <ChevronLeft className="h-3 w-3 shrink-0 stroke-[3]" />
+                          {sideHandleTrimMode ? (
+                            <ChevronLeft className="h-3 w-3 shrink-0 stroke-[3]" />
+                          ) : (
+                            <ZoomIn className="h-2.5 w-2.5 shrink-0 opacity-90" />
+                          )}
                         </div>
                         <div
                           onPointerDown={(e) => onStartTimelineDrag(e, 'trim-right', clip.id)}
+                          title={
+                            sideHandleTrimMode
+                              ? tr('Sağ kenarı kırp', 'Trim right edge')
+                              : tr(
+                                  'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
+                                  'Drag to zoom timeline (Cut → Edge Trim to trim)'
+                                )
+                          }
                           style={{width: `min(18px, max(4px, ${renderedWidthPx / 2}px))`}}
-                          className={`absolute inset-y-0 right-0 z-30 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden after:absolute after:-inset-x-1 after:inset-y-0 after:content-[''] ${
+                          className={`absolute inset-y-0 right-0 z-30 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-2'} ${
                             isPip
                               ? isSelected
                                 ? 'bg-[#C084FC] text-black'
@@ -2717,7 +2777,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                                 : 'bg-white/20 text-white'
                           }`}
                         >
-                          <ChevronRight className="h-3 w-3 shrink-0 stroke-[3]" />
+                          {sideHandleTrimMode ? (
+                            <ChevronRight className="h-3 w-3 shrink-0 stroke-[3]" />
+                          ) : (
+                            <ZoomIn className="h-2.5 w-2.5 shrink-0 opacity-90" />
+                          )}
                         </div>
                       </div>
 
@@ -2808,7 +2872,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   >
                     <div
                       onPointerDown={(e) => onStartTimelineDrag(e, 'trim-watermark-left')}
-                      className="absolute inset-y-0 left-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center bg-[#FB923C]/55 text-white hover:bg-[#F97316]"
+                      className="absolute inset-y-0 left-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center bg-[#FB923C]/55 text-white hover:bg-[#F97316] after:absolute after:-inset-x-2 after:inset-y-0 after:content-['']"
                     >
                       <ChevronLeft className="h-2.5 w-2.5 stroke-[3]" />
                     </div>
@@ -2824,7 +2888,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     </div>
                     <div
                       onPointerDown={(e) => onStartTimelineDrag(e, 'trim-watermark-right')}
-                      className="absolute inset-y-0 right-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center bg-[#FB923C]/55 text-white hover:bg-[#F97316]"
+                      className="absolute inset-y-0 right-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center bg-[#FB923C]/55 text-white hover:bg-[#F97316] after:absolute after:-inset-x-2 after:inset-y-0 after:content-['']"
                     >
                       <ChevronRight className="h-2.5 w-2.5 stroke-[3]" />
                     </div>
@@ -3069,7 +3133,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             onClick={() => onRemoveEmptyTrackRow('audio')}
                             title={tr('Boş satırı kaldır', 'Remove empty row')}
                             aria-label={tr('Boş satırı kaldır', 'Remove empty row')}
-                            className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/40 hover:bg-white/10 hover:text-white/85 after:absolute after:-inset-2 after:content-['']"
+                            className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white after:absolute after:-inset-2 after:content-['']"
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -3156,7 +3220,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
           {/* SLEEK ICON-FIRST INLINE QUICK-ADD STRIP (Toggleable from ^ Hidden Tools tray) */}
           {showQuickAddBar && (
-            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pt-1.5">
+            <div className="no-scrollbar morph-scroll-fade-x flex items-center gap-1.5 overflow-x-auto pt-1.5">
               <button
                 type="button"
                 title={tr('Video Ekle', 'Add Video')}

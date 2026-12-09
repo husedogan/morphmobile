@@ -127,7 +127,7 @@ export const StudioTooltipBtn: React.FC<StudioTooltipBtnProps> = ({
         onFocus={showTooltip}
         onBlur={hideTooltip}
         aria-label={tooltip}
-        className={`focus:outline-none focus-visible:ring-1 focus-visible:ring-white/35 ${className}`}
+        className={`focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${className}`}
       >
         {children}
       </button>

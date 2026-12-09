@@ -1,5 +1,17 @@
 # Sürüm Geçmişi
 
+## [1.3.55] — Beta
+- **Video Editörü Kapsamlı Düzeltmeleri (37 İşlevsel Hata · 11 UX/Erişilebilirlik İyileştirmesi):**
+  - Atomik `{entries, index}` Geri Al / İleri Al (`Undo/Redo`), duraklatma anında canlı `playhead` senkronu, varsayılan dışa aktarımda `JobOverlay` ilerleme/iptal + doğrudan `ResultView` açılışı.
+  - FFmpeg WASM 5 dk watchdog, çok aşamalı export'ta 3× RAM kopyasının kaldırılması, MP4/MOV `-movflags +faststart`, tek klip GIF `palettegen`/`paletteuse`, zaman çizelgesi miksli MP3 ayıklama, tam efektli Snapshot, MKV'de `hvc1` engeli ve `[QA-DIAG]` temizliği.
+  - `.morph` kaynak video bağlama, `<4sn` scrub tabanı, ters klip kenar kırpma, V1 korumalı `syncAudioForVideoTrim`, birleşik `canDeleteVideoClip`, `playbackRate` destekli ses ayırma, 3D `.cube` LUT gri köşegen örneklemesi, `blur`/`crop`/`orig` kırpma WYSIWYG önizlemesi, Fade In/Out + T1 metin animasyon/hizalama önizlemesi, hız ripple + birleşik Reverse, `2×/3×/4×` loop seçici, `StudioHeader` kısa kenar `resTag`, `proxyEngine` LRU + `revokeObjectURL`, `sessionDraftDb` `onblocked`/timeout.
+  - 360px/yatay min `36px`/`44px` dokunma hedefleri, `text-white/65+` kontrast, `Armadillo` `9px` mikro etiketler, klip sıralama (`Önceye/Sonraya Al`), T1 hizalama & süre kontrolleri, ARIA + odak halkaları ve `.morph-scroll-fade-x`.
+- **Ayarlar Sekmesi İşlevsel, Ölü Kontrol & Tasarım Düzeltmeleri (`SettingsScreen.tsx`, `SettingsProTab.tsx`, `MorphTabBar.tsx`, `themes.ts`, `AdminPanel.tsx`, `LinkDownloaderPro.tsx`):**
+  - Ölü `quickEnginePicker`, `expSnifferInAppBrowser` ve `expSnifferMiniPreview` anahtarları kaldırıldı; `dlTokenRefresh`, `expSnifferNativeFetch`, `expSnifferHlsMux` ve boş SponsorBlock `[]` gerçek tüketici davranışına bağlandı.
+  - Normal Sistem sekmesine Depolama / Kitaplık / Video Projeleri eklendi; Sunucu rozeti gerçek test durumuna bağlandı; Admin/Deneysel şifre kapısı hatalı girişte açık Deneysel sekmesini kilitlemiyor ve kilitlenme süresini kontrol ediyor; Deneysel Sıfırla ve Arama dizini eksikleri giderildi; Basit Mod güncelleme kilidi ve Kitaplık Temizleme onayı + `await` eklendi.
+  - `AdminPanel` JSON içe aktarma tüm geçerli `Prefs` anahtarlarını koruyacak şekilde genişletildi (`concurrentFragments` `1..8`).
+  - `Dark + Monokrom` temada `--accent-ink` / `--accent-single-ink` `#09090B` kontrastına düzeltildi; masaüstü `MorphTabBar` pasif sekme etiketleri ve odak halkası düzeltildi; 5 slider `--slider-pct` yapısına geçirildi; eksik `aria-label`, `role="switch"` ve `36px+` dokunma hedefleri tamamlandı.
+
 ## [1.3.53] — Beta
 - **Yönetici Paneli Cihaz Yeterliliği & Tanılama (`AdminPanel.tsx`, `serverApi.ts`, `projectStorage.ts`):**
   - `checkServerHealth` isteğine `AbortController` zaman aşımı, `openNleDatabase()` içine `onblocked`/timeout koruması, tüm tanılama adımlarına adım bazlı timeout ve `runEightDiagnostics` fonksiyonuna `try/finally` eklendi; Tanı sekmesine geçildiğinde cihaz yeterliliği analizi otomatik başlatılıyor.

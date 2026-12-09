@@ -102,11 +102,19 @@ function ffMsg(tr: string, en: string): string {
   return isEnglishUi() ? en : tr;
 }
 
-function assertLocalFfmpegFileSize(blob: Blob, label?: string): void {
+function assertLocalFfmpegFileSize(blob: Blob, label?: string, forVideoStudio = false): void {
   if (blob.size > MAX_LOCAL_FFMPEG_FILE_BYTES) {
     const sizeMb = Math.round(blob.size / (1024 * 1024));
     const maxMb = Math.round(MAX_LOCAL_FFMPEG_FILE_BYTES / (1024 * 1024));
     const namePart = label ? ` (${label})` : '';
+    if (forVideoStudio) {
+      throw new Error(
+        ffMsg(
+          `Dosya cihaz içi FFmpeg bellek sınırını aşıyor${namePart}: ${sizeMb} MB (üst sınır ${maxMb} MB). Daha küçük/kırpılmış bir video kullanın veya önce Video Sıkıştır aracıyla boyutu düşürün.`,
+          `File exceeds on-device FFmpeg memory limit${namePart}: ${sizeMb} MB (max ${maxMb} MB). Use a smaller/trimmed video or reduce its size first with the Video Compress tool.`
+        )
+      );
+    }
     throw new Error(
       ffMsg(
         `Dosya cihaz içi FFmpeg bellek sınırını aşıyor${namePart}: ${sizeMb} MB (üst sınır ${maxMb} MB). Daha küçük bir klip veya harici sunucu modu kullanın.`,
@@ -114,6 +122,29 @@ function assertLocalFfmpegFileSize(blob: Blob, label?: string): void {
       )
     );
   }
+}
+
+async function execFfmpegWithWatchdog(
+  ffmpeg: FFmpeg,
+  args: string[],
+  timeoutMs = 5 * 60 * 1000
+): Promise<number> {
+  let watchdogId: ReturnType<typeof setTimeout> | null = null;
+  return Promise.race([
+    ffmpeg.exec(args),
+    new Promise<number>((_, reject) => {
+      watchdogId = setTimeout(() => {
+        terminateFFmpegInstance();
+        reject(
+          new Error(
+            ffMsg('FFmpeg işlemi zaman aşımına uğradı.', 'FFmpeg operation timed out.')
+          )
+        );
+      }, timeoutMs);
+    }),
+  ]).finally(() => {
+    if (watchdogId !== null) clearTimeout(watchdogId);
+  });
 }
 
 function describeFfmpegFailure(logs: string[], fallback: string): string {
@@ -948,6 +979,14 @@ async function runLocalFfmpegToolInternal(
     const mute = options.mute === '1';
     const volumePct = Math.min(200, Math.max(0, Number(options.volume ?? '100') || 0));
     const audioFadeSec = Math.min(5, Math.max(0, Number(options.audioFadeSec) || 0));
+    const audioFadeInSec =
+      options.audioFadeInSec !== undefined
+        ? Math.min(5, Math.max(0, Number(options.audioFadeInSec) || 0))
+        : audioFadeSec;
+    const audioFadeOutSec =
+      options.audioFadeOutSec !== undefined
+        ? Math.min(5, Math.max(0, Number(options.audioFadeOutSec) || 0))
+        : audioFadeSec;
     const videoFadeSec = Math.min(3, Math.max(0, Number(options.videoFadeSec) || 0));
     const brightnessPct = Math.min(50, Math.max(-50, Number(options.brightness) || 0));
     const contrastPct = Math.min(60, Math.max(-50, Number(options.contrast) || 0));
@@ -1003,7 +1042,7 @@ async function runLocalFfmpegToolInternal(
       : '192k';
 
     signal?.addEventListener('abort', onAbortSpecial, {once: true});
-    assertLocalFfmpegFileSize(first.file, first.name);
+    assertLocalFfmpegFileSize(first.file, first.name, true);
     await ffmpeg.writeFile(inName, await fetchFile(first.file));
 
     const tempFilesToClean: string[] = [inName];
@@ -1099,7 +1138,7 @@ async function runLocalFfmpegToolInternal(
         endSec: number;
       }
       const timedTextOverlays: ParsedTimedTextOverlay[] = [];
-      if (textOverlaysRaw && action === 'export') {
+      if (textOverlaysRaw && (action === 'export' || action === 'snapshot')) {
         try {
           const parsedArr = JSON.parse(textOverlaysRaw);
           if (Array.isArray(parsedArr)) {
@@ -1503,7 +1542,18 @@ async function runLocalFfmpegToolInternal(
           if (mode === 'boomerang') {
             lines.push(`[${curPad}]${post.join(',')},split[bf][br]`);
             lines.push('[br]reverse[brv]');
-            lines.push('[bf][brv]concat=n=2:v=1:a=0[vout]');
+            if (forGif) {
+              lines.push(
+                '[bf][brv]concat=n=2:v=1:a=0,split[ga][gb];[ga]palettegen[gp];[gb][gp]paletteuse[vout]'
+              );
+            } else {
+              lines.push('[bf][brv]concat=n=2:v=1:a=0[vout]');
+            }
+            curPad = 'vout';
+          } else if (forGif) {
+            lines.push(
+              `[${curPad}]${post.join(',')},split[ga][gb];[ga]palettegen[gp];[gb][gp]paletteuse[vout]`
+            );
             curPad = 'vout';
           } else {
             lines.push(`[${curPad}]${post.join(',')}[vout]`);
@@ -1559,8 +1609,8 @@ async function runLocalFfmpegToolInternal(
       ): string[] => {
         const effVol = clipVolOverride ?? volumePct;
         const effSpeed = clipSpeedOverride ?? speed;
-        const effFadeIn = clipFadeInOverride ?? audioFadeSec;
-        const effFadeOut = clipFadeOutOverride ?? audioFadeSec;
+        const effFadeIn = clipFadeInOverride ?? audioFadeInSec;
+        const effFadeOut = clipFadeOutOverride ?? audioFadeOutSec;
         const af: string[] = [];
         if (noiseReduction) {
           af.push('highpass=f=85,lowpass=f=11500');
@@ -1697,38 +1747,104 @@ async function runLocalFfmpegToolInternal(
           snapW = makeEven(Math.round(snapW * ratio));
           snapH = makeEven(Math.round(snapH * ratio));
         }
-        const snapBaseChain = [
-          `scale=${snapW}:${snapH}:force_original_aspect_ratio=decrease`,
-          `pad=${snapW}:${snapH}:(ow-iw)/2:(oh-ih)/2:black`,
-          'setsar=1',
-        ].join(',');
-        const snapIncludeWm =
-          hasWatermarkPng && (!hasWmRange || (frameSec >= wmStartNum && frameSec <= wmEndNum));
-        const snapInputs = [...extraInputs, ...(snapIncludeWm ? ['-i', 'watermark.png'] : [])];
 
-        let snapFilterArgs: string[];
-        if (hasOverlayPng || snapIncludeWm) {
-          const chains: string[] = [`[0:v]${snapBaseChain}[sbase]`];
-          let curPad = 'sbase';
-          let nextIdx = 1;
-          if (hasOverlayPng) {
-            chains.push(`[${nextIdx}:v]scale=${snapW}:${snapH},format=rgba[sov];[${curPad}][sov]overlay=0:0[sv1]`);
-            curPad = 'sv1';
-            nextIdx += 1;
-          }
-          if (snapIncludeWm) {
-            chains.push(`[${nextIdx}:v]scale=${snapW}:${snapH},format=rgba[swm];[${curPad}][swm]overlay=0:0[sv2]`);
-            curPad = 'sv2';
-          }
-          chains.push(`[${curPad}]format=yuvj420p[vsnap]`);
-          snapFilterArgs = ['-filter_complex', chains.join(';'), '-map', '[vsnap]'];
-        } else {
-          snapFilterArgs = ['-vf', `${snapBaseChain},format=yuvj420p`];
+        const timelinePlayheadSec =
+          options.timelinePlayheadSec !== undefined
+            ? Math.max(0, Number(options.timelinePlayheadSec) || frameSec)
+            : frameSec;
+        const activeSnapTexts = timedTextOverlays.filter(
+          (t) => timelinePlayheadSec >= t.startSec - 0.05 && timelinePlayheadSec <= t.endSec + 0.05
+        );
+        const snapIncludeWm =
+          hasWatermarkPng &&
+          (!hasWmRange || (timelinePlayheadSec >= wmStartNum && timelinePlayheadSec <= wmEndNum));
+
+        const snapChains: string[] = [];
+        const preSnap = buildPreFilters(zoom);
+        let curPad = '0:v';
+        if (preSnap.length > 0) {
+          snapChains.push(`[0:v]${preSnap.join(',')}[spre]`);
+          curPad = 'spre';
         }
+
+        if (targetRatio && fitMode === 'blur') {
+          snapChains.push(`[${curPad}]split=2[sfgsrc][sbgsrc]`);
+          snapChains.push(
+            `[sbgsrc]scale=${snapW}:${snapH}:force_original_aspect_ratio=increase,crop=${snapW}:${snapH},setsar=1,boxblur=14:2[sbgblur]`
+          );
+          snapChains.push(
+            `[sfgsrc]scale=${snapW}:${snapH}:force_original_aspect_ratio=decrease,pad=${snapW}:${snapH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[sfgfit]`
+          );
+          snapChains.push('[sbgblur][sfgfit]overlay=(W-w)/2:(H-h)/2[sbase]');
+          curPad = 'sbase';
+        } else if (targetRatio && fitMode === 'pad') {
+          snapChains.push(
+            `[${curPad}]scale=${snapW}:${snapH}:force_original_aspect_ratio=decrease,pad=${snapW}:${snapH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[sbase]`
+          );
+          curPad = 'sbase';
+        } else {
+          const snapCropSteps: string[] = [];
+          if (targetRatio && !hasCustomCropBox) {
+            if (cropAspect === '1:1')
+              snapCropSteps.push("crop='trunc(min(iw,ih)/2)*2':'trunc(min(ih,iw)/2)*2'");
+            else if (cropAspect === '16:9')
+              snapCropSteps.push("crop='trunc(min(iw,ih*16/9)/2)*2':'trunc(min(ih,iw*9/16)/2)*2'");
+            else if (cropAspect === '9:16')
+              snapCropSteps.push("crop='trunc(min(iw,ih*9/16)/2)*2':'trunc(min(ih,iw*16/9)/2)*2'");
+            else if (cropAspect === '4:5')
+              snapCropSteps.push("crop='trunc(min(iw,ih*4/5)/2)*2':'trunc(min(ih,iw*5/4)/2)*2'");
+            else if (cropAspect === '3:4')
+              snapCropSteps.push("crop='trunc(min(iw,ih*3/4)/2)*2':'trunc(min(ih,iw*4/3)/2)*2'");
+          }
+          snapCropSteps.push(`scale=${snapW}:${snapH}:force_original_aspect_ratio=decrease`);
+          snapCropSteps.push(`pad=${snapW}:${snapH}:(ow-iw)/2:(oh-ih)/2:black`);
+          snapCropSteps.push('setsar=1');
+          snapChains.push(`[${curPad}]${snapCropSteps.join(',')}[sbase]`);
+          curPad = 'sbase';
+        }
+
+        const snapInputs: string[] = [];
+        let nextIdx = 1;
+        if (hasMaskPng) {
+          snapInputs.push('-i', 'mask.png');
+          snapChains.push(
+            `[${nextIdx}:v]scale=${snapW}:${snapH},format=rgba[smask];[${curPad}][smask]overlay=0:0[smasked]`
+          );
+          curPad = 'smasked';
+          nextIdx += 1;
+        }
+        if (activeSnapTexts.length > 0) {
+          activeSnapTexts.forEach((txt, tIdx) => {
+            snapInputs.push('-i', txt.vfsName);
+            const tPad = `stxt${tIdx}`;
+            const outPad = `stxto${tIdx}`;
+            snapChains.push(
+              `[${nextIdx}:v]scale=${snapW}:${snapH},format=rgba[${tPad}];[${curPad}][${tPad}]overlay=0:0[${outPad}]`
+            );
+            curPad = outPad;
+            nextIdx += 1;
+          });
+        } else if (hasOverlayPng) {
+          snapInputs.push('-i', 'overlay.png');
+          snapChains.push(
+            `[${nextIdx}:v]scale=${snapW}:${snapH},format=rgba[sov];[${curPad}][sov]overlay=0:0[sv1]`
+          );
+          curPad = 'sv1';
+          nextIdx += 1;
+        }
+        if (snapIncludeWm) {
+          snapInputs.push('-i', 'watermark.png');
+          snapChains.push(
+            `[${nextIdx}:v]scale=${snapW}:${snapH},format=rgba[swm];[${curPad}][swm]overlay=0:0[sv2]`
+          );
+          curPad = 'sv2';
+        }
+        snapChains.push(`[${curPad}]format=yuvj420p[vsnap]`);
+        const snapFilterArgs = ['-filter_complex', snapChains.join(';'), '-map', '[vsnap]'];
 
         onProgress(0.35, outFrame);
         try {
-          const rc = await ffmpeg.exec([
+          const rc = await execFfmpegWithWatchdog(ffmpeg, [
             '-ss',
             String(frameSec),
             '-i',
@@ -1764,13 +1880,288 @@ async function runLocalFfmpegToolInternal(
         throw new Error('Kare yakalanamadı.');
       }
 
-      // Action 2: Extract MP3 audio
+      // Action 2: Extract MP3 audio (honors edited timeline clipsJson, audioClipsJson & separate fadeIn/fadeOut)
       if (action === 'extract_audio') {
+        const outAudio = `${first.baseName}-audio.mp3`;
+        tempFilesToClean.push(outAudio);
+
+        interface ExtractClipSeg {
+          mediaId: string;
+          sourceStart: number;
+          sourceEnd: number;
+          timelineStart: number;
+          speed: number;
+          reversed: boolean;
+          isFreezeFrame: boolean;
+          muted: boolean;
+          volume: number;
+          fadeInSec: number;
+          fadeOutSec: number;
+        }
+        interface ExtractExtAudio {
+          id: string;
+          kind: 'original' | 'music' | 'voiceover';
+          sourceStart: number;
+          sourceEnd: number;
+          timelineStart: number;
+          playbackRate: number;
+          volume: number;
+          muted: boolean;
+          fadeInSec: number;
+          fadeOutSec: number;
+          noiseReduction: boolean;
+          ducking: boolean;
+          blobUrl?: string;
+        }
+
+        let extractClipSegs: ExtractClipSeg[] = [];
+        if (options.clipsJson) {
+          try {
+            const rawClips = JSON.parse(options.clipsJson);
+            if (Array.isArray(rawClips)) {
+              extractClipSegs = rawClips
+                .map((c: Record<string, unknown>) => ({
+                  mediaId:
+                    typeof c.mediaId === 'string' && c.mediaId.trim()
+                      ? c.mediaId
+                      : PRIMARY_MEDIA_ID,
+                  sourceStart: Math.max(0, Number(c.sourceStart) || 0),
+                  sourceEnd: Math.max(0.1, Number(c.sourceEnd) || totalDur),
+                  timelineStart: Math.max(0, Number(c.timelineStart) || 0),
+                  speed: Math.min(4, Math.max(0.25, Number(c.speed) || speed)),
+                  reversed: Boolean(c.reversed) || effect === 'reverse',
+                  isFreezeFrame: Boolean(c.isFreezeFrame),
+                  muted: Boolean(c.muted) || Boolean(c.audioDetached) || mute,
+                  volume: Number.isFinite(Number(c.volume)) ? Number(c.volume) : volumePct,
+                  fadeInSec: Math.max(0, Number(c.fadeInSec) || 0),
+                  fadeOutSec: Math.max(0, Number(c.fadeOutSec) || 0),
+                }))
+                .filter((c) => c.sourceEnd - c.sourceStart >= 0.08);
+            }
+          } catch {
+            extractClipSegs = [];
+          }
+        }
+
+        let extractExtClips: ExtractExtAudio[] = [];
+        if (options.audioClipsJson) {
+          try {
+            const rawAud = JSON.parse(options.audioClipsJson);
+            if (Array.isArray(rawAud)) {
+              extractExtClips = rawAud
+                .map((a: Record<string, unknown>) => ({
+                  id: String(a.id || ''),
+                  kind: (a.kind === 'voiceover'
+                    ? 'voiceover'
+                    : a.kind === 'music'
+                      ? 'music'
+                      : 'original') as 'original' | 'music' | 'voiceover',
+                  sourceStart: Math.max(0, Number(a.sourceStart) || 0),
+                  sourceEnd: Math.max(0.1, Number(a.sourceEnd) || 10),
+                  timelineStart: Math.max(0, Number(a.timelineStart) || 0),
+                  playbackRate: Math.min(4, Math.max(0.25, Number(a.playbackRate) || 1)),
+                  volume: Number.isFinite(Number(a.volume)) ? Number(a.volume) : 100,
+                  muted: Boolean(a.muted),
+                  fadeInSec: Math.max(0, Number(a.fadeInSec) || 0),
+                  fadeOutSec: Math.max(0, Number(a.fadeOutSec) || 0),
+                  noiseReduction: Boolean(a.noiseReduction),
+                  ducking: Boolean(a.ducking),
+                  blobUrl: typeof a.blobUrl === 'string' ? a.blobUrl : undefined,
+                }))
+                .filter((a) => a.id && a.kind !== 'original' && !a.muted && a.volume > 0);
+            }
+          } catch {
+            extractExtClips = [];
+          }
+        }
+
+        const useTimelineMix = extractClipSegs.length > 0 || extractExtClips.length > 0;
+        if (useTimelineMix) {
+          const extractMediaMap = new Map<string, {vfsName: string; hasAudio: boolean}>();
+          extractMediaMap.set(PRIMARY_MEDIA_ID, {vfsName: inName, hasAudio: info.hasAudio});
+
+          let secCounter = 0;
+          for (const seg of extractClipSegs) {
+            if (seg.mediaId === PRIMARY_MEDIA_ID || extractMediaMap.has(seg.mediaId)) continue;
+            const entry = getMediaAssetBlob(seg.mediaId);
+            if (!entry?.blob || entry.blob.size < 64) continue;
+            const extGuess = entry.fileName.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase() || 'mp4';
+            const vfsName = `nle_ex_src_${secCounter++}.${extGuess}`;
+            assertLocalFfmpegFileSize(entry.blob, entry.fileName, true);
+            await ffmpeg.writeFile(vfsName, await fetchFile(entry.blob));
+            tempFilesToClean.push(vfsName);
+            const secInfo = await probeStreamInfo(ffmpeg, vfsName);
+            extractMediaMap.set(seg.mediaId, {vfsName, hasAudio: secInfo.hasAudio});
+          }
+
+          const resolvedExt: Array<{clip: ExtractExtAudio; vfsName: string}> = [];
+          if (!mute) {
+            for (let i = 0; i < extractExtClips.length; i++) {
+              const aClip = extractExtClips[i];
+              let aBlob: Blob | null = getAudioClipBlob(aClip.id)?.blob ?? null;
+              if (!aBlob && aClip.blobUrl && aClip.blobUrl.startsWith('blob:')) {
+                try {
+                  const res = await fetch(aClip.blobUrl);
+                  if (res.ok) aBlob = await res.blob();
+                } catch {
+                  aBlob = null;
+                }
+              }
+              if (!aBlob || aBlob.size < 64) continue;
+              const extGuess = (aBlob.type || '').includes('mpeg')
+                ? 'mp3'
+                : (aBlob.type || '').includes('wav')
+                  ? 'wav'
+                  : (aBlob.type || '').includes('mp4')
+                    ? 'm4a'
+                    : 'webm';
+              const vfsName = `nle_ex_aud_${i}.${extGuess}`;
+              assertLocalFfmpegFileSize(aBlob, vfsName, true);
+              await ffmpeg.writeFile(vfsName, await fetchFile(aBlob));
+              tempFilesToClean.push(vfsName);
+              resolvedExt.push({clip: aClip, vfsName});
+            }
+          }
+
+          const exInputs: string[] = [];
+          const exChains: string[] = [];
+          const exPads: string[] = [];
+          let exInputIdx = 0;
+
+          if (!mute) {
+            extractClipSegs.forEach((seg, sIdx) => {
+              const meta = extractMediaMap.get(seg.mediaId);
+              if (!meta?.hasAudio || seg.isFreezeFrame || seg.muted || seg.volume <= 0) return;
+              const segDur = Math.max(0.08, Number((seg.sourceEnd - seg.sourceStart).toFixed(3)));
+              const effVol = Math.round((volumePct / 100) * seg.volume);
+              if (effVol <= 0) return;
+              exInputs.push(
+                ...(seg.sourceStart > 0.03 ? ['-ss', String(seg.sourceStart)] : []),
+                '-t',
+                String(segDur),
+                '-discard:v',
+                'all',
+                '-i',
+                meta.vfsName
+              );
+              const chain: string[] = [
+                'asetpts=PTS-STARTPTS',
+                'aformat=sample_rates=48000:channel_layouts=stereo',
+                ...buildAudioChain(
+                  segDur,
+                  seg.reversed,
+                  effVol,
+                  seg.speed,
+                  seg.fadeInSec,
+                  seg.fadeOutSec,
+                  true
+                ),
+              ];
+              const delayMs = Math.max(0, Math.round(seg.timelineStart * 1000));
+              if (delayMs > 0) chain.push(`adelay=${delayMs}|${delayMs}`);
+              const pad = `axv${sIdx}`;
+              exChains.push(`[${exInputIdx}:a]${chain.join(',')}[${pad}]`);
+              exPads.push(`[${pad}]`);
+              exInputIdx += 1;
+            });
+
+            const extractDucking = options.audioDucking === '1';
+            const voWins = resolvedExt
+              .filter((t) => t.clip.kind === 'voiceover')
+              .map(({clip}) => {
+                const dur = Math.max(
+                  0.2,
+                  Number(((clip.sourceEnd - clip.sourceStart) / clip.playbackRate).toFixed(3))
+                );
+                return {start: clip.timelineStart, end: Number((clip.timelineStart + dur).toFixed(3))};
+              });
+            const hasVo = voWins.length > 0;
+            const voExpr = voWins
+              .map((w) => `between(t,${w.start.toFixed(2)},${w.end.toFixed(2)})`)
+              .join('+');
+
+            resolvedExt.forEach(({clip, vfsName}, aIdx) => {
+              exInputs.push('-i', vfsName);
+              const rawDur = Math.max(0.2, Number((clip.sourceEnd - clip.sourceStart).toFixed(3)));
+              const effDur = rawDur / clip.playbackRate;
+              const delayMs = Math.max(0, Math.round(clip.timelineStart * 1000));
+              const masterFactor = Math.max(0, volumePct / 100);
+              const baseGain = Math.min(2.5, Math.max(0.02, (clip.volume / 100) * masterFactor));
+              const shouldDuck = clip.kind === 'music' && (extractDucking || clip.ducking);
+              const chain: string[] = [
+                `atrim=start=${clip.sourceStart.toFixed(3)}:duration=${rawDur.toFixed(3)}`,
+                'asetpts=PTS-STARTPTS',
+                'aformat=sample_rates=48000:channel_layouts=stereo',
+              ];
+              if (clip.noiseReduction) chain.push('highpass=f=85,lowpass=f=11500');
+              if (Math.abs(clip.playbackRate - 1) > 0.01) {
+                chain.push(...buildAtempoChain(clip.playbackRate));
+              }
+              if (clip.fadeInSec > 0.05) {
+                const dIn = Math.min(clip.fadeInSec, effDur * 0.45);
+                chain.push(`afade=t=in:st=0:d=${dIn.toFixed(2)}`);
+              }
+              if (clip.fadeOutSec > 0.05 && effDur > clip.fadeOutSec * 1.2) {
+                const dOut = Math.min(clip.fadeOutSec, effDur * 0.45);
+                chain.push(`afade=t=out:st=${Math.max(0, effDur - dOut).toFixed(2)}:d=${dOut.toFixed(2)}`);
+              }
+              if (delayMs > 0) chain.push(`adelay=${delayMs}|${delayMs}`);
+              if (shouldDuck && hasVo && voExpr) {
+                chain.push(
+                  `volume='if(${voExpr},${(baseGain * 0.38).toFixed(3)},${baseGain.toFixed(3)})':eval=frame`
+                );
+              } else {
+                chain.push(`volume=${baseGain.toFixed(3)}`);
+              }
+              const pad = `axe${aIdx}`;
+              exChains.push(`[${exInputIdx}:a]${chain.join(',')}[${pad}]`);
+              exPads.push(`[${pad}]`);
+              exInputIdx += 1;
+            });
+          }
+
+          if (exPads.length === 0) {
+            throw new Error('Bu videoda çıkarılacak ses kanalı bulunamadı.');
+          }
+
+          const masterDsp = buildMasterDspFilters();
+          if (!masterDsp.some((f) => f.startsWith('alimiter'))) {
+            masterDsp.push('alimiter=limit=0.95');
+          }
+          const dspSuffix = masterDsp.join(',');
+          if (exPads.length === 1) {
+            exChains.push(`${exPads[0]}${dspSuffix}[amixout]`);
+          } else {
+            exChains.push(
+              `${exPads.join('')}amix=inputs=${exPads.length}:duration=longest:dropout_transition=0:normalize=0,${dspSuffix}[amixout]`
+            );
+          }
+
+          onProgress(0.3, outAudio);
+          const rc = await execFfmpegWithWatchdog(ffmpeg, [
+            ...exInputs,
+            '-filter_complex',
+            exChains.join(';'),
+            '-map',
+            '[amixout]',
+            '-vn',
+            '-c:a',
+            'libmp3lame',
+            '-b:a',
+            audioBitrate,
+            '-y',
+            outAudio,
+          ]);
+          if (signal?.aborted) throw new Error('Cancelled');
+          if (rc !== 0) throw new Error('Ses ayıklanamadı.');
+          const data = await ffmpeg.readFile(outAudio);
+          const uint8 = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array();
+          return [{name: outAudio, blob: new Blob([uint8], {type: 'audio/mpeg'})}];
+        }
+
         if (!info.hasAudio) {
           throw new Error('Bu videoda çıkarılacak ses kanalı bulunamadı.');
         }
-        const outAudio = `${first.baseName}-audio.mp3`;
-        tempFilesToClean.push(outAudio);
         const seekArgs = [
           ...(hasTrimStart ? ['-ss', String(startSec)] : []),
           ...(hasTrimEnd && trimDur > 0 ? ['-t', String(trimDur)] : []),
@@ -1779,9 +2170,16 @@ async function runLocalFfmpegToolInternal(
           '-i',
           inName,
         ];
-        const af = buildAudioChain(trimDur || totalDur, effect === 'reverse');
+        const af = buildAudioChain(
+          trimDur || totalDur,
+          effect === 'reverse',
+          undefined,
+          undefined,
+          audioFadeInSec,
+          audioFadeOutSec
+        );
         onProgress(0.3, outAudio);
-        const rc = await ffmpeg.exec([
+        const rc = await execFfmpegWithWatchdog(ffmpeg, [
           ...seekArgs,
           '-vn',
           ...(af.length > 0 ? ['-af', af.join(',')] : []),
@@ -1814,7 +2212,7 @@ async function runLocalFfmpegToolInternal(
         const g1 = attachAudioComplex(c1, af1, keepAudio);
 
         onProgress(0.25, p1);
-        const rc1 = await ffmpeg.exec([
+        const rc1 = await execFfmpegWithWatchdog(ffmpeg, [
           ...(hasTrimStart ? ['-ss', String(startSec)] : []),
           '-t',
           String(d1),
@@ -1835,6 +2233,8 @@ async function runLocalFfmpegToolInternal(
           'ultrafast',
           '-crf',
           crf,
+          '-movflags',
+          '+faststart',
           '-y',
           p1,
         ]);
@@ -1847,7 +2247,7 @@ async function runLocalFfmpegToolInternal(
         const g2 = attachAudioComplex(c2, af2, keepAudio);
 
         onProgress(0.62, p2);
-        const rc2 = await ffmpeg.exec([
+        const rc2 = await execFfmpegWithWatchdog(ffmpeg, [
           '-ss',
           String(splitSec),
           ...(hasTrimEnd && d2 > 0 ? ['-t', String(d2)] : []),
@@ -1868,6 +2268,8 @@ async function runLocalFfmpegToolInternal(
           'ultrafast',
           '-crf',
           crf,
+          '-movflags',
+          '+faststart',
           '-y',
           p2,
         ]);
@@ -1930,6 +2332,7 @@ async function runLocalFfmpegToolInternal(
         sourceStart: number;
         sourceEnd: number;
         timelineStart: number;
+        playbackRate: number;
         volume: number;
         muted: boolean;
         fadeInSec: number;
@@ -2086,6 +2489,7 @@ async function runLocalFfmpegToolInternal(
                 sourceStart: Math.max(0, Number(a.sourceStart) || 0),
                 sourceEnd: Math.max(0.1, Number(a.sourceEnd) || 10),
                 timelineStart: Math.max(0, Number(a.timelineStart) || 0),
+                playbackRate: Math.min(4, Math.max(0.25, Number(a.playbackRate) || 1)),
                 volume: Number.isFinite(Number(a.volume)) ? Number(a.volume) : 100,
                 muted: Boolean(a.muted),
                 fadeInSec: Math.max(0, Number(a.fadeInSec) || 0),
@@ -2133,7 +2537,7 @@ async function runLocalFfmpegToolInternal(
           if (!entry?.blob || entry.blob.size < 64) continue;
           const extGuess = entry.fileName.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase() || 'mp4';
           const vfsName = `nle_src_${secMediaCounter++}.${extGuess}`;
-          assertLocalFfmpegFileSize(entry.blob, entry.fileName);
+          assertLocalFfmpegFileSize(entry.blob, entry.fileName, true);
           await ffmpeg.writeFile(vfsName, await fetchFile(entry.blob));
           tempFilesToClean.push(vfsName);
           const secInfo = await probeStreamInfo(ffmpeg, vfsName);
@@ -2171,6 +2575,8 @@ async function runLocalFfmpegToolInternal(
           return Math.max(0, Number((origSec - shift).toFixed(3)));
         };
         const willMixExternalAudio = !isGif && externalAudioClips.length > 0 && !mute;
+        const faststartArgs =
+          outFmt === 'mp4' || outFmt === 'mov' ? ['-movflags', '+faststart'] : [];
 
         // Multi-clip NLE timeline rendering, real cross-clip xfade transitions & gap-preserving concatenation
         // Also supports Boomerang, Loop & GIF post-pass on top of multi-clip timelines so cut clips are never skipped!
@@ -2267,7 +2673,7 @@ async function runLocalFfmpegToolInternal(
                     '-y',
                     gapName,
                   ];
-              const rcGap = await ffmpeg.exec(gapArgs);
+              const rcGap = await execFfmpegWithWatchdog(ffmpeg, gapArgs);
               if (signal?.aborted) throw new Error('Cancelled');
               if (rcGap !== 0) throw new Error('Timeline boşluk segmenti oluşturulamadı.');
             }
@@ -2396,7 +2802,7 @@ async function runLocalFfmpegToolInternal(
               ];
             }
 
-            const rcSeg = await ffmpeg.exec(segExecArgs);
+            const rcSeg = await execFfmpegWithWatchdog(ffmpeg, segExecArgs);
             if (signal?.aborted) throw new Error('Cancelled');
             if (rcSeg !== 0) throw new Error(`Klip #${idx + 1} işlenemedi.`);
             timelineCursor = Math.max(timelineCursor, seg.timelineStart + segTimelineDur);
@@ -2427,7 +2833,7 @@ async function runLocalFfmpegToolInternal(
               const xfComplex = anyAudio
                 ? `[0:v][1:v]xfade=transition=${xfadeName}:duration=${xDur.toFixed(3)}:offset=${offsetSec}[vx];[0:a][1:a]acrossfade=d=${xDur.toFixed(3)}:c1=tri:c2=tri[ax]`
                 : `[0:v][1:v]xfade=transition=${xfadeName}:duration=${xDur.toFixed(3)}:offset=${offsetSec}[vx]`;
-              const rcXf = await ffmpeg.exec([
+              const rcXf = await execFfmpegWithWatchdog(ffmpeg, [
                 '-i',
                 currentHead.fileName,
                 '-i',
@@ -2480,11 +2886,12 @@ async function runLocalFfmpegToolInternal(
           const timelineBaseFile = needsMultiPostPass ? 'nle_timeline_base.mp4' : outFile;
           if (timelineBaseFile !== outFile) tempFilesToClean.push(timelineBaseFile);
           if (finalConcatFiles.length === 1 && (timelineBaseFile !== outFile || outFmt !== 'webm')) {
-            const rcSingle = await ffmpeg.exec([
+            const rcSingle = await execFfmpegWithWatchdog(ffmpeg, [
               '-i',
               finalConcatFiles[0],
               '-c',
               'copy',
+              ...(timelineBaseFile === outFile ? faststartArgs : []),
               '-y',
               timelineBaseFile,
             ]);
@@ -2496,7 +2903,7 @@ async function runLocalFfmpegToolInternal(
             const listBody = finalConcatFiles.map((f) => `file '${f}'`).join('\n');
             await ffmpeg.writeFile(listFile, new TextEncoder().encode(listBody));
 
-            const rcConcat = await ffmpeg.exec([
+            const rcConcat = await execFfmpegWithWatchdog(ffmpeg, [
               '-f',
               'concat',
               '-safe',
@@ -2506,6 +2913,7 @@ async function runLocalFfmpegToolInternal(
               ...(timelineBaseFile === outFile && outFmt === 'webm'
                 ? ['-c:v', 'libvpx', '-b:v', '1.8M', ...(anyAudio ? ['-c:a', 'libvorbis'] : ['-an'])]
                 : ['-c', 'copy']),
+              ...(timelineBaseFile === outFile ? faststartArgs : []),
               '-y',
               timelineBaseFile,
             ]);
@@ -2529,7 +2937,7 @@ async function runLocalFfmpegToolInternal(
               : outFmt === 'webm'
                 ? ['-c:v', 'libvpx', '-b:v', '1.8M', '-an']
                 : ['-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', crf, '-an'];
-            const rcPost = await ffmpeg.exec([
+            const rcPost = await execFfmpegWithWatchdog(ffmpeg, [
               ...(isBoomerang ? ['-t', '9'] : []),
               '-i',
               timelineBaseFile,
@@ -2538,6 +2946,7 @@ async function runLocalFfmpegToolInternal(
               '-map',
               '[vout]',
               ...postCodec,
+              ...faststartArgs,
               '-y',
               outFile,
             ]);
@@ -2546,7 +2955,7 @@ async function runLocalFfmpegToolInternal(
             await cleanupVfsFiles(ffmpeg, [timelineBaseFile]);
           } else if (isLoop) {
             onProgress(0.8, outFile);
-            const rcLoopMulti = await ffmpeg.exec([
+            const rcLoopMulti = await execFfmpegWithWatchdog(ffmpeg, [
               '-stream_loop',
               String(Math.max(1, loopCount - 1)),
               '-i',
@@ -2554,6 +2963,7 @@ async function runLocalFfmpegToolInternal(
               ...(outFmt === 'webm'
                 ? ['-c:v', 'libvpx', '-b:v', '1.8M', ...(anyAudio ? ['-c:a', 'libvorbis'] : ['-an'])]
                 : ['-c', 'copy']),
+              ...faststartArgs,
               '-y',
               outFile,
             ]);
@@ -2619,7 +3029,7 @@ async function runLocalFfmpegToolInternal(
                 )
               : [];
             const gSeg = attachAudioComplex(complex, segAf, keepAudio);
-            const rcSeg = await ffmpeg.exec([
+            const rcSeg = await execFfmpegWithWatchdog(ffmpeg, [
               ...seekArgs,
               '-filter_complex',
               gSeg.fullComplex,
@@ -2642,7 +3052,7 @@ async function runLocalFfmpegToolInternal(
             if (rcSeg !== 0) throw new Error('Video segmenti hazırlanamadı.');
 
             onProgress(0.75, outFile);
-            const rcLoop = await ffmpeg.exec([
+            const rcLoop = await execFfmpegWithWatchdog(ffmpeg, [
               '-stream_loop',
               String(loopCount - 1),
               '-i',
@@ -2650,6 +3060,7 @@ async function runLocalFfmpegToolInternal(
               ...(outFmt === 'webm'
                 ? ['-c:v', 'libvpx', '-b:v', '1.5M', ...(keepAudio ? ['-c:a', 'libvorbis'] : ['-an'])]
                 : ['-c', 'copy']),
+              ...faststartArgs,
               '-y',
               outFile,
             ]);
@@ -2705,7 +3116,7 @@ async function runLocalFfmpegToolInternal(
                     ...(keepAudio ? ['-c:a', 'aac', '-b:a', audioBitrate] : []),
                   ];
 
-            const rc = await ffmpeg.exec([
+            const rc = await execFfmpegWithWatchdog(ffmpeg, [
               ...seekArgs,
               '-filter_complex',
               gMain.fullComplex,
@@ -2713,15 +3124,11 @@ async function runLocalFfmpegToolInternal(
               `[${outPad}]`,
               ...gMain.audioMapArgs,
               ...codecArgs,
+              ...faststartArgs,
               '-y',
               outFile,
             ]);
             if (signal?.aborted) throw new Error('Cancelled');
-            // QA-DIAG (temporary): surface the real rc/log so silent exports are impossible.
-            console.warn(
-              '[QA-DIAG] export rc=' + rc + ' outFile=' + outFile + ' logTail=' +
-                JSON.stringify(studioLogTail.slice(-8))
-            );
             if (rc !== 0) {
               throw new Error(
                 describeFfmpegFailure(studioLogTail, 'Video düzenlemesi dışa aktarılamadı.')
@@ -2729,14 +3136,22 @@ async function runLocalFfmpegToolInternal(
             }
           }
         }
-        // QA-DIAG (temporary): reached the end of the primary render pass.
-        console.warn('[QA-DIAG] primary pass finished; overlays=' + v2OverlaySegments.length + ' outFile=' + outFile);
+
+        // Track active VFS output filename across multi-pass stages to avoid 3x RAM readFile+writeFile copies
+        let currentFile = outFile;
+        const advanceCurrentFile = async (nextFile: string) => {
+          const prevFile = currentFile;
+          currentFile = nextFile;
+          if (prevFile !== nextFile) {
+            await cleanupVfsFiles(ffmpeg, [prevFile]);
+          }
+        };
 
         // Real Multi-Layer V2–V5 Overlay / Picture-in-Picture & Overlapping Normal Layer Compositing Pass
         if (!isGif && v2OverlaySegments.length > 0) {
           onProgress(0.82, outFile);
           const expExportPipAudio = options.expExportPipAudio !== '0';
-          const pipInputs: string[] = ['-i', outFile];
+          const pipInputs: string[] = ['-i', currentFile];
           const pipChains: string[] = [];
           const pipAudioPads: string[] = [];
           let curVidPad = '0:v';
@@ -2885,7 +3300,7 @@ async function runLocalFfmpegToolInternal(
                   ...pipAudioCodecArgs,
                 ];
 
-          const rcPip = await ffmpeg.exec([
+          const rcPip = await execFfmpegWithWatchdog(ffmpeg, [
             ...pipInputs,
             '-filter_complex',
             pipChains.join(';'),
@@ -2893,6 +3308,7 @@ async function runLocalFfmpegToolInternal(
             `[${curVidPad}]`,
             ...(mixPipAudio ? ['-map', '[apipmix]'] : renderedHasAudio ? ['-map', '0:a:0?'] : []),
             ...pipCodecArgs,
+            ...faststartArgs,
             '-y',
             pipOut,
           ]);
@@ -2905,15 +3321,10 @@ async function runLocalFfmpegToolInternal(
               )
             );
           }
-          const pipBytes = await ffmpeg.readFile(pipOut);
-          await ffmpeg.writeFile(
-            outFile,
-            pipBytes instanceof Uint8Array ? new Uint8Array(pipBytes) : new Uint8Array()
-          );
+          await advanceCurrentFile(pipOut);
           if (mixPipAudio) {
             renderedHasAudio = true;
           }
-          await cleanupVfsFiles(ffmpeg, [pipOut]);
         }
 
         // Dedicated Mask & Timed Multi-Caption / Text Burn-in Pass (Exact Timeline Windows)
@@ -2929,7 +3340,7 @@ async function runLocalFfmpegToolInternal(
           for (let bIdx = 0; bIdx < batches.length; bIdx++) {
             const batch = batches[bIdx];
             const applyMaskNow = hasMaskPng && bIdx === 0;
-            const ovInputs: string[] = ['-i', outFile];
+            const ovInputs: string[] = ['-i', currentFile];
             const ovChains: string[] = [];
             let curVidPad = '0:v';
             let nextInputIdx = 1;
@@ -2979,7 +3390,7 @@ async function runLocalFfmpegToolInternal(
                     ...(renderedHasAudio ? ['-c:a', 'copy'] : ['-an']),
                   ];
 
-            const rcTxt = await ffmpeg.exec([
+            const rcTxt = await execFfmpegWithWatchdog(ffmpeg, [
               ...ovInputs,
               '-filter_complex',
               ovChains.join(';'),
@@ -2987,6 +3398,7 @@ async function runLocalFfmpegToolInternal(
               `[${curVidPad}]`,
               ...(!isGif && renderedHasAudio ? ['-map', '0:a:0?'] : []),
               ...txtCodecArgs,
+              ...faststartArgs,
               '-y',
               txtOut,
             ]);
@@ -2999,12 +3411,7 @@ async function runLocalFfmpegToolInternal(
                 )
               );
             }
-            const txtBytes = await ffmpeg.readFile(txtOut);
-            await ffmpeg.writeFile(
-              outFile,
-              txtBytes instanceof Uint8Array ? new Uint8Array(txtBytes) : new Uint8Array()
-            );
-            await cleanupVfsFiles(ffmpeg, [txtOut]);
+            await advanceCurrentFile(txtOut);
           }
         }
 
@@ -3037,9 +3444,9 @@ async function runLocalFfmpegToolInternal(
                   ...(renderedHasAudio ? ['-c:a', 'copy'] : ['-an']),
                 ];
 
-          const rcWm = await ffmpeg.exec([
+          const rcWm = await execFfmpegWithWatchdog(ffmpeg, [
             '-i',
-            outFile,
+            currentFile,
             '-i',
             'watermark.png',
             '-filter_complex',
@@ -3048,6 +3455,7 @@ async function runLocalFfmpegToolInternal(
             '[vwm]',
             ...(!isGif && renderedHasAudio ? ['-map', '0:a:0?'] : []),
             ...wmCodecArgs,
+            ...faststartArgs,
             '-y',
             wmOut,
           ]);
@@ -3060,12 +3468,7 @@ async function runLocalFfmpegToolInternal(
               )
             );
           }
-          const wmOutBytes = await ffmpeg.readFile(wmOut);
-          await ffmpeg.writeFile(
-            outFile,
-            wmOutBytes instanceof Uint8Array ? new Uint8Array(wmOutBytes) : new Uint8Array()
-          );
-          await cleanupVfsFiles(ffmpeg, [wmOut]);
+          await advanceCurrentFile(wmOut);
         }
 
         // Real Multi-Track External Audio Mixing Pass (Music + Voiceover + Ducking + Timeline Delay)
@@ -3091,7 +3494,7 @@ async function runLocalFfmpegToolInternal(
                   ? 'm4a'
                   : 'webm';
             const vfsName = `nle_ext_aud_${i}.${extGuess}`;
-            assertLocalFfmpegFileSize(aBlob, vfsName);
+            assertLocalFfmpegFileSize(aBlob, vfsName, true);
             await ffmpeg.writeFile(vfsName, await fetchFile(aBlob));
             tempFilesToClean.push(vfsName);
             resolvedExtTracks.push({clip: aClip, vfsName});
@@ -3113,7 +3516,7 @@ async function runLocalFfmpegToolInternal(
             const voBetweenExpr = voWindows
               .map((w) => `between(t,${w.start.toFixed(2)},${w.end.toFixed(2)})`)
               .join('+');
-            const mixInputs: string[] = ['-i', outFile];
+            const mixInputs: string[] = ['-i', currentFile];
             const filterChains: string[] = [];
             const mixPadLabels: string[] = [];
 
@@ -3149,13 +3552,17 @@ async function runLocalFfmpegToolInternal(
               if (clip.noiseReduction) {
                 chain.push('highpass=f=85,lowpass=f=11500');
               }
+              if (Math.abs(clip.playbackRate - 1) > 0.01) {
+                chain.push(...buildAtempoChain(clip.playbackRate));
+              }
+              const effClipDur = clipDur / clip.playbackRate;
               if (clip.fadeInSec > 0.05) {
-                const dIn = Math.min(clip.fadeInSec, clipDur * 0.45);
+                const dIn = Math.min(clip.fadeInSec, effClipDur * 0.45);
                 chain.push(`afade=t=in:st=0:d=${dIn.toFixed(2)}`);
               }
-              if (clip.fadeOutSec > 0.05 && clipDur > clip.fadeOutSec * 1.2) {
-                const dOut = Math.min(clip.fadeOutSec, clipDur * 0.45);
-                chain.push(`afade=t=out:st=${Math.max(0, clipDur - dOut).toFixed(2)}:d=${dOut.toFixed(2)}`);
+              if (clip.fadeOutSec > 0.05 && effClipDur > clip.fadeOutSec * 1.2) {
+                const dOut = Math.min(clip.fadeOutSec, effClipDur * 0.45);
+                chain.push(`afade=t=out:st=${Math.max(0, effClipDur - dOut).toFixed(2)}:d=${dOut.toFixed(2)}`);
               }
               if (delayMs > 0) {
                 chain.push(`adelay=${delayMs}|${delayMs}`);
@@ -3197,7 +3604,7 @@ async function runLocalFfmpegToolInternal(
                 ? ['-c:a', 'libvorbis']
                 : ['-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', audioBitrate];
 
-            const rcMix = await ffmpeg.exec([
+            const rcMix = await execFfmpegWithWatchdog(ffmpeg, [
               ...mixInputs,
               '-filter_complex',
               filterChains.join(';'),
@@ -3209,6 +3616,7 @@ async function runLocalFfmpegToolInternal(
               'copy',
               ...mixAudioCodecArgs,
               '-shortest',
+              ...faststartArgs,
               '-y',
               mixedOut,
             ]);
@@ -3221,12 +3629,7 @@ async function runLocalFfmpegToolInternal(
                 )
               );
             }
-            const mixedData = await ffmpeg.readFile(mixedOut);
-            await ffmpeg.writeFile(
-              outFile,
-              mixedData instanceof Uint8Array ? new Uint8Array(mixedData) : new Uint8Array()
-            );
-            await cleanupVfsFiles(ffmpeg, [mixedOut]);
+            await advanceCurrentFile(mixedOut);
           }
         }
 
@@ -3235,9 +3638,9 @@ async function runLocalFfmpegToolInternal(
           onProgress(0.93, outFile);
           const hevcOut = `nle_hevc_${outFile}`;
           tempFilesToClean.push(hevcOut);
-          const rcHevc = await ffmpeg.exec([
+          const rcHevc = await execFfmpegWithWatchdog(ffmpeg, [
             '-i',
-            outFile,
+            currentFile,
             '-pix_fmt',
             'yuv420p',
             '-c:v',
@@ -3246,25 +3649,22 @@ async function runLocalFfmpegToolInternal(
             'ultrafast',
             '-crf',
             crf,
-            '-tag:v',
-            'hvc1',
+            ...(outFmt === 'mp4' || outFmt === 'mov' ? ['-tag:v', 'hvc1'] : []),
             '-c:a',
             'copy',
+            ...faststartArgs,
             '-y',
             hevcOut,
           ]);
           if (signal?.aborted) throw new Error('Cancelled');
           if (rcHevc === 0) {
-            const hevcBytes = await ffmpeg.readFile(hevcOut);
-            await ffmpeg.writeFile(
-              outFile,
-              hevcBytes instanceof Uint8Array ? new Uint8Array(hevcBytes) : new Uint8Array()
-            );
+            await advanceCurrentFile(hevcOut);
+          } else {
             await cleanupVfsFiles(ffmpeg, [hevcOut]);
           }
         }
 
-        const outData = await ffmpeg.readFile(outFile);
+        const outData = await ffmpeg.readFile(currentFile);
         const uint8 = outData instanceof Uint8Array ? new Uint8Array(outData) : new Uint8Array();
         if (uint8.byteLength === 0) {
           throw new Error(

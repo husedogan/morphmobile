@@ -545,6 +545,24 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-thumb
   display: none;
 }
 
+/* Subtle horizontal overflow edge fade cue for hidden-scrollbar toolbars */
+.morph-scroll-fade-x {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 8px,
+    #000 calc(100% - 14px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 8px,
+    #000 calc(100% - 14px),
+    transparent 100%
+  );
+}
+
 /* Keep NLE scroll containers completely scrollbar-free */
 .morph-nle-scroll {
   scrollbar-width: none !important;

@@ -4,6 +4,8 @@ import {
   ArrowUpDown,
   AudioLines,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Film,
   Gauge,
@@ -84,6 +86,8 @@ interface ClipQuickActionPopupProps {
   onTogglePipMode?: () => void;
   onOpenFx: () => void;
   onOpenTransition: () => void;
+  onReorderLeft?: () => void;
+  onReorderRight?: () => void;
   onDeleteKeepGap: () => void;
   onRippleDelete: () => void;
 }
@@ -106,6 +110,8 @@ export const ClipQuickActionPopup: React.FC<ClipQuickActionPopupProps> = ({
   onTogglePipMode,
   onOpenFx,
   onOpenTransition,
+  onReorderLeft,
+  onReorderRight,
   onDeleteKeepGap,
   onRippleDelete,
 }) => {
@@ -119,6 +125,7 @@ export const ClipQuickActionPopup: React.FC<ClipQuickActionPopupProps> = ({
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby="clip-quick-action-title"
       onClick={onClose}
       className="morph-studio-dark fixed inset-0 z-[90] flex items-end justify-center bg-black/65 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
     >
@@ -133,10 +140,10 @@ export const ClipQuickActionPopup: React.FC<ClipQuickActionPopupProps> = ({
           />
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <h3 className="truncate text-xs font-extrabold text-white">
+              <h3 id="clip-quick-action-title" className="truncate text-xs font-extrabold text-white">
                 {clip.label} {isV2 ? `· V${trackIdx + 1}${isPip ? ' PiP' : ''}` : '· V1'}
               </h3>
-              <p className="font-mono-num text-[10px] text-white/50">
+              <p className="font-mono-num text-[10.5px] text-white/65">
                 {formatSecondsShort(clip.timelineStart)} →{' '}
                 {formatSecondsShort(clip.timelineStart + clipTimelineDuration(clip))} ·{' '}
                 {clip.speed}×
@@ -263,6 +270,34 @@ export const ClipQuickActionPopup: React.FC<ClipQuickActionPopupProps> = ({
             <span>{tr('Geçiş Ekle', 'Transition')}</span>
           </button>
 
+          {onReorderLeft && (
+            <button
+              type="button"
+              onClick={() => {
+                onReorderLeft();
+                onClose();
+              }}
+              className="flex min-h-[42px] items-center gap-2 rounded-xl border border-white/[0.09] bg-white/[0.04] px-3 py-2 text-left text-xs font-bold text-white/90 hover:bg-white/[0.09]"
+            >
+              <ChevronLeft className="h-4 w-4 shrink-0 text-[#38BDF8]" />
+              <span>{tr('Önceye Al', 'Move Earlier')}</span>
+            </button>
+          )}
+
+          {onReorderRight && (
+            <button
+              type="button"
+              onClick={() => {
+                onReorderRight();
+                onClose();
+              }}
+              className="flex min-h-[42px] items-center gap-2 rounded-xl border border-white/[0.09] bg-white/[0.04] px-3 py-2 text-left text-xs font-bold text-white/90 hover:bg-white/[0.09]"
+            >
+              <ChevronRight className="h-4 w-4 shrink-0 text-[#38BDF8]" />
+              <span>{tr('Sonraya Al', 'Move Later')}</span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={!canDelete}
@@ -348,6 +383,7 @@ export const MediaLayerQuickPopup: React.FC<MediaLayerQuickPopupProps> = ({
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby="media-layer-quick-title"
       onClick={onClose}
       className="morph-studio-dark fixed inset-0 z-[90] flex items-end justify-center bg-black/65 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
     >
@@ -368,10 +404,10 @@ export const MediaLayerQuickPopup: React.FC<MediaLayerQuickPopupProps> = ({
                 <Type className="h-4 w-4 shrink-0 text-[#A78BFA]" />
               )}
               <div className="min-w-0">
-                <h3 className="truncate text-xs font-extrabold text-white">
-                  {title} · {isAudio ? (row === 1 ? 'A2' : 'A1') : row === 1 ? 'T2' : 'T1'}
+                <h3 id="media-layer-quick-title" className="truncate text-xs font-extrabold text-white">
+                  {title} · {isAudio ? `A${row + 1}` : `T${row + 1}`}
                 </h3>
-                <p className="font-mono-num text-[10px] text-white/50">
+                <p className="font-mono-num text-[10.5px] text-white/65">
                   {formatSecondsShort(startSec)} → {formatSecondsShort(startSec + durSec)} (
                   {formatSecondsShort(durSec)})
                 </p>
@@ -425,10 +461,10 @@ export const MediaLayerQuickPopup: React.FC<MediaLayerQuickPopupProps> = ({
             <ArrowUpDown className="h-4 w-4 shrink-0 text-[#C084FC]" />
             <span>
               {isAudio
-                ? row === 1
+                ? row >= 1
                   ? tr('A1 Üst Satıra Al', 'Move to A1')
                   : tr('A2 Alt Satıra Al', 'Move to A2')
-                : row === 1
+                : row >= 1
                   ? tr('T1 Satırına Al', 'Move to T1')
                   : tr('T2 Üst Satıra Al', 'Move to T2')}
             </span>
@@ -589,6 +625,7 @@ export const TransitionPickerPopup: React.FC<TransitionPickerPopupProps> = ({
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby="transition-picker-title"
       onClick={onClose}
       className="morph-studio-dark fixed inset-0 z-[90] flex items-end justify-center bg-black/65 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
     >
@@ -605,8 +642,8 @@ export const TransitionPickerPopup: React.FC<TransitionPickerPopupProps> = ({
             <div className="flex min-w-0 items-center gap-2">
               <Sparkles className="h-4 w-4 shrink-0" style={{color: accentColor}} />
               <div className="min-w-0">
-                <h3 className="text-xs font-extrabold text-white">{heading}</h3>
-                <p className="max-w-[230px] truncate text-[10px] text-white/50">{targetLabel}</p>
+                <h3 id="transition-picker-title" className="text-xs font-extrabold text-white">{heading}</h3>
+                <p className="max-w-[230px] truncate text-[10.5px] text-white/65">{targetLabel}</p>
               </div>
             </div>
             <button
@@ -742,6 +779,9 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
   if (!open || typeof document === 'undefined') return null;
   const tr = (t: string, e: string) => (isTr ? t : e);
   const exp = project.exportSettings;
+  const isGif = exp.format === 'gif';
+  const isWebm = exp.format === 'webm';
+  const clipCount = project.videoClips.length;
   const wmActive = Boolean(project.watermark && project.watermark.mode !== 'none');
   const extAudioCount = project.audioClips.filter((a) => a.kind !== 'original' && !a.muted).length;
   const textCount = project.textClips.filter((t) => t.text.trim().length > 0).length;
@@ -750,6 +790,7 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby="export-confirm-title"
       onClick={onClose}
       className="morph-studio-dark fixed inset-0 z-[110] flex items-end justify-center bg-black/72 p-0 backdrop-blur-sm sm:items-center sm:p-4"
     >
@@ -767,10 +808,10 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
             <div className="flex min-w-0 items-center gap-2">
               <Share className="h-4 w-4 shrink-0 text-[#FB7185]" />
               <div className="min-w-0">
-                <h3 className="text-sm font-extrabold text-white">
+                <h3 id="export-confirm-title" className="text-sm font-extrabold text-white">
                   {tr('Dışa Aktarmaya Hazır', 'Ready to Export')}
                 </h3>
-                <p className="truncate text-[11px] text-white/50">{project.projectName}</p>
+                <p className="truncate text-[11px] text-white/65">{project.projectName}</p>
               </div>
             </div>
             <button
@@ -787,30 +828,37 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
         <div className="morph-nle-scroll min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] sm:pb-4">
           <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/[0.07] bg-[#0A0A0D] p-3 text-xs">
             <div>
-              <p className="text-[10px] font-medium text-white/45">{tr('Çözünürlük', 'Resolution')}</p>
+              <p className="text-[10.5px] font-medium text-white/65">{tr('Çözünürlük', 'Resolution')}</p>
               <p className="font-mono-num font-bold text-white">
-                {targetWidth} × {targetHeight} (
-                {exp.resolution === 'orig' ? tr('Orijinal', 'Orig') : `${exp.resolution}p`})
+                {isGif
+                  ? '480px'
+                  : `${targetWidth} × ${targetHeight} (${
+                      exp.resolution === 'orig' ? tr('Orijinal', 'Orig') : `${exp.resolution}p`
+                    })`}
               </p>
             </div>
             <div>
-              <p className="text-[10px] font-medium text-white/45">
+              <p className="text-[10.5px] font-medium text-white/65">
                 {tr('Format & Codec', 'Format & Codec')}
               </p>
-              <p className="font-mono-num font-bold uppercase text-white">
-                {exp.format} · {exp.codec}
+              <p className="font-mono-num font-bold text-white">
+                {isGif
+                  ? 'GIF (Palette)'
+                  : isWebm
+                    ? 'WEBM · VP8'
+                    : `${exp.format.toUpperCase()} · ${exp.codec.toUpperCase()}`}
               </p>
             </div>
             <div>
-              <p className="text-[10px] font-medium text-white/45">
+              <p className="text-[10.5px] font-medium text-white/65">
                 {tr('Süre & Kare Hızı', 'Duration & FPS')}
               </p>
               <p className="font-mono-num font-bold text-white">
-                {formatSecondsShort(totalTimelineDur)} · {exp.fps} FPS
+                {formatSecondsShort(totalTimelineDur)} · {isGif ? 12 : exp.fps} FPS
               </p>
             </div>
             <div>
-              <p className="text-[10px] font-medium text-white/45">
+              <p className="text-[10.5px] font-medium text-white/65">
                 {tr('Tahmini Boyut', 'Est. Size')}
               </p>
               <p className="font-mono-num font-bold text-[#FB7185]">
@@ -864,9 +912,9 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
             </button>
             <button
               type="button"
-              disabled={isPreparingExport}
+              disabled={isPreparingExport || clipCount === 0}
               onClick={onConfirmExport}
-              className="morph-accent-btn flex min-h-[44px] flex-[1.6] items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-extrabold shadow-lg transition-transform active:scale-[0.98] disabled:opacity-60"
+              className="morph-accent-btn flex min-h-[44px] flex-[1.6] items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-extrabold shadow-lg transition-transform active:scale-[0.98] disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
               <span>

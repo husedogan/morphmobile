@@ -654,18 +654,24 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
                     ? 'none'
                     : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, background-color 150ms ease, border-color 150ms ease',
                 }}
-                className={`group absolute z-[2] flex items-center justify-center border px-0.5 py-1 ${
+                className={`group absolute z-[2] flex flex-col items-center justify-center gap-0.5 border px-0.5 py-1 ${
                   isFlat ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
-                } ${isTinted ? '' : 'text-white/70'}`}
+                } ${isTinted ? '' : 'text-white/75'}`}
               >
                 <Icon
-                  className="h-[19px] w-[19px] shrink-0 transition-transform group-active:scale-90"
+                  className="h-[17px] w-[17px] shrink-0 transition-transform group-active:scale-90"
                   style={isTinted || u > 0.08 ? {color: tab.accent} : undefined}
                 />
+                <span
+                  style={{opacity: labelOpacity}}
+                  className="max-w-full truncate text-[9px] font-semibold leading-none tracking-tight"
+                >
+                  {isTr ? tab.labelTr : tab.labelEn}
+                </span>
                 {isHighlighted && isFlat && (
                   <span
                     style={{backgroundColor: tab.accent, opacity: labelOpacity}}
-                    className="absolute bottom-1 h-[2.5px] w-4 rounded-full"
+                    className="absolute bottom-0.5 h-[2px] w-4 rounded-full"
                   />
                 )}
                 {tab.id === 'watermark' && hasActiveWatermark && !isHighlighted && isFlat && (

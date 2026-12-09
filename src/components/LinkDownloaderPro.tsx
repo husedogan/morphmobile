@@ -458,7 +458,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   // SponsorBlock
   const [sbEnabled, setSbEnabled] = useState<boolean>(() => Boolean(prefs?.proDlSponsorBlockDefault));
   const [sbCats, setSbCats] = useState<string[]>(() =>
-    prefs?.proDlSponsorBlockCats && prefs.proDlSponsorBlockCats.length > 0
+    Array.isArray(prefs?.proDlSponsorBlockCats)
       ? prefs.proDlSponsorBlockCats
       : ['sponsor', 'intro', 'outro']
   );
@@ -824,6 +824,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     if (showSubtitlesAndCookie && embedChapters) opts.embedChapters = '1';
     if (showSubtitlesAndCookie && embedMetadata) opts.embedMetadata = '1';
     if (cookieText.trim()) opts.cookies = cookieText.trim();
+    opts.tokenRefresh = prefs?.dlTokenRefresh !== false ? '1' : '0';
     return opts;
   };
 
@@ -1069,9 +1070,16 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       ...(serializedExtraHeaders ? {extraHeaders: serializedExtraHeaders} : {}),
       ...(explicitAudioUrl ? {audioUrl: explicitAudioUrl} : {}),
       ...(pairedAudioUrl ? {pairedAudioUrl} : {}),
-      hlsMux: isHlsStream || (sniffFormat !== 'file' && Boolean(prefs?.expSnifferHlsMux)) ? '1' : '0',
+      hlsMux: (
+        prefs?.expSnifferHlsMux === false
+          ? false
+          : isHlsStream || (sniffFormat !== 'file' && Boolean(prefs?.expSnifferHlsMux))
+      )
+        ? '1'
+        : '0',
       forceHls: isHlsStream ? '1' : '0',
       skipHtmlSniff: '1',
+      tokenRefresh: prefs?.dlTokenRefresh !== false ? '1' : '0',
     });
   };
 
@@ -1097,7 +1105,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         try {
           const metaInfo = await probeSniffedStreamInfo(item, {
             userAgent: snifferUserAgent.trim() || item.userAgent || undefined,
-            useNativeFetch: isNativeApp() || Boolean(prefs?.expSnifferNativeFetch),
+            useNativeFetch:
+              prefs?.expSnifferNativeFetch !== undefined
+                ? Boolean(prefs.expSnifferNativeFetch)
+                : isNativeApp(),
             signal: ctrl.signal,
           });
           if (ctrl.signal.aborted) return;
@@ -1179,7 +1190,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       const results = sortSniffedStreams(
         await sniffMediaStreams(target, ctrl.signal, {
           followIframes: Boolean(prefs?.expSnifferIframeFollow),
-          useNativeFetch: isNativeApp() || Boolean(prefs?.expSnifferNativeFetch),
+          useNativeFetch:
+            prefs?.expSnifferNativeFetch !== undefined
+              ? Boolean(prefs.expSnifferNativeFetch)
+              : isNativeApp(),
           grabAllFiles: true,
           referer: effectiveReferer,
           userAgent: snifferUserAgent.trim() || undefined,
@@ -1297,25 +1311,39 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     overrideFormat?: 'video' | 'audio' | 'thumbnail' | 'file'
   ) => {
     if (!linkError?.url.trim()) return;
-    const targetUrl = linkError.url.trim();
+    const tokenRefreshEnabled = prefs?.dlTokenRefresh !== false;
+    const resolvedEngine = overrideEngine ?? (linkError.fromSniffer ? 'builtin' : activeEngine);
+    // Download Shield #10: when handing off an expired sniffer stream to yt-dlp, use the source page referer so yt-dlp can refresh the signed token with browser cookies
+    const shouldHandoffRefererToYtDlp =
+      tokenRefreshEnabled &&
+      resolvedEngine === 'ytdlp_native' &&
+      Boolean(linkError.fromSniffer) &&
+      Boolean(linkError.referer?.trim());
+    const targetUrl = shouldHandoffRefererToYtDlp
+      ? linkError.referer!.trim()
+      : linkError.url.trim();
     const fmt = overrideFormat ?? linkError.format;
     const q = linkError.quality || quality;
+    const mergedCookie = (linkError.cookie || cookieText || '').trim();
     onClearLinkError?.();
     const opts: Record<string, string> = {
-      ...buildDownloadOptions(
-        fmt,
-        q,
-        overrideEngine ?? (linkError.fromSniffer ? 'builtin' : activeEngine)
-      ),
+      ...buildDownloadOptions(fmt, q, resolvedEngine),
       ...(linkError.referer ? {referer: linkError.referer} : {}),
       ...(linkError.origin ? {origin: linkError.origin} : {}),
       ...(linkError.cookie ? {cookie: linkError.cookie} : {}),
+      ...(tokenRefreshEnabled && mergedCookie ? {cookies: mergedCookie} : {}),
       ...(linkError.userAgent ? {userAgent: linkError.userAgent} : {}),
       ...(linkError.audioUrl ? {audioUrl: linkError.audioUrl} : {}),
       ...(linkError.pairedAudioUrl ? {pairedAudioUrl: linkError.pairedAudioUrl} : {}),
-      ...(linkError.isHls ? {hlsMux: '1', forceHls: '1'} : {}),
-      ...(linkError.fromSniffer ? {skipHtmlSniff: '1'} : {}),
+      ...(linkError.isHls && !shouldHandoffRefererToYtDlp
+        ? {
+            hlsMux: prefs?.expSnifferHlsMux === false ? '0' : '1',
+            forceHls: '1',
+          }
+        : {}),
+      ...(linkError.fromSniffer && !shouldHandoffRefererToYtDlp ? {skipHtmlSniff: '1'} : {}),
       ...(gentleRateLimit ? {connections: '1', rateLimited: '1'} : {}),
+      tokenRefresh: tokenRefreshEnabled ? '1' : '0',
     };
     recordHistoryEntry({
       url: targetUrl,
@@ -1332,6 +1360,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const renderLinkErrorCard = () => {
     if (!linkError) return null;
     const isRateLimitErr = /429|Too Many Requests|hız sınırı/i.test(linkError.message);
+    const tokenRefreshEnabled = prefs?.dlTokenRefresh !== false;
+    const isTokenExpiredErr = /\b(403|410)\b|expired|forbidden|gone|süresi dol|token/i.test(
+      linkError.message
+    );
     if (!errorAdvisorEnabled) {
       return (
         <div className="space-y-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3.5">
@@ -1476,6 +1508,23 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             {isTr ? 'Önerilen adımlar:' : 'Recommended actions:'}
           </p>
           <div className="flex flex-wrap gap-2">
+            {tokenRefreshEnabled &&
+              isTokenExpiredErr &&
+              isNativeApp() &&
+              !linkError.triedEngines.includes('ytdlp_native') && (
+                <button
+                  type="button"
+                  onClick={() => retryFailedLink('ytdlp_native', false)}
+                  className="inline-flex min-h-[42px] max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-emerald-500/50 bg-emerald-500/14 px-3.5 py-2 text-left text-xs font-extrabold leading-snug break-normal text-emerald-700 dark:text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {isTr
+                      ? 'Token Yenile & Çerezli yt-dlp Devri'
+                      : 'Refresh Token & Cookie yt-dlp Handoff'}
+                  </span>
+                </button>
+              )}
             {isRateLimitErr && (
               <button
                 type="button"
@@ -2760,7 +2809,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               const cur = prefs?.proDlRangeConnections ?? 4;
                               const idx = steps.indexOf(cur);
                               if (idx === steps.length - 1) {
-                                onChangePrefs((p) => ({...p, proDlRangeAccel: false}));
+                                onChangePrefs((p) => ({
+                                  ...p,
+                                  proDlRangeAccel: false,
+                                  concurrentFragments: 1,
+                                }));
                               } else {
                                 const nextConn = steps[idx + 1];
                                 onChangePrefs((p) => ({

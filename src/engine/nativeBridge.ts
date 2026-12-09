@@ -479,6 +479,7 @@ export async function runNativeFfmpeg(options: {
 }): Promise<Array<{name: string; blob: Blob}>> {
   const plugin = getNativeFfmpegPlugin();
   if (!plugin || typeof plugin.ffmpegRun !== 'function') {
+    cachedNativeFfmpegProbe = false;
     throw new Error('Native FFmpeg plugin unavailable');
   }
   if (options.signal?.aborted) throw new Error('Cancelled');
@@ -525,14 +526,41 @@ export async function runNativeFfmpeg(options: {
         .catch(() => null);
     }
 
-    const res = await plugin.ffmpegRun({
-      jobId,
-      workDirRel,
-      args: options.args,
-    });
+    let res: {rc: number; logTail?: string} | undefined;
+    try {
+      res = await plugin.ffmpegRun({
+        jobId,
+        workDirRel,
+        args: options.args,
+      });
+    } catch (runErr) {
+      const msg = runErr instanceof Error ? runErr.message : String(runErr ?? '');
+      if (
+        /enoent|not found|no such file|cannot run program|binary|unavailable|permission denied/i.test(
+          msg
+        )
+      ) {
+        cachedNativeFfmpegProbe = false;
+      }
+      throw runErr;
+    }
     if (options.signal?.aborted) throw new Error('Cancelled');
     if (!res || res.rc !== 0) {
-      throw new Error(res?.logTail ? `Native FFmpeg rc=${res?.rc}: ${res.logTail.slice(-300)}` : `Native FFmpeg failed (rc=${res?.rc})`);
+      const tail = res?.logTail || '';
+      if (
+        res?.rc === 127 ||
+        res?.rc === 126 ||
+        /enoent|not found|no such file|cannot run program|binary.*missing|ffmpeg.*missing/i.test(
+          tail
+        )
+      ) {
+        cachedNativeFfmpegProbe = false;
+      }
+      throw new Error(
+        tail
+          ? `Native FFmpeg rc=${res?.rc}: ${tail.slice(-300)}`
+          : `Native FFmpeg failed (rc=${res?.rc})`
+      );
     }
 
     const outputs: Array<{name: string; blob: Blob}> = [];

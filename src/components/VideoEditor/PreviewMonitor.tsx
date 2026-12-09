@@ -115,6 +115,7 @@ interface PreviewMonitorProps {
   activePipClips?: TimelineVideoClip[];
   resolveClipVideoSrc?: (clip: TimelineVideoClip) => string | null;
   activeTextOverlays: TimelineTextClip[];
+  videoMeta?: {w: number; h: number};
   interpolatedKeyframe: InterpolatedKeyframeState;
   evaluatedTransition: EvaluatedTransitionStyle;
   cssFilter: string;
@@ -206,6 +207,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   activePipClips,
   resolveClipVideoSrc,
   activeTextOverlays,
+  videoMeta,
   interpolatedKeyframe,
   evaluatedTransition,
   cssFilter,
@@ -365,6 +367,22 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     (watermark.fullDuration ||
       (playhead >= watermark.startSec - 0.02 && playhead <= watermark.endSec + 0.02));
 
+  const activeFadeMultiplier = (() => {
+    if (!activeTimelineClip) return 1;
+    const clipDur = Math.max(0.05, clipTimelineDuration(activeTimelineClip));
+    const localTime = Math.max(0, playhead - activeTimelineClip.timelineStart);
+    const fadeIn = Math.max(0, activeTimelineClip.fadeInSec ?? 0);
+    const fadeOut = Math.max(0, activeTimelineClip.fadeOutSec ?? 0);
+    let mult = 1;
+    if (fadeIn > 0.01 && localTime < fadeIn) {
+      mult *= Math.min(1, Math.max(0, localTime / fadeIn));
+    }
+    if (fadeOut > 0.01 && localTime > clipDur - fadeOut) {
+      mult *= Math.min(1, Math.max(0, (clipDur - localTime) / fadeOut));
+    }
+    return mult;
+  })();
+
   const v1Opacity = compareOriginal
     ? 1
     : !trackVisibility.v1 || isInGap
@@ -375,7 +393,28 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             ? activeTimelineClip.opacity
             : 100) /
           100) *
-        evaluatedTransition.opacityMultiplier;
+        evaluatedTransition.opacityMultiplier *
+        activeFadeMultiplier;
+
+  const isNaturalAspectRatio = project.aspectRatio === 'orig' || project.aspectRatio === 'free';
+  const hasNaturalVideoMeta = Boolean(videoMeta && videoMeta.w > 0 && videoMeta.h > 0);
+  const naturalAspectRatioStr = hasNaturalVideoMeta
+    ? project.rotateDeg === 90 || project.rotateDeg === 270
+      ? `${videoMeta!.h} / ${videoMeta!.w}`
+      : `${videoMeta!.w} / ${videoMeta!.h}`
+    : undefined;
+  const isBlurFillActive =
+    !isNaturalAspectRatio && project.fitMode === 'blur' && Boolean(blurBgVideoSrc) && !isInGap;
+  const isCropFillActive = !isNaturalAspectRatio && project.fitMode === 'crop';
+  const stageMaskClipPath =
+    evaluatedTransition.clipPathOverride ||
+    (!compareOriginal
+      ? project.vfx.maskShape === 'circle'
+        ? 'circle(42% at 50% 50%)'
+        : project.vfx.maskShape === 'rect'
+          ? 'inset(10% 10% 10% 10% round 16px)'
+          : undefined
+      : undefined);
 
   const hasCustomCropBox =
     project.cropBox.w < 0.992 ||
@@ -481,33 +520,10 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           isCompactLandscape ? 'px-1 py-0.5' : 'px-1.5 py-1 sm:px-3 sm:py-1.5'
         }`}
       >
-        {project.aspectRatio !== 'orig' && project.fitMode === 'blur' && blurBgVideoSrc && !isInGap && (
-          <video
-            src={blurBgVideoSrc}
-            muted
-            playsInline
-            poster={TRANSPARENT_POSTER}
-            ref={(el) => {
-              const main = videoRef.current;
-              if (el && main && Math.abs(el.currentTime - main.currentTime) > 0.12) {
-                el.currentTime = main.currentTime;
-              }
-              if (el && main) {
-                if (el.playbackRate !== main.playbackRate) {
-                  el.playbackRate = main.playbackRate;
-                }
-                if (!main.paused && el.paused) void el.play().catch(() => {});
-                else if (main.paused && !el.paused) el.pause();
-              }
-            }}
-            className="morph-nle-video pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-xl"
-          />
-        )}
-
         <div
           ref={previewStageRef}
           className={`relative flex h-full max-h-full max-w-full items-center justify-center overflow-hidden rounded-md bg-black shadow-[0_14px_40px_rgba(0,0,0,0.75)] ring-1 ring-white/[0.08] ${
-            project.aspectRatio === 'orig' ? 'w-full' : ''
+            isNaturalAspectRatio && !hasNaturalVideoMeta ? 'w-full' : ''
           }`}
           style={{
             aspectRatio:
@@ -521,10 +537,33 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                       ? '4 / 5'
                       : project.aspectRatio === '3:4'
                         ? '3 / 4'
-                        : undefined,
+                        : naturalAspectRatioStr,
           }}
         >
-          {/* V1 Primary Video Layer (Wrapped for live Shake / Zoom-Pulse FX & Free Canvas Drag) */}
+          {isBlurFillActive && (
+            <video
+              src={blurBgVideoSrc}
+              muted
+              playsInline
+              poster={TRANSPARENT_POSTER}
+              ref={(el) => {
+                const main = videoRef.current;
+                if (el && main && Math.abs(el.currentTime - main.currentTime) > 0.12) {
+                  el.currentTime = main.currentTime;
+                }
+                if (el && main) {
+                  if (el.playbackRate !== main.playbackRate) {
+                    el.playbackRate = main.playbackRate;
+                  }
+                  if (!main.paused && el.paused) void el.play().catch(() => {});
+                  else if (main.paused && !el.paused) el.pause();
+                }
+              }}
+              className="morph-nle-video pointer-events-none absolute inset-0 z-0 h-full w-full scale-110 object-cover opacity-50 blur-xl"
+            />
+          )}
+
+          {/* V1 Primary Video Layer (Wrapped for live Shake / Zoom-Pulse FX, Mask Clip & Free Canvas Drag) */}
           {activePreviewVideoSrc && (
             <div
               onPointerDown={(e) => {
@@ -532,7 +571,10 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   onStartVideoCanvasDrag(e);
                 }
               }}
-              className={`relative h-full w-full ${
+              style={{
+                clipPath: stageMaskClipPath,
+              }}
+              className={`relative z-[1] h-full w-full ${
                 activeVisualFx === 'shake'
                   ? 'morph-fx-anim-shake'
                   : activeVisualFx === 'zoom_pulse'
@@ -588,15 +630,11 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   opacity: v1Opacity,
                   filter: cssFilter,
                   transform: previewTransform,
-                  clipPath:
-                    evaluatedTransition.clipPathOverride ||
-                    (project.vfx.maskShape === 'circle'
-                      ? 'circle(42% at 50% 50%)'
-                      : project.vfx.maskShape === 'rect'
-                        ? 'inset(10% 10% 10% 10% round 16px)'
-                        : customCropClipPath),
+                  clipPath: customCropClipPath,
                 }}
-                className={`morph-nle-video h-full w-full bg-black object-contain transition-transform duration-100 ${
+                className={`morph-nle-video h-full w-full ${
+                  project.fitMode === 'blur' ? '' : 'bg-black'
+                } ${isCropFillActive ? 'object-cover' : 'object-contain'} transition-transform duration-100 ${
                   freePositionMode ? 'pointer-events-none' : 'cursor-pointer'
                 }`}
               />
@@ -659,7 +697,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                       transform: `${previewTransform} scaleX(-1)`,
                       clipPath: customCropClipPath,
                     }}
-                    className="morph-nle-video h-full w-full bg-black object-contain"
+                    className={`morph-nle-video h-full w-full ${
+                      project.fitMode === 'blur' ? '' : 'bg-black'
+                    } ${isCropFillActive ? 'object-cover' : 'object-contain'}`}
                   />
                 </div>
               )}
@@ -682,7 +722,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   transform: previewTransform,
                   clipPath: `inset(0 ${(100 - splitComparePct).toFixed(1)}% 0 0)`,
                 }}
-                className="morph-nle-video pointer-events-none absolute inset-0 h-full w-full bg-black object-contain"
+                className={`morph-nle-video pointer-events-none absolute inset-0 z-[2] h-full w-full ${
+                  project.fitMode === 'blur' ? '' : 'bg-black'
+                } ${isCropFillActive ? 'object-cover' : 'object-contain'}`}
               />
               <div
                 onPointerDown={startSplitHandleDrag}
@@ -1068,9 +1110,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 const leftPct = hasCustom
                   ? tItem.customPosX! * 100
                   : tItem.align === 'left'
-                    ? 14
+                    ? 10
                     : tItem.align === 'right'
-                      ? 86
+                      ? 90
                       : 50;
                 const topPct = hasCustom
                   ? tItem.customPosY! * 100
@@ -1079,6 +1121,53 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     : tItem.posY === 'center'
                       ? 50
                       : 84;
+                const anchorTransform = hasCustom
+                  ? 'translate(-50%, -50%)'
+                  : tItem.align === 'left'
+                    ? 'translate(0, -50%)'
+                    : tItem.align === 'right'
+                      ? 'translate(-100%, -50%)'
+                      : 'translate(-50%, -50%)';
+                const textAlignClass =
+                  tItem.align === 'left'
+                    ? 'text-left'
+                    : tItem.align === 'right'
+                      ? 'text-right'
+                      : 'text-center';
+                const elapsed = Math.max(0, playhead - tItem.timelineStart);
+                const animPreset = tItem.animation ?? 'none';
+                let animOpacity = 1;
+                let animTransform: string | undefined;
+                let displayText = tItem.text;
+                if (animPreset === 'fade') {
+                  const dur = Math.min(0.45, Math.max(0.15, tItem.durationSec * 0.35));
+                  animOpacity = Math.min(1, elapsed / dur);
+                } else if (animPreset === 'pop') {
+                  const p = Math.min(1, elapsed / 0.34);
+                  const scale =
+                    p < 0.7
+                      ? 0.55 + (p / 0.7) * 0.57
+                      : 1.12 - ((p - 0.7) / 0.3) * 0.12;
+                  animOpacity = Math.min(1, p * 2.2);
+                  animTransform = `scale(${scale.toFixed(3)})`;
+                } else if (animPreset === 'slide_up') {
+                  const p = Math.min(1, elapsed / 0.38);
+                  const ease = 1 - Math.pow(1 - p, 3);
+                  animOpacity = Math.min(1, p * 1.8);
+                  animTransform = `translateY(${((1 - ease) * 24).toFixed(1)}px)`;
+                } else if (animPreset === 'typewriter' && tItem.text.length > 0) {
+                  const typeDur = Math.min(
+                    Math.max(0.45, tItem.text.length * 0.055),
+                    Math.max(0.35, tItem.durationSec * 0.75)
+                  );
+                  if (elapsed < typeDur) {
+                    const visibleLen = Math.max(
+                      1,
+                      Math.ceil((elapsed / typeDur) * tItem.text.length)
+                    );
+                    displayText = tItem.text.slice(0, visibleLen);
+                  }
+                }
                 const isSelectedText = selectedTextId === tItem.id;
                 const textFactor = TEXT_FONT_SIZE_FACTOR[tItem.fontSize] ?? TEXT_FONT_SIZE_FACTOR.md;
                 // Same formula the export canvas uses (VideoEditor.renderSingleTextClipPng).
@@ -1110,7 +1199,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     style={{
                       left: `${leftPct}%`,
                       top: `${topPct}%`,
-                      transform: 'translate(-50%, -50%)',
+                      transform: anchorTransform,
                     }}
                     className={`absolute max-w-[86%] ${
                       freePositionMode
@@ -1132,6 +1221,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                         backgroundColor: tItem.bgEnabled ? tItem.bgColor : 'transparent',
                         padding: `${padY}px ${padX}px`,
                         borderRadius: `${radius}px`,
+                        opacity: animOpacity,
+                        transform: animTransform,
                         // Scale the stroke with the stage instead of pinning it to 1 CSS px: the old
                         // fixed 1px burned ~half a pixel into each glyph and turned a 14px caption
                         // into an unreadable smear on phones.
@@ -1144,9 +1235,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                           ? {fontSize: `${previewFontPx}px`, lineHeight: 1.26}
                           : {}),
                       }}
-                      className="block whitespace-pre-line break-words text-center"
+                      className={`block whitespace-pre-line break-words ${textAlignClass}`}
                     >
-                      {tItem.text}
+                      {displayText}
                     </span>
                   </div>
                 );
@@ -1351,53 +1442,53 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             onClick={onTogglePlay}
             className={`flex items-center justify-center rounded-lg border border-white/[0.12] bg-[#16161A] text-white transition-colors hover:bg-white/[0.14] active:scale-95 ${
               isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)]'
+                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                : 'min-h-[44px] min-w-[44px] sm:h-[var(--ve-btn-size,44px)] sm:w-[var(--ve-btn-size,44px)]'
             }`}
           >
             {isPlaying ? (
-              <Pause className={isCompactLandscape ? 'h-3.5 w-3.5 fill-current' : 'h-3.5 w-3.5 fill-current min-[420px]:h-4 min-[420px]:w-4'} />
+              <Pause className={isCompactLandscape ? 'h-3.5 w-3.5 fill-current' : 'h-4 w-4 fill-current'} />
             ) : (
-              <Play className={isCompactLandscape ? 'h-3.5 w-3.5 translate-x-[1px] fill-current' : 'h-3.5 w-3.5 translate-x-[1px] fill-current min-[420px]:h-4 min-[420px]:w-4'} />
+              <Play className={isCompactLandscape ? 'h-3.5 w-3.5 translate-x-[1px] fill-current' : 'h-4 w-4 translate-x-[1px] fill-current'} />
             )}
           </StudioTooltipBtn>
 
           <StudioTooltipBtn
             tooltip={tr('1 Kare Geri', 'Step Back 1 Frame')}
             onClick={() => onStepFrame(-1)}
-            className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
+            className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
-            <ChevronLeft className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+            <ChevronLeft className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
           </StudioTooltipBtn>
 
           <StudioTooltipBtn
             tooltip={tr('1 Kare İleri', 'Step Forward 1 Frame')}
             onClick={() => onStepFrame(1)}
-            className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
+            className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
-            <ChevronRight className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+            <ChevronRight className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
           </StudioTooltipBtn>
         </div>
 
         {/* Center: Crisp Tabular Timecode */}
         <div
           className={`font-mono-num flex min-w-0 shrink-0 items-baseline gap-0.5 whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111114] px-1.5 py-0.5 font-bold tracking-tight sm:px-2 ${
-            isCompactLandscape ? 'text-[10px]' : 'text-[9.5px] min-[420px]:text-[11px] sm:gap-1 sm:text-xs'
+            isCompactLandscape ? 'text-[10.5px]' : 'text-[10.5px] min-[420px]:text-[11px] sm:gap-1 sm:text-xs'
           }`}
         >
           <span className="text-white">{formatSmpteTimecode(playhead, project.fps)}</span>
-          <span className="text-white/25">/</span>
+          <span className="text-white/40">/</span>
           <span
-            className={`font-medium text-white/45 ${
-              isCompactLandscape ? 'text-[9px]' : 'text-[9px] min-[420px]:text-[10px] sm:text-[11px]'
+            className={`font-medium text-white/65 ${
+              isCompactLandscape ? 'text-[10.5px]' : 'text-[10.5px] sm:text-[11px]'
             }`}
           >
             {formatSmpteTimecode(safeTotalDur, project.fps)}
@@ -1410,26 +1501,26 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             tooltip={tr('Geri Al', 'Undo')}
             onClick={onUndo}
             disabled={!canUndo}
-            className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
+            className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
               isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
-            <Undo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+            <Undo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
           </StudioTooltipBtn>
 
           <StudioTooltipBtn
             tooltip={tr('İleri Al', 'Redo')}
             onClick={onRedo}
             disabled={!canRedo}
-            className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
+            className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
               isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
-            <Redo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+            <Redo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
           </StudioTooltipBtn>
 
           <StudioTooltipBtn
@@ -1441,17 +1532,17 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             onClick={onQuickToggleKeyframe}
             className={`flex items-center justify-center rounded-lg transition-colors ${
               isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             } ${
               hasKeyframeAtPlayhead
                 ? 'bg-[#F43F5E]/20 text-[#FB7185]'
-                : 'text-white/65 hover:bg-white/[0.06] hover:text-[#FB7185]'
+                : 'text-white/70 hover:bg-white/[0.06] hover:text-[#FB7185]'
             }`}
           >
             <Diamond
               className={`${
-                isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'
+                isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'
               } ${hasKeyframeAtPlayhead ? 'fill-current' : ''}`}
             />
           </StudioTooltipBtn>
@@ -1461,18 +1552,18 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             onClick={onToggleMute}
             className={`${showMobileMuteBtn ? 'flex' : 'hidden sm:flex'} items-center justify-center rounded-lg transition-colors ${
               isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             } ${
               project.masterMuted
                 ? 'text-rose-400'
-                : 'text-white/65 hover:bg-white/[0.06] hover:text-white'
+                : 'text-white/70 hover:bg-white/[0.06] hover:text-white'
             }`}
           >
             {project.masterMuted ? (
-              <VolumeX className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+              <VolumeX className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
             ) : (
-              <Volume2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+              <Volume2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
             )}
           </StudioTooltipBtn>
 
@@ -1480,13 +1571,13 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             tooltip={tr('Kare Yakala (Fotoğraf)', 'Capture Frame Snapshot')}
             align="right"
             onClick={onCaptureSnapshot}
-            className={`flex items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white ${
+            className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${
               isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
+                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                : 'min-h-[36px] min-w-[36px] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)] sm:rounded-xl'
             }`}
           >
-            <Camera className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 min-[420px]:h-4 min-[420px]:w-4'} />
+            <Camera className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
           </StudioTooltipBtn>
         </div>
       </div>
@@ -1718,7 +1809,7 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
         ref={localRef}
         src={src}
         playsInline
-        preload="auto"
+        preload="metadata"
         poster={TRANSPARENT_POSTER}
         className="morph-nle-video pointer-events-none h-full w-full object-cover"
       />

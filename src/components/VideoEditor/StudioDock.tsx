@@ -62,59 +62,59 @@ export const StudioDock: React.FC<StudioDockProps> = ({
   return (
     <div className="shrink-0 border-t border-white/[0.08] bg-[#09090B]">
       {showContextStrip && (
-        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-white/[0.07] bg-[#0E0E11] px-2 py-1">
-          <span className="max-w-[92px] shrink-0 truncate rounded-md border border-white/[0.08] bg-[#16161B] px-2 py-1 text-[10px] font-bold text-white/80">
+        <div className="no-scrollbar morph-scroll-fade-x flex items-center gap-1 overflow-x-auto border-b border-white/[0.07] bg-[#0E0E11] px-2 py-1">
+          <span className="max-w-[96px] shrink-0 truncate rounded-md border border-white/[0.08] bg-[#16161B] px-2 py-1.5 text-[10.5px] font-bold text-white/85">
             {selectedContextLabel}
           </span>
           {onQuickSplit && (
             <button
               type="button"
               onClick={onQuickSplit}
-              className="flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2 text-[10.5px] font-semibold text-white/85 transition-colors hover:border-[var(--accent)]/50 hover:text-white active:scale-95"
+              className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2.5 text-[11px] font-semibold text-white/85 transition-colors hover:border-[var(--accent)]/50 hover:text-white active:scale-95"
             >
-              <Scissors className="h-3 w-3 text-[var(--accent)]" />
+              <Scissors className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span>{tr('Böl', 'Split')}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => onSelectTab('transform')}
-            className="flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2 text-[10.5px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
+            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2.5 text-[11px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
           >
-            <Crop className="h-3 w-3" />
+            <Crop className="h-3.5 w-3.5" />
             <span>{tr('Kırp', 'Crop')}</span>
           </button>
           <button
             type="button"
             onClick={() => onSelectTab('fx')}
-            className="flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2 text-[10.5px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
+            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2.5 text-[11px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
           >
-            <Gauge className="h-3 w-3" />
+            <Gauge className="h-3.5 w-3.5" />
             <span>{tr('Hız', 'Speed')}</span>
           </button>
           <button
             type="button"
             onClick={() => onSelectTab('audio')}
-            className="flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2 text-[10.5px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
+            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2.5 text-[11px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
           >
-            <AudioLines className="h-3 w-3" />
+            <AudioLines className="h-3.5 w-3.5" />
             <span>{tr('Ses', 'Audio')}</span>
           </button>
           <button
             type="button"
             onClick={() => onSelectTab('color')}
-            className="flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2 text-[10.5px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
+            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2.5 text-[11px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
           >
-            <Palette className="h-3 w-3" />
+            <Palette className="h-3.5 w-3.5" />
             <span>{tr('Renk', 'Color')}</span>
           </button>
           {onQuickDelete && (
             <button
               type="button"
               onClick={onQuickDelete}
-              className="ml-auto flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-rose-500/25 bg-rose-500/10 px-2 text-[10.5px] font-semibold text-rose-300 transition-colors hover:bg-rose-500/20 active:scale-95"
+              className="ml-auto flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-rose-500/25 bg-rose-500/10 px-2.5 text-[11px] font-semibold text-rose-300 transition-colors hover:bg-rose-500/20 active:scale-95"
             >
-              <Trash2 className="h-3 w-3" />
+              <Trash2 className="h-3.5 w-3.5" />
               <span>{tr('Sil', 'Delete')}</span>
             </button>
           )}
@@ -138,12 +138,12 @@ export const StudioDock: React.FC<StudioDockProps> = ({
               onClick={() => onSelectTab(tab.id)}
               className={`group relative flex min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 transition-colors ${
                 isCompactLandscape
-                  ? 'min-h-[34px] py-1'
+                  ? 'min-h-[36px] py-1'
                   : 'min-h-[var(--ve-dock-h,46px)] py-1.5'
               } ${
                 isHighlighted
                   ? 'border-[var(--accent)]/45 bg-[var(--accent)]/14 text-[var(--accent)]'
-                  : 'border-transparent text-white/60 hover:bg-white/[0.05] hover:text-white/90'
+                  : 'border-transparent text-white/70 hover:bg-white/[0.05] hover:text-white/95'
               }`}
             >
               <Icon
@@ -155,7 +155,7 @@ export const StudioDock: React.FC<StudioDockProps> = ({
               />
               {!isCompactLandscape && (
                 <span
-                  style={{fontSize: 'var(--ve-dock-font, 9.5px)'}}
+                  style={{fontSize: 'var(--ve-dock-font, 10px)'}}
                   className="max-w-full truncate font-semibold leading-none tracking-tight"
                 >
                   {tab.label}

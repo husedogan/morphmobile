@@ -225,7 +225,7 @@ interface SettingsScreenProps {
   libraryCount?: number;
   libraryBytes?: number;
   libraryItems?: ExportItem[];
-  onClearLibrary?: () => void;
+  onClearLibrary?: () => void | Promise<void>;
   onDeleteLibraryItems?: (ids: string[]) => void | Promise<void>;
   onOpenWheelCustomize?: () => void;
   onOpenMainWheelCustomize?: () => void;
@@ -377,6 +377,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [showAllThemes, setShowAllThemes] = useState<boolean>(false);
   const [savedProjectCount, setSavedProjectCount] = useState<number>(0);
   const [clearingProjects, setClearingProjects] = useState(false);
+  const [confirmingClearLibrary, setConfirmingClearLibrary] = useState(false);
+  const [clearingLibrary, setClearingLibrary] = useState(false);
   const [storageEstimate, setStorageEstimate] = useState<{usage: number; quota: number} | null>(null);
 
   useEffect(() => {
@@ -478,10 +480,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
 
+  const handleConfirmClearLibrary = useCallback(async () => {
+    if (!onClearLibrary || clearingLibrary) return;
+    setClearingLibrary(true);
+    try {
+      await onClearLibrary();
+      setConfirmingClearLibrary(false);
+      onShowToast?.(lang === 'tr' ? 'Kitaplık temizlendi.' : 'Library cleared.');
+    } catch {
+      onShowToast?.(t('ProcessFailed', lang));
+    } finally {
+      setClearingLibrary(false);
+    }
+  }, [onClearLibrary, clearingLibrary, onShowToast, lang]);
+
   const selectCategory = useCallback((nextCat: SettingsCategory) => {
     if (nextCat !== 'admin') {
       setAdminPanelOpen(false);
     }
+    setAccordionSignals({});
+    setConfirmingClearLibrary(false);
     setCategory(nextCat);
   }, []);
 
@@ -655,6 +673,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         }
         setCategory('experimental');
       } else {
+        const lockout = readSunsetLockoutState();
+        if (lockout.lockedUntil > Date.now()) {
+          const remainingSec = Math.max(1, Math.ceil((lockout.lockedUntil - Date.now()) / 1000));
+          const lockMsg =
+            lang === 'tr'
+              ? `Çok fazla hatalı deneme. ${remainingSec} sn sonra tekrar dene.`
+              : `Too many failed attempts. Try again in ${remainingSec}s.`;
+          showShieldToast(lockMsg);
+          onShowToast?.(lockMsg);
+          return;
+        }
         setExpPassInput('');
         setExpPassError(false);
         setExpPassVisible(false);
@@ -732,14 +761,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       const {state, triggeredLockout} = recordSunsetFailedAttempt(); // [SUNSET]
       setExpPassFailCount(state.failedAttempts);
       setExpPassError(true);
-      setExpUnlocked(false);
-      setExpTabVisible(false);
-      try {
-        window.localStorage.removeItem(EXP_UNLOCK_KEY);
-        window.localStorage.removeItem(EXP_TAB_VISIBLE_KEY);
-      } catch {
-        // Ignore storage restrictions
-      }
       if (triggeredLockout) {
         setExpGateOpen(false);
         setExpPassInput('');
@@ -1237,7 +1258,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               onClick={() => {
                 onChangePrefs((p) => ({...p, simpleMode: false}));
               }}
-              aria-pressed={true}
+              role="switch"
+              aria-checked={Boolean(prefs.simpleMode)}
               className="flex min-h-[48px] w-full items-center justify-between gap-3 text-left"
             >
               <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -1268,7 +1290,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <p className="text-xs font-bold text-[var(--ink)]">
                   {lang === 'tr' ? 'Tema' : 'Theme'}
                 </p>
-                <span className="rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--accent-text)]">
+                <span className="rounded-full border border-[var(--accent)]/45 bg-[var(--inset)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--ink)]">
                   {(() => {
                     const p = THEME_PRESETS.find((x) => x.id === prefs.preset) ?? THEME_PRESETS[0];
                     return lang === 'tr' ? p.nameTr : p.nameEn;
@@ -1344,19 +1366,34 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </p>
               </div>
               {updateInfo?.hasUpdate ? (
-                <button
-                  type="button"
-                  onClick={onApplyUpdate}
-                  className="morph-accent-btn min-h-[42px] rounded-xl px-3.5 text-xs font-bold"
-                >
-                  {apkReadyOnDevice || isUpdateApkDownloaded(updateInfo)
-                    ? t('InstallUpdate', lang)
-                    : t('DownloadUpdate', lang)}
-                </button>
+                (() => {
+                  const apkDownloaded =
+                    apkReadyOnDevice ||
+                    updateDownload?.phase === 'done' ||
+                    isUpdateApkDownloaded(updateInfo);
+                  return (
+                    <button
+                      type="button"
+                      disabled={(!isOnline && !apkDownloaded) || Boolean(updateDownload?.active)}
+                      onClick={onApplyUpdate}
+                      className="morph-accent-btn min-h-[42px] rounded-xl px-3.5 text-xs font-bold disabled:opacity-60"
+                    >
+                      {updateDownload?.active
+                        ? updateDownload.phase === 'installing'
+                          ? lang === 'tr'
+                            ? 'Açılıyor…'
+                            : 'Opening…'
+                          : `%${updateDownload.percent}`
+                        : apkDownloaded
+                          ? t('InstallUpdate', lang)
+                          : t('DownloadUpdate', lang)}
+                    </button>
+                  );
+                })()
               ) : (
                 <button
                   type="button"
-                  disabled={checkingUpdate}
+                  disabled={!isOnline || checkingUpdate || Boolean(updateDownload?.active)}
                   onClick={onCheckUpdate}
                   className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-60"
                 >
@@ -1367,23 +1404,315 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
 
             {libraryCount > 0 && onClearLibrary && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClearLibrary();
-                  onShowToast?.(lang === 'tr' ? 'Kitaplık temizlendi.' : 'Library cleared.');
-                }}
-                className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] text-xs font-bold text-[var(--danger)] transition-colors hover:border-[var(--danger)]"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>{t('ClearLibrary', lang)}</span>
-              </button>
+              confirmingClearLibrary ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--danger)]/45 bg-[var(--danger)]/10 px-3 py-2">
+                  <span className="text-xs font-semibold text-[var(--ink)]">
+                    {lang === 'tr' ? 'Kitaplık silinsin mi?' : 'Clear entire library?'}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={clearingLibrary}
+                      onClick={() => setConfirmingClearLibrary(false)}
+                      className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-semibold text-[var(--ink)] disabled:opacity-50"
+                    >
+                      {t('Cancel', lang)}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearingLibrary}
+                      onClick={() => void handleConfirmClearLibrary()}
+                      className="min-h-[36px] rounded-lg bg-[var(--danger)] px-3 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      {clearingLibrary
+                        ? lang === 'tr'
+                          ? 'Siliniyor…'
+                          : 'Clearing…'
+                        : lang === 'tr'
+                          ? 'Evet, Sil'
+                          : 'Confirm'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingClearLibrary(true)}
+                  className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] text-xs font-bold text-[var(--danger)] transition-colors hover:border-[var(--danger)]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{t('ClearLibrary', lang)}</span>
+                </button>
+              )
             )}
           </section>
         </div>
       </div>
     );
   }
+
+  const renderStorageSections = () => (
+    <>
+      {/* Storage Overview & Segmented Category Bar */}
+      <section
+        data-setting-id="system-storage"
+        className={`rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-4 ${
+          highlightedSettingId === 'system-storage' ? 'morph-search-highlight' : ''
+        }`}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
+              <HardDrive className="h-4.5 w-4.5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold leading-snug text-[var(--ink)]">
+                {lang === 'tr' ? 'Depolama Özeti' : 'Storage Overview'}
+              </h2>
+              <p className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
+                {storageBreakdown.totalCount} {t('FilesCount', lang)} ·{' '}
+                {formatBytes(storageBreakdown.totalBytes)}
+              </p>
+            </div>
+          </div>
+
+          {onClearLibrary && storageBreakdown.totalCount > 0 && !confirmingClearLibrary && (
+            <button
+              type="button"
+              onClick={() => setConfirmingClearLibrary(true)}
+              className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-95"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{lang === 'tr' ? 'Tümünü Sil' : 'Clear All'}</span>
+            </button>
+          )}
+        </div>
+
+        {onClearLibrary && storageBreakdown.totalCount > 0 && confirmingClearLibrary && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--danger)]/45 bg-[var(--danger)]/10 px-3.5 py-2.5">
+            <span className="text-xs font-semibold text-[var(--ink)]">
+              {lang === 'tr'
+                ? 'Tüm kitaplık dosyaları silinsin mi?'
+                : 'Delete all files from library?'}
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                disabled={clearingLibrary}
+                onClick={() => setConfirmingClearLibrary(false)}
+                className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] disabled:opacity-50"
+              >
+                {t('Cancel', lang)}
+              </button>
+              <button
+                type="button"
+                disabled={clearingLibrary}
+                onClick={() => void handleConfirmClearLibrary()}
+                className="min-h-[36px] rounded-lg bg-[var(--danger)] px-3 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {clearingLibrary
+                  ? lang === 'tr'
+                    ? 'Siliniyor…'
+                    : 'Clearing…'
+                  : lang === 'tr'
+                    ? 'Evet, Sil'
+                    : 'Confirm'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Segmented visual usage bar */}
+        <div className="space-y-2">
+          <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--inset)] border border-[var(--line)]/70">
+            {storageBreakdown.totalBytes > 0 ? (
+              storageBreakdown.buckets
+                .filter((b) => b.bytes > 0)
+                .map((b) => (
+                  <div
+                    key={b.id}
+                    style={{
+                      width: `${Math.max(3, (b.bytes / storageBreakdown.totalBytes) * 100)}%`,
+                      backgroundColor: b.color,
+                    }}
+                    className="h-full transition-all duration-300 first:rounded-l-full last:rounded-r-full"
+                    title={`${lang === 'tr' ? b.labelTr : b.labelEn}: ${formatBytes(b.bytes)}`}
+                  />
+                ))
+            ) : (
+              <div className="h-full w-full bg-[var(--inset)]" />
+            )}
+          </div>
+
+          {storageBreakdown.totalBytes > 0 ? (
+            <div className="flex flex-wrap gap-x-3 gap-y-1.5 pt-0.5">
+              {storageBreakdown.buckets
+                .filter((b) => b.count > 0)
+                .map((b) => (
+                  <span
+                    key={b.id}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted)]"
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full shrink-0"
+                      style={{backgroundColor: b.color}}
+                    />
+                    <span>{lang === 'tr' ? b.labelTr : b.labelEn}</span>
+                    <span className="font-mono-num text-[var(--ink)] font-semibold">
+                      {formatBytes(b.bytes)}
+                    </span>
+                  </span>
+                ))}
+            </div>
+          ) : (
+            <p className="text-xs text-[var(--muted)]">
+              {lang === 'tr'
+                ? 'Kitaplıkta henüz dosya yok. Çıktı aldığında türlere göre burada görünür.'
+                : 'No files in your library yet. Exports will appear broken down by type here.'}
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* Category-by-Category Library Breakdown */}
+      <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-3">
+        <div>
+          <h2 className="text-sm font-extrabold leading-snug text-[var(--ink)]">
+            {lang === 'tr' ? 'Kitaplık İçeriği' : 'Library Breakdown'}
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--muted)]">
+            {lang === 'tr'
+              ? 'Her dosya türünü ayrı ayrı görüntüle ve temizle.'
+              : 'Inspect and clean each media category separately.'}
+          </p>
+        </div>
+
+        <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+          {storageBreakdown.buckets.map((bucket) => {
+            const Icon = bucket.Icon;
+            const pct =
+              storageBreakdown.totalBytes > 0
+                ? Math.round((bucket.bytes / storageBreakdown.totalBytes) * 100)
+                : 0;
+            return (
+              <div key={bucket.id} className="p-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                      style={{
+                        backgroundColor: `${bucket.color}1F`,
+                        color: bucket.color,
+                      }}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                        {lang === 'tr' ? bucket.labelTr : bucket.labelEn}
+                      </p>
+                      <p className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
+                        {bucket.count} {t('FilesCount', lang)} · {formatBytes(bucket.bytes)}
+                        {bucket.bytes > 0 ? ` · %${pct}` : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  {bucket.count > 0 && onDeleteLibraryItems && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onDeleteLibraryItems(bucket.ids);
+                        onShowToast?.(
+                          lang === 'tr'
+                            ? `${bucket.labelTr} temizlendi (${bucket.count} dosya).`
+                            : `${bucket.labelEn} cleared (${bucket.count} files).`
+                        );
+                      }}
+                      className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-[11px] font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-95"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>{t('Clear', lang)}</span>
+                    </button>
+                  )}
+                </div>
+
+                {bucket.bytes > 0 && (
+                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(4, pct)}%`,
+                        backgroundColor: bucket.color,
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Projects & App Quota — Single Hairline Card */}
+      <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-3">
+        <h2 className="text-sm font-extrabold leading-snug text-[var(--ink)]">
+          {lang === 'tr' ? 'Projeler & Alan' : 'Projects & Quota'}
+        </h2>
+
+        <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+          <div className="flex items-center justify-between gap-2 px-3.5 py-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                <Film className="h-3.5 w-3.5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[var(--ink)]">
+                  {lang === 'tr' ? 'Video Projeleri' : 'Video Projects'}
+                </p>
+                <p className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
+                  {savedProjectCount} {lang === 'tr' ? 'kayıtlı proje' : 'saved projects'}
+                </p>
+              </div>
+            </div>
+            {savedProjectCount > 0 && (
+              <button
+                type="button"
+                disabled={clearingProjects}
+                onClick={() => void handleClearSavedProjects()}
+                className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-[11px] font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] disabled:opacity-50"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>{t('Clear', lang)}</span>
+              </button>
+            )}
+          </div>
+
+          {storageEstimate && storageEstimate.quota > 0 && (
+            <div className="space-y-2 px-3.5 py-3">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
+                <span>{lang === 'tr' ? 'Uygulama Alan Kullanımı' : 'App Storage Usage'}</span>
+                <span className="font-mono-num font-semibold text-[var(--ink)]">
+                  {formatBytes(storageEstimate.usage)} / {formatBytes(storageEstimate.quota)}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+                <div
+                  className="morph-accent-solid h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.max(
+                      2,
+                      Math.min(100, (storageEstimate.usage / storageEstimate.quota) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+    </>
+  );
 
   return (
     <div
@@ -1586,6 +1915,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             accordionKey: 'downloads-shield',
           },
           {
+            id: 'downloads-server',
+            tab: 'downloads',
+            tabLabelTr: 'İndirmeler',
+            tabLabelEn: 'Downloads',
+            titleTr: 'İsteğe Bağlı Sunucu (Python Morph Server)',
+            titleEn: 'Optional Server (Python Morph Server)',
+            keywordsTr: 'indirmeler sunucu server url token bağlantı test ffmpeg libreoffice',
+            keywordsEn: 'downloads server url token connection test ffmpeg libreoffice',
+          },
+          {
+            id: 'downloads-diagnostics',
+            tab: 'downloads',
+            tabLabelTr: 'İndirmeler',
+            tabLabelEn: 'Downloads',
+            titleTr: 'Tanılama & İndirme Kayıtları (Loglar)',
+            titleEn: 'Diagnostics & Download Logs',
+            keywordsTr: 'tanılama log kayıt hata rapor kopyala paylaş diagnostics',
+            keywordsEn: 'diagnostics logs error reports copy share debug',
+          },
+          {
             id: 'permissions-card',
             tab: 'permissions',
             tabLabelTr: 'İzinler',
@@ -1598,14 +1947,58 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           ...(expUnlocked && expTabVisible
             ? [
                 {
+                  id: 'experimental-beta-engines',
+                  tab: 'experimental' as const,
+                  tabLabelTr: 'Deneysel',
+                  tabLabelEn: 'Experimental',
+                  titleTr: 'Beta Motorlar (FFmpeg & Ses Dışa Aktarım)',
+                  titleEn: 'Beta Engines (FFmpeg & Audio Export)',
+                  keywordsTr: 'deneysel beta motor ffmpeg pip ses dsp canlı önizleme',
+                  keywordsEn: 'experimental beta engines ffmpeg pip audio dsp live preview',
+                  accordionKey: 'experimental-beta-engines',
+                },
+                {
+                  id: 'experimental-launcher',
+                  tab: 'experimental' as const,
+                  tabLabelTr: 'Deneysel',
+                  tabLabelEn: 'Experimental',
+                  titleTr: 'Kademeli Başlatıcı (Cascading Launcher)',
+                  titleEn: 'Cascading Launcher',
+                  keywordsTr: 'deneysel kademeli başlatıcı cascading launcher menü çark',
+                  keywordsEn: 'experimental cascading launcher alt launcher menu wheel',
+                  accordionKey: 'experimental-launcher',
+                },
+                {
+                  id: 'experimental-wheel-fx',
+                  tab: 'experimental' as const,
+                  tabLabelTr: 'Deneysel',
+                  tabLabelEn: 'Experimental',
+                  titleTr: 'Çark Efektleri (Yanma & Çift Dönüş)',
+                  titleEn: 'Wheel Effects (Burn & Dual-Layer Spin)',
+                  keywordsTr: 'deneysel çark efektleri yanma burn dönüş spin fx',
+                  keywordsEn: 'experimental wheel fx effects burn spin animation',
+                  accordionKey: 'experimental-wheel-fx',
+                },
+                {
                   id: 'experimental-ui',
                   tab: 'experimental' as const,
                   tabLabelTr: 'Deneysel',
                   tabLabelEn: 'Experimental',
                   titleTr: 'Arayüz Deneyleri & Ayarlarda Arama',
                   titleEn: 'UI Experiments & Search in Settings',
-                  keywordsTr: 'deneysel arama dokunma sesleri aurora terminal sekme geçiş',
-                  keywordsEn: 'experimental search sounds aurora terminal tab transition',
+                  keywordsTr: 'deneysel arama dokunma sesleri aurora terminal sekme geçiş depolama',
+                  keywordsEn: 'experimental search sounds aurora terminal tab transition storage',
+                  accordionKey: 'experimental-ui',
+                },
+                {
+                  id: 'experimental-folder-labels',
+                  tab: 'experimental' as const,
+                  tabLabelTr: 'Deneysel',
+                  tabLabelEn: 'Experimental',
+                  titleTr: 'Klasör Etiketlerini Göster',
+                  titleEn: 'Show Folder Labels',
+                  keywordsTr: 'deneysel klasör etiketleri kitaplık çubuk simge ad',
+                  keywordsEn: 'experimental folder labels library bar icon names',
                   accordionKey: 'experimental-ui',
                 },
                 {
@@ -1619,8 +2012,29 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   keywordsEn: 'experimental link downloader capsule sniffer metrics',
                   accordionKey: 'experimental-downloader',
                 },
+                {
+                  id: 'experimental-debrid',
+                  tab: 'experimental' as const,
+                  tabLabelTr: 'Deneysel',
+                  tabLabelEn: 'Experimental',
+                  titleTr: 'Debrid & Bulut Çözücüler (Real-Debrid / AllDebrid)',
+                  titleEn: 'Debrid & Cloud Resolvers (Real-Debrid / AllDebrid)',
+                  keywordsTr: 'deneysel debrid real-debrid alldebrid bulut çözücü cloud resolver api',
+                  keywordsEn: 'experimental debrid real-debrid alldebrid cloud resolvers api',
+                  accordionKey: 'experimental-downloader',
+                },
               ]
             : []),
+          {
+            id: 'system-storage',
+            tab: dedicatedStorageTab ? 'storage' : 'system',
+            tabLabelTr: dedicatedStorageTab ? 'Depolama' : 'Sistem',
+            tabLabelEn: dedicatedStorageTab ? 'Storage' : 'System',
+            titleTr: 'Depolama Özeti, Kitaplık & Video Projeleri',
+            titleEn: 'Storage Overview, Library & Video Projects',
+            keywordsTr: 'depolama kitaplık temizle tümünü sil video projeleri alan kota önbellek',
+            keywordsEn: 'storage library clear all video projects quota cache breakdown',
+          },
           {
             id: 'system-updates',
             tab: 'system',
@@ -1659,11 +2073,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           if (entry.accordionKey === 'appearance-wheel') {
             setWheelExpanded(true);
           }
+          if (entry.id === 'downloads-server') {
+            setServerExpanded(true);
+          }
+          if (entry.id === 'downloads-diagnostics') {
+            setDiagExpanded(true);
+          }
+          if (entry.id === 'experimental-debrid') {
+            setExpDlBranch('engine');
+          }
           if (entry.accordionKey) {
-            setAccordionSignals((prev) => ({
-              ...prev,
-              [entry.accordionKey!]: (prev[entry.accordionKey!] || 0) + 1,
-            }));
+            const key = entry.accordionKey;
+            setAccordionSignals({[key]: Date.now()});
+            window.setTimeout(() => {
+              setAccordionSignals((prev) => {
+                if (!(key in prev)) return prev;
+                const next = {...prev};
+                delete next[key];
+                return next;
+              });
+            }, 350);
           }
           window.requestAnimationFrame(() => {
             window.setTimeout(() => {
@@ -1701,7 +2130,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 }}
                 placeholder={lang === 'tr' ? 'Ayar ara…' : 'Search settings…'}
                 aria-label={lang === 'tr' ? 'Ayar ara…' : 'Search settings…'}
-                className="morph-search-clean min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
+                className="morph-search-clean min-h-[44px] min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
               />
               {settingsSearchQuery.length > 0 && (
                 <button
@@ -1828,7 +2257,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 const next = !simpleMode;
                 onChangePrefs((p) => ({...p, simpleMode: next}));
               }}
-              aria-pressed={simpleMode}
+              role="switch"
+              aria-checked={Boolean(prefs.simpleMode)}
               data-active={simpleMode ? 'true' : 'false'}
               className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3 text-left"
             >
@@ -2203,7 +2633,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => onChangePrefs((p) => ({...p, expAltLauncherForMain: false}))}
-                      className="min-h-[34px] w-full shrink-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)] whitespace-nowrap sm:w-auto"
+                      className="min-h-[36px] w-full shrink-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)] whitespace-nowrap sm:w-auto"
                     >
                       {lang === 'tr' ? 'Klasik Çarka Dön' : 'Use Classic Wheel'}
                     </button>
@@ -2425,12 +2855,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   const altActive = Boolean(prefs.expAltLauncher);
                   const forMenus = prefs.expAltLauncherForMenus !== false;
                   const forMain = prefs.expAltLauncherForMain === true;
-                  const forVideo = prefs.expAltLauncherForVideo !== false;
-                  const hasAnyCascading = altActive && (forMenus || forMain || forVideo);
+                  const hasAnyCascading = altActive && (forMenus || forMain);
                   const classicAreas: string[] = [];
                   if (!forMain) classicAreas.push(lang === 'tr' ? 'Ana Çark' : 'Main Wheel');
                   if (!forMenus) classicAreas.push(lang === 'tr' ? 'Dönüştür · Araçlar' : 'Convert · Tools');
-                  if (!forVideo) classicAreas.push(lang === 'tr' ? 'Video' : 'Video');
                   const allReplaced = hasAnyCascading && classicAreas.length === 0;
                   return (
                     <div className="mt-3.5 border-t border-[var(--line)]/70 pt-3.5">
@@ -2676,9 +3104,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             uiScale: scaleSteps[Number(e.target.value)] ?? 'default',
                           }))
                         }
-                        style={{
-                          background: `linear-gradient(90deg, var(--accent) 0%, var(--accent-end) ${pct}%, var(--surface) ${pct}%)`,
-                        }}
+                        style={{'--slider-pct': `${pct}%`} as React.CSSProperties}
                         className="morph-slider mb-2"
                       />
                     )}
@@ -2752,9 +3178,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             cornerStyle: cornerSteps[Number(e.target.value)] ?? 'balanced',
                           }))
                         }
-                        style={{
-                          background: `linear-gradient(90deg, var(--accent) 0%, var(--accent-end) ${pct}%, var(--surface) ${pct}%)`,
-                        }}
+                        style={{'--slider-pct': `${pct}%`} as React.CSSProperties}
                         className="morph-slider mb-2"
                       />
                     )}
@@ -3175,34 +3599,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </button>
             </div>
 
-            {/* Quick Engine Picker Toggle Row */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={Boolean(prefs.quickEnginePicker)}
-              data-active={prefs.quickEnginePicker ? 'true' : 'false'}
-              onClick={() => onChangePrefs((p) => ({...p, quickEnginePicker: !p.quickEnginePicker}))}
-              className="morph-setting-row mt-3.5 flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-left"
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                    prefs.quickEnginePicker
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'bg-[var(--surface)] text-[var(--muted)]'
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                </span>
-                <span className="min-w-0 break-normal text-xs font-semibold leading-snug text-[var(--ink)]">
-                  {t('QuickEnginePickerLabel', lang)}
-                </span>
-              </div>
-              <span className="morph-switch shrink-0" data-checked={prefs.quickEnginePicker ? 'true' : 'false'}>
-                <span className="morph-switch-thumb" />
-              </span>
-            </button>
-
             {testBanner && (
               <div
                 className={`mt-3.5 rounded-2xl border px-3.5 py-2.5 text-xs font-medium leading-relaxed ${
@@ -3289,7 +3685,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         </div>
                         <span
                           className={`inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold whitespace-nowrap ${
-                            isSelected ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                            isSelected ? 'text-[var(--accent-text)]' : 'text-[var(--muted)]'
                           }`}
                         >
                           {needsUpdate && (
@@ -3322,6 +3718,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             </label>
                             <input
                               type="url"
+                              aria-label={t('CobaltUrlLabel', lang)}
                               value={prefs.cobaltUrl || ''}
                               onChange={(e) => onChangePrefs((p) => ({...p, cobaltUrl: e.target.value}))}
                               placeholder="https://cobalt.example.com"
@@ -3334,6 +3731,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             </label>
                             <input
                               type="password"
+                              aria-label={t('CobaltKeyLabel', lang)}
                               value={prefs.cobaltApiKey || ''}
                               onChange={(e) => onChangePrefs((p) => ({...p, cobaltApiKey: e.target.value}))}
                               placeholder={t('Optional', lang)}
@@ -3509,7 +3907,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       <span className="text-xs font-semibold text-[var(--ink)]">
                         {t('CellularLimitLabel', lang)}
                       </span>
-                      <span className="font-mono-num text-[11px] font-bold text-[var(--accent)]">
+                      <span className="font-mono-num text-[11px] font-bold text-[var(--accent-text)]">
                         {valueLabel}
                       </span>
                     </div>
@@ -3526,9 +3924,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           cellularLimitMb: limitSteps[Number(e.target.value)] ?? 150,
                         }))
                       }
-                      style={{
-                        background: `linear-gradient(90deg, var(--accent) 0%, var(--accent-end) ${pct}%, var(--surface) ${pct}%)`,
-                      }}
+                      style={{'--slider-pct': `${pct}%`} as React.CSSProperties}
                       className="morph-slider"
                     />
                     <div className="mt-2 flex items-center justify-between font-mono-num text-[10px] font-semibold text-[var(--muted)]">
@@ -3560,7 +3956,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       <span className="text-xs font-semibold text-[var(--ink)]">
                         {t('PreferredQualityLabel', lang)}
                       </span>
-                      <span className="font-mono-num text-[11px] font-bold text-[var(--accent)]">
+                      <span className="font-mono-num text-[11px] font-bold text-[var(--accent-text)]">
                         {qLabel}
                       </span>
                     </div>
@@ -3580,9 +3976,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           proDlDefaultQuality: dlQ,
                         }));
                       }}
-                      style={{
-                        background: `linear-gradient(90deg, var(--accent) 0%, var(--accent-end) ${pct}%, var(--surface) ${pct}%)`,
-                      }}
+                      style={{'--slider-pct': `${pct}%`} as React.CSSProperties}
                       className="morph-slider"
                     />
                     <div className="mt-2 flex items-center justify-between font-mono-num text-[10px] font-semibold text-[var(--muted)]">
@@ -3606,7 +4000,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       <span className="text-xs font-semibold text-[var(--ink)]">
                         {t('ConcurrentFragmentsLabel', lang)}
                       </span>
-                      <span className="font-mono-num text-[11px] font-bold text-[var(--accent)]">
+                      <span className="font-mono-num text-[11px] font-bold text-[var(--accent-text)]">
                         {clamped}×
                       </span>
                     </div>
@@ -3626,9 +4020,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           proDlRangeConnections: conn,
                         }));
                       }}
-                      style={{
-                        background: `linear-gradient(90deg, var(--accent) 0%, var(--accent-end) ${pct}%, var(--surface) ${pct}%)`,
-                      }}
+                      style={{'--slider-pct': `${pct}%`} as React.CSSProperties}
                       className="morph-slider"
                     />
                     <div className="mt-2 flex items-center justify-between font-mono-num text-[10px] font-semibold text-[var(--muted)]">
@@ -3787,7 +4179,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           })()}
 
           {/* 5. Collapsible Optional Python Morph Server */}
-          <section className="overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
+          <section
+            data-setting-id="downloads-server"
+            className={`overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] ${
+              highlightedSettingId === 'downloads-server' ? 'morph-search-highlight' : ''
+            }`}
+          >
             <button
               type="button"
               aria-expanded={serverExpanded}
@@ -3811,7 +4208,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <span className="hidden text-[11px] font-semibold text-[var(--accent-text)] sm:inline-block">
-                  {prefs.serverUrl.trim() ? t('Connected', lang) : t('Optional', lang)}
+                  {(() => {
+                    const hasUrl = Boolean(prefs.serverUrl.trim());
+                    if (!hasUrl) return t('Optional', lang);
+                    const isConnected =
+                      serverStatus.startsWith(t('Connected', 'tr')) ||
+                      serverStatus.startsWith(t('Connected', 'en'));
+                    return isConnected
+                      ? t('Connected', lang)
+                      : lang === 'tr'
+                        ? 'Ayarlandı'
+                        : 'Configured';
+                  })()}
                 </span>
                 <ChevronDown
                   className={`h-4 w-4 text-[var(--muted)] transition-transform duration-200 ${
@@ -3832,6 +4240,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     </label>
                     <input
                       type="url"
+                      aria-label={t('ServerUrl', lang)}
                       value={prefs.serverUrl}
                       onChange={(e) => onChangePrefs((p) => ({...p, serverUrl: e.target.value}))}
                       placeholder="http://192.168.1.20:8000"
@@ -3844,6 +4253,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     </label>
                     <input
                       type="password"
+                      aria-label={t('ServerToken', lang)}
                       value={prefs.serverToken}
                       onChange={(e) => onChangePrefs((p) => ({...p, serverToken: e.target.value}))}
                       placeholder={t('Optional', lang)}
@@ -3862,7 +4272,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     <span>{t('TestConnection', lang)}</span>
                   </button>
                   {serverStatus && (
-                    <span className="text-xs font-medium text-[var(--accent)]">{serverStatus}</span>
+                    <span className="text-xs font-medium text-[var(--accent-text)]">{serverStatus}</span>
                   )}
                 </div>
 
@@ -3875,7 +4285,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </section>
 
           {/* 6. Compact Single-Line Collapsible Diagnostic & Feedback Panel at Bottom */}
-          <section className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
+          <section
+            data-setting-id="downloads-diagnostics"
+            className={`overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] ${
+              highlightedSettingId === 'downloads-diagnostics' ? 'morph-search-highlight' : ''
+            }`}
+          >
             <button
               type="button"
               aria-expanded={diagExpanded}
@@ -4178,232 +4593,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
       {/* CATEGORY 3.5: DEDICATED STORAGE TAB (Experimental opt-in; default OFF) */}
       {category === 'storage' && dedicatedStorageTab && (
-        <div className="mt-4 space-y-3.5">
-          {/* Storage Overview & Segmented Category Bar */}
-          <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
-                  <HardDrive className="h-4.5 w-4.5" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-extrabold leading-snug text-[var(--ink)]">
-                    {lang === 'tr' ? 'Depolama Özeti' : 'Storage Overview'}
-                  </h2>
-                  <p className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
-                    {storageBreakdown.totalCount} {t('FilesCount', lang)} ·{' '}
-                    {formatBytes(storageBreakdown.totalBytes)}
-                  </p>
-                </div>
-              </div>
-
-              {onClearLibrary && storageBreakdown.totalCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClearLibrary();
-                    onShowToast?.(
-                      lang === 'tr' ? 'Kitaplık tamamen temizlendi.' : 'Library completely cleared.'
-                    );
-                  }}
-                  className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-95"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{lang === 'tr' ? 'Tümünü Sil' : 'Clear All'}</span>
-                </button>
-              )}
-            </div>
-
-            {/* Segmented visual usage bar */}
-            <div className="space-y-2">
-              <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--inset)] border border-[var(--line)]/70">
-                {storageBreakdown.totalBytes > 0 ? (
-                  storageBreakdown.buckets
-                    .filter((b) => b.bytes > 0)
-                    .map((b) => (
-                      <div
-                        key={b.id}
-                        style={{
-                          width: `${Math.max(3, (b.bytes / storageBreakdown.totalBytes) * 100)}%`,
-                          backgroundColor: b.color,
-                        }}
-                        className="h-full transition-all duration-300 first:rounded-l-full last:rounded-r-full"
-                        title={`${lang === 'tr' ? b.labelTr : b.labelEn}: ${formatBytes(b.bytes)}`}
-                      />
-                    ))
-                ) : (
-                  <div className="h-full w-full bg-[var(--inset)]" />
-                )}
-              </div>
-
-              {storageBreakdown.totalBytes > 0 ? (
-                <div className="flex flex-wrap gap-x-3 gap-y-1.5 pt-0.5">
-                  {storageBreakdown.buckets
-                    .filter((b) => b.count > 0)
-                    .map((b) => (
-                      <span
-                        key={b.id}
-                        className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted)]"
-                      >
-                        <span
-                          className="h-2 w-2 rounded-full shrink-0"
-                          style={{backgroundColor: b.color}}
-                        />
-                        <span>{lang === 'tr' ? b.labelTr : b.labelEn}</span>
-                        <span className="font-mono-num text-[var(--ink)] font-semibold">
-                          {formatBytes(b.bytes)}
-                        </span>
-                      </span>
-                    ))}
-                </div>
-              ) : (
-                <p className="text-xs text-[var(--muted)]">
-                  {lang === 'tr'
-                    ? 'Kitaplıkta henüz dosya yok. Çıktı aldığında türlere göre burada görünür.'
-                    : 'No files in your library yet. Exports will appear broken down by type here.'}
-                </p>
-              )}
-            </div>
-          </section>
-
-          {/* Category-by-Category Library Breakdown */}
-          <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-3">
-            <div>
-              <h2 className="text-sm font-extrabold leading-snug text-[var(--ink)]">
-                {lang === 'tr' ? 'Kitaplık İçeriği' : 'Library Breakdown'}
-              </h2>
-              <p className="mt-0.5 text-xs text-[var(--muted)]">
-                {lang === 'tr'
-                  ? 'Her dosya türünü ayrı ayrı görüntüle ve temizle.'
-                  : 'Inspect and clean each media category separately.'}
-              </p>
-            </div>
-
-            <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
-              {storageBreakdown.buckets.map((bucket) => {
-                const Icon = bucket.Icon;
-                const pct =
-                  storageBreakdown.totalBytes > 0
-                    ? Math.round((bucket.bytes / storageBreakdown.totalBytes) * 100)
-                    : 0;
-                return (
-                  <div key={bucket.id} className="p-3.5">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                          style={{
-                            backgroundColor: `${bucket.color}1F`,
-                            color: bucket.color,
-                          }}
-                        >
-                          <Icon className="h-4 w-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
-                            {lang === 'tr' ? bucket.labelTr : bucket.labelEn}
-                          </p>
-                          <p className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
-                            {bucket.count} {t('FilesCount', lang)} · {formatBytes(bucket.bytes)}
-                            {bucket.bytes > 0 ? ` · %${pct}` : ''}
-                          </p>
-                        </div>
-                      </div>
-
-                      {bucket.count > 0 && onDeleteLibraryItems && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await onDeleteLibraryItems(bucket.ids);
-                            onShowToast?.(
-                              lang === 'tr'
-                                ? `${bucket.labelTr} temizlendi (${bucket.count} dosya).`
-                                : `${bucket.labelEn} cleared (${bucket.count} files).`
-                            );
-                          }}
-                          className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-[11px] font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-95"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          <span>{t('Clear', lang)}</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {bucket.bytes > 0 && (
-                      <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
-                        <div
-                          className="h-full rounded-full transition-all duration-300"
-                          style={{
-                            width: `${Math.max(4, pct)}%`,
-                            backgroundColor: bucket.color,
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Projects & App Quota — Single Hairline Card */}
-          <section className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-3">
-            <h2 className="text-sm font-extrabold leading-snug text-[var(--ink)]">
-              {lang === 'tr' ? 'Projeler & Alan' : 'Projects & Quota'}
-            </h2>
-
-            <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
-              <div className="flex items-center justify-between gap-2 px-3.5 py-3">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
-                    <Film className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-[var(--ink)]">
-                      {lang === 'tr' ? 'Video Projeleri' : 'Video Projects'}
-                    </p>
-                    <p className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
-                      {savedProjectCount} {lang === 'tr' ? 'kayıtlı proje' : 'saved projects'}
-                    </p>
-                  </div>
-                </div>
-                {savedProjectCount > 0 && (
-                  <button
-                    type="button"
-                    disabled={clearingProjects}
-                    onClick={() => void handleClearSavedProjects()}
-                    className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-[11px] font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] disabled:opacity-50"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    <span>{t('Clear', lang)}</span>
-                  </button>
-                )}
-              </div>
-
-              {storageEstimate && storageEstimate.quota > 0 && (
-                <div className="space-y-2 px-3.5 py-3">
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
-                    <span>{lang === 'tr' ? 'Uygulama Alan Kullanımı' : 'App Storage Usage'}</span>
-                    <span className="font-mono-num font-semibold text-[var(--ink)]">
-                      {formatBytes(storageEstimate.usage)} / {formatBytes(storageEstimate.quota)}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
-                    <div
-                      className="morph-accent-solid h-full rounded-full transition-all duration-300"
-                      style={{
-                        width: `${Math.max(
-                          2,
-                          Math.min(100, (storageEstimate.usage / storageEstimate.quota) * 100)
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          </section>
-        </div>
+        <div className="mt-4 space-y-3.5">{renderStorageSections()}</div>
       )}
 
       {category === 'experimental' && expTabVisible && expUnlocked && (
@@ -4433,19 +4623,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expWheelCenterHoldCustomize ||
                 prefs.expTouchTooltips ||
                 prefs.expLegacySliders ||
-                prefs.expAmbientAurora ||
+                prefs.expFolderLabels ||
                 prefs.expTerminal ||
                 prefs.expUiSounds ||
                 (prefs.expUiSoundProfile && prefs.expUiSoundProfile !== 'mechanical') ||
                 (prefs.expTabTransition && prefs.expTabTransition !== 'instant') ||
                 prefs.expBottomNavSettings ||
                 prefs.expProDownloader ||
-                prefs.expDlSmartDetect === false ||
                 prefs.expDlQualitySheet === false ||
-                prefs.expDlErrorAdvisor === false ||
-                prefs.expJobFloatingDefault ||
-                prefs.expJobDetailedMetrics ||
-                (prefs.expJobDetailLevel && prefs.expJobDetailLevel !== 'standard') ||
+                prefs.expDlExtraCloudResolvers === false ||
+                prefs.expDlDebridBridge ||
                 prefs.expDlShowQueueTab !== undefined ||
                 prefs.expDlShowSnifferTab !== undefined ||
                 prefs.expDlShowStudioHandoff !== undefined ||
@@ -4460,9 +4647,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expSnifferCustomHeaders ||
                 prefs.expSnifferNativeFetch ||
                 prefs.expSnifferHlsMux ||
-                prefs.expSnifferInAppBrowser ||
                 prefs.expSnifferSizeProbe ||
-                prefs.expSnifferMiniPreview ||
                 prefs.expSnifferKeepResults ||
                 prefs.expSnifferShowUaToggle ||
                 prefs.expSnifferShowCurlTool ||
@@ -4497,18 +4682,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expWheelCenterHoldCustomize: false,
                       expTouchTooltips: false,
                       expLegacySliders: false,
-                      expAmbientAurora: false,
+                      expFolderLabels: false,
                       expTerminal: false,
                       expUiSounds: false,
                       expUiSoundProfile: 'mechanical',
                       expTabTransition: 'instant',
                       expBottomNavSettings: false,
-                      expDlSmartDetect: true,
                       expDlQualitySheet: true,
-                      expDlErrorAdvisor: true,
-                      expJobFloatingDefault: false,
-                      expJobDetailedMetrics: false,
-                      expJobDetailLevel: 'standard',
+                      expDlExtraCloudResolvers: true,
+                      expDlDebridBridge: false,
                       expProDownloader: false,
                       expDlShowQueueTab: undefined,
                       expDlShowSnifferTab: undefined,
@@ -4524,9 +4706,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expSnifferCustomHeaders: false,
                       expSnifferNativeFetch: false,
                       expSnifferHlsMux: false,
-                      expSnifferInAppBrowser: false,
                       expSnifferSizeProbe: false,
-                      expSnifferMiniPreview: false,
                       expSnifferKeepResults: false,
                       expSnifferShowUaToggle: false,
                       expSnifferShowCurlTool: false,
@@ -4613,6 +4793,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             const activeBetaCount = engineBetaItems.filter((it) => prefs[it.key] !== false).length;
             return (
               <SettingsAccordionCard
+                settingId="experimental-beta-engines"
+                forceOpenSignal={accordionSignals['experimental-beta-engines'] || 0}
                 icon={<Cpu className="h-4.5 w-4.5" />}
                 title={lang === 'tr' ? 'Beta Motorlar' : 'Beta Engines'}
                 subtitle={
@@ -4689,6 +4871,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
             return (
               <SettingsAccordionCard
+                settingId="experimental-launcher"
+                forceOpenSignal={accordionSignals['experimental-launcher'] || 0}
                 icon={<Layers className="h-4.5 w-4.5" />}
                 title={
                   lang === 'tr'
@@ -5196,6 +5380,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
           {/* 3. QUICK WHEEL EFFECTS (30s Burn + Dual-Layer Spin) */}
           <SettingsAccordionCard
+            settingId="experimental-wheel-fx"
+            forceOpenSignal={accordionSignals['experimental-wheel-fx'] || 0}
             icon={<Sparkles className="h-4.5 w-4.5" />}
             title={lang === 'tr' ? 'Çark Efektleri' : 'Wheel Effects'}
             subtitle={
@@ -5715,7 +5901,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     const checked = Boolean(prefs[item.key]);
                     const ItemIcon = item.Icon;
                     return (
-                      <div key={item.key}>
+                      <div
+                        key={item.key}
+                        data-setting-id={
+                          item.key === 'expFolderLabels' ? 'experimental-folder-labels' : undefined
+                        }
+                        className={
+                          item.key === 'expFolderLabels' &&
+                          highlightedSettingId === 'experimental-folder-labels'
+                            ? 'morph-search-highlight'
+                            : undefined
+                        }
+                      >
                         <button
                           type="button"
                           role="switch"
@@ -6073,22 +6270,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             ] as const;
 
             const snifferBrowserSwitches = [
-              {
-                key: 'expSnifferInAppBrowser' as const,
-                Icon: MonitorSmartphone,
-                titleTr: 'Canlı Yakalama Tarayıcısı',
-                titleEn: 'In-App Capture Browser',
-                descTr: 'Oynatıcı akışlarını yakala',
-                descEn: 'Capture live player streams',
-              },
-              {
-                key: 'expSnifferMiniPreview' as const,
-                Icon: Play,
-                titleTr: 'Mini Önizleme Oynatıcı',
-                titleEn: 'Compact Mini Preview',
-                descTr: 'Kart içinde hızlı önizle',
-                descEn: 'Preview streams inline',
-              },
               {
                 key: 'expSnifferKeepResults' as const,
                 Icon: Archive,
@@ -6505,7 +6686,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         const debridKey = prefs.proDlDebridApiKey || '';
 
                         return (
-                          <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                          <div
+                            data-setting-id="experimental-debrid"
+                            className={`overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] ${
+                              highlightedSettingId === 'experimental-debrid'
+                                ? 'morph-search-highlight'
+                                : ''
+                            }`}
+                          >
                             <div className="divide-y divide-[var(--line)]/55">
                               <button
                                 type="button"
@@ -7240,10 +7428,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   versionHoldTimerRef.current = window.setTimeout(() => {
                     versionHoldTimerRef.current = null;
                     if (readSunsetLockoutState().lockedUntil > Date.now()) return;
-                    try {
-                      navigator.vibrate?.(18);
-                    } catch {
-                      // Ignore unsupported vibration
+                    if (prefs.hapticsEnabled !== false) {
+                      try {
+                        navigator.vibrate?.(18);
+                      } catch {
+                        // Ignore unsupported vibration
+                      }
                     }
                     setExpPassInput('');
                     setExpPassError(false);
@@ -7382,6 +7572,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </div>
             </div>
           </section>
+
+          {/* Storage Overview, Library Breakdown & Video Projects (shown in System tab when Dedicated Storage Tab is off) */}
+          {!dedicatedStorageTab && renderStorageSections()}
 
           {/* Equal-Width Developer Card with permanent 8s Cloud Easter Egg */}
           <div

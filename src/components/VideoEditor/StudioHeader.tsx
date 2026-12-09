@@ -82,7 +82,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   onExport,
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
-  const resTag = `${Math.max(targetWidth, targetHeight)}p`;
+  const resTag = `${Math.min(targetWidth, targetHeight)}p`;
   const [moreOpen, setMoreOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
@@ -109,7 +109,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
     isGeneratingProxy ||
     splitCompareEnabled ||
     compareOriginal ||
-    showGrid ||
+    (showMobileGridBtn && showGrid) ||
     !isPortraitMode;
 
   return (
@@ -131,8 +131,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           onClick={onBack}
           className={`flex shrink-0 items-center justify-center rounded-lg text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white ${
             isCompactLandscape
-              ? 'h-7 w-7'
-              : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)]'
+              ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+              : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)] sm:h-[var(--ve-btn-size,38px)] sm:w-[var(--ve-btn-size,38px)]'
           }`}
         >
           <ChevronLeft className={isCompactLandscape ? 'h-4 w-4' : 'h-4 w-4 sm:h-5 sm:w-5'} />
@@ -142,7 +142,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           <h1 className="truncate text-[12.5px] font-bold leading-tight tracking-tight text-white sm:text-[13px]">
             {projectName}
           </h1>
-          <div className="font-mono-num flex items-center gap-1 overflow-hidden text-[10px] font-medium leading-tight text-white/50">
+          <div className="font-mono-num flex items-center gap-1 overflow-hidden text-[10.5px] font-medium leading-tight text-white/65">
             <span className="truncate">
               {resTag}
               <span className="hidden min-[340px]:inline"> · {fps} FPS</span>
@@ -166,10 +166,11 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
               type="button"
               onClick={() => onSetCompareOriginal(false)}
               title={tr('Orijinal Önizlemeyi Kapat', 'Exit Original Preview')}
+              aria-label={tr('Orijinal Önizlemeyi Kapat', 'Exit Original Preview')}
               className={`flex shrink-0 items-center justify-center rounded-lg bg-[#F43F5E]/20 text-[#FB7185] transition-colors ${
                 isCompactLandscape
-                  ? 'h-7 w-7'
-                  : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)]'
+                  ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                  : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
               }`}
             >
               <Eye className="h-4 w-4" />
@@ -186,8 +187,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             onClick={onSaveProject}
             className={`relative flex shrink-0 items-center justify-center rounded-lg text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white ${
               isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)]'
+                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
             }`}
           >
             <Save className="h-4 w-4" />
@@ -205,8 +206,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
               aria-expanded={moreOpen}
               className={`relative flex shrink-0 items-center justify-center rounded-lg transition-colors ${
                 isCompactLandscape
-                  ? 'h-7 w-7'
-                  : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)]'
+                  ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                  : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)]'
               } ${
                 moreOpen
                   ? 'bg-white/[0.12] text-white'
@@ -263,7 +264,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
                           ? 'bg-[#34D399]/20 text-[#34D399]'
                           : proxyRecommended
                             ? 'bg-[#F43F5E]/20 text-[#FB7185]'
-                            : 'text-white/40'
+                            : 'text-white/65'
                     }`}
                   >
                     {isGeneratingProxy
@@ -320,26 +321,28 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggleGrid();
-                    setMoreOpen(false);
-                  }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
-                    showGrid
-                      ? 'bg-[#A78BFA]/16 text-[#C4B5FD]'
-                      : 'text-white/85 hover:bg-white/[0.07]'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <Grid className="h-3.5 w-3.5 shrink-0" />
-                    <span>{tr('Kadraj Izgarası (3×3)', '3×3 Grid')}</span>
-                  </span>
-                  <span className="text-[10px] font-bold opacity-70">
-                    {showGrid ? tr('Açık', 'On') : tr('Kapalı', 'Off')}
-                  </span>
-                </button>
+                {showMobileGridBtn && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleGrid();
+                      setMoreOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                      showGrid
+                        ? 'bg-[#A78BFA]/16 text-[#C4B5FD]'
+                        : 'text-white/85 hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Grid className="h-3.5 w-3.5 shrink-0" />
+                      <span>{tr('Kadraj Izgarası (3×3)', '3×3 Grid')}</span>
+                    </span>
+                    <span className="text-[10px] font-bold opacity-70">
+                      {showGrid ? tr('Açık', 'On') : tr('Kapalı', 'Off')}
+                    </span>
+                  </button>
+                )}
 
                 <div className="my-1 h-px bg-white/[0.08]" />
 
@@ -505,8 +508,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             onClick={onOpenCascadingLauncher}
             className={`flex shrink-0 items-center justify-center rounded-lg border border-[var(--accent)]/45 bg-[var(--accent)]/15 text-[var(--accent)] transition-all hover:bg-[var(--accent)]/25 active:scale-95 sm:rounded-xl ${
               isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,32px)] w-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)]'
+                ? 'h-9 w-9 min-h-[36px] min-w-[36px]'
+                : 'min-h-[36px] min-w-[36px] h-[var(--ve-tl-btn,36px)] w-[var(--ve-tl-btn,36px)] sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)]'
             }`}
           >
             <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -518,8 +521,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           placement="bottom"
           align="right"
           onClick={onExport}
-          className={`morph-accent-btn flex min-w-[34px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-extrabold transition-transform active:scale-95 sm:ml-1 sm:rounded-lg sm:px-3 sm:text-xs ${
-            isCompactLandscape ? 'h-7.5' : 'h-[var(--ve-tl-btn,32px)] sm:h-[var(--ve-btn-size,36px)]'
+          className={`morph-accent-btn flex min-w-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-extrabold transition-transform active:scale-95 sm:ml-1 sm:rounded-lg sm:px-3 sm:text-xs ${
+            isCompactLandscape ? 'min-h-[36px]' : 'min-h-[36px] h-[var(--ve-tl-btn,36px)] sm:h-[var(--ve-btn-size,36px)]'
           }`}
         >
           <Share className="h-3.5 w-3.5 shrink-0" />
