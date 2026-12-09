@@ -326,6 +326,7 @@ export default function App() {
   const [previewTarget, setPreviewTarget] = useState<PickedFile | null>(null);
   const [sourcePreviewUrl, setSourcePreviewUrl] = useState<string | null>(null);
   const [sourcePreviewText, setSourcePreviewText] = useState<string | null>(null);
+  const [sourceVideoError, setSourceVideoError] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [downloadReadyNotice, setDownloadReadyNotice] = useState<{
     id: string;
@@ -2276,6 +2277,7 @@ export default function App() {
         const url = target.previewUrl ?? URL.createObjectURL(target.file);
         setPreviewTarget(target);
         setSourcePreviewText(null);
+        setSourceVideoError(false);
         setSourcePreviewUrl(url);
         return;
       }
@@ -4593,13 +4595,31 @@ export default function App() {
                   {sourcePreviewText}
                 </pre>
               ) : previewTarget.kind === 'video' && sourcePreviewUrl ? (
-                <video
-                  src={sourcePreviewUrl}
-                  controls
-                  autoPlay
-                  playsInline
-                  className="max-h-full max-w-full rounded-xl"
-                />
+                <div className="relative flex max-h-full max-w-full items-center justify-center">
+                  <video
+                    src={sourcePreviewUrl}
+                    controls
+                    autoPlay
+                    playsInline
+                    preload="metadata"
+                    onError={() => setSourceVideoError(true)}
+                    className="max-h-full max-w-full rounded-xl bg-black"
+                  />
+                  {sourceVideoError && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-xl bg-black/85 p-5 text-center backdrop-blur-sm">
+                      <p className="max-w-xs text-xs font-semibold leading-relaxed text-white/90">
+                        {lang === 'tr'
+                          ? 'Bu büyük/yüksek bit hızlı video önizlemede çözülemedi.'
+                          : 'This large/high-bitrate video could not be decoded in preview.'}
+                      </p>
+                      <p className="max-w-xs text-[11px] text-white/65">
+                        {lang === 'tr'
+                          ? 'Video Düzenleyicide açıp Proxy oluşturabilir veya doğrudan dönüştürebilirsiniz.'
+                          : 'Open it in Video Editor to create a Proxy or convert it directly.'}
+                      </p>
+                    </div>
+                  )}
+                </div>
               ) : previewTarget.kind === 'audio' && sourcePreviewUrl ? (
                 <div className="w-full max-w-md rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6">
                   <p className="mb-4 truncate text-center text-sm font-semibold text-[var(--ink)]">

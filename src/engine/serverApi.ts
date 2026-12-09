@@ -33,26 +33,42 @@ function buildHeaders(serverUrl: string, token?: string): Record<string, string>
   return headers;
 }
 
-export async function checkServerHealth(serverUrl: string, token?: string): Promise<ServerHealth> {
+export async function checkServerHealth(
+  serverUrl: string,
+  token?: string,
+  timeoutMs = 5000
+): Promise<ServerHealth> {
   if (!serverUrl?.trim()) {
     throw new Error('Sunucu URL tanımlı değil (Yerel mod)');
   }
-  const res = await fetch(buildTargetUrl(serverUrl, '/api/health'), {
-    method: 'GET',
-    headers: buildHeaders(serverUrl, token),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const ct = res.headers.get('content-type') || '';
-  if (!ct.toLowerCase().includes('application/json')) {
-    throw new Error('Sunucu JSON yanıtı döndürmedi (URL kontrol edin)');
+  const ctrl = new AbortController();
+  const timer = globalThis.setTimeout(() => ctrl.abort(), Math.max(1000, timeoutMs));
+  try {
+    const res = await fetch(buildTargetUrl(serverUrl, '/api/health'), {
+      method: 'GET',
+      headers: buildHeaders(serverUrl, token),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.toLowerCase().includes('application/json')) {
+      throw new Error('Sunucu JSON yanıtı döndürmedi (URL kontrol edin)');
+    }
+    const json = await res.json();
+    return {
+      ok: Boolean(json.ok ?? true),
+      ffmpeg: Boolean(json.ffmpeg),
+      libreoffice: Boolean(json.libreoffice),
+      ytdlp: Boolean(json.ytdlp),
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error(`Zaman aşımı (${Math.round(timeoutMs / 1000)}s)`);
+    }
+    throw err;
+  } finally {
+    globalThis.clearTimeout(timer);
   }
-  const json = await res.json();
-  return {
-    ok: Boolean(json.ok ?? true),
-    ffmpeg: Boolean(json.ffmpeg),
-    libreoffice: Boolean(json.libreoffice),
-    ytdlp: Boolean(json.ytdlp),
-  };
 }
 
 export async function submitServerJob(

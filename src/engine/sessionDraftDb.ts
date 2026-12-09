@@ -6,8 +6,8 @@ const DRAFT_DB_VERSION = 1;
 const DRAFT_STORE = 'draft';
 const ACTIVE_KEY = 'active';
 const ACTIVE_NLE_KEY = 'active_nle';
-const MAX_SINGLE_FILE_BYTES = 500 * 1024 * 1024;
-const MAX_TOTAL_DRAFT_BYTES = 1024 * 1024 * 1024;
+const MAX_SINGLE_FILE_BYTES = 120 * 1024 * 1024;
+const MAX_TOTAL_DRAFT_BYTES = 256 * 1024 * 1024;
 const NLE_DRAFT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 interface PersistedNleDraft {

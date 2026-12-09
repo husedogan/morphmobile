@@ -2,7 +2,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.51--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.53--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -43,11 +43,11 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.51` (Beta)
+## What's New in `v1.3.53` (Beta)
 
-- **53-Item Mobile-First UI/UX Polish Pass:** Resolved all 7 Critical, 23 High, 17 Medium, and 6 Low mobile design findings across 360–412px portrait, compact landscape, Light/Dark/Monochrome themes, and Android safe areas.
-- **Video & Audio Mobile Ergonomics:** Wrapped Video Editor Color toolbar & Cut menu on 360px, expanded <24px timeline/preview/inspector hit targets, aligned StudioHeader & Armadillo safe-area backing, removed duplicate Lift/Gamma/Gain sliders, locked `AudioProStudio` dark theme with `touch-action: none` vertical EQ & safe-bottom footer, and wired `--ve-dock-icon`/`--ve-dock-font` into `StudioDock`.
-- **Android Safe-Area, Contrast & Touch Targets:** Switched all bottom sheets/modals (`LinkDownloaderPro`, `AdminSunsetVault`, `ImageProStudioModal`, `PdfCanvasViewer`, `ToolFlow`) to `var(--morph-safe-*)`, fixed Light-Mode & Monochrome-Dark contrast failures (`var(--accent-single-ink)`, `dark:` variants), expanded global `.morph-slider` touch area to `36px`, and made 360px Turkish grids/tabs/toolbars cleanly responsive.
+- **Admin Device Readiness Reliability:** Added per-step timeouts, `AbortController` timeout on `checkServerHealth`, `IndexedDB` `onblocked` timeout protection, `try/finally` safety, and auto-run on entering the Diagnostics tab so Device Readiness never hangs or stalls.
+- **Large Video Playback & MediaCodec Guard:** Enabled Android `largeHeap` + `hardwareAccelerated`, limited concurrent filmstrip decoders to `1` with `preload="metadata"` and playback pause, deferred/lightened large-video thumbnail probes, lowered session draft IndexedDB caps (`120 MB` / `256 MB`), and added one-tap **Create Fast Proxy & Play** (Video Editor) plus **Open in Device Player** (Library / ResultView) fallbacks.
+- **Viewport Pinch-Zoom Lock:** Locked page-level viewport zoom across `index.html`, `src/index.css` (`touch-action: manipulation`), and Android `MainActivity` WebView (`setSupportZoom(false)`) so pinching never scales the app UI while preserving timeline zoom.
 
 ## Development Commands
 

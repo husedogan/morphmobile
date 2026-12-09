@@ -218,6 +218,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const [zipping, setZipping] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [previewItem, setPreviewItem] = useState<{item: ExportItem; url: string} | null>(null);
+  const [previewVideoError, setPreviewVideoError] = useState(false);
   const ownedPreviewUrlRef = useRef<string | null>(null);
   const prevCloseSignalRef = useRef<number>(closeSignal);
   const [folders, setFolders] = useState<LibraryFolder[]>(() => loadLibraryFolders());
@@ -347,10 +348,21 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       URL.revokeObjectURL(ownedPreviewUrlRef.current);
       ownedPreviewUrlRef.current = null;
     }
-    const url = item.previewUrl || nativePreviewUrl || URL.createObjectURL(item.blob);
+    const isContentUri = Boolean(item.nativeUri && item.nativeUri.startsWith('content://'));
+    // For video on native Android: prefer file:// Capacitor Range stream over huge blob URLs,
+    // but prefer blob URL over content:// URIs (WebViewLocalServer lacks Range support for content://).
+    let url = '';
+    if (kind === 'video' && nativePreviewUrl && !isContentUri) {
+      url = nativePreviewUrl;
+    } else if (kind === 'video' && hasBlob) {
+      url = URL.createObjectURL(item.blob);
+    } else {
+      url = item.previewUrl || nativePreviewUrl || URL.createObjectURL(item.blob);
+    }
     if (url !== item.previewUrl && url !== nativePreviewUrl) {
       ownedPreviewUrlRef.current = url;
     }
+    setPreviewVideoError(false);
     setPreviewItem({item, url});
   };
 
@@ -1631,13 +1643,40 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 className="max-h-full max-w-full rounded-xl object-contain"
               />
             ) : previewKind === 'video' ? (
-              <video
-                src={previewItem.url}
-                controls
-                playsInline
-                autoPlay
-                className="max-h-full max-w-full rounded-xl bg-black"
-              />
+              <div className="relative flex max-h-full max-w-full items-center justify-center">
+                <video
+                  src={previewItem.url}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  autoPlay
+                  onError={() => setPreviewVideoError(true)}
+                  className="max-h-full max-w-full rounded-xl bg-black"
+                />
+                {previewVideoError && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-xl bg-black/85 p-5 text-center backdrop-blur-sm">
+                    <p className="max-w-xs text-xs font-semibold leading-relaxed text-white/90">
+                      {lang === 'tr'
+                        ? 'Bu büyük veya yüksek bit hızlı video yerleşik oynatıcıda çözülemedi.'
+                        : 'This large or high-bitrate video could not be decoded in the built-in player.'}
+                    </p>
+                    {isNativeApp() && previewItem.item.nativeUri && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void MorphEnginesNative.openDownloadedFile({
+                            uriOrPath: previewItem.item.nativeUri!,
+                            mimeType: previewItem.item.mime,
+                          })
+                        }
+                        className="rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white shadow-lg transition active:scale-95"
+                      >
+                        {lang === 'tr' ? 'Cihaz Oynatıcısında Aç' : 'Open in Device Player'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             ) : (
               <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-3xl border border-white/15 bg-[#141418] p-6 text-white shadow-2xl">
                 <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent)]/20 text-[var(--accent)]">

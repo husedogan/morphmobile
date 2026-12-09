@@ -90,6 +90,13 @@ function extFromMimeOrName(name: string, mime: string): string {
 function openNleDatabase(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(db);
+    };
+    const timer = globalThis.setTimeout(() => finish(null), 3500);
     try {
       const req = indexedDB.open(IDB_NAME, IDB_VERSION);
       req.onupgradeneeded = () => {
@@ -102,10 +109,29 @@ function openNleDatabase(): Promise<IDBDatabase | null> {
           mediaStore.createIndex('projectId', 'projectId', {unique: false});
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        globalThis.clearTimeout(timer);
+        if (settled) {
+          try {
+            req.result.close();
+          } catch {
+            // Ignore late close error
+          }
+          return;
+        }
+        finish(req.result);
+      };
+      req.onerror = () => {
+        globalThis.clearTimeout(timer);
+        finish(null);
+      };
+      req.onblocked = () => {
+        globalThis.clearTimeout(timer);
+        finish(null);
+      };
     } catch {
-      resolve(null);
+      globalThis.clearTimeout(timer);
+      finish(null);
     }
   });
 }

@@ -2,7 +2,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.51--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.53--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Derleme Durumu](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -43,11 +43,11 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.51` (Beta) Yenilikleri
+## `v1.3.53` (Beta) Yenilikleri
 
-- **53 Maddelik Mobil Öncelikli UI/UX Cilası:** 360–412px dikey/yatay ekranlar, Açık/Koyu/Monokrom temalar ve Android safe-area genelinde tespit edilen 7 Kritik, 23 Yüksek, 17 Orta ve 6 Düşük tasarım hatasının tamamı giderildi.
-- **Video & Ses Stüdyosu Mobil Ergonomisi:** Video Düzenleyici Renk çubuğu ve Kesme menüsü 360px'te sarılabilir hale getirildi; `<24px` zaman çizelgesi/önizleme tutamaçları genişletildi; `StudioHeader` & Armadillo safe-area zemini hizalandı; çelişkili çift Lift/Gamma/Gain kaldırıldı; `AudioProStudio` koyu kilit + `touch-action: none` dikey EQ + `pb-safe` footer aldı ve `--ve-dock-icon`/`--ve-dock-font` `StudioDock`'a bağlandı.
-- **Android Safe-Area, Kontrast & Dokunmatik Hedefler:** Tüm alt pencereler/modallar (`LinkDownloaderPro`, `AdminSunsetVault`, `ImageProStudioModal`, `PdfCanvasViewer`, `ToolFlow`) `var(--morph-safe-*)` sistemine geçirildi; Açık Tema & Monokrom Koyu kontrast hataları düzeltildi; global `.morph-slider` dokunmatik alanı `36px`'e çıkarıldı ve 360px Türkçe ızgara/sekme/çubuk taşmaları giderildi.
+- **Yönetici Paneli Cihaz Yeterliliği Düzeltmesi:** Tüm tanılama adımlarına zaman aşımı, `checkServerHealth` için `AbortController` timeout, `IndexedDB` `onblocked` koruması ve `try/finally` eklendi; Tanı sekmesine geçildiğinde cihaz yeterliliği raporu artık takılmadan otomatik çalışıyor.
+- **Büyük Video Oynatma & MediaCodec Koruması:** Android manifest'e `largeHeap` + `hardwareAccelerated` eklendi; filmstrip çözücüsü `1`'e indirildi (`preload="metadata"` + oynatma sırasında duraklatma), büyük videolarda ikincil probe çözücüleri hafifletildi/kapatıldı, taslak IDB sınırı `120 MB` / `256 MB` yapıldı ve tek dokunuşla **Hızlı Proxy Oluştur & Oynat** (Video Düzenleyici) ile **Cihaz Oynatıcısında Aç** (Kitaplık / Sonuç) kurtarma akışları eklendi.
+- **Ekran Genişleme / Sayfa Pinch-Zoom Kilidi:** `index.html` viewport, `src/index.css` (`touch-action: manipulation`) ve Android `MainActivity` WebView (`setSupportZoom(false)`) üzerinde sayfa yakınlaştırması kilitlenerek tüm ekranların iki parmakla büyümesi engellendi.
 
 ## Geliştirme Komutları
 

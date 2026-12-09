@@ -405,10 +405,22 @@ export function requestFilmstripFrames(
   }
 }
 
-const MAX_CONCURRENT_RUNNERS = 2;
+const MAX_CONCURRENT_RUNNERS = 1;
+let filmstripDecodingPaused = false;
+
+export function setFilmstripDecodingPaused(paused: boolean): void {
+  const prev = filmstripDecodingPaused;
+  filmstripDecodingPaused = paused;
+  if (prev && !paused && jobQueue.length > 0 && activeAssetRunners.size < MAX_CONCURRENT_RUNNERS) {
+    const nextJob = jobQueue.find((j) => !activeAssetRunners.has(j.versionKey));
+    if (nextJob) {
+      void processAssetQueue(nextJob.versionKey);
+    }
+  }
+}
 
 async function processAssetQueue(versionKey: string): Promise<void> {
-  if (typeof document === 'undefined' || activeAssetRunners.has(versionKey)) return;
+  if (typeof document === 'undefined' || filmstripDecodingPaused || activeAssetRunners.has(versionKey)) return;
   if (activeAssetRunners.size >= MAX_CONCURRENT_RUNNERS) return;
   activeAssetRunners.add(versionKey);
   const myGen = sessionGeneration;
@@ -432,7 +444,7 @@ async function processAssetQueue(versionKey: string): Promise<void> {
   };
 
   try {
-    while (sessionGeneration === myGen) {
+    while (sessionGeneration === myGen && !filmstripDecodingPaused) {
       // Find highest-priority queued job for this asset version
       let bestIdx = -1;
       let bestPrio = -Infinity;
@@ -456,7 +468,7 @@ async function processAssetQueue(versionKey: string): Promise<void> {
         vid.src = job.url;
         vid.muted = true;
         vid.playsInline = true;
-        vid.preload = 'auto';
+        vid.preload = 'metadata';
         loadedUrl = job.url;
 
         await new Promise<void>((resolve) => {

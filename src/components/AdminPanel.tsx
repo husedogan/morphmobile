@@ -604,6 +604,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     void refreshAsyncStats();
   }, [refreshAsyncStats]);
 
+  const autoDiagTriggeredRef = React.useRef(false);
+  useEffect(() => {
+    if (activeTab === 'diagnostics' && !autoDiagTriggeredRef.current && !readiness && !diagRunning) {
+      autoDiagTriggeredRef.current = true;
+      void runEightDiagnostics();
+    }
+  }, [activeTab, readiness, diagRunning]);
+
   useEffect(() => {
     const pushLog = (kind: 'error' | 'rejection', message: string) => {
       const ts = new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
@@ -811,227 +819,266 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const runEightDiagnostics = async () => {
     setDiagRunning(true);
-    const results: DiagCheckResult[] = [];
-    const runStep = async (id: string, name: string, fn: () => Promise<string>) => {
-      const t0 = performance.now();
-      try {
-        const detail = await fn();
-        results.push({id, name, ok: true, ms: Math.max(1, Math.round(performance.now() - t0)), detail});
-      } catch (e) {
-        results.push({
-          id,
-          name,
-          ok: false,
-          ms: Math.max(1, Math.round(performance.now() - t0)),
-          detail: e instanceof Error ? e.message : 'Fail',
-        });
-      }
-    };
+    const withStepTimeout = <T,>(promise: Promise<T>, ms: number, timeoutMessage: string): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = window.setTimeout(() => reject(new Error(timeoutMessage)), ms);
+        promise.then(
+          (val) => {
+            window.clearTimeout(timer);
+            resolve(val);
+          },
+          (err) => {
+            window.clearTimeout(timer);
+            reject(err);
+          }
+        );
+      });
 
-    await runStep('idb', 'IndexedDB', async () => {
-      const list = await listNleProjectsIdb();
-      return `${list.length} ${tr('proje', 'projects')}`;
-    });
-    await runStep('ls', 'LocalStorage', async () => {
-      const probeK = '__morph_diag_probe__';
-      window.localStorage.setItem(probeK, '1');
-      window.localStorage.removeItem(probeK);
-      return `${window.localStorage.length} ${tr('anahtar', 'keys')}`;
-    });
-    await runStep('canvas', 'Canvas 2D', async () => {
-      const c = document.createElement('canvas');
-      c.width = 64;
-      c.height = 64;
-      const ctx = c.getContext('2d');
-      if (!ctx) throw new Error('No 2D ctx');
-      ctx.fillRect(0, 0, 64, 64);
-      return '64×64 OK';
-    });
-    await runStep('audio', 'WebAudio', async () => {
-      const Ctx = window.AudioContext || (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
-      if (!Ctx) throw new Error('Unsupported');
-      const ac = new Ctx();
-      const rate = ac.sampleRate;
-      await ac.close().catch(() => {});
-      return `${rate} Hz`;
-    });
-    await runStep('crypto', 'WebCrypto', async () => {
-      const buf = new Uint8Array([1, 2, 3, 4]);
-      const dig = await crypto.subtle.digest('SHA-256', buf);
-      return `SHA-256 (${dig.byteLength}B)`;
-    });
-    await runStep('sw', 'Service Worker', async () => {
-      if (!('serviceWorker' in navigator)) return tr('Devre dışı', 'Disabled');
-      const regs = await navigator.serviceWorker.getRegistrations();
-      return `${regs.length} ${tr('kayıt', 'reg')}`;
-    });
-    await runStep('storage', 'Storage API', async () => {
-      if (!navigator.storage?.estimate) throw new Error('Unavailable');
-      const est = await navigator.storage.estimate();
-      return `${formatMb(est.usage) ?? 0} MB`;
-    });
-    await runStep('net', tr('Sunucu', 'Server'), async () => {
-      if (!prefs.serverUrl?.trim()) return tr('Yerel mod', 'Local mode');
-      const h = await checkServerHealth(prefs.serverUrl, prefs.serverToken);
-      if (!h.ok) throw new Error('Degraded');
-      return 'HTTP OK';
-    });
-
-    setDiagResults(results);
-
-    // Build comprehensive Device Readiness & Subsystem Health Analyzer
-    const nav = navigator as Navigator & {deviceMemory?: number};
-    const cpuCores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : null;
-    const deviceMemoryGb = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null;
-    const wasm = typeof WebAssembly === 'object';
-    const crossOriginIsolated = Boolean(window.crossOriginIsolated);
-    const nativeFfmpegProbe = await probeNativeFfmpegAvailable();
-    const nativeFfmpegActive = nativeFfmpegProbe.available;
-
-    let webgl2 = false;
-    let gpuRenderer = tr('Bilinmiyor', 'Unknown');
     try {
-      const glCanvas = document.createElement('canvas');
-      const gl = glCanvas.getContext('webgl2') || glCanvas.getContext('webgl');
-      if (gl) {
-        webgl2 = gl instanceof WebGL2RenderingContext;
-        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-        if (dbg) {
-          const raw = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
-          if (typeof raw === 'string' && raw.trim()) gpuRenderer = raw.trim().slice(0, 64);
-        } else {
-          gpuRenderer = webgl2 ? 'WebGL 2.0' : 'WebGL 1.0';
-        }
-      }
-    } catch {
-      // Ignore WebGL probe errors
-    }
-
-    let freeStorageMb: number | null = null;
-    try {
-      if (navigator.storage?.estimate) {
-        const est = await navigator.storage.estimate();
-        if (typeof est.quota === 'number' && typeof est.usage === 'number') {
-          freeStorageMb = formatMb(Math.max(0, est.quota - est.usage));
-        }
-      }
-    } catch {
-      // Ignore storage errors
-    }
-
-    const lowCpu = cpuCores !== null && cpuCores < 4;
-    const lowRam = deviceMemoryGb !== null && deviceMemoryGb < 3;
-    const lowDisk = freeStorageMb !== null && freeStorageMb < 300;
-    const overallVerdict: 'optimal' | 'balanced' | 'limited' =
-      !wasm || lowRam || lowDisk ? 'limited' : lowCpu || !webgl2 ? 'balanced' : 'optimal';
-
-    const overallSummary =
-      overallVerdict === 'optimal'
-        ? tr(
-            'Donanım ve motorlar tüm video, görsel, PDF ve ses araçları için hazır.',
-            'Hardware and engines are ready for all video, image, PDF, and audio tools.'
-          )
-        : overallVerdict === 'balanced'
-          ? tr(
-              'Cihaz Morph için yeterli; çok katmanlı ağır video kurgularında 720p/1080p ve proxy önerilir.',
-              'Device is sufficient for Morph; 720p/1080p and proxy mode are recommended for heavy multi-track edits.'
-            )
-          : tr(
-              'Donanım veya depolama alanı sınırlı. Büyük dosyalarda parça sayısını düşük tutmanız ve geçici önbelleği temizlemeniz önerilir.',
-              'Hardware or free storage is limited. Keep clip sizes modest and clear temporary caches regularly.'
-            );
-
-    const idbOk = results.find((r) => r.id === 'idb')?.ok ?? false;
-    const canvasOk = results.find((r) => r.id === 'canvas')?.ok ?? false;
-    const audioOk = results.find((r) => r.id === 'audio')?.ok ?? false;
-    const netRes = results.find((r) => r.id === 'net');
-    const wasmValidated =
-      wasm &&
-      (() => {
+      const results: DiagCheckResult[] = [];
+      const runStep = async (id: string, name: string, fn: () => Promise<string>, timeoutMs = 4000) => {
+        const t0 = performance.now();
         try {
-          return WebAssembly.validate(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
-        } catch {
-          return false;
+          const detail = await withStepTimeout(fn(), timeoutMs, tr('Zaman aşımı', 'Timed out'));
+          results.push({id, name, ok: true, ms: Math.max(1, Math.round(performance.now() - t0)), detail});
+        } catch (e) {
+          results.push({
+            id,
+            name,
+            ok: false,
+            ms: Math.max(1, Math.round(performance.now() - t0)),
+            detail: e instanceof Error ? e.message : 'Fail',
+          });
         }
-      })();
+      };
 
-    const subsystems: DeviceReadinessReport['subsystems'] = [
-      {
-        id: 'video',
-        title: tr('Video Düzenleyici & FFmpeg', 'Video Editor & FFmpeg'),
-        status: !wasm && !nativeFfmpegActive ? 'unsupported' : nativeFfmpegActive || wasmValidated ? 'passed' : 'fail',
-        summary: nativeFfmpegActive
-          ? tr('Native FFmpeg motoru hazır (çok çekirdekli).', 'Native FFmpeg engine ready (multi-core).')
-          : wasmValidated
-            ? crossOriginIsolated
-              ? tr('WASM çekirdek doğrulaması başarılı (çoklu iş parçacığı).', 'WASM binary validation passed (multi-thread).')
-              : tr('WASM çekirdek doğrulaması başarılı (tek iş parçacığı).', 'WASM binary validation passed (single-thread).')
-            : tr('WebAssembly desteği doğrulanamadı.', 'WebAssembly validation failed.'),
-        advice: !wasm && !nativeFfmpegActive
-          ? tr('Cihaz/WebView WebAssembly desteklemiyor.', 'Device/WebView lacks WebAssembly.')
-          : `${tr('native hızlandırma', 'native acceleration')}: ${nativeFfmpegActive ? tr('aktif', 'active') : tr('pasif', 'inactive')} · COI=${crossOriginIsolated ? 'true' : 'false'} · SAB=${typeof SharedArrayBuffer !== 'undefined' ? 'true' : 'false'}`,
-      },
-      {
-        id: 'image_pdf',
-        title: tr('Görsel, Canvas & PDF Motoru', 'Image, Canvas & PDF Engine'),
-        status: canvasOk && webgl2 ? 'passed' : canvasOk ? 'warn' : 'fail',
-        summary: `${canvasOk ? 'Canvas 2D OK' : 'Canvas Fail'} · ${gpuRenderer}`,
-        advice: webgl2
-          ? tr('Canvas 2D çizimi doğrulandı ve WebGL2 mevcut.', 'Canvas 2D verified and WebGL2 available.')
-          : tr('WebGL2 kapalı; büyük görsellerde bellek sınırı devrede.', 'WebGL2 unavailable; memory guard active.'),
-      },
-      {
-        id: 'audio',
-        title: tr('Ses Stüdyosu & WebAudio', 'Audio Studio & WebAudio'),
-        status: audioOk ? 'passed' : 'unsupported',
-        summary: audioOk
-          ? `${results.find((r) => r.id === 'audio')?.detail ?? 'OK'} · ${tr('AudioContext açıldı', 'AudioContext verified')}`
-          : tr('AudioContext başlatılamadı.', 'AudioContext failed to initialize.'),
-        advice: audioOk
-          ? tr('Kırpma, birleştirme, solma ve seslendirme aktif.', 'Trim, join, fade, and voiceover ready.')
-          : tr('Tarayıcı ses izinlerini kontrol edin.', 'Check browser audio permissions.'),
-      },
-      {
-        id: 'storage',
-        title: tr('Depolama & IndexedDB', 'Storage & IndexedDB'),
-        status: idbOk && !lowDisk ? 'passed' : idbOk ? 'warn' : 'fail',
-        summary: `${idbOk ? 'IDB OK' : 'IDB Fail'} · ${
-          freeStorageMb !== null ? `${freeStorageMb} MB ${tr('boş', 'free')}` : tr('Kota bilinmiyor', 'Unknown quota')
-        }`,
-        advice: lowDisk
-          ? tr('Boş alan az; Disk sekmesinden geçici önbelleği temizleyin.', 'Low free space; clear temp cache in Disk tab.')
-          : tr('.morph projeleri ve kitaplık kaydı sağlıklı.', '.morph projects and library storage healthy.'),
-      },
-      {
-        id: 'network',
-        title: tr('Ağ, İndirme & Platform', 'Network, Downloads & Platform'),
-        status: !telemetry.online ? 'warn' : !prefs.serverUrl?.trim() ? 'passed' : netRes?.ok ? 'passed' : 'fail',
-        summary: `${isNativeApp() ? 'Capacitor Android' : 'PWA / Web'} · ${
-          telemetry.online ? telemetry.netType : tr('Çevrimdışı', 'Offline')
-        }`,
-        advice: !prefs.serverUrl?.trim()
-          ? isNativeApp()
-            ? tr('Yerel Android indirme ve dönüştürme motorları aktif.', 'Local Android download & conversion engines active.')
-            : tr('Cihaz içi yerel mod aktif.', 'On-device local mode active.')
-          : netRes?.ok
-            ? tr('Sunucu sağlık kontrolü başarılı.', 'Server health check passed.')
-            : tr('Sunucuya ulaşılamadı; Ağ sekmesinden kontrol edin.', 'Server unreachable; inspect in Network tab.'),
-      },
-    ];
+      await runStep('idb', 'IndexedDB', async () => {
+        const list = await listNleProjectsIdb();
+        return `${list.length} ${tr('proje', 'projects')}`;
+      });
+      await runStep('ls', 'LocalStorage', async () => {
+        const probeK = '__morph_diag_probe__';
+        window.localStorage.setItem(probeK, '1');
+        window.localStorage.removeItem(probeK);
+        return `${window.localStorage.length} ${tr('anahtar', 'keys')}`;
+      });
+      await runStep('canvas', 'Canvas 2D', async () => {
+        const c = document.createElement('canvas');
+        c.width = 64;
+        c.height = 64;
+        const ctx = c.getContext('2d');
+        if (!ctx) throw new Error('No 2D ctx');
+        ctx.fillRect(0, 0, 64, 64);
+        c.width = 0;
+        c.height = 0;
+        return '64×64 OK';
+      });
+      await runStep('audio', 'WebAudio', async () => {
+        const Ctx = window.AudioContext || (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
+        if (!Ctx) throw new Error('Unsupported');
+        const ac = new Ctx();
+        const rate = ac.sampleRate;
+        await withStepTimeout(ac.close().catch(() => {}), 1200, 'close timeout').catch(() => {});
+        return `${rate} Hz`;
+      });
+      await runStep('crypto', 'WebCrypto', async () => {
+        if (!window.crypto?.subtle) {
+          throw new Error(tr('HTTPS gerekli', 'HTTPS required'));
+        }
+        const buf = new Uint8Array([1, 2, 3, 4]);
+        const dig = await window.crypto.subtle.digest('SHA-256', buf);
+        return `SHA-256 (${dig.byteLength}B)`;
+      });
+      await runStep('sw', 'Service Worker', async () => {
+        if (!('serviceWorker' in navigator)) return tr('Devre dışı', 'Disabled');
+        const regs = await navigator.serviceWorker.getRegistrations();
+        return `${regs.length} ${tr('kayıt', 'reg')}`;
+      });
+      await runStep('storage', 'Storage API', async () => {
+        if (!navigator.storage?.estimate) throw new Error('Unavailable');
+        const est = await navigator.storage.estimate();
+        return `${formatMb(est.usage) ?? 0} MB`;
+      });
+      await runStep(
+        'net',
+        tr('Sunucu', 'Server'),
+        async () => {
+          if (!prefs.serverUrl?.trim()) return tr('Yerel mod', 'Local mode');
+          const h = await checkServerHealth(prefs.serverUrl, prefs.serverToken, 4500);
+          if (!h.ok) throw new Error('Degraded');
+          return 'HTTP OK';
+        },
+        5000
+      );
 
-    setReadiness({
-      cpuCores,
-      deviceMemoryGb,
-      webgl2,
-      gpuRenderer,
-      wasm,
-      crossOriginIsolated,
-      freeStorageMb,
-      overallVerdict,
-      overallSummary,
-      subsystems,
-    });
-    setDiagRunning(false);
+      setDiagResults(results);
+
+      // Build comprehensive Device Readiness & Subsystem Health Analyzer
+      const nav = navigator as Navigator & {deviceMemory?: number};
+      const cpuCores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : null;
+      const deviceMemoryGb = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null;
+      const wasm = typeof WebAssembly === 'object';
+      const crossOriginIsolated = Boolean(window.crossOriginIsolated);
+      const nativeFfmpegProbe = await withStepTimeout(
+        probeNativeFfmpegAvailable(),
+        4000,
+        'Native FFmpeg probe timeout'
+      ).catch(() => ({available: false, binaryPath: ''}));
+      const nativeFfmpegActive = nativeFfmpegProbe.available;
+
+      let webgl2 = false;
+      let gpuRenderer = tr('Bilinmiyor', 'Unknown');
+      try {
+        const glCanvas = document.createElement('canvas');
+        const gl = glCanvas.getContext('webgl2') || glCanvas.getContext('webgl');
+        if (gl) {
+          webgl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          if (dbg) {
+            const raw = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+            if (typeof raw === 'string' && raw.trim()) gpuRenderer = raw.trim().slice(0, 64);
+          } else {
+            gpuRenderer = webgl2 ? 'WebGL 2.0' : 'WebGL 1.0';
+          }
+        }
+      } catch {
+        // Ignore WebGL probe errors
+      }
+
+      let freeStorageMb: number | null = null;
+      try {
+        if (navigator.storage?.estimate) {
+          const est = await withStepTimeout(navigator.storage.estimate(), 2500, 'storage timeout');
+          if (typeof est.quota === 'number' && typeof est.usage === 'number') {
+            freeStorageMb = formatMb(Math.max(0, est.quota - est.usage));
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
+      const lowCpu = cpuCores !== null && cpuCores < 4;
+      const lowRam = deviceMemoryGb !== null && deviceMemoryGb < 3;
+      const lowDisk = freeStorageMb !== null && freeStorageMb < 300;
+      const overallVerdict: 'optimal' | 'balanced' | 'limited' =
+        !wasm || lowRam || lowDisk ? 'limited' : lowCpu || !webgl2 ? 'balanced' : 'optimal';
+
+      const overallSummary =
+        overallVerdict === 'optimal'
+          ? tr(
+              'Donanım ve motorlar tüm video, görsel, PDF ve ses araçları için hazır.',
+              'Hardware and engines are ready for all video, image, PDF, and audio tools.'
+            )
+          : overallVerdict === 'balanced'
+            ? tr(
+                'Cihaz Morph için yeterli; çok katmanlı ağır video kurgularında 720p/1080p ve proxy önerilir.',
+                'Device is sufficient for Morph; 720p/1080p and proxy mode are recommended for heavy multi-track edits.'
+              )
+            : tr(
+                'Donanım veya depolama alanı sınırlı. Büyük dosyalarda parça sayısını düşük tutmanız ve geçici önbelleği temizlemeniz önerilir.',
+                'Hardware or free storage is limited. Keep clip sizes modest and clear temporary caches regularly.'
+              );
+
+      const idbOk = results.find((r) => r.id === 'idb')?.ok ?? false;
+      const canvasOk = results.find((r) => r.id === 'canvas')?.ok ?? false;
+      const audioOk = results.find((r) => r.id === 'audio')?.ok ?? false;
+      const netRes = results.find((r) => r.id === 'net');
+      const wasmValidated =
+        wasm &&
+        (() => {
+          try {
+            return WebAssembly.validate(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+          } catch {
+            return false;
+          }
+        })();
+
+      const subsystems: DeviceReadinessReport['subsystems'] = [
+        {
+          id: 'video',
+          title: tr('Video Düzenleyici & FFmpeg', 'Video Editor & FFmpeg'),
+          status: !wasm && !nativeFfmpegActive ? 'unsupported' : nativeFfmpegActive || wasmValidated ? 'passed' : 'fail',
+          summary: nativeFfmpegActive
+            ? tr('Native FFmpeg motoru hazır (çok çekirdekli).', 'Native FFmpeg engine ready (multi-core).')
+            : wasmValidated
+              ? crossOriginIsolated
+                ? tr('WASM çekirdek doğrulaması başarılı (çoklu iş parçacığı).', 'WASM binary validation passed (multi-thread).')
+                : tr('WASM çekirdek doğrulaması başarılı (tek iş parçacığı).', 'WASM binary validation passed (single-thread).')
+              : tr('WebAssembly desteği doğrulanamadı.', 'WebAssembly validation failed.'),
+          advice: !wasm && !nativeFfmpegActive
+            ? tr('Cihaz/WebView WebAssembly desteklemiyor.', 'Device/WebView lacks WebAssembly.')
+            : `${tr('native hızlandırma', 'native acceleration')}: ${nativeFfmpegActive ? tr('aktif', 'active') : tr('pasif', 'inactive')} · COI=${crossOriginIsolated ? 'true' : 'false'} · SAB=${typeof SharedArrayBuffer !== 'undefined' ? 'true' : 'false'}`,
+        },
+        {
+          id: 'image_pdf',
+          title: tr('Görsel, Canvas & PDF Motoru', 'Image, Canvas & PDF Engine'),
+          status: canvasOk && webgl2 ? 'passed' : canvasOk ? 'warn' : 'fail',
+          summary: `${canvasOk ? 'Canvas 2D OK' : 'Canvas Fail'} · ${gpuRenderer}`,
+          advice: webgl2
+            ? tr('Canvas 2D çizimi doğrulandı ve WebGL2 mevcut.', 'Canvas 2D verified and WebGL2 available.')
+            : tr('WebGL2 kapalı; büyük görsellerde bellek sınırı devrede.', 'WebGL2 unavailable; memory guard active.'),
+        },
+        {
+          id: 'audio',
+          title: tr('Ses Stüdyosu & WebAudio', 'Audio Studio & WebAudio'),
+          status: audioOk ? 'passed' : 'unsupported',
+          summary: audioOk
+            ? `${results.find((r) => r.id === 'audio')?.detail ?? 'OK'} · ${tr('AudioContext açıldı', 'AudioContext verified')}`
+            : tr('AudioContext başlatılamadı.', 'AudioContext failed to initialize.'),
+          advice: audioOk
+            ? tr('Kırpma, birleştirme, solma ve seslendirme aktif.', 'Trim, join, fade, and voiceover ready.')
+            : tr('Tarayıcı ses izinlerini kontrol edin.', 'Check browser audio permissions.'),
+        },
+        {
+          id: 'storage',
+          title: tr('Depolama & IndexedDB', 'Storage & IndexedDB'),
+          status: idbOk && !lowDisk ? 'passed' : idbOk ? 'warn' : 'fail',
+          summary: `${idbOk ? 'IDB OK' : 'IDB Fail'} · ${
+            freeStorageMb !== null ? `${freeStorageMb} MB ${tr('boş', 'free')}` : tr('Kota bilinmiyor', 'Unknown quota')
+          }`,
+          advice: lowDisk
+            ? tr('Boş alan az; Disk sekmesinden geçici önbelleği temizleyin.', 'Low free space; clear temp cache in Disk tab.')
+            : tr('.morph projeleri ve kitaplık kaydı sağlıklı.', '.morph projects and library storage healthy.'),
+        },
+        {
+          id: 'network',
+          title: tr('Ağ, İndirme & Platform', 'Network, Downloads & Platform'),
+          status: !telemetry.online ? 'warn' : !prefs.serverUrl?.trim() ? 'passed' : netRes?.ok ? 'passed' : 'fail',
+          summary: `${isNativeApp() ? 'Capacitor Android' : 'PWA / Web'} · ${
+            telemetry.online ? telemetry.netType : tr('Çevrimdışı', 'Offline')
+          }`,
+          advice: !prefs.serverUrl?.trim()
+            ? isNativeApp()
+              ? tr('Yerel Android indirme ve dönüştürme motorları aktif.', 'Local Android download & conversion engines active.')
+              : tr('Cihaz içi yerel mod aktif.', 'On-device local mode active.')
+            : netRes?.ok
+              ? tr('Sunucu sağlık kontrolü başarılı.', 'Server health check passed.')
+              : tr('Sunucuya ulaşılamadı; Ağ sekmesinden kontrol edin.', 'Server unreachable; inspect in Network tab.'),
+        },
+      ];
+
+      setReadiness({
+        cpuCores,
+        deviceMemoryGb,
+        webgl2,
+        gpuRenderer,
+        wasm,
+        crossOriginIsolated,
+        freeStorageMb,
+        overallVerdict,
+        overallSummary,
+        subsystems,
+      });
+    } catch (err) {
+      onShowToast?.(
+        tr(
+          `Tanılama tamamlanamadı: ${err instanceof Error ? err.message : 'Bilinmeyen hata'}`,
+          `Diagnostics failed: ${err instanceof Error ? err.message : 'Unknown error'}`
+        )
+      );
+    } finally {
+      setDiagRunning(false);
+    }
   };
 
   const runMediaBenchmark = async () => {

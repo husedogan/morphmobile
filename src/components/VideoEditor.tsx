@@ -134,7 +134,11 @@ import {
   probeVideoAssetMetadata,
   registerMediaAssetBlob,
 } from '../engine/mediaLibraryEngine';
-import {FilmstripSourceDescriptor, clearFilmstripCache} from '../engine/filmstripEngine';
+import {
+  FilmstripSourceDescriptor,
+  clearFilmstripCache,
+  setFilmstripDecodingPaused,
+} from '../engine/filmstripEngine';
 import {
   cloneAudioClipBlob,
   detectAudioSilences,
@@ -691,6 +695,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [isProxyEnabled, setIsProxyEnabled] = useState(false);
   const [isGeneratingProxy, setIsGeneratingProxy] = useState(false);
   const [proxyProgress, setProxyProgress] = useState(0);
+  const [videoPlaybackError, setVideoPlaybackError] = useState<string | null>(null);
   const [duration, setDuration] = useState(0);
   const [videoMeta, setVideoMeta] = useState<{w: number; h: number}>({w: 1280, h: 720});
   const [playhead, setPlayhead] = useState(0);
@@ -1323,11 +1328,24 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     [videoMeta.w, videoMeta.h, file.size]
   );
 
+  const isLargeSourceVideo = file.size >= 80 * 1024 * 1024;
+
   const primaryPreviewVideoSrc = useMemo(() => {
     if (isProxyEnabled && proxyUrl) return proxyUrl;
     if (relinkedVideoUrl) return relinkedVideoUrl;
     return videoUrl;
   }, [isProxyEnabled, proxyUrl, relinkedVideoUrl, videoUrl]);
+
+  useEffect(() => {
+    setVideoPlaybackError(null);
+  }, [primaryPreviewVideoSrc]);
+
+  useEffect(() => {
+    setFilmstripDecodingPaused(isPlaying && isLargeSourceVideo && !isProxyEnabled);
+    return () => {
+      setFilmstripDecodingPaused(false);
+    };
+  }, [isPlaying, isLargeSourceVideo, isProxyEnabled]);
 
   // Build filmstrip source descriptors for V1 + V2–V5 clips (tracks primary, proxy, relink & secondary media assets)
   const filmstripSources = useMemo(() => {
@@ -1405,22 +1423,28 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   useEffect(() => {
     if (!videoUrl) return;
     let cancelled = false;
+    const isLarge = file.size >= 80 * 1024 * 1024;
     const extractFrames = async () => {
+      if (isLarge) {
+        // Let the main <video> acquire the hardware MediaCodec decoder first on Android WebView
+        await new Promise<void>((resolve) => setTimeout(resolve, 900));
+        if (cancelled) return;
+      }
       const vid = document.createElement('video');
       try {
         vid.src = videoUrl;
         vid.muted = true;
         vid.playsInline = true;
-        vid.preload = 'auto';
+        vid.preload = 'metadata';
         await new Promise<void>((resolve) => {
           const done = () => resolve();
           vid.addEventListener('loadeddata', done, {once: true});
           vid.addEventListener('error', done, {once: true});
-          setTimeout(done, 2500);
+          setTimeout(done, isLarge ? 3500 : 2500);
         });
         if (cancelled || !Number.isFinite(vid.duration) || vid.duration <= 0) return;
 
-        const count = 10;
+        const count = isLarge ? 4 : 10;
         const canvas = document.createElement('canvas');
         canvas.width = 256;
         canvas.height = 144;
@@ -1714,6 +1738,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const handleLoadedMetadata = () => {
     const v = videoRef.current;
     if (!v) return;
+    setVideoPlaybackError(null);
 
     // On multi-source clip switches after initial boot, just honor pending seek without resetting project!
     if (hasInitializedMetadataRef.current) {
@@ -2349,7 +2374,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           }
         }
       }
-      void v.play().catch(() => {});
+      void v.play().catch((err) => {
+        setIsPlaying(false);
+        if (v.error) {
+          setVideoPlaybackError(
+            tr(
+              'Bu büyük/yüksek bit hızlı video doğrudan oynatılamadı. Proxy oluşturarak akıcı oynatabilirsiniz.',
+              'This large/high-bitrate video could not play directly. Create a Proxy to play smoothly.'
+            )
+          );
+        } else if (err instanceof Error && err.name !== 'AbortError') {
+          notifyStatus(
+            tr('Video oynatılamadı. Tekrar dokunun veya Proxy deneyin.', 'Could not play video. Tap again or try Proxy.')
+          );
+        }
+      });
       setIsPlaying(true);
     } else {
       v.pause();
@@ -9431,6 +9470,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         }
         setIsPlaying(playing);
       }}
+      isLargeVideo={isLargeSourceVideo && !isProxyEnabled}
+      playbackError={videoPlaybackError}
+      isGeneratingProxy={isGeneratingProxy}
+      proxyProgress={proxyProgress}
+      onVideoError={(msg) => {
+        setIsPlaying(false);
+        setVideoPlaybackError(msg);
+      }}
+      onGenerateProxy={() => void handleToggleProxyPreview()}
       onToggleFreePositionMode={handleToggleFreePositionMode}
       onResetCanvasPosition={handleResetCanvasPosition}
       onStartVideoCanvasDrag={startVideoCanvasDrag}

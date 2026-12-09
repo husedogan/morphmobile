@@ -147,6 +147,7 @@ html[data-corners="soft"] .rounded-xl {
     -webkit-touch-callout: none;
     overscroll-behavior-y: contain;
     overflow-x: clip;
+    touch-action: manipulation;
     word-break: normal;
     overflow-wrap: break-word;
     hyphens: none;

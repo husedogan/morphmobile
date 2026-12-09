@@ -130,6 +130,16 @@ if (fs.existsSync(manifestPath)) {
   } else {
     manifest = manifest.replace('<application', '<application android:extractNativeLibs="true"');
   }
+  if (manifest.includes('android:largeHeap=')) {
+    manifest = manifest.replace(/android:largeHeap="[^"]*"/g, 'android:largeHeap="true"');
+  } else {
+    manifest = manifest.replace('<application', '<application android:largeHeap="true"');
+  }
+  if (manifest.includes('android:hardwareAccelerated=')) {
+    manifest = manifest.replace(/android:hardwareAccelerated="[^"]*"/g, 'android:hardwareAccelerated="true"');
+  } else {
+    manifest = manifest.replace('<application', '<application android:hardwareAccelerated="true"');
+  }
 
   const permissions = [
     '<uses-permission android:name="android.permission.INTERNET" />',
@@ -678,7 +688,8 @@ public class MorphDownloadService extends Service {
     !mainActivityContent.includes('MorphEnginesPlugin') ||
     !mainActivityContent.includes('setVerticalScrollBarEnabled') ||
     !mainActivityContent.includes('morphNativeBack') ||
-    !mainActivityContent.includes('this.bridge.setWebViewClient')
+    !mainActivityContent.includes('this.bridge.setWebViewClient') ||
+    !mainActivityContent.includes('setMediaPlaybackRequiresUserGesture')
   ) {
     const updatedMain = `package ${appPkg};
 
@@ -703,6 +714,12 @@ public class MainActivity extends BridgeActivity {
             wv.setVerticalScrollBarEnabled(false);
             wv.setHorizontalScrollBarEnabled(false);
             wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            if (wv.getSettings() != null) {
+                wv.getSettings().setMediaPlaybackRequiresUserGesture(false);
+                wv.getSettings().setSupportZoom(false);
+                wv.getSettings().setBuiltInZoomControls(false);
+                wv.getSettings().setDisplayZoomControls(false);
+            }
             BridgeWebViewClient isolatedClient = new BridgeWebViewClient(this.bridge) {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {

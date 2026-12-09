@@ -127,6 +127,12 @@ interface PreviewMonitorProps {
   onLoadedMetadata: () => void;
   onTimeUpdate: () => void;
   onSetPlaying: (playing: boolean) => void;
+  isLargeVideo?: boolean;
+  playbackError?: string | null;
+  isGeneratingProxy?: boolean;
+  proxyProgress?: number;
+  onVideoError?: (message: string) => void;
+  onGenerateProxy?: () => void;
   onToggleFreePositionMode?: () => void;
   onResetCanvasPosition?: () => void;
   onStartVideoCanvasDrag?: (e: React.PointerEvent) => void;
@@ -212,6 +218,12 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   onLoadedMetadata,
   onTimeUpdate,
   onSetPlaying,
+  isLargeVideo = false,
+  playbackError = null,
+  isGeneratingProxy = false,
+  proxyProgress = 0,
+  onVideoError,
+  onGenerateProxy,
   onToggleFreePositionMode,
   onResetCanvasPosition,
   onStartVideoCanvasDrag,
@@ -532,7 +544,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 ref={videoRef}
                 src={activePreviewVideoSrc}
                 playsInline
-                preload="auto"
+                preload={isLargeVideo ? 'metadata' : 'auto'}
                 poster={TRANSPARENT_POSTER}
                 onLoadStart={() => {
                   // FIRST FRAME: the element shows `poster` (a transparent GIF) until decode reaches
@@ -547,6 +559,23 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     if (el.currentTime < 0.05 && !el.seeking) el.currentTime = 0.001;
                   };
                   el.addEventListener('loadeddata', reveal);
+                }}
+                onError={(e) => {
+                  const err = e.currentTarget.error;
+                  const code = err?.code;
+                  const detail =
+                    code === 3
+                      ? isTr
+                        ? 'Video çözücü hatası (yüksek boyut/kodek). Proxy önizleme ile akıcı oynatabilirsiniz.'
+                        : 'Video decode error (large file/codec). Generate a Proxy preview to play smoothly.'
+                      : code === 4
+                        ? isTr
+                          ? 'Bu video formatı/kodeği WebView oynatıcısında desteklenmiyor. Proxy oluşturun.'
+                          : 'This video format/codec is not supported directly in WebView. Generate a Proxy.'
+                        : isTr
+                          ? 'Büyük video doğrudan oynatılamadı. Proxy önizleme oluşturarak devam edebilirsiniz.'
+                          : 'Large video could not play directly. Generate a Proxy preview to continue.';
+                  onVideoError?.(detail);
                 }}
                 onClick={() => {
                   if (!freePositionMode) onTogglePlay();
@@ -572,6 +601,32 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 }`}
               />
               {/* Live Split Mirror FX reflection */}
+              {playbackError && (
+                <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2.5 bg-black/85 p-4 text-center backdrop-blur-sm">
+                  <p className="max-w-xs text-xs font-semibold leading-relaxed text-white/90">
+                    {playbackError}
+                  </p>
+                  {onGenerateProxy && (
+                    <button
+                      type="button"
+                      disabled={isGeneratingProxy}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onGenerateProxy();
+                      }}
+                      className="rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-bold text-white shadow-lg transition active:scale-95 disabled:opacity-60"
+                    >
+                      {isGeneratingProxy
+                        ? isTr
+                          ? `Proxy Hazırlanıyor %${Math.round(proxyProgress * 100)}`
+                          : `Creating Proxy ${Math.round(proxyProgress * 100)}%`
+                        : isTr
+                          ? 'Hızlı Proxy Oluştur & Oynat'
+                          : 'Create Fast Proxy & Play'}
+                    </button>
+                  )}
+                </div>
+              )}
               {activeVisualFx === 'mirror' && !isInGap && (
                 <div
                   style={{

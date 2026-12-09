@@ -217,6 +217,7 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
   const activeFile = files[safeIdx];
   const [mediaUrl, setMediaUrl] = useState('');
   const [videoPosterUrl, setVideoPosterUrl] = useState('');
+  const [videoLoadError, setVideoLoadError] = useState(false);
   const [audioDur, setAudioDur] = useState(0);
   const [audioPos, setAudioPos] = useState(0);
   const [audioPlaying, setAudioPlaying] = useState(false);
@@ -236,6 +237,7 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
     const url = URL.createObjectURL(activeFile.file);
     setMediaUrl(url);
     setVideoPosterUrl('');
+    setVideoLoadError(false);
     setAudioDur(0);
     setAudioPos(0);
     setAudioPlaying(false);
@@ -248,12 +250,23 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
       setVideoPosterUrl('');
       return;
     }
+    // Skip secondary decoder probe for large videos (>=80MB) so main <video> keeps full Android MediaCodec priority
+    if (activeFile.size >= 80 * 1024 * 1024) {
+      setVideoPosterUrl('');
+      return;
+    }
     let cancelled = false;
     const probe = document.createElement('video');
     probe.muted = true;
     probe.playsInline = true;
-    probe.preload = 'auto';
+    probe.preload = 'metadata';
     probe.src = mediaUrl;
+    const cleanupProbe = () => {
+      probe.removeEventListener('loadeddata', onLoaded);
+      probe.removeEventListener('seeked', captureFrame);
+      probe.removeAttribute('src');
+      probe.load();
+    };
     const captureFrame = () => {
       if (cancelled) return;
       try {
@@ -279,8 +292,7 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
       } catch {
         // Keep dark poster fallback
       } finally {
-        probe.removeAttribute('src');
-        probe.load();
+        cleanupProbe();
       }
     };
     const onLoaded = () => {
@@ -296,14 +308,13 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
         captureFrame();
       }
     };
+    const timeoutId = window.setTimeout(cleanupProbe, 3000);
     probe.addEventListener('loadeddata', onLoaded, {once: true});
     probe.addEventListener('seeked', captureFrame, {once: true});
     return () => {
       cancelled = true;
-      probe.removeEventListener('loadeddata', onLoaded);
-      probe.removeEventListener('seeked', captureFrame);
-      probe.removeAttribute('src');
-      probe.load();
+      window.clearTimeout(timeoutId);
+      cleanupProbe();
     };
   }, [activeFile, mediaUrl]);
 
@@ -407,7 +418,7 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
       )}
 
       {activeFile.kind === 'video' && mediaUrl ? (
-        <div className="bg-black">
+        <div className="relative bg-black">
           <video
             key={mediaUrl}
             src={mediaUrl}
@@ -418,8 +429,23 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
             controls
             playsInline
             preload="metadata"
+            onError={() => setVideoLoadError(true)}
             className="max-h-60 w-full object-contain"
           />
+          {videoLoadError && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/85 px-4 text-center">
+              <p className="text-xs font-semibold text-white/90">
+                {lang === 'tr'
+                  ? 'Büyük/yüksek bit hızlı video önizlemede çözülemedi.'
+                  : 'Large/high-bitrate video could not be decoded in preview.'}
+              </p>
+              <p className="text-[11px] text-white/60">
+                {lang === 'tr'
+                  ? 'Yine de dönüştürebilir veya Video Düzenleyicide Proxy ile oynatabilirsiniz.'
+                  : 'You can still convert it or play via Proxy in Video Editor.'}
+              </p>
+            </div>
+          )}
         </div>
       ) : activeFile.kind === 'audio' && mediaUrl ? (
         <div className="flex items-center gap-3 bg-[var(--inset)]/70 px-3.5 py-3">

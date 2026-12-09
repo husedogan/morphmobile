@@ -1,5 +1,15 @@
 # Sürüm Geçmişi
 
+## [1.3.53] — Beta
+- **Yönetici Paneli Cihaz Yeterliliği & Tanılama (`AdminPanel.tsx`, `serverApi.ts`, `projectStorage.ts`):**
+  - `checkServerHealth` isteğine `AbortController` zaman aşımı, `openNleDatabase()` içine `onblocked`/timeout koruması, tüm tanılama adımlarına adım bazlı timeout ve `runEightDiagnostics` fonksiyonuna `try/finally` eklendi; Tanı sekmesine geçildiğinde cihaz yeterliliği analizi otomatik başlatılıyor.
+- **Büyük Video Oynatma & Android WebView Bellek/Çözücü Koruması (`prepare-android.mjs`, `filmstripEngine.ts`, `VideoEditor.tsx`, `PreviewMonitor.tsx`, `ToolFlow.tsx`, `LibraryScreen.tsx`, `ResultView.tsx`, `App.tsx`, `sessionDraftDb.ts`):**
+  - Android manifest'e `largeHeap="true"` + `hardwareAccelerated="true"`, WebView'e `setMediaPlaybackRequiresUserGesture(false)` eklendi.
+  - Filmstrip eşzamanlı çözücü sayısı `1`'e indirildi (`preload="metadata"`), büyük video oynatılırken arka plan filmstrip çözümlemesi duraklatıldı ve ikincil poster/thumbnail çözücüleri hafifletildi/devre dışı bırakıldı.
+  - Video Düzenleyici önizlemesine hata yakalama + tek dokunuşla **Hızlı Proxy Oluştur & Oynat** kurtarma ekranı; Kitaplık ve Sonuç ekranlarına native `file://` Range önceliği + **Cihaz Oynatıcısında Aç** butonu eklendi; taslak IndexedDB sınırı `120 MB` / `256 MB` olarak dengelendi.
+- **Tüm Ekranlarda Sayfa Genişleme / Pinch-Zoom Kilidi (`index.html`, `src/index.css`, `prepare-android.mjs`):**
+  - `viewport` (`maximum-scale=1.0, user-scalable=no`), `html, body` (`touch-action: manipulation`) ve Android WebView (`setSupportZoom(false)`, `setBuiltInZoomControls(false)`, `setDisplayZoomControls(false)`) ile iki parmakla sayfa büyümesi engellendi.
+
 ## [1.3.51] — Beta
 - **53 Maddelik Mobil Öncelikli Tasarım & UI/UX Cilası (7 Kritik · 23 Yüksek · 17 Orta · 6 Düşük):**
   - **Video & Ses Stüdyosu:** Renk araç çubuğu ve Kesme menüsü 360px taşmaları giderildi; tüm `<24px` zaman çizelgesi/önizleme tutamaçlarına geniş dokunmatik alan eklendi; `StudioHeader` butonları ve `ArmadilloReelDock` alt safe-area zemini eşitlendi; çelişkili çift Lift/Gamma/Gain kaldırıldı; `AudioProStudio` `.morph-studio-dark`, `touch-action: none` dikey EQ ve `pb-safe` footer ile yenilendi; `--ve-dock-icon` & `--ve-dock-font` `StudioDock`'a bağlandı.
