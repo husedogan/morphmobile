@@ -24,6 +24,7 @@ import {
   collageImagesBlob,
   compressImageBlob,
   convertImageBlob,
+  convertImageDpiBlob,
   createAnimatedGifBlob,
   cropImageBlob,
   editImageBlob,
@@ -129,6 +130,7 @@ export type ToolOptions =
   | {kind: 'gridSplit'; cols: number; rows: number; format: string; quality: number}
   | {kind: 'gifMake'; fps: number; maxDim: number}
   | {kind: 'passportGrid'; paper: '10x15' | 'a4'; count: 4 | 8 | 9; format: string; quality: number}
+  | {kind: 'dpi'; targetDpi: number; mode: 'metadata' | 'resample'; sourceDpi: number; format: 'jpg' | 'png'; quality: number}
   | {kind: 'pdfSplit'; everyN: number; ranges: string}
   | {kind: 'pdfRemovePages'; ranges: string}
   | {kind: 'pdfExtractPages'; mode: 'custom' | 'reverse'; ranges: string}
@@ -495,6 +497,30 @@ export async function runLocalTool(
         const fmt = normalizeImageFormat(opts.format);
         const blob = await passportGridImageBlob(files[0].file, {...opts, format: fmt});
         outputs.push({name: `${files[0].baseName}-id-print-${opts.paper}.${fmt}`, blob});
+      }
+      break;
+    }
+
+    case 'DPI_CONVERT': {
+      const opts =
+        options.kind === 'dpi'
+          ? options
+          : {
+              kind: 'dpi' as const,
+              targetDpi: 300,
+              mode: 'metadata' as const,
+              sourceDpi: 72,
+              format: 'jpg' as const,
+              quality: 94,
+            };
+      for (let i = 0; i < files.length; i++) {
+        checkAbort();
+        onProgress(i / files.length, files[i].name);
+        const res = await convertImageDpiBlob(files[i].file, files[i].ext, opts);
+        outputs.push({
+          name: `${files[i].baseName}-${res.dpi}dpi.${res.format}`,
+          blob: res.blob,
+        });
       }
       break;
     }

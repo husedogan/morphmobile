@@ -96,6 +96,7 @@ import {
   computeCollageLayout,
   convertImageBlob,
   decodeImage,
+  readImageDpiFromBlob,
   renderCollageToCanvas,
   renderEditedToCanvas,
   renderFilteredToCanvas,
@@ -637,6 +638,8 @@ function iconForTool(id: ToolId) {
       return Film;
     case 'PASSPORT_GRID':
       return Contact;
+    case 'DPI_CONVERT':
+      return Gauge;
     case 'ICON_PACK':
       return Package;
     case 'PDF_VIEWER':
@@ -2197,6 +2200,37 @@ const LocalToolConfig: React.FC<{
     : 'jpg';
   const [format, setFormat] = useState(toolId === 'METADATA' ? initialImgFmt : 'jpg');
 
+  // DPI Converter
+  const [targetDpi, setTargetDpi] = useState(300);
+  const [dpiMode, setDpiMode] = useState<'metadata' | 'resample'>('metadata');
+  const [sourceDpi, setSourceDpi] = useState(72);
+  const [dpiFormat, setDpiFormat] = useState<'jpg' | 'png'>(initialImgFmt === 'png' ? 'png' : 'jpg');
+  const [dpiSrcDims, setDpiSrcDims] = useState<{w: number; h: number} | null>(null);
+  const [detectedDpi, setDetectedDpi] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (toolId !== 'DPI_CONVERT' || !files[0]) return;
+    let active = true;
+    void readImageDpiFromBlob(files[0].file).then((dpiVal) => {
+      if (!active) return;
+      setDetectedDpi(dpiVal);
+      if (dpiVal && dpiVal >= 50 && dpiVal <= 1200) {
+        setSourceDpi(dpiVal);
+      }
+    });
+    void decodeImage(files[0].file, 4096)
+      .then((d) => {
+        if (active) setDpiSrcDims({w: d.width, h: d.height});
+        d.bitmap.close();
+      })
+      .catch(() => {
+        if (active) setDpiSrcDims(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [toolId, files]);
+
   // Edit
   const [rotate, setRotate] = useState('0');
   const [flipH, setFlipH] = useState(false);
@@ -3327,6 +3361,177 @@ const LocalToolConfig: React.FC<{
             </button>
           ))}
         </div>
+      </ConfigShell>
+    );
+  }
+
+  if (toolId === 'DPI_CONVERT') {
+    const isTr = lang === 'tr';
+    const dpiPresets = [72, 96, 150, 300, 600];
+    const safeTargetDpi = Math.max(50, Math.min(1200, Math.round(targetDpi || 300)));
+    const safeSourceDpi = Math.max(50, Math.min(1200, Math.round(sourceDpi || 72)));
+    const outDims = dpiSrcDims
+      ? dpiMode === 'resample'
+        ? (() => {
+            const factor = safeTargetDpi / safeSourceDpi;
+            const rawW = Math.max(1, Math.round(dpiSrcDims.w * factor));
+            const rawH = Math.max(1, Math.round(dpiSrcDims.h * factor));
+            const clamp = Math.max(rawW, rawH) > 6000 ? 6000 / Math.max(rawW, rawH) : 1;
+            return {
+              w: Math.max(1, Math.round(rawW * clamp)),
+              h: Math.max(1, Math.round(rawH * clamp)),
+            };
+          })()
+        : dpiSrcDims
+      : null;
+    const printCm = outDims
+      ? {
+          w: ((outDims.w / safeTargetDpi) * 2.54).toFixed(2),
+          h: ((outDims.h / safeTargetDpi) * 2.54).toFixed(2),
+        }
+      : null;
+    const printIn = outDims
+      ? {
+          w: (outDims.w / safeTargetDpi).toFixed(2),
+          h: (outDims.h / safeTargetDpi).toFixed(2),
+        }
+      : null;
+
+    return (
+      <ConfigShell
+        title={t('ToolDpiConvert', lang)}
+        subtitle={files.length > 1 ? `${files.length} ${t('FilesCount', lang)}` : (files[0]?.name ?? '')}
+        lang={lang}
+        showToolLabels={showToolLabels}
+        onToggleToolLabels={onToggleToolLabels}
+        onBack={onBack}
+        onExport={() =>
+          onExport({
+            kind: 'dpi',
+            targetDpi: safeTargetDpi,
+            mode: dpiMode,
+            sourceDpi: safeSourceDpi,
+            format: dpiFormat,
+            quality,
+          })
+        }
+      >
+        {files[0]?.previewUrl && (
+          <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-2.5">
+            <img
+              src={files[0].previewUrl}
+              alt={files[0].name}
+              className="mx-auto max-h-52 w-auto rounded-xl object-contain"
+            />
+          </div>
+        )}
+
+        {dpiSrcDims && outDims && printCm && printIn && (
+          <div className="grid grid-cols-3 divide-x divide-[var(--line)]/70 rounded-2xl border border-[var(--line)] bg-[var(--surface)] py-2.5 text-center">
+            <div className="min-w-0 px-2">
+              <p className="text-[10px] font-medium text-[var(--muted)]">
+                {isTr ? 'Mevcut' : 'Current'}
+              </p>
+              <p className="font-mono-num mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
+                {detectedDpi ? `${detectedDpi} DPI` : '72 DPI'}
+              </p>
+              <p className="font-mono-num truncate text-[10px] text-[var(--muted)]">
+                {dpiSrcDims.w}×{dpiSrcDims.h}
+              </p>
+            </div>
+            <div className="min-w-0 px-2">
+              <p className="text-[10px] font-medium text-[var(--muted)]">
+                {isTr ? 'Çıktı Piksel' : 'Output px'}
+              </p>
+              <p className="font-mono-num mt-0.5 truncate text-xs font-extrabold text-[var(--accent-text)]">
+                {outDims.w}×{outDims.h}
+              </p>
+              <p className="font-mono-num truncate text-[10px] text-[var(--muted)]">
+                {safeTargetDpi} DPI
+              </p>
+            </div>
+            <div className="min-w-0 px-2">
+              <p className="text-[10px] font-medium text-[var(--muted)]">
+                {isTr ? 'Baskı Boyutu' : 'Print Size'}
+              </p>
+              <p className="font-mono-num mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
+                {printCm.w}×{printCm.h} cm
+              </p>
+              <p className="font-mono-num truncate text-[10px] text-[var(--muted)]">
+                {printIn.w}×{printIn.h} in
+              </p>
+            </div>
+          </div>
+        )}
+
+        <div>
+          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+            {isTr ? 'Hedef DPI (Hazır Seçenekler)' : 'Target DPI Presets'}
+          </p>
+          <OptionPills
+            selected={dpiPresets.includes(safeTargetDpi) ? String(safeTargetDpi) : ''}
+            onSelect={(v) => setTargetDpi(Number(v))}
+            options={dpiPresets.map((d) => ({value: String(d), label: `${d}`}))}
+          />
+        </div>
+
+        <SliderField
+          label={isTr ? 'Özel DPI Değeri' : 'Custom DPI'}
+          value={safeTargetDpi}
+          min={50}
+          max={1200}
+          step={1}
+          suffix=" DPI"
+          onChange={setTargetDpi}
+        />
+
+        <div>
+          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+            {isTr ? 'Dönüştürme Yöntemi' : 'Conversion Mode'}
+          </p>
+          <OptionPills
+            selected={dpiMode}
+            onSelect={(v) => setDpiMode(v as 'metadata' | 'resample')}
+            options={[
+              {
+                value: 'metadata',
+                label: isTr ? 'Meta Veri (Piksel Aynı)' : 'Metadata Only (Keep px)',
+              },
+              {
+                value: 'resample',
+                label: isTr ? 'Pikselleri Ölçekle' : 'Resample Pixels',
+              },
+            ]}
+          />
+        </div>
+
+        {dpiMode === 'resample' && (
+          <SliderField
+            label={isTr ? 'Kaynak DPI Referansı' : 'Source DPI Reference'}
+            value={safeSourceDpi}
+            min={50}
+            max={600}
+            step={1}
+            suffix=" DPI"
+            onChange={setSourceDpi}
+          />
+        )}
+
+        <div>
+          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('Format', lang)}</p>
+          <OptionPills
+            selected={dpiFormat}
+            onSelect={(v) => setDpiFormat(v as 'jpg' | 'png')}
+            options={[
+              {value: 'jpg', label: 'JPG'},
+              {value: 'png', label: 'PNG'},
+            ]}
+          />
+        </div>
+
+        {dpiFormat === 'jpg' && (
+          <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
+        )}
       </ConfigShell>
     );
   }

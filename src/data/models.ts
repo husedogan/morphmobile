@@ -28,6 +28,7 @@ export type ToolId =
   | 'IMAGE_GRID_SPLIT'
   | 'GIF_MAKE'
   | 'PASSPORT_GRID'
+  | 'DPI_CONVERT'
   | 'ICON_PACK'
   | 'PDF_VIEWER'
   | 'PDF_CREATE'
@@ -1190,6 +1191,7 @@ export const ALL_TOOLS: Record<ToolId, ToolDef> = {
   IMAGE_GRID_SPLIT: {id: 'IMAGE_GRID_SPLIT', titleKey: 'ToolGridSplit', descKey: 'ToolGridSplitDesc'},
   GIF_MAKE: {id: 'GIF_MAKE', titleKey: 'ToolGifMake', descKey: 'ToolGifMakeDesc'},
   PASSPORT_GRID: {id: 'PASSPORT_GRID', titleKey: 'ToolPassportGrid', descKey: 'ToolPassportGridDesc'},
+  DPI_CONVERT: {id: 'DPI_CONVERT', titleKey: 'ToolDpiConvert', descKey: 'ToolDpiConvertDesc'},
   ICON_PACK: {id: 'ICON_PACK', titleKey: 'ToolIconPack', descKey: 'ToolIconPackDesc'},
   PDF_VIEWER: {id: 'PDF_VIEWER', titleKey: 'ToolPdfViewer', descKey: 'ToolPdfViewerDesc'},
   PDF_CREATE: {id: 'PDF_CREATE', titleKey: 'ToolPdfCreate', descKey: 'ToolPdfCreateDesc'},
@@ -1819,7 +1821,7 @@ export function toolsForSelection(files: PickedFile[]): ToolDef[] {
   if (kinds.length === 1) {
     const k = kinds[0];
     if (k === 'image') {
-      result.push('CONVERT', 'COMPRESS', 'SCAN_DOC', 'SOCIAL_FIT', 'FILTERS', 'WATERMARK', 'METADATA');
+      result.push('CONVERT', 'COMPRESS', 'DPI_CONVERT', 'SCAN_DOC', 'SOCIAL_FIT', 'FILTERS', 'WATERMARK', 'METADATA');
       if (files.length === 1) {
         result.push('EDIT', 'CROP', 'REDACT', 'FRAME', 'IMAGE_GRID_SPLIT', 'PASSPORT_GRID', 'ICON_PACK');
       } else {
@@ -1895,6 +1897,7 @@ const WHEEL_TOOL_LABELS: Record<string, {tr: string; en: string}> = {
   IMAGE_GRID_SPLIT: {tr: 'Izgara', en: 'Grid'},
   GIF_MAKE: {tr: 'GIF Yap', en: 'Make GIF'},
   PASSPORT_GRID: {tr: 'Vesikalık', en: 'ID Print'},
+  DPI_CONVERT: {tr: 'DPI Çevir', en: 'DPI Convert'},
   ICON_PACK: {tr: 'İkon Yap', en: 'Icons'},
   PDF_VIEWER: {tr: 'PDF Oku', en: 'PDF Reader'},
   PDF_CREATE: {tr: 'PDF Yap', en: 'Make PDF'},

@@ -1628,3 +1628,217 @@ function encodeBmp24(canvas: HTMLCanvasElement): Blob {
   }
   return new Blob([buffer], {type: 'image/bmp'});
 }
+
+function pngCrc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i];
+    for (let b = 0; b < 8; b++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+export function injectPngPhysChunk(pngBytes: Uint8Array, dpi: number): Uint8Array {
+  const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (pngBytes.length < 33 || PNG_SIG.some((b, i) => pngBytes[i] !== b)) {
+    return pngBytes;
+  }
+  const ppm = Math.max(1, Math.round(dpi / 0.0254));
+  const chunk = new Uint8Array(4 + 4 + 9 + 4);
+  const cv = new DataView(chunk.buffer);
+  cv.setUint32(0, 9, false);
+  chunk[4] = 0x70; // 'p'
+  chunk[5] = 0x48; // 'H'
+  chunk[6] = 0x59; // 'Y'
+  chunk[7] = 0x73; // 's'
+  cv.setUint32(8, ppm, false);
+  cv.setUint32(12, ppm, false);
+  chunk[16] = 1; // unit = meter
+  const crc = pngCrc32(chunk.subarray(4, 17));
+  cv.setUint32(17, crc, false);
+
+  const chunks: Uint8Array[] = [pngBytes.subarray(0, 8)];
+  let pos = 8;
+  let inserted = false;
+  while (pos + 12 <= pngBytes.length) {
+    const dv = new DataView(pngBytes.buffer, pngBytes.byteOffset + pos, 8);
+    const len = dv.getUint32(0, false);
+    const totalLen = 12 + len;
+    if (pos + totalLen > pngBytes.length) break;
+    const type = String.fromCharCode(
+      pngBytes[pos + 4],
+      pngBytes[pos + 5],
+      pngBytes[pos + 6],
+      pngBytes[pos + 7]
+    );
+    if (type === 'pHYs') {
+      if (!inserted) {
+        chunks.push(chunk);
+        inserted = true;
+      }
+    } else {
+      chunks.push(pngBytes.subarray(pos, pos + totalLen));
+      if (type === 'IHDR' && !inserted) {
+        chunks.push(chunk);
+        inserted = true;
+      }
+    }
+    pos += totalLen;
+  }
+  if (pos < pngBytes.length) {
+    chunks.push(pngBytes.subarray(pos));
+  }
+  const totalOut = chunks.reduce((sum, c) => sum + c.length, 0);
+  const out = new Uint8Array(totalOut);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
+}
+
+export function injectJpegJfifDpi(jpegBytes: Uint8Array, dpi: number): Uint8Array {
+  if (jpegBytes.length < 4 || jpegBytes[0] !== 0xff || jpegBytes[1] !== 0xd8) {
+    return jpegBytes;
+  }
+  const clampedDpi = Math.max(1, Math.min(65535, Math.round(dpi)));
+  // Check if APP0 JFIF already exists right after SOI
+  if (
+    jpegBytes.length >= 20 &&
+    jpegBytes[2] === 0xff &&
+    jpegBytes[3] === 0xe0 &&
+    jpegBytes[6] === 0x4a && // J
+    jpegBytes[7] === 0x46 && // F
+    jpegBytes[8] === 0x49 && // I
+    jpegBytes[9] === 0x46 && // F
+    jpegBytes[10] === 0x00
+  ) {
+    const out = jpegBytes.slice();
+    out[13] = 1; // units = dots per inch
+    out[14] = (clampedDpi >> 8) & 0xff;
+    out[15] = clampedDpi & 0xff;
+    out[16] = (clampedDpi >> 8) & 0xff;
+    out[17] = clampedDpi & 0xff;
+    return out;
+  }
+
+  // Insert 18-byte JFIF APP0 segment immediately after SOI (0xFF 0xD8)
+  const app0 = new Uint8Array([
+    0xff, 0xe0, 0x00, 0x10,
+    0x4a, 0x46, 0x49, 0x46, 0x00,
+    0x01, 0x01,
+    0x01,
+    (clampedDpi >> 8) & 0xff, clampedDpi & 0xff,
+    (clampedDpi >> 8) & 0xff, clampedDpi & 0xff,
+    0x00, 0x00,
+  ]);
+  const out = new Uint8Array(jpegBytes.length + app0.length);
+  out.set(jpegBytes.subarray(0, 2), 0);
+  out.set(app0, 2);
+  out.set(jpegBytes.subarray(2), 2 + app0.length);
+  return out;
+}
+
+export async function readImageDpiFromBlob(blob: Blob): Promise<number | null> {
+  try {
+    const head = new Uint8Array(await blob.slice(0, 65536).arrayBuffer());
+    // PNG pHYs
+    if (head.length >= 33 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) {
+      let pos = 8;
+      while (pos + 12 <= head.length) {
+        const dv = new DataView(head.buffer, head.byteOffset + pos, 8);
+        const len = dv.getUint32(0, false);
+        const totalLen = 12 + len;
+        if (pos + totalLen > head.length) break;
+        if (head[pos + 4] === 0x70 && head[pos + 5] === 0x48 && head[pos + 6] === 0x59 && head[pos + 7] === 0x73 && len >= 9) {
+          const pDv = new DataView(head.buffer, head.byteOffset + pos + 8, 9);
+          const ppuX = pDv.getUint32(0, false);
+          const unit = head[pos + 16];
+          if (unit === 1 && ppuX > 0) return Math.round(ppuX * 0.0254);
+        }
+        pos += totalLen;
+      }
+      return null;
+    }
+    // JPEG JFIF APP0
+    if (head.length >= 20 && head[0] === 0xff && head[1] === 0xd8) {
+      let pos = 2;
+      while (pos + 4 <= head.length && head[pos] === 0xff) {
+        const marker = head[pos + 1];
+        if (marker === 0xda || marker === 0xd9) break;
+        const segLen = (head[pos + 2] << 8) | head[pos + 3];
+        if (marker === 0xe0 && pos + 18 <= head.length && head[pos + 4] === 0x4a && head[pos + 5] === 0x46) {
+          const unit = head[pos + 11];
+          const xDens = (head[pos + 12] << 8) | head[pos + 13];
+          if (unit === 1 && xDens > 0) return xDens;
+          if (unit === 2 && xDens > 0) return Math.round(xDens * 2.54);
+        }
+        if (segLen < 2) break;
+        pos += 2 + segLen;
+      }
+    }
+  } catch {
+    // ignore header parse errors
+  }
+  return null;
+}
+
+export async function convertImageDpiBlob(
+  file: Blob,
+  ext: string,
+  opts: {
+    targetDpi: number;
+    mode: 'metadata' | 'resample';
+    sourceDpi?: number;
+    format: 'jpg' | 'png';
+    quality?: number;
+  }
+): Promise<{blob: Blob; width: number; height: number; format: 'jpg' | 'png'; dpi: number}> {
+  const targetDpi = Math.max(50, Math.min(1200, Math.round(opts.targetDpi || 300)));
+  const normExt = normalizeImageFormat(ext);
+  const outFmt: 'jpg' | 'png' = opts.format === 'png' ? 'png' : 'jpg';
+  const quality = opts.quality ?? 94;
+
+  // Fast lossless metadata-only path when input is already JPG or PNG matching outFmt
+  if (opts.mode === 'metadata' && normExt === outFmt && (outFmt === 'jpg' || outFmt === 'png')) {
+    const raw = new Uint8Array(await file.arrayBuffer());
+    const patched = outFmt === 'png' ? injectPngPhysChunk(raw, targetDpi) : injectJpegJfifDpi(raw, targetDpi);
+    const outBlob = new Blob([patched.slice()], {type: outFmt === 'png' ? 'image/png' : 'image/jpeg'});
+    const dec = await decodeImage(file, 4096);
+    const w = dec.width;
+    const h = dec.height;
+    dec.bitmap.close();
+    return {blob: outBlob, width: w, height: h, format: outFmt, dpi: targetDpi};
+  }
+
+  const decoded = await decodeImage(file, 4096);
+  try {
+    let outW = decoded.width;
+    let outH = decoded.height;
+    if (opts.mode === 'resample') {
+      const srcDpi = Math.max(50, Math.min(1200, Math.round(opts.sourceDpi || 72)));
+      const factor = targetDpi / srcDpi;
+      const maxEdge = 6000;
+      const rawW = Math.max(1, Math.round(decoded.width * factor));
+      const rawH = Math.max(1, Math.round(decoded.height * factor));
+      const clampScale = Math.max(rawW, rawH) > maxEdge ? maxEdge / Math.max(rawW, rawH) : 1;
+      outW = Math.max(1, Math.round(rawW * clampScale));
+      outH = Math.max(1, Math.round(rawH * clampScale));
+    }
+
+    const {canvas, ctx} = createCanvas(outW, outH, needsWhiteBackdrop(outFmt));
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(decoded.bitmap, 0, 0, outW, outH);
+    const encoded = await canvasToBlob(canvas, outFmt, quality);
+    const raw = new Uint8Array(await encoded.arrayBuffer());
+    const patched = outFmt === 'png' ? injectPngPhysChunk(raw, targetDpi) : injectJpegJfifDpi(raw, targetDpi);
+    const outBlob = new Blob([patched.slice()], {type: outFmt === 'png' ? 'image/png' : 'image/jpeg'});
+    return {blob: outBlob, width: outW, height: outH, format: outFmt, dpi: targetDpi};
+  } finally {
+    decoded.bitmap.close();
+  }
+}

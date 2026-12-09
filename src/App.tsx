@@ -244,6 +244,8 @@ function wheelIconForLocalTool(id: ToolId) {
       return Film;
     case 'PASSPORT_GRID':
       return Contact;
+    case 'DPI_CONVERT':
+      return Gauge;
     case 'ICON_PACK':
       return Package;
     case 'PDF_VIEWER':
@@ -2953,6 +2955,7 @@ export default function App() {
             accent: '#34D399',
             items: [
               mkLocalItem('COMPRESS', '#34D399'),
+              mkLocalItem('DPI_CONVERT', '#0EA5E9'),
               mkLocalItem('SOCIAL_FIT', '#2DD4BF'),
               mkLocalItem('COLLAGE', '#FB923C'),
               mkLocalItem('IMAGE_GRID_SPLIT', '#10B981'),

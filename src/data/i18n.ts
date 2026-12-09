@@ -502,6 +502,8 @@ const DICT: Record<string, {tr: string; en: string}> = {
   ToolGifMakeDesc: {tr: 'Seçili görselleri ayarlanabilir hızda akıcı döngülü GIF animasyonuna dönüştür.', en: 'Combine selected images into a looping animated GIF with custom FPS.'},
   ToolPassportGrid: {tr: 'Vesikalık & Baskı Dizilimi', en: 'ID Photo Print Sheet'},
   ToolPassportGridDesc: {tr: 'Tek fotoğrafı 10×15 cm veya A4 kağıdına kesim çizgili çoklu vesikalık olarak diz.', en: 'Arrange a portrait onto a 10×15 cm or A4 print sheet with cut guides.'},
+  ToolDpiConvert: {tr: 'DPI Dönüştürücü', en: 'DPI Converter'},
+  ToolDpiConvertDesc: {tr: 'Görsellerin DPI değerini (72–1200 DPI) ve baskı boyutunu dönüştür.', en: 'Convert image DPI (72–1200 DPI) and physical print size via metadata or resampling.'},
   ToolIconPack: {tr: 'İkon & Favicon Paketi (ZIP)', en: 'Favicon & App Icon Pack'},
   ToolIconPackDesc: {tr: 'Görselden çok boyutlu .ico ve 32–512 px uygulama ikon paketi oluştur.', en: 'Generate multi-size favicon.ico and 32–512 px PNG app icons in one ZIP.'},
   ToolPdfRemovePages: {tr: 'PDF Sayfa Sil', en: 'Remove PDF Pages'},
