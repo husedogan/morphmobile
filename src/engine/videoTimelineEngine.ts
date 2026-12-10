@@ -180,6 +180,14 @@ export const DEFAULT_PIP_RECT: PipOverlayRect = {
   h: 0.34,
 };
 
+export type VideoSpeedRampPreset =
+  | 'none'
+  | 'ease_in_out'
+  | 'fast_middle'
+  | 'slow_middle'
+  | 'ramp_up'
+  | 'ramp_down';
+
 export interface TimelineVideoClip {
   id: string;
   label: string;
@@ -195,6 +203,7 @@ export interface TimelineVideoClip {
   lockedSourceEnd?: number;
   timelineStart: number;
   speed: number;
+  speedRamp?: VideoSpeedRampPreset;
   reversed: boolean;
   isFreezeFrame: boolean;
   volume: number;
@@ -474,8 +483,52 @@ export function clipSourceDuration(clip: TimelineVideoClip): number {
   return Math.max(0.05, Number((clip.sourceEnd - clip.sourceStart).toFixed(4)));
 }
 
+const SPEED_RAMP_MULTIPLIERS: Record<VideoSpeedRampPreset, [number, number, number]> = {
+  none: [1, 1, 1],
+  ease_in_out: [0.65, 1.35, 0.65],
+  fast_middle: [0.75, 2.0, 0.75],
+  slow_middle: [1.5, 0.5, 1.5],
+  ramp_up: [0.55, 1.0, 1.85],
+  ramp_down: [1.85, 1.0, 0.55],
+};
+
+export function getSpeedRampProfile(
+  preset: VideoSpeedRampPreset | undefined,
+  baseSpeed: number
+): {s1: number; s2: number; s3: number; avgSpeed: number} {
+  const base = Math.min(4, Math.max(0.25, Number(baseSpeed) || 1));
+  const key: VideoSpeedRampPreset =
+    preset && preset in SPEED_RAMP_MULTIPLIERS ? preset : 'none';
+  const [m1, m2, m3] = SPEED_RAMP_MULTIPLIERS[key];
+  const s1 = Math.min(4, Math.max(0.25, base * m1));
+  const s2 = Math.min(4, Math.max(0.25, base * m2));
+  const s3 = Math.min(4, Math.max(0.25, base * m3));
+  const avgSpeed = 3 / (1 / s1 + 1 / s2 + 1 / s3);
+  return {s1, s2, s3, avgSpeed};
+}
+
+export function sampleClipSpeedAtProgress(
+  clip: Pick<TimelineVideoClip, 'speed' | 'speedRamp'>,
+  progress01: number
+): number {
+  const base = Math.min(4, Math.max(0.25, clip.speed || 1));
+  if (!clip.speedRamp || clip.speedRamp === 'none') return base;
+  const {s1, s2, s3} = getSpeedRampProfile(clip.speedRamp, base);
+  const p = Math.min(1, Math.max(0, Number.isFinite(progress01) ? progress01 : 0));
+  if (p < 0.5) {
+    const t = p * 2;
+    return Math.min(4, Math.max(0.25, s1 + (s2 - s1) * t));
+  }
+  const t = (p - 0.5) * 2;
+  return Math.min(4, Math.max(0.25, s2 + (s3 - s2) * t));
+}
+
 export function clipTimelineDuration(clip: TimelineVideoClip): number {
-  const spd = Math.min(4, Math.max(0.25, clip.speed || 1));
+  const base = Math.min(4, Math.max(0.25, clip.speed || 1));
+  const spd =
+    clip.speedRamp && clip.speedRamp !== 'none'
+      ? getSpeedRampProfile(clip.speedRamp, base).avgSpeed
+      : base;
   return Math.max(0.05, Number((clipSourceDuration(clip) / spd).toFixed(4)));
 }
 

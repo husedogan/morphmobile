@@ -410,3 +410,63 @@ export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string)
   const saved = await doc.save();
   return new Blob([saved.buffer as ArrayBuffer], {type: 'application/pdf'});
 }
+
+export interface PdfEncryptOptions {
+  userPassword: string;
+  ownerPassword?: string;
+  allowPrinting?: boolean;
+  allowCopying?: boolean;
+  allowModifying?: boolean;
+}
+
+export async function encryptPdfWithPassword(
+  file: Blob,
+  opts: PdfEncryptOptions
+): Promise<Blob> {
+  const userPassword = opts.userPassword;
+  if (!userPassword || userPassword.length === 0) {
+    throw new Error('Şifreleme için en az 1 karakter parola girilmelidir.');
+  }
+  const {PDFDocument: CantooPDFDocument} = await import('@cantoo/pdf-lib');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const doc = await CantooPDFDocument.load(bytes, {ignoreEncryption: true});
+  doc.encrypt({
+    userPassword,
+    ownerPassword: opts.ownerPassword?.trim() || userPassword,
+    algorithm: 'AES-256',
+    permissions: {
+      printing: opts.allowPrinting === false ? false : 'highResolution',
+      copying: opts.allowCopying !== false,
+      modifying: opts.allowModifying === true,
+      annotating: opts.allowModifying === true,
+      fillingForms: opts.allowModifying === true,
+      contentAccessibility: opts.allowCopying !== false,
+      documentAssembly: opts.allowModifying === true,
+    },
+  });
+  const saved = await doc.save();
+  return new Blob([new Uint8Array(saved)], {type: 'application/pdf'});
+}
+
+export async function unlockPdfWithPassword(file: Blob, password: string): Promise<Blob> {
+  const {PDFDocument: CantooPDFDocument} = await import('@cantoo/pdf-lib');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let src: Awaited<ReturnType<typeof CantooPDFDocument.load>>;
+  try {
+    src = await CantooPDFDocument.load(bytes, {password});
+  } catch {
+    throw new Error('PDF kilidi açılamadı. Parola hatalı olabilir.');
+  }
+  const cleanDoc = await CantooPDFDocument.create();
+  const title = src.getTitle();
+  const author = src.getAuthor();
+  const subject = src.getSubject();
+  if (title) cleanDoc.setTitle(title);
+  if (author) cleanDoc.setAuthor(author);
+  if (subject) cleanDoc.setSubject(subject);
+  const pageIndices = src.getPageIndices();
+  const copied = await cleanDoc.copyPages(src, pageIndices);
+  copied.forEach((p) => cleanDoc.addPage(p));
+  const saved = await cleanDoc.save();
+  return new Blob([new Uint8Array(saved)], {type: 'application/pdf'});
+}

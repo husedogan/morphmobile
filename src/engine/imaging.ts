@@ -59,22 +59,64 @@ async function decodeViaHtmlImage(file: Blob, maxDim?: number): Promise<ImageBit
   }
 }
 
+async function isHeicBlob(file: Blob): Promise<boolean> {
+  const mime = (file.type || '').toLowerCase();
+  if (mime.includes('heic') || mime.includes('heif')) return true;
+  if ('name' in file && typeof (file as File).name === 'string' && /\.hei[cf]$/i.test((file as File).name)) {
+    return true;
+  }
+  try {
+    if (file.size >= 12) {
+      const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+      const box = String.fromCharCode(head[4], head[5], head[6], head[7]);
+      if (box === 'ftyp') {
+        const brand = String.fromCharCode(head[8], head[9], head[10], head[11]).toLowerCase();
+        if (['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1', 'heim', 'heis'].includes(brand)) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // Ignore header probe errors
+  }
+  return false;
+}
+
+async function convertHeicIfNeeded(file: Blob): Promise<Blob> {
+  if (!(await isHeicBlob(file))) return file;
+  const mod = await import('heic2any');
+  const heic2anyFn = (mod.default ?? mod) as (opts: {
+    blob: Blob;
+    toType?: string;
+    quality?: number;
+  }) => Promise<Blob | Blob[]>;
+  const result = await heic2anyFn({
+    blob: file,
+    toType: 'image/jpeg',
+    quality: 0.94,
+  });
+  return Array.isArray(result) ? result[0] : result;
+}
+
 export async function decodeImage(file: Blob, maxDim?: number): Promise<DecodedImage> {
+  const sourceBlob = await convertHeicIfNeeded(file);
   const isSvg =
-    file.type === 'image/svg+xml' ||
-    ('name' in file && typeof (file as File).name === 'string' && /\.svg$/i.test((file as File).name));
+    sourceBlob.type === 'image/svg+xml' ||
+    ('name' in sourceBlob &&
+      typeof (sourceBlob as File).name === 'string' &&
+      /\.svg$/i.test((sourceBlob as File).name));
 
   let bitmap: ImageBitmap;
   if (isSvg) {
-    bitmap = await decodeViaHtmlImage(file, maxDim);
+    bitmap = await decodeViaHtmlImage(sourceBlob, maxDim);
   } else {
     try {
-      bitmap = await createImageBitmap(file, {imageOrientation: 'from-image'});
+      bitmap = await createImageBitmap(sourceBlob, {imageOrientation: 'from-image'});
     } catch {
       try {
-        bitmap = await createImageBitmap(file);
+        bitmap = await createImageBitmap(sourceBlob);
       } catch {
-        bitmap = await decodeViaHtmlImage(file, maxDim);
+        bitmap = await decodeViaHtmlImage(sourceBlob, maxDim);
       }
     }
   }
@@ -327,16 +369,49 @@ export async function editImageBlob(
   }
 }
 
+export function computeStraightenScale(width: number, height: number, angleDeg: number): number {
+  const absDeg = Math.min(45, Math.abs(angleDeg || 0));
+  if (absDeg < 0.05 || width <= 0 || height <= 0) return 1;
+  const rad = (absDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const scaleX = cos + (height / width) * sin;
+  const scaleY = cos + (width / height) * sin;
+  return Math.max(1, scaleX, scaleY);
+}
+
 export async function cropImageBlob(
   file: Blob,
   ext: string,
-  rect: {left: number; top: number; right: number; bottom: number},
+  rect: {left: number; top: number; right: number; bottom: number; angleDeg?: number},
   quality = 92
 ): Promise<{blob: Blob; format: string}> {
   const rawFmt = ENCODABLE_IMAGE_FORMATS.includes(ext.toLowerCase()) ? normalizeImageFormat(ext) : 'jpg';
   const format = ['ico', 'svg'].includes(rawFmt) ? 'png' : rawFmt;
   const decoded = await decodeImage(file);
   try {
+    const angleDeg =
+      typeof rect.angleDeg === 'number' && Number.isFinite(rect.angleDeg)
+        ? Math.max(-45, Math.min(45, rect.angleDeg))
+        : 0;
+
+    let drawSource: ImageBitmap | HTMLCanvasElement = decoded.bitmap;
+    if (Math.abs(angleDeg) >= 0.05) {
+      const {canvas: rotCanvas, ctx: rotCtx} = createCanvas(
+        decoded.width,
+        decoded.height,
+        needsWhiteBackdrop(format)
+      );
+      const scale = computeStraightenScale(decoded.width, decoded.height, angleDeg);
+      rotCtx.save();
+      rotCtx.translate(decoded.width / 2, decoded.height / 2);
+      rotCtx.rotate((angleDeg * Math.PI) / 180);
+      rotCtx.scale(scale, scale);
+      rotCtx.drawImage(decoded.bitmap, -decoded.width / 2, -decoded.height / 2, decoded.width, decoded.height);
+      rotCtx.restore();
+      drawSource = rotCanvas;
+    }
+
     const sx = Math.max(0, Math.min(decoded.width - 1, Math.round(rect.left * decoded.width)));
     const sy = Math.max(0, Math.min(decoded.height - 1, Math.round(rect.top * decoded.height)));
     const ex = Math.max(sx + 1, Math.min(decoded.width, Math.round(rect.right * decoded.width)));
@@ -345,7 +420,7 @@ export async function cropImageBlob(
     const sh = ey - sy;
 
     const {canvas, ctx} = createCanvas(sw, sh, needsWhiteBackdrop(format));
-    ctx.drawImage(decoded.bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
+    ctx.drawImage(drawSource, sx, sy, sw, sh, 0, 0, sw, sh);
     return {blob: await canvasToBlob(canvas, format, quality), format};
   } finally {
     decoded.bitmap.close();

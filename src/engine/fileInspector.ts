@@ -279,10 +279,19 @@ export function computeBatchRenamedNames(
   });
 }
 
+export function normalizeSha256Input(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^sha-?256\s*[:=]\s*/i, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+
 export async function generateFileHashReportBlob(
   files: PickedFile[],
   format: 'txt' | 'json',
-  onProgress?: (ratio: number, step: string) => void
+  onProgress?: (ratio: number, step: string) => void,
+  expectedSha256?: string
 ): Promise<{name: string; blob: Blob}> {
   const records: InspectedFileInfo[] = [];
   for (let i = 0; i < files.length; i++) {
@@ -290,6 +299,8 @@ export async function generateFileHashReportBlob(
     records.push(await inspectPickedFile(files[i]));
   }
   const base = files[0]?.baseName || 'morph';
+  const normalizedExpected = expectedSha256 ? normalizeSha256Input(expectedSha256) : '';
+  const hasValidExpected = /^[0-9a-f]{64}$/.test(normalizedExpected);
 
   if (format === 'json') {
     const payload = {
@@ -297,7 +308,17 @@ export async function generateFileHashReportBlob(
       generatedAt: new Date().toISOString(),
       fileCount: records.length,
       totalBytes: records.reduce((s, r) => s + r.exactBytes, 0),
-      files: records,
+      ...(hasValidExpected ? {expectedSha256: normalizedExpected} : {}),
+      files: records.map((rec) =>
+        hasValidExpected
+          ? {
+              ...rec,
+              verifiedMatch: /^[0-9a-f]{64}$/i.test(rec.sha256)
+                ? rec.sha256.toLowerCase() === normalizedExpected
+                : null,
+            }
+          : rec
+      ),
     };
     return {
       name: `${base}-sha256-report.json`,
@@ -309,6 +330,7 @@ export async function generateFileHashReportBlob(
     'MORPH · DOSYA KİMLİĞİ VE BÜTÜNLÜK DOĞRULAMA RAPORU (SHA-256)',
     `Tarih: ${new Date().toISOString()}`,
     `Toplam Dosya: ${records.length}`,
+    ...(hasValidExpected ? [`Beklenen SHA-256: ${normalizedExpected}`] : []),
     '====================================================================',
     '',
   ];
@@ -320,6 +342,15 @@ export async function generateFileHashReportBlob(
     lines.push(`   Detay     : ${rec.details}`);
     lines.push(`   SHA-256   : ${rec.sha256}`);
     lines.push(`   SHA-1     : ${rec.sha1}`);
+    if (hasValidExpected) {
+      const validHash = /^[0-9a-f]{64}$/i.test(rec.sha256);
+      const status = !validHash
+        ? 'KONTROL EDİLEMEDİ'
+        : rec.sha256.toLowerCase() === normalizedExpected
+          ? 'EŞLEŞTİ (DOĞRULANDI)'
+          : 'UYUŞMADI';
+      lines.push(`   Doğrulama : ${status}`);
+    }
     lines.push('');
   });
 

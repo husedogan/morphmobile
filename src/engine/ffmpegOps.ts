@@ -4,7 +4,13 @@ import {PickedFile, mimeFromExt} from '../data/models';
 import {getAudioClipBlob} from './audioEngine';
 import {PRIMARY_MEDIA_ID, getMediaAssetBlob} from './mediaLibraryEngine';
 import {hasNativeFfmpeg, runNativeFfmpeg} from './nativeBridge';
-import {ASPECT_RATIO_VALUES, EXPORT_RESOLUTION_SHORT_EDGE, applyResolutionCap} from './videoTimelineEngine';
+import {
+  ASPECT_RATIO_VALUES,
+  EXPORT_RESOLUTION_SHORT_EDGE,
+  VideoSpeedRampPreset,
+  applyResolutionCap,
+  getSpeedRampProfile,
+} from './videoTimelineEngine';
 
 let ffmpegInstance: FFmpeg | null = null;
 let ffmpegLoading: Promise<FFmpeg> | null = null;
@@ -1006,6 +1012,20 @@ async function runLocalFfmpegToolInternal(
     const canvasPosY = Math.min(55, Math.max(-55, Number(options.canvasPosY) || 0));
     const visualFx = (options.visualFx || 'none').toLowerCase();
     const visualFxIntensity = Math.min(100, Math.max(10, Number(options.visualFxIntensity) || 75));
+    const motionBlurPct = Math.min(100, Math.max(0, Number(options.motionBlur) || 0));
+    const validRampPresets = new Set<VideoSpeedRampPreset>([
+      'none',
+      'ease_in_out',
+      'fast_middle',
+      'slow_middle',
+      'ramp_up',
+      'ramp_down',
+    ]);
+    const parseSpeedRamp = (raw: unknown): VideoSpeedRampPreset => {
+      const s = String(raw || 'none').toLowerCase() as VideoSpeedRampPreset;
+      return validRampPresets.has(s) ? s : 'none';
+    };
+    const defaultSpeedRamp = parseSpeedRamp(options.speedRamp);
     const stabilization = options.stabilization === '1';
     const preferredCodec = (options.codec || 'h264').toLowerCase();
     const eqBassDb = Math.min(12, Math.max(-12, Number(options.eqBass) || 0));
@@ -1365,7 +1385,8 @@ async function runLocalFfmpegToolInternal(
         clipOpacityOverride?: number,
         clipKeyframes?: ParsedClipKeyframe[],
         forceFps?: number,
-        skipChromaKey = false
+        skipChromaKey = false,
+        clipSpeedRamp: VideoSpeedRampPreset = 'none'
       ): {complex: string; outPad: string} => {
         const effSpeed = clipSpeedOverride ?? speed;
         const effFadeIn = clipFadeInOverride ?? videoFadeSec;
@@ -1526,13 +1547,45 @@ async function runLocalFfmpegToolInternal(
 
         if (mode !== 'snapshot') {
           const post: string[] = [];
-          if (Math.abs(effSpeed - 1) > 0.01) {
+          const useRamp = clipSpeedRamp !== 'none' && clipDurationSec >= 0.45;
+          let effDurSpeed = effSpeed;
+          if (useRamp) {
+            const {s1, s2, s3, avgSpeed} = getSpeedRampProfile(clipSpeedRamp, effSpeed);
+            effDurSpeed = avgSpeed;
+            const t1 = Number((clipDurationSec / 3).toFixed(3));
+            const t2 = Number(((clipDurationSec * 2) / 3).toFixed(3));
+            lines.push(`[${curPad}]split=3[sr1][sr2][sr3]`);
+            lines.push(
+              `[sr1]trim=start=0:end=${t1},setpts=(PTS-STARTPTS)*${(1 / s1).toFixed(4)}[sro1]`
+            );
+            lines.push(
+              `[sr2]trim=start=${t1}:end=${t2},setpts=(PTS-STARTPTS)*${(1 / s2).toFixed(4)}[sro2]`
+            );
+            lines.push(
+              `[sr3]trim=start=${t2},setpts=(PTS-STARTPTS)*${(1 / s3).toFixed(4)}[sro3]`
+            );
+            lines.push('[sro1][sro2][sro3]concat=n=3:v=1:a=0[srcomp]');
+            curPad = 'srcomp';
+          } else if (Math.abs(effSpeed - 1) > 0.01) {
             post.push(`setpts=${(1 / effSpeed).toFixed(3)}*PTS`);
           }
           if (mode === 'reverse') {
             post.push('reverse');
           }
-          const effDur = (clipDurationSec > 0 ? clipDurationSec : 5) / effSpeed;
+          if (motionBlurPct >= 8) {
+            const mbFrames =
+              motionBlurPct >= 75 ? 5 : motionBlurPct >= 45 ? 4 : motionBlurPct >= 20 ? 3 : 2;
+            const mbWeights =
+              mbFrames === 5
+                ? '1 0.75 0.5 0.3 0.15'
+                : mbFrames === 4
+                  ? '1 0.7 0.45 0.2'
+                  : mbFrames === 3
+                    ? '1 0.65 0.35'
+                    : '1 0.6';
+            post.push(`tmix=frames=${mbFrames}:weights='${mbWeights}'`);
+          }
+          const effDur = (clipDurationSec > 0 ? clipDurationSec : 5) / effDurSpeed;
           if (effFadeIn > 0.05) {
             const dIn = Math.min(effFadeIn, Math.max(0.15, effDur * 0.45));
             post.push(`fade=t=in:st=0:d=${dIn.toFixed(2)}`);
@@ -2333,6 +2386,7 @@ async function runLocalFfmpegToolInternal(
         sourceEnd: number;
         timelineStart: number;
         speed: number;
+        speedRamp: VideoSpeedRampPreset;
         reversed: boolean;
         muted: boolean;
         volume: number;
@@ -2416,6 +2470,7 @@ async function runLocalFfmpegToolInternal(
                   sourceEnd: Math.max(0.1, Number(c.sourceEnd) || totalDur),
                   timelineStart: Math.max(0, Number(c.timelineStart) || 0),
                   speed: Math.min(4, Math.max(0.25, Number(c.speed) || speed)),
+                  speedRamp: parseSpeedRamp(c.speedRamp),
                   reversed: Boolean(c.reversed) || isReverse,
                   muted: Boolean(c.muted) || Boolean(c.audioDetached) || mute,
                   volume: Number.isFinite(Number(c.volume)) ? Number(c.volume) : volumePct,
@@ -2445,7 +2500,11 @@ async function runLocalFfmpegToolInternal(
               );
               const segSpan = (s: ParsedSeg) => {
                 const dur = Math.max(0.08, s.sourceEnd - s.sourceStart);
-                const tDur = s.isFreezeFrame ? dur : dur / s.speed;
+                const effSpd =
+                  s.speedRamp !== 'none'
+                    ? getSpeedRampProfile(s.speedRamp, s.speed).avgSpeed
+                    : s.speed;
+                const tDur = s.isFreezeFrame ? dur : dur / effSpd;
                 return {start: s.timelineStart, end: s.timelineStart + tDur};
               };
               for (const seg of byTrackThenTime) {
@@ -2636,7 +2695,11 @@ async function runLocalFfmpegToolInternal(
               hasAudio: info.hasAudio,
             };
             const segDur = Math.max(0.08, Number((seg.sourceEnd - seg.sourceStart).toFixed(3)));
-            const segTimelineDur = segDur / seg.speed;
+            const segEffSpeed =
+              !seg.isFreezeFrame && seg.speedRamp !== 'none'
+                ? getSpeedRampProfile(seg.speedRamp, seg.speed).avgSpeed
+                : seg.speed;
+            const segTimelineDur = seg.isFreezeFrame ? segDur : segDur / segEffSpeed;
 
             // Preserve real timeline gaps with matching black video (+ silent audio when needed)
             const gapDur = Number((seg.timelineStart - timelineCursor).toFixed(3));
@@ -2740,7 +2803,8 @@ async function runLocalFfmpegToolInternal(
               seg.opacity,
               seg.keyframes,
               effFps,
-              hasV2Overlays
+              hasV2Overlays,
+              seg.isFreezeFrame ? 'none' : seg.speedRamp
             );
             const complex = seg.isFreezeFrame
               ? `${baseComplex};[${baseOutPad}]trim=duration=0.1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${segTimelineDur.toFixed(3)},trim=duration=${segTimelineDur.toFixed(3)},fps=${effFps}[vfrz]`
@@ -2759,7 +2823,7 @@ async function runLocalFfmpegToolInternal(
                   segDur,
                   seg.reversed,
                   seg.volume,
-                  seg.speed,
+                  segEffSpeed,
                   effFadeIn,
                   seg.fadeOutSec,
                   willMixExternalAudio
@@ -3061,6 +3125,12 @@ async function runLocalFfmpegToolInternal(
             ? Math.round((volumePct / 100) * singleClipVol)
             : volumePct;
           const singleClipSpeed = primaryClipMeta?.speed;
+          const singleClipSpeedRamp: VideoSpeedRampPreset =
+            primaryClipMeta?.speedRamp ?? defaultSpeedRamp;
+          const singleClipAudioSpeed =
+            singleClipSpeedRamp !== 'none'
+              ? getSpeedRampProfile(singleClipSpeedRamp, singleClipSpeed ?? speed).avgSpeed
+              : singleClipSpeed;
           const singleClipFadeIn = primaryClipMeta?.fadeInSec;
           const singleClipFadeOut = primaryClipMeta?.fadeOutSec;
           const keepAudio =
@@ -3085,14 +3155,17 @@ async function runLocalFfmpegToolInternal(
               singleClipFadeIn,
               singleClipFadeOut,
               primaryClipMeta?.opacity,
-              primaryClipMeta?.keyframes
+              primaryClipMeta?.keyframes,
+              undefined,
+              false,
+              singleClipSpeedRamp
             );
             const segAf = keepAudio
               ? buildAudioChain(
                   effectiveClipDur,
                   singleClipReversed,
                   effectiveSingleVol,
-                  singleClipSpeed,
+                  singleClipAudioSpeed,
                   singleClipFadeIn,
                   singleClipFadeOut,
                   willMixExternalAudio
@@ -3146,14 +3219,17 @@ async function runLocalFfmpegToolInternal(
               singleClipFadeIn,
               singleClipFadeOut,
               primaryClipMeta?.opacity,
-              primaryClipMeta?.keyframes
+              primaryClipMeta?.keyframes,
+              undefined,
+              false,
+              singleClipSpeedRamp
             );
             const afList = keepAudio
               ? buildAudioChain(
                   effectiveClipDur,
                   singleClipReversed,
                   effectiveSingleVol,
-                  singleClipSpeed,
+                  singleClipAudioSpeed,
                   singleClipFadeIn,
                   singleClipFadeOut,
                   willMixExternalAudio

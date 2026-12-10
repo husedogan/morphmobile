@@ -107,6 +107,10 @@ export interface AudioStudioOptions {
   effectQueue?: AudioEffectQueueItem[];
   /** 0 to 100 denoise intensity (high-pass rumble filter + spectral noise gate) */
   denoiseStrength: number;
+  /** Optional pitch shift in semitones (-12 to +12) */
+  pitchSemitones?: number;
+  /** Optional tempo multiplier (0.5 to 2.0) */
+  tempoRate?: number;
   /** Enable studio dynamics compressor */
   compressorEnabled: boolean;
   /** Normalize peak output to -1 dBFS or target integrated LUFS */
@@ -608,6 +612,13 @@ export async function processAudioStudio(
     working = stripSilenceFromBuffer(working, silences);
   }
 
+  // Optional Pitch & Tempo offline DSP (Hann-windowed OLA time-stretch + linear pitch resample)
+  const reqPitch = Number(opts.pitchSemitones) || 0;
+  const reqTempo = Number(opts.tempoRate) || 1;
+  if (Math.abs(reqPitch) >= 0.05 || Math.abs(reqTempo - 1) >= 0.01) {
+    working = applyPitchAndTempo(working, reqPitch, reqTempo);
+  }
+
   const activeEffects = (opts.effectQueue ?? []).filter((e) => e.enabled && e.intensity > 0);
   const hasSubtleEcho = activeEffects.some((e) => e.id === 'subtle_echo');
   const nrLiteEffect = activeEffects.find((e) => e.id === 'noise_reduction_lite');
@@ -1018,3 +1029,183 @@ export async function writeId3Tags(blob: Blob, tags: Id3Tags): Promise<Blob> {
     type: blob.type || 'audio/mpeg',
   });
 }
+
+/**
+ * Offline Hann-windowed OLA (Overlap-Add) time-scale + linear pitch-shift processor.
+ * Runs 100% locally in Web/Capacitor with zero external runtime dependencies.
+ */
+export function applyPitchAndTempo(
+  buffer: AudioBuffer,
+  pitchSemitones: number,
+  tempoRate: number
+): AudioBuffer {
+  const semi = Math.max(-12, Math.min(12, Number(pitchSemitones) || 0));
+  const tempo = Math.max(0.5, Math.min(2.0, Number(tempoRate) || 1));
+  if (Math.abs(semi) < 0.05 && Math.abs(tempo - 1) < 0.01) return buffer;
+
+  const sr = buffer.sampleRate;
+  const numCh = buffer.numberOfChannels;
+  const inLen = buffer.length;
+  const pitchFactor = Math.pow(2, semi / 12);
+
+  // Step 1: Time-stretch by (pitchFactor / tempo) without shifting pitch
+  const stretchRatio = pitchFactor / tempo;
+  const needStretch = Math.abs(stretchRatio - 1) >= 0.01;
+  const stretchedLen = needStretch ? Math.max(128, Math.round(inLen * stretchRatio)) : inLen;
+
+  const stretchedChannels: Float32Array[] = [];
+  if (!needStretch) {
+    for (let c = 0; c < numCh; c++) {
+      stretchedChannels.push(buffer.getChannelData(c));
+    }
+  } else {
+    const frameSize = Math.min(
+      Math.max(256, Math.round(sr * 0.04) & ~1),
+      Math.max(256, inLen)
+    );
+    const hopOut = Math.max(64, frameSize >> 1);
+    const hopIn = Math.max(8, hopOut / stretchRatio);
+    const win = new Float32Array(frameSize);
+    for (let i = 0; i < frameSize; i++) {
+      win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (frameSize - 1)));
+    }
+
+    for (let c = 0; c < numCh; c++) {
+      const src = buffer.getChannelData(c);
+      const out = new Float32Array(stretchedLen);
+      const norm = new Float32Array(stretchedLen);
+
+      let outPos = 0;
+      let inPosF = 0;
+      while (outPos < stretchedLen) {
+        const inPos = Math.floor(inPosF);
+        if (inPos >= inLen) break;
+        const limit = Math.min(frameSize, stretchedLen - outPos, inLen - inPos);
+        for (let i = 0; i < limit; i++) {
+          const w = win[i];
+          out[outPos + i] += src[inPos + i] * w;
+          norm[outPos + i] += w;
+        }
+        outPos += hopOut;
+        inPosF += hopIn;
+      }
+
+      for (let i = 0; i < stretchedLen; i++) {
+        if (norm[i] > 1e-4) {
+          out[i] /= norm[i];
+        }
+      }
+      stretchedChannels.push(out);
+    }
+  }
+
+  // Step 2: Linear resample by pitchFactor to shift pitch and restore exact target tempo
+  const needResample = Math.abs(pitchFactor - 1) >= 0.002;
+  const finalLen = needResample ? Math.max(64, Math.round(stretchedLen / pitchFactor)) : stretchedLen;
+  const result = new AudioBuffer({length: finalLen, numberOfChannels: numCh, sampleRate: sr});
+
+  for (let c = 0; c < numCh; c++) {
+    const src = stretchedChannels[c];
+    const dst = result.getChannelData(c);
+    if (!needResample) {
+      dst.set(src.subarray(0, finalLen));
+    } else {
+      const lastIdx = src.length - 1;
+      for (let i = 0; i < finalLen; i++) {
+        const pos = i * pitchFactor;
+        const idx = Math.floor(pos);
+        if (idx >= lastIdx) {
+          dst[i] = src[lastIdx] ?? 0;
+        } else {
+          const frac = pos - idx;
+          dst[i] = src[idx] + (src[idx + 1] - src[idx]) * frac;
+        }
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Merges two AudioBuffers either end-to-end ('append') or overlaid ('mix')
+ * with automatic sample-rate resampling and clipping protection.
+ */
+export function mergeOrMixAudioBuffers(
+  primary: AudioBuffer,
+  secondary: AudioBuffer,
+  mode: 'append' | 'mix',
+  secondaryGain = 0.85
+): AudioBuffer {
+  const sr = primary.sampleRate;
+  const numCh = Math.max(primary.numberOfChannels, secondary.numberOfChannels);
+  const gain2 = Math.max(0, Math.min(2, Number(secondaryGain) || 0.85));
+
+  const srRatio = secondary.sampleRate / sr;
+  const secResampledLen =
+    Math.abs(srRatio - 1) < 0.001
+      ? secondary.length
+      : Math.max(1, Math.round(secondary.length / srRatio));
+
+  const getResampledSecChannel = (ch: number): Float32Array => {
+    const src = secondary.getChannelData(Math.min(ch, secondary.numberOfChannels - 1));
+    if (Math.abs(srRatio - 1) < 0.001) return src;
+    const out = new Float32Array(secResampledLen);
+    const last = src.length - 1;
+    for (let i = 0; i < secResampledLen; i++) {
+      const pos = i * srRatio;
+      const idx = Math.floor(pos);
+      if (idx >= last) {
+        out[i] = src[last] ?? 0;
+      } else {
+        const frac = pos - idx;
+        out[i] = src[idx] + (src[idx + 1] - src[idx]) * frac;
+      }
+    }
+    return out;
+  };
+
+  if (mode === 'append') {
+    const totalLen = primary.length + secResampledLen;
+    const out = new AudioBuffer({length: totalLen, numberOfChannels: numCh, sampleRate: sr});
+    for (let c = 0; c < numCh; c++) {
+      const pCh = primary.getChannelData(Math.min(c, primary.numberOfChannels - 1));
+      const sCh = getResampledSecChannel(c);
+      const dst = out.getChannelData(c);
+      dst.set(pCh, 0);
+      for (let i = 0; i < sCh.length; i++) {
+        dst[primary.length + i] = Math.max(-1, Math.min(1, sCh[i] * gain2));
+      }
+    }
+    return out;
+  }
+
+  // Overlay Mix with gentle peak protection
+  const totalLen = Math.max(primary.length, secResampledLen);
+  const out = new AudioBuffer({length: totalLen, numberOfChannels: numCh, sampleRate: sr});
+  let maxAbs = 0;
+  for (let c = 0; c < numCh; c++) {
+    const pCh = primary.getChannelData(Math.min(c, primary.numberOfChannels - 1));
+    const sCh = getResampledSecChannel(c);
+    const dst = out.getChannelData(c);
+    for (let i = 0; i < totalLen; i++) {
+      const a = i < pCh.length ? pCh[i] : 0;
+      const b = i < sCh.length ? sCh[i] * gain2 : 0;
+      const v = a + b;
+      dst[i] = v;
+      const absV = Math.abs(v);
+      if (absV > maxAbs) maxAbs = absV;
+    }
+  }
+  if (maxAbs > 0.98) {
+    const scale = 0.96 / maxAbs;
+    for (let c = 0; c < numCh; c++) {
+      const dst = out.getChannelData(c);
+      for (let i = 0; i < totalLen; i++) {
+        dst[i] *= scale;
+      }
+    }
+  }
+  return out;
+}
+

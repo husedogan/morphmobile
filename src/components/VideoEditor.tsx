@@ -82,6 +82,7 @@ import {
   TimelineAudioClip,
   TimelineTextClip,
   TimelineVideoClip,
+  VideoSpeedRampPreset,
   WatermarkSettings,
   audioClipTimelineDuration,
   autoCutSilenceIntervals,
@@ -118,6 +119,7 @@ import {
   parseSrtSubtitles,
   relabelTrackClips,
   reorderClipByStep,
+  sampleClipSpeedAtProgress,
   resolveOutputDimensions,
   EXPORT_RESOLUTION_SHORT_EDGE,
   setVideoClipLayerMode,
@@ -612,11 +614,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   useLayoutEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
-    const prevWasLight = !root.classList.contains('dark');
-    const prevInlineBg = root.style.backgroundColor;
-    const prevColorScheme = root.style.colorScheme;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    const prevThemeColor = metaTheme?.getAttribute('content') ?? null;
 
     root.classList.add('morph-studio-active');
     root.style.backgroundColor = '#08080A';
@@ -632,14 +630,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
     return () => {
       root.classList.remove('morph-studio-active');
-      root.style.backgroundColor = prevInlineBg;
-      root.style.colorScheme = prevColorScheme;
-      if (metaTheme && prevThemeColor !== null) {
-        metaTheme.setAttribute('content', prevThemeColor);
+      const currentIsLight = !root.classList.contains('dark');
+      const currentPaper = root.style.getPropertyValue('--paper').trim() || (currentIsLight ? '#EDEFF3' : '#101722');
+      root.style.backgroundColor = currentPaper;
+      root.style.colorScheme = currentIsLight ? 'light' : 'dark';
+      if (metaTheme) {
+        metaTheme.setAttribute('content', currentPaper);
       }
       try {
-        if (Capacitor.isNativePlatform() && prevWasLight) {
-          SystemBars.setStyle({style: SystemBarsStyle.Light}).catch(() => {});
+        if (Capacitor.isNativePlatform()) {
+          SystemBars.setStyle({
+            style: currentIsLight ? SystemBarsStyle.Light : SystemBarsStyle.Dark,
+          }).catch(() => {});
         }
       } catch {
         // Ignore on web
@@ -2426,7 +2428,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             // Ignore
           }
         }
-        v.playbackRate = Math.min(4, Math.max(0.25, mapped.clip.speed));
+        const cDur = Math.max(0.05, clipTimelineDuration(mapped.clip));
+        const cProg = Math.min(1, Math.max(0, (clamped - mapped.clip.timelineStart) / cDur));
+        v.playbackRate = Math.min(
+          4,
+          Math.max(0.25, sampleClipSpeedAtProgress(mapped.clip, cProg))
+        );
       }
     },
     [totalTimelineDur, project.fps, project.videoClips, duration, activeTimelineClip, isPlaying]
@@ -2437,7 +2444,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const v = videoRef.current;
     if (!v) return;
     const clip = activeTimelineClip || selectedClip;
-    const effSpeed = clip ? clip.speed : 1;
+    const effSpeed = clip
+      ? sampleClipSpeedAtProgress(
+          clip,
+          Math.min(1, Math.max(0, (playhead - clip.timelineStart) / Math.max(0.05, clipTimelineDuration(clip))))
+        )
+      : 1;
     const clipTrackVisible =
       clip && getClipAudioTrackRow(clip) >= 1 ? trackVisibility.a2 : trackVisibility.a1;
     const effMuted = project.masterMuted || !clipTrackVisible || (clip ? clip.muted : false);
@@ -6860,6 +6872,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       gain: String(g.gain ?? 0),
       visualFx: vfx.visualFx ?? 'none',
       visualFxIntensity: String(vfx.visualFxIntensity ?? 75),
+      motionBlur: String(vfx.motionBlur ?? 0),
       maskShape: vfx.maskShape ?? 'none',
       stabilization: vfx.stabilization ? '1' : '0',
       chromaKeyEnabled: vfx.chromaKeyEnabled ? '1' : '0',
@@ -6875,6 +6888,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       audioCompressor: dsp.compressor ? '1' : '0',
       audioLimiter: dsp.limiter ? '1' : '0',
       speed: String(firstClip?.speed ?? 1),
+      speedRamp: String(firstClip?.speedRamp ?? 'none'),
       effect: project.effectMode,
       loopCount: String(project.loopCount),
       videoFadeSec: String(firstClip?.fadeInSec ?? 0),
@@ -7779,7 +7793,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 return (
                   <div className="space-y-2">
                     {activeExtAudio && (
-                      <div className="flex items-center justify-between rounded-lg border border-sky-400/25 bg-sky-500/10 px-2.5 py-1 text-[10.5px] font-bold text-sky-300">
+                      <div className="flex items-center justify-between rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 py-1 text-[10.5px] font-bold text-[var(--accent-text)]">
                         <span className="truncate">
                           {tr('Düzenlenen Ses Kartı:', 'Editing Audio Clip:')} A
                           {(activeExtAudio.trackRow ?? 1) + 1} · {activeExtAudio.label}
@@ -9437,6 +9451,90 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     {s}×
                   </button>
                 ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[var(--ink)]">
+                  {tr('Hız Eğrisi (Speed Ramp)', 'Speed Ramp Curve')}
+                </span>
+                <span className="font-mono-num text-[11px] font-semibold text-[var(--muted)]">
+                  {selectedClip?.speedRamp && selectedClip.speedRamp !== 'none'
+                    ? tr('Aktif', 'Active')
+                    : tr('Sabit', 'Linear')}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    {id: 'none', label: tr('Sabit', 'Linear')},
+                    {id: 'ease_in_out', label: tr('Yumuşak', 'Ease In/Out')},
+                    {id: 'fast_middle', label: tr('Orta Hızlı', 'Fast Mid')},
+                    {id: 'slow_middle', label: tr('Orta Yavaş', 'Slow Mid')},
+                    {id: 'ramp_up', label: tr('Hızlan', 'Ramp Up')},
+                    {id: 'ramp_down', label: tr('Yavaşla', 'Ramp Down')},
+                  ] as {id: VideoSpeedRampPreset; label: string}[]
+                ).map((preset) => {
+                  const active = (selectedClip?.speedRamp ?? 'none') === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        if (!selectedClip) return;
+                        if (selectedClip.isFreezeFrame) {
+                          notifyStatus(
+                            tr(
+                              'Dondurulmuş kareye hız eğrisi uygulanamaz.',
+                              'Speed ramp cannot be applied to freeze frames.'
+                            )
+                          );
+                          return;
+                        }
+                        commitProject((prev) => {
+                          const target = prev.videoClips.find((c) => c.id === selectedClip.id);
+                          if (!target || target.isFreezeFrame) return prev;
+                          const oldDur = clipTimelineDuration(target);
+                          const updatedTarget = {...target, speedRamp: preset.id};
+                          const newDur = clipTimelineDuration(updatedTarget);
+                          const deltaDur = newDur - oldDur;
+                          const targetTrack = getClipTrackIndex(target);
+                          const targetEnd = target.timelineStart + oldDur;
+                          const isTargetPip = isClipPipOverlay(target);
+                          return {
+                            ...prev,
+                            videoClips: prev.videoClips.map((c) => {
+                              if (c.id === target.id) return updatedTarget;
+                              if (Math.abs(deltaDur) <= 0.001) return c;
+                              const sameLaneOrSharedMain = isTargetPip
+                                ? getClipTrackIndex(c) === targetTrack
+                                : !isClipPipOverlay(c) &&
+                                  (!prev.allowVideoLayerOverlap || getClipTrackIndex(c) === targetTrack);
+                              if (sameLaneOrSharedMain && c.timelineStart >= targetEnd - 0.05) {
+                                return {
+                                  ...c,
+                                  timelineStart: Math.max(
+                                    0,
+                                    snapToFrame(c.timelineStart + deltaDur, prev.fps)
+                                  ),
+                                };
+                              }
+                              return c;
+                            }),
+                          };
+                        });
+                      }}
+                      className={`min-h-[42px] rounded-lg border px-2 py-1.5 text-[11px] font-bold transition-colors break-normal ${
+                        active
+                          ? 'morph-accent-solid border-transparent'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

@@ -547,7 +547,7 @@ export const MediaRangeTrimmer: React.FC<MediaRangeTrimmerProps> = ({
               onClick={() => setBleepCompareMode('result')}
               className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors whitespace-nowrap ${
                 bleepCompareMode === 'result'
-                  ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs'
+                  ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-xs'
                   : 'text-[var(--muted)] hover:text-[var(--ink)]'
               }`}
             >
@@ -583,7 +583,7 @@ export const MediaRangeTrimmer: React.FC<MediaRangeTrimmerProps> = ({
               onClick={() => setActiveIdx(idx)}
               className={`min-h-[36px] shrink-0 rounded-lg px-3 py-1 text-[11px] font-semibold transition-colors ${
                 idx === safeIdx
-                  ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs'
+                  ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-xs'
                   : 'text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]'
               }`}
             >
@@ -794,7 +794,7 @@ export const MediaRangeTrimmer: React.FC<MediaRangeTrimmerProps> = ({
                   >
                     <span className="absolute inset-y-0 w-[2.5px] rounded-full bg-[var(--accent)] shadow-[0_0_12px_var(--accent)]" />
                     <span
-                      className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 border-[var(--surface)] bg-[var(--accent)] text-[var(--accent-ink)] shadow-md transition-transform ${
+                      className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 border-[var(--surface)] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-md transition-transform ${
                         activeDrag === 'split' ? 'scale-110' : 'hover:scale-105'
                       }`}
                     >

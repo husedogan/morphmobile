@@ -1,8 +1,9 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Capacitor} from '@capacitor/core';
-import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, Eye, FolderDown, FolderOpen, Music, Share2, Sparkles, X} from 'lucide-react';
+import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, Eye, FileArchive, FolderDown, FolderOpen, Loader2, Music, Share2, Sparkles, X} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
-import {ExportItem, ExportResult, detectFileKind, formatBytes} from '../data/models';
+import {ExportItem, ExportResult, createId, detectFileKind, formatBytes} from '../data/models';
+import {createZipArchive} from '../engine/archiveOps';
 import {MorphEnginesNative} from '../engine/morphEnginesBridge';
 import {isNativeApp} from '../engine/nativeBridge';
 import {FileThumb} from './FileThumb';
@@ -41,8 +42,52 @@ export const ResultView: React.FC<ResultViewProps> = ({
   const [visibleCount, setVisibleCount] = useState(24);
   const [previewItem, setPreviewItem] = useState<{item: ExportItem; url: string} | null>(null);
   const [previewVideoError, setPreviewVideoError] = useState(false);
+  const [zippingAll, setZippingAll] = useState(false);
   const ownedPreviewUrlRef = useRef<string | null>(null);
   const prevCloseSignalRef = useRef<number>(closePreviewSignal);
+
+  const canZipAll =
+    result.items.length > 1 && result.items.some((it) => it.blob && it.blob.size > 0);
+
+  const handleDownloadAllAsZip = async () => {
+    if (zippingAll || !canZipAll) return;
+    setZippingAll(true);
+    try {
+      const packable = result.items
+        .filter((it) => it.blob && it.blob.size > 0)
+        .map((it) => {
+          const mime = it.mime || 'application/octet-stream';
+          const file = new File([it.blob], it.name, {type: mime});
+          const dotIdx = it.name.lastIndexOf('.');
+          const ext = dotIdx > 0 ? it.name.slice(dotIdx + 1).toLowerCase() : '';
+          const baseName = dotIdx > 0 ? it.name.slice(0, dotIdx) : it.name;
+          return {
+            id: it.id,
+            name: it.name,
+            baseName,
+            ext,
+            size: file.size,
+            mime,
+            kind: detectFileKind(it.name, mime),
+            file,
+          };
+        });
+      if (packable.length === 0) return;
+      const zipBlob = await createZipArchive(packable);
+      const zipName = `morph-cikti-${packable.length}.zip`;
+      onDownloadItem({
+        id: createId(),
+        name: zipName,
+        mime: 'application/zip',
+        size: zipBlob.size,
+        createdAt: Date.now(),
+        tool: result.tool,
+        blob: zipBlob,
+      });
+    } finally {
+      setZippingAll(false);
+    }
+  };
 
   const outputBytes = result.items.reduce((sum, i) => sum + i.size, 0);
   const sourceBytes = result.sourceBytes;
@@ -476,6 +521,29 @@ export const ResultView: React.FC<ResultViewProps> = ({
           {nativeApp ? <FolderDown className="h-4.5 w-4.5 shrink-0" /> : <Download className="h-4.5 w-4.5 shrink-0" />}
           <span>{downloadAllLabel}</span>
         </button>
+        {canZipAll && (
+          <button
+            type="button"
+            disabled={zippingAll}
+            onClick={() => void handleDownloadAllAsZip()}
+            className="flex min-h-[46px] w-full min-w-0 items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)] px-4 py-2 text-center text-sm font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98] disabled:opacity-60"
+          >
+            {zippingAll ? (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-text)]" />
+            ) : (
+              <FileArchive className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+            )}
+            <span>
+              {zippingAll
+                ? lang === 'tr'
+                  ? 'ZIP hazırlanıyor…'
+                  : 'Packing ZIP…'
+                : lang === 'tr'
+                  ? `Tümünü Tek ZIP Olarak İndir (${result.items.length})`
+                  : `Download All as Single ZIP (${result.items.length})`}
+            </span>
+          </button>
+        )}
         <div className={isNativeApp() ? 'grid grid-cols-1 gap-2.5 min-[340px]:grid-cols-2' : ''}>
           <button
             type="button"
@@ -618,7 +686,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
                             mimeType: previewItem.item.mime,
                           })
                         }
-                        className="rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white shadow-lg transition active:scale-95"
+                        className="rounded-xl bg-[var(--accent-btn-start,var(--accent))] px-4 py-2 text-xs font-bold text-[var(--accent-single-ink)] shadow-lg transition active:scale-95"
                       >
                         {lang === 'tr' ? 'Cihaz Oynatıcısında Aç' : 'Open in Device Player'}
                       </button>
@@ -628,7 +696,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
               </div>
             ) : (
               <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-3xl border border-white/15 bg-[#141418] p-6 text-white shadow-2xl">
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-400">
+                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent)]/20 text-[var(--accent)]">
                   <Music className="h-8 w-8" />
                 </div>
                 <div className="w-full text-center">

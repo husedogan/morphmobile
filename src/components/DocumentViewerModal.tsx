@@ -906,7 +906,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                         onClick={() => setLutMode(m.id)}
                         className={`min-h-[38px] rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
                           lutMode === m.id
-                            ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs'
+                            ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-xs'
                             : 'text-[var(--muted)] hover:text-[var(--ink)]'
                         }`}
                       >
@@ -942,14 +942,14 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                         className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-[0_0_8px_rgba(0,0,0,0.85)]"
                         style={{left: `${lutSplitPct}%`}}
                       >
-                        <div className="absolute left-1/2 top-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-[var(--accent)] text-xs font-black text-[var(--accent-ink)] shadow-lg">
+                        <div className="absolute left-1/2 top-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[var(--accent-single-ink)] bg-[var(--accent-btn-start,var(--accent))] text-xs font-black text-[var(--accent-ink)] shadow-lg">
                           ⇄
                         </div>
                       </div>
                       <span className="pointer-events-none absolute left-2 top-2 rounded-lg bg-black/70 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
                         {isTr ? 'Orijinal' : 'Original'}
                       </span>
-                      <span className="pointer-events-none absolute right-2 top-2 rounded-lg bg-[var(--accent)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent-ink)]">
+                      <span className="pointer-events-none absolute right-2 top-2 rounded-lg bg-[var(--accent-btn-start,var(--accent))] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent-ink)]">
                         LUT
                       </span>
                     </>

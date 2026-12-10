@@ -46,7 +46,10 @@ export type ToolId =
   | 'ZIP_CREATE'
   | 'ZIP_EXTRACT'
   | 'BATCH_RENAME'
-  | 'FILE_HASH_INFO';
+  | 'FILE_HASH_INFO'
+  | 'OCR_TEXT'
+  | 'FILE_ENCRYPT'
+  | 'FILE_DECRYPT';
 
 export interface ToolDef {
   id: ToolId;
@@ -296,6 +299,7 @@ export const ALL_MAIN_WHEEL_CATALOG: MainWheelItemDef[] = [
   {id: 'open:audio_studio', labelKey: 'MainWheelAudioStudio', descKey: 'MainWheelDescAudioStudio', category: 'media'},
   {id: 'open:image_pro', labelKey: 'MainWheelImagePro', descKey: 'MainWheelDescImagePro', category: 'media'},
   {id: 'open:pdf_archive', labelKey: 'MainWheelPdfArchive', descKey: 'MainWheelDescPdfArchive', category: 'tools'},
+  {id: 'open:qr_studio', labelKey: 'MainWheelQrStudio', descKey: 'MainWheelDescQrStudio', category: 'tools'},
   {id: 'open:doc_viewer', labelKey: 'MainWheelDocViewer', descKey: 'MainWheelDescDocViewer', category: 'tools'},
   {id: 'open:convert', labelKey: 'Convert', descKey: 'MainWheelDescConvert', category: 'tools'},
   {id: 'open:tools', labelKey: 'Tools', descKey: 'MainWheelDescTools', category: 'tools'},
@@ -1047,7 +1051,7 @@ export interface Prefs {
   expFolderLabels?: boolean;
   // Pro Modules & Features Settings (Visibility, Ordering, Defaults)
   proShowStudioSuitesBar?: boolean;
-  proSuitesOrder?: Array<'audio_studio' | 'image_pro' | 'pdf_organize' | 'archive' | 'pipeline'>;
+  proSuitesOrder?: Array<'audio_studio' | 'image_pro' | 'pdf_organize' | 'archive' | 'pipeline' | 'qr_studio'>;
   proHiddenSuites?: string[];
   proShowPinnedRecentStrip?: boolean;
   proShowResultChainBar?: boolean;
@@ -1210,6 +1214,9 @@ export const ALL_TOOLS: Record<ToolId, ToolDef> = {
   ZIP_EXTRACT: {id: 'ZIP_EXTRACT', titleKey: 'ToolZipExtract', descKey: 'ToolZipExtractDesc'},
   BATCH_RENAME: {id: 'BATCH_RENAME', titleKey: 'ToolBatchRename', descKey: 'ToolBatchRenameDesc'},
   FILE_HASH_INFO: {id: 'FILE_HASH_INFO', titleKey: 'ToolFileHashInfo', descKey: 'ToolFileHashInfoDesc'},
+  OCR_TEXT: {id: 'OCR_TEXT', titleKey: 'ToolOcrText', descKey: 'ToolOcrTextDesc'},
+  FILE_ENCRYPT: {id: 'FILE_ENCRYPT', titleKey: 'ToolFileEncrypt', descKey: 'ToolFileEncryptDesc'},
+  FILE_DECRYPT: {id: 'FILE_DECRYPT', titleKey: 'ToolFileDecrypt', descKey: 'ToolFileDecryptDesc'},
 };
 
 export const SERVER_TOOLS: ServerToolDef[] = [
@@ -1821,7 +1828,7 @@ export function toolsForSelection(files: PickedFile[]): ToolDef[] {
   if (kinds.length === 1) {
     const k = kinds[0];
     if (k === 'image') {
-      result.push('CONVERT', 'COMPRESS', 'DPI_CONVERT', 'SCAN_DOC', 'SOCIAL_FIT', 'FILTERS', 'WATERMARK', 'METADATA');
+      result.push('CONVERT', 'COMPRESS', 'OCR_TEXT', 'DPI_CONVERT', 'SCAN_DOC', 'SOCIAL_FIT', 'FILTERS', 'WATERMARK', 'METADATA');
       if (files.length === 1) {
         result.push('EDIT', 'CROP', 'REDACT', 'FRAME', 'IMAGE_GRID_SPLIT', 'PASSPORT_GRID', 'ICON_PACK');
       } else {
@@ -1851,7 +1858,10 @@ export function toolsForSelection(files: PickedFile[]): ToolDef[] {
     }
   }
 
-  result.push('BATCH_RENAME', 'FILE_HASH_INFO', 'ZIP_CREATE');
+  if (files.some((f) => f.ext.toLowerCase() === 'morphlock' || f.name.toLowerCase().endsWith('.morphlock'))) {
+    result.push('FILE_DECRYPT');
+  }
+  result.push('FILE_ENCRYPT', 'BATCH_RENAME', 'FILE_HASH_INFO', 'ZIP_CREATE');
   return result.map((id) => ALL_TOOLS[id]);
 }
 
@@ -1916,6 +1926,9 @@ const WHEEL_TOOL_LABELS: Record<string, {tr: string; en: string}> = {
   ZIP_EXTRACT: {tr: 'ZIP Aç', en: 'Extract'},
   BATCH_RENAME: {tr: 'Adlandır', en: 'Rename'},
   FILE_HASH_INFO: {tr: 'SHA-256', en: 'Checksum'},
+  OCR_TEXT: {tr: 'Metin Oku', en: 'OCR Text'},
+  FILE_ENCRYPT: {tr: 'Şifrele', en: 'Encrypt'},
+  FILE_DECRYPT: {tr: 'Şifre Çöz', en: 'Decrypt'},
   video_studio: {tr: 'Video Düzenleyici', en: 'Video Editor'},
   video_convert: {tr: 'Video Çevir', en: 'Convert'},
   video_compress: {tr: 'V. Sıkıştır', en: 'Compress'},
@@ -1965,7 +1978,14 @@ export function getWheelToolCategory(prefixedId: string): Exclude<WheelToolCateg
   }
   const lid = prefixedId.startsWith('local:') ? prefixedId.slice(6) : prefixedId;
   if (lid.startsWith('PDF_')) return 'pdf_doc';
-  if (lid === 'ZIP_CREATE' || lid === 'ZIP_EXTRACT' || lid === 'BATCH_RENAME' || lid === 'FILE_HASH_INFO') {
+  if (
+    lid === 'ZIP_CREATE' ||
+    lid === 'ZIP_EXTRACT' ||
+    lid === 'BATCH_RENAME' ||
+    lid === 'FILE_HASH_INFO' ||
+    lid === 'FILE_ENCRYPT' ||
+    lid === 'FILE_DECRYPT'
+  ) {
     return 'batch';
   }
   return 'edit';

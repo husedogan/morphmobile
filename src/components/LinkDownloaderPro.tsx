@@ -1699,7 +1699,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             <label className="text-xs font-bold text-[var(--muted)]">
               {isTr ? 'Bağlantı' : 'Link'}
             </label>
-            <div className="mt-2 flex min-h-[52px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-3.5 pr-1.5 transition-all focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/15">
+            <div className="mt-2 flex min-h-[52px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-3.5 pr-1.5 transition-colors focus-within:border-[var(--accent)]">
               <Link2 className="h-4 w-4 shrink-0 text-[var(--muted)]" />
               <input
                 type="url"
@@ -2180,7 +2180,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             <label htmlFor="morph-link-input" className="sr-only">
               {isTr ? 'Medya bağlantısı' : 'Media link'}
             </label>
-            <div className="flex min-h-[52px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-3.5 pr-1.5 transition-all focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/15">
+            <div className="flex min-h-[52px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-3.5 pr-1.5 transition-colors focus-within:border-[var(--accent)]">
               <Link2 className="h-4 w-4 shrink-0 text-[var(--muted)]" />
               <input
                 id="morph-link-input"
@@ -3372,7 +3372,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           item.status === 'done'
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                             : item.status === 'downloading'
-                              ? 'bg-sky-500/15 text-sky-700 dark:text-sky-400'
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                               : item.status === 'error'
                                 ? 'bg-red-500/15 text-red-700 dark:text-red-400'
                                 : 'bg-[var(--surface)] text-[var(--muted)]'
@@ -3827,7 +3827,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               isHlsStream
                                 ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
                                 : isAudioOnly
-                                  ? 'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-400'
+                                  ? 'border-[var(--accent)]/45 bg-[var(--accent-soft)] text-[var(--accent-text)]'
                                   : 'border-[var(--accent)]/35 bg-[var(--accent)]/12 text-[var(--accent-text)]'
                             }`}
                           >
@@ -4211,7 +4211,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       <span
                         className={`flex h-5 w-5 items-center justify-center rounded-full border ${
                           active
-                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-single-ink)]'
+                            ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-single-ink)]'
                             : 'border-[var(--line)] bg-transparent text-transparent'
                         }`}
                       >

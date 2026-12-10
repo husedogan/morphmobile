@@ -520,6 +520,12 @@ const DICT: Record<string, {tr: string; en: string}> = {
   ToolBatchRenameDesc: {tr: 'Ön ek, son ek, bul-değiştir ve sıralı numaralandırma (01, 02…) ile adlandır.', en: 'Rename files in bulk with prefix, suffix, find/replace, and numbering.'},
   ToolFileHashInfo: {tr: 'Dosya Kimliği & SHA-256 Raporu', en: 'SHA-256 & File Report'},
   ToolFileHashInfoDesc: {tr: 'SHA-256/SHA-1 doğrulama özeti, çözünürlük ve sayfa bilgilerini raporla.', en: 'Generate cryptographic SHA-256/SHA-1 hashes and technical metadata report.'},
+  ToolOcrText: {tr: 'Görselden Metin Oku (OCR)', en: 'Image to Text (OCR)'},
+  ToolOcrTextDesc: {tr: 'Fotoğraf, belge veya ekran görüntüsündeki Türkçe/İngilizce yazıları çevrimdışı metne dönüştür.', en: 'Extract Turkish or English text from photos and screenshots offline.'},
+  ToolFileEncrypt: {tr: 'Dosya Şifrele (AES-256)', en: 'Encrypt File (AES-256)'},
+  ToolFileEncryptDesc: {tr: 'Dosyaları parolayla AES-256-GCM şifreleyerek güvenli .morphlock kasası oluştur.', en: 'Lock files with a password using AES-256-GCM encryption (.morphlock).'},
+  ToolFileDecrypt: {tr: 'Şifreli Dosya Çöz (.morphlock)', en: 'Decrypt File (.morphlock)'},
+  ToolFileDecryptDesc: {tr: 'Parolanı girerek .morphlock kasasındaki orijinal dosyayı cihazında geri çıkar.', en: 'Enter your password to unlock and restore the original file from .morphlock.'},
 
   // New Tool Control Labels
   ScanModeLabel: {tr: 'Tarama Modu', en: 'Scan Mode'},
@@ -709,6 +715,7 @@ const DICT: Record<string, {tr: string; en: string}> = {
   MainWheelAudioStudio: {tr: 'Ses Stüdyo', en: 'Audio Studio'},
   MainWheelImagePro: {tr: 'Görsel Lab', en: 'Image Lab'},
   MainWheelPdfArchive: {tr: 'PDF & Arşiv', en: 'PDF & ZIP'},
+  MainWheelQrStudio: {tr: 'QR Stüdyo', en: 'QR Studio'},
   MainWheelDocViewer: {tr: 'Belge Oku', en: 'Doc View'},
   MainWheelDescStudio: {tr: 'Ana çalışma alanı ve dosya kuyruğu', en: 'Main workspace and file queue'},
   MainWheelDescLibrary: {tr: 'Dışa aktarılan geçmiş dosyalar', en: 'Exported file history'},
@@ -721,6 +728,7 @@ const DICT: Record<string, {tr: string; en: string}> = {
   MainWheelDescAudioStudio: {tr: 'Dalga formu, 5 efekt, EQ ve ID3 ses stüdyosu', en: 'Waveform, 5 FX models, EQ & ID3 audio studio'},
   MainWheelDescImagePro: {tr: 'Önce/sonra kıyasla, hedef KB, arka plan & palet', en: 'Before/after compare, target KB, cutout & palette'},
   MainWheelDescPdfArchive: {tr: 'Sayfa düzenle, PDF imzala, ZIP gezgini ve tarifler', en: 'Organize PDF, sign, ZIP explorer & pipelines'},
+  MainWheelDescQrStudio: {tr: 'QR kod oluştur (PNG/SVG) ve görselden/kameradan QR tara', en: 'Generate QR codes (PNG/SVG) and scan from image or camera'},
   MainWheelDescDocViewer: {tr: 'Word, Excel, kod, SRT, LUT ve belge görüntüleyici', en: 'Word, Excel, code, SRT, LUT & document viewer'},
   MainWheelDescConvert: {tr: 'Format dönüştürme ekranına git', en: 'Jump to format converter'},
   MainWheelDescTools: {tr: 'Tüm araçlar menüsünü aç', en: 'Open all tools menu'},

@@ -349,7 +349,7 @@ export const PdfSplitVisualPicker: React.FC<{
           }}
           className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold transition-colors ${
             viewTab === 'select'
-              ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
+              ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
               : 'text-[var(--muted)] hover:text-[var(--ink)]'
           }`}
         >
@@ -362,7 +362,7 @@ export const PdfSplitVisualPicker: React.FC<{
           onClick={() => setViewTab('range')}
           className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold transition-colors ${
             viewTab === 'range'
-              ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
+              ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
               : 'text-[var(--muted)] hover:text-[var(--ink)]'
           }`}
         >
@@ -375,7 +375,7 @@ export const PdfSplitVisualPicker: React.FC<{
           onClick={() => setViewTab('reader')}
           className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold transition-colors ${
             viewTab === 'reader'
-              ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
+              ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
               : 'text-[var(--muted)] hover:text-[var(--ink)]'
           }`}
         >
@@ -400,7 +400,7 @@ export const PdfSplitVisualPicker: React.FC<{
                   onClick={() => onChangeMode('every')}
                   className={`min-h-[38px] rounded-lg px-2 text-xs font-bold transition-colors ${
                     splitMode === 'every'
-                      ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs'
+                      ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-xs'
                       : 'text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -411,7 +411,7 @@ export const PdfSplitVisualPicker: React.FC<{
                   onClick={() => onChangeMode('ranges')}
                   className={`min-h-[38px] rounded-lg px-2 text-xs font-bold transition-colors ${
                     splitMode === 'ranges'
-                      ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs'
+                      ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-xs'
                       : 'text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -651,7 +651,7 @@ export const PdfSplitVisualPicker: React.FC<{
                           onClick={() => toggleCutAfter(pg.pageNum)}
                           className={`mt-2 flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-bold transition-all active:scale-[0.98] ${
                             isCutAfter
-                              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
+                              ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
                               : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
                           }`}
                         >
@@ -858,7 +858,7 @@ export const PdfRemoveVisualPicker: React.FC<{
                     />
                     {marked && (
                       <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--danger)] text-white shadow">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--danger-btn,var(--danger))] text-[var(--danger-ink,#ffffff)] shadow">
                           <Trash2 className="h-4 w-4" />
                         </span>
                       </div>
@@ -1003,7 +1003,7 @@ export const PdfExtractVisualPicker: React.FC<{
           onClick={() => onChangeMode('custom')}
           className={`min-h-[42px] rounded-xl px-3 text-xs font-semibold transition-colors ${
             mode === 'custom'
-              ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
+              ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
               : 'text-[var(--muted)] hover:text-[var(--ink)]'
           }`}
         >
@@ -1014,7 +1014,7 @@ export const PdfExtractVisualPicker: React.FC<{
           onClick={() => onChangeMode('reverse')}
           className={`min-h-[42px] rounded-xl px-3 text-xs font-semibold transition-colors ${
             mode === 'reverse'
-              ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
+              ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
               : 'text-[var(--muted)] hover:text-[var(--ink)]'
           }`}
         >
@@ -1177,7 +1177,7 @@ export const PdfExtractVisualPicker: React.FC<{
                       </button>
 
                       {selected && (
-                        <span className="font-mono-num pointer-events-none absolute left-1.5 top-1.5 flex h-6 min-w-[26px] items-center justify-center rounded-lg bg-[var(--accent)] px-1.5 text-[11px] font-bold text-[var(--accent-ink)] shadow">
+                        <span className="font-mono-num pointer-events-none absolute left-1.5 top-1.5 flex h-6 min-w-[26px] items-center justify-center rounded-lg bg-[var(--accent-btn-start,var(--accent))] px-1.5 text-[11px] font-bold text-[var(--accent-ink)] shadow">
                           #{orderIdx + 1}
                         </span>
                       )}
@@ -1545,7 +1545,7 @@ export const PdfWatermarkVisualPreview: React.FC<{
             </div>
 
             <div
-              className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[var(--accent-ink)] bg-[var(--accent)] shadow"
+              className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[var(--accent-ink)] bg-[var(--accent-btn-start,var(--accent))] shadow"
               style={{left: `${cx * 100}%`, top: `${cy * 100}%`}}
             />
           </div>
@@ -1652,7 +1652,7 @@ export const PdfStampVisualPreview: React.FC<{
               onClick={() => onChangePosition('top')}
               className={`absolute inset-x-2 top-2 flex min-h-[38px] items-center justify-center rounded-xl border px-3 text-[11px] font-bold transition-colors ${
                 position === 'top'
-                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
+                  ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
                   : 'border-dashed border-[var(--line)] bg-[var(--surface)]/92 text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
               }`}
             >
@@ -1670,7 +1670,7 @@ export const PdfStampVisualPreview: React.FC<{
               onClick={() => onChangePosition('bottom')}
               className={`absolute inset-x-2 bottom-2 flex min-h-[38px] items-center justify-center rounded-xl border px-3 text-[11px] font-bold transition-colors ${
                 position === 'bottom'
-                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
+                  ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
                   : 'border-dashed border-[var(--line)] bg-[var(--surface)]/92 text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
               }`}
             >
@@ -1771,7 +1771,7 @@ export const PdfNupVisualPreview: React.FC<{
                     {idx + 1}
                   </span>
                 )}
-                <span className="font-mono-num absolute bottom-1 right-1 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--accent-ink)]">
+                <span className="font-mono-num absolute bottom-1 right-1 rounded bg-[var(--accent-btn-start,var(--accent))] px-1.5 py-0.5 text-[9px] font-bold text-[var(--accent-ink)]">
                   {idx + 1}
                 </span>
               </button>

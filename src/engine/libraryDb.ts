@@ -443,6 +443,35 @@ export async function deleteExportItem(id: string): Promise<void> {
   }
 }
 
+export async function renameExportItem(id: string, newName: string): Promise<boolean> {
+  const clean = newName.trim().replace(/[\\/:*?"<>|]+/g, '_');
+  if (!clean) return false;
+  try {
+    const db = await openDb();
+    const updated = await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+      const store = tx.objectStore(STORE_EXPORTS);
+      const getReq = store.get(id);
+      getReq.onsuccess = () => {
+        const rec = getReq.result as ExportItem | undefined;
+        if (!rec) {
+          resolve(false);
+          return;
+        }
+        rec.name = clean;
+        store.put(rec);
+        tx.oncomplete = () => resolve(true);
+      };
+      getReq.onerror = () => reject(getReq.error);
+      tx.onerror = () => reject(tx.error);
+    });
+    if (updated) notifyLibraryChanged();
+    return updated;
+  } catch {
+    return false;
+  }
+}
+
 export async function clearAllExports(): Promise<void> {
   try {
     const db = await openDb();

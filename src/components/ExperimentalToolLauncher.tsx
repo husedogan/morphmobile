@@ -1237,7 +1237,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                   }}
                   className={`absolute flex h-10 w-10 items-center justify-center rounded-2xl border transition-all duration-150 ${
                     active
-                      ? 'bg-[var(--accent)] text-[var(--accent-single-ink)] shadow-md'
+                      ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-single-ink)] shadow-md'
                       : isStudio
                         ? 'border-white/15 bg-[#1B1D26] text-white/80 hover:border-white/35'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
@@ -1325,7 +1325,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                     style={{borderColor: active ? cat.accent : undefined}}
                     className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-all duration-150 ${
                       active
-                        ? 'bg-[var(--accent)] text-[var(--accent-single-ink)] shadow-sm'
+                        ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-single-ink)] shadow-sm'
                         : isStudio
                           ? 'border-white/15 bg-[#1B1D26] text-white/80 hover:border-white/35'
                           : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'

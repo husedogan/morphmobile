@@ -122,6 +122,20 @@ export interface PartialDownloadEntry {
   resumable: boolean;
 }
 
+export interface NativeSharedFileEntry {
+  name: string;
+  mimeType: string;
+  size: number;
+  uri: string;
+  filePath?: string;
+}
+
+export interface NativeIncomingSharePayload {
+  text?: string;
+  urls?: string[];
+  files?: NativeSharedFileEntry[];
+}
+
 export interface MorphEnginesPlugin {
   getNetworkStatus(): Promise<MorphNetworkStatus>;
   getEnginesStatus(): Promise<NativeEnginesStatusResult>;
@@ -348,6 +362,7 @@ export interface MorphEnginesPlugin {
   }): Promise<{opened: boolean}>;
   openDownloadedFile(options: {uriOrPath: string; mimeType?: string}): Promise<{opened: boolean}>;
   openDownloadsFolder(): Promise<{opened: boolean}>;
+  consumePendingShare(): Promise<NativeIncomingSharePayload>;
   addListener(
     eventName: 'ytdlpProgress',
     listenerFunc: (event: {processId: string; progress: number; etaSec: number; line: string}) => void
@@ -373,6 +388,10 @@ export interface MorphEnginesPlugin {
   addListener(
     eventName: 'apkProgress',
     listenerFunc: (event: {progress: number; downloadedBytes: number; totalBytes: number}) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'incomingShare',
+    listenerFunc: (event: NativeIncomingSharePayload) => void
   ): Promise<PluginListenerHandle>;
 }
 

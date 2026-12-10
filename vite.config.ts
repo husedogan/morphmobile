@@ -59,6 +59,32 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          share_target: {
+            action: '/',
+            method: 'GET',
+            enctype: 'application/x-www-form-urlencoded',
+            params: {
+              title: 'title',
+              text: 'text',
+              url: 'url',
+            },
+          },
+          shortcuts: [
+            {
+              name: 'Bağlantı İndir',
+              short_name: 'İndir',
+              description: 'Bağlantıdan medya veya dosya indir',
+              url: '/?action=download',
+              icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
+            },
+            {
+              name: 'Kitaplık',
+              short_name: 'Kitaplık',
+              description: 'Kaydedilen dosya ve çıktıları aç',
+              url: '/?action=library',
+              icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
+            },
+          ],
         },
         workbox: {
           cleanupOutdatedCaches: true,

@@ -1867,6 +1867,68 @@ async function startServer() {
     }
   });
 
+  // SSRF-safe streaming binary proxy (used by in-app APK updater & direct downloads for live progress)
+  app.get('/api/download-stream', proxyApiLimiter, async (req, res) => {
+    req.setTimeout(0);
+    res.setTimeout(0);
+    const rawUrl = String(req.query.url || '').trim();
+    const parsed = parseExternalHttpUrl(rawUrl, true);
+    if (!parsed) {
+      res.status(400).json({detail: 'Invalid or blocked URL'});
+      return;
+    }
+
+    const abort = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) abort.abort();
+    });
+
+    try {
+      const upstream = await safeFetch(
+        parsed.toString(),
+        {
+          method: 'GET',
+          headers: {
+            'User-Agent': BROWSER_USER_AGENT,
+            Accept: '*/*',
+          },
+          signal: abort.signal,
+        },
+        4
+      );
+      if (!upstream.ok) {
+        await upstream.body?.cancel().catch(() => {});
+        res.status(upstream.status === 404 ? 404 : 502).json({
+          detail: `Upstream HTTP ${upstream.status}`,
+        });
+        return;
+      }
+
+      const ct = upstream.headers.get('content-type') || 'application/octet-stream';
+      const cl = upstream.headers.get('content-length');
+      const disp = upstream.headers.get('content-disposition');
+      if (ct.toLowerCase().includes('text/html')) {
+        await upstream.body?.cancel().catch(() => {});
+        res.status(422).json({detail: 'Unexpected HTML payload instead of binary stream.'});
+        return;
+      }
+
+      res.status(200);
+      res.setHeader('Content-Type', ct);
+      if (cl) {
+        res.setHeader('Content-Length', cl);
+        res.setHeader('X-Morph-Expected-Bytes', cl);
+      }
+      if (disp) res.setHeader('Content-Disposition', disp);
+      pipeWebStreamToResponse(upstream.body, res);
+    } catch (error) {
+      if (abort.signal.aborted) return;
+      if (!res.headersSent) {
+        res.status(502).json({detail: error instanceof Error ? error.message : 'Stream fetch failed'});
+      }
+    }
+  });
+
   // Safe proxy for user-configured Cobalt API instances (v10 POST / and v7 POST /api/json)
   app.post('/api/cobalt-proxy', proxyApiLimiter, express.json({limit: '32kb'}), async (req, res) => {
     const rawCobalt = String(req.body?.cobaltUrl || '').trim();

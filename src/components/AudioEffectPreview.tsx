@@ -819,7 +819,7 @@ export const AudioEffectPreview: React.FC<AudioEffectPreviewProps> = ({
               onClick={() => setCompareMode('result')}
               className={`flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors whitespace-nowrap ${
                 isPreviewActive
-                  ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs'
+                  ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-xs'
                   : 'text-[var(--muted)] hover:text-[var(--ink)]'
               }`}
             >
@@ -851,7 +851,7 @@ export const AudioEffectPreview: React.FC<AudioEffectPreviewProps> = ({
               onClick={() => setActiveIdx(idx)}
               className={`min-h-[36px] shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                 idx === safeIdx
-                  ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs'
+                  ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-xs'
                   : 'text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]'
               }`}
             >
@@ -884,23 +884,25 @@ export const AudioEffectPreview: React.FC<AudioEffectPreviewProps> = ({
 
       {/* Live 16:9 Waveform Video Preview Canvas for audio_to_video / mp4 */}
       {isVideoWavePreview && (
-        <div
-          onClick={togglePlay}
-          className="relative cursor-pointer border-b border-[var(--line)]/70 bg-[#101D31]"
-        >
-          <canvas
-            ref={videoCanvasRef}
-            width={640}
-            height={360}
-            className="aspect-video w-full object-contain"
-          />
-          {!isPlaying && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15">
-              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-xs">
-                <Play className="ml-0.5 h-5 w-5 fill-current" />
-              </span>
-            </div>
-          )}
+        <div className="border-b border-[var(--line)]/70 bg-[var(--inset)]/60 p-3">
+          <div
+            onClick={togglePlay}
+            className="relative cursor-pointer overflow-hidden rounded-xl border border-[var(--line)]/70 bg-[#101D31] shadow-sm"
+          >
+            <canvas
+              ref={videoCanvasRef}
+              width={640}
+              height={360}
+              className="aspect-video w-full object-contain"
+            />
+            {!isPlaying && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15">
+                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-xs">
+                  <Play className="ml-0.5 h-5 w-5 fill-current" />
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

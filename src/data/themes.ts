@@ -595,6 +595,13 @@ function contrastRatio(lumA: number, lumB: number): number {
 const DARK_INK = '#09090B';
 const LIGHT_INK = '#FFFFFF';
 const LIGHT_INK_LUM = 1.0;
+const DARK_INK_LUM = hexLuminance(DARK_INK);
+
+export function resolveIsDark(mode: 'system' | 'dark' | 'light'): boolean {
+  if (mode === 'dark') return true;
+  if (mode === 'light') return false;
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
 
 /**
  * Deepens overly bright pastel CTA/button fills just enough so crisp white (#FFFFFF)
@@ -611,6 +618,17 @@ function ensureWhiteInkSurface(bgHex: string, minRatio = 4.5): string {
   return candidate;
 }
 
+function ensureDarkInkSurface(bgHex: string, minRatio = 4.5): string {
+  let candidate = bgHex;
+  for (let step = 0; step <= 14; step += 1) {
+    if (contrastRatio(hexLuminance(candidate), DARK_INK_LUM) >= minRatio) {
+      return candidate;
+    }
+    candidate = mixHex(bgHex, '#FFFFFF', (step + 1) * 0.05);
+  }
+  return candidate;
+}
+
 function isNearWhiteAchromatic(hex: string): boolean {
   const [r, g, b] = hexToRgb(hex);
   const max = Math.max(r, g, b);
@@ -619,15 +637,30 @@ function isNearWhiteAchromatic(hex: string): boolean {
   return hexLuminance(hex) >= 0.5 && saturation < 0.14;
 }
 
-function ensureAccentTextContrast(accentHex: string, surfaceHex: string, isDark: boolean): string {
+export function getAccentButtonAppearance(accentHex: string): {bg: string; ink: string} {
+  const useDark = hexLuminance(accentHex) >= 0.55 || isNearWhiteAchromatic(accentHex);
+  return {
+    bg: useDark ? ensureDarkInkSurface(accentHex, 4.5) : ensureWhiteInkSurface(accentHex, 4.5),
+    ink: useDark ? DARK_INK : LIGHT_INK,
+  };
+}
+
+function ensureAccentTextContrast(
+  accentHex: string,
+  surfaceHex: string,
+  insetHex: string,
+  isDark: boolean
+): string {
   const surfaceLum = hexLuminance(surfaceHex);
+  const insetLum = hexLuminance(insetHex);
   let candidate = accentHex;
   const targetHex = isDark ? '#FFFFFF' : '#0B101B';
-  for (let step = 0; step <= 6; step += 1) {
-    if (contrastRatio(hexLuminance(candidate), surfaceLum) >= 4.8) {
+  for (let step = 0; step <= 8; step += 1) {
+    const lum = hexLuminance(candidate);
+    if (Math.min(contrastRatio(lum, surfaceLum), contrastRatio(lum, insetLum)) >= 4.6) {
       return candidate;
     }
-    candidate = mixHex(accentHex, targetHex, (step + 1) * 0.12);
+    candidate = mixHex(accentHex, targetHex, (step + 1) * 0.1);
   }
   return candidate;
 }
@@ -637,9 +670,7 @@ export function applyThemeTokens(
   presetId: string,
   appearance?: AppearanceRuntimePrefs
 ): boolean {
-  const prefersDark =
-    typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const isDark = mode === 'dark' ? true : mode === 'light' ? false : prefersDark;
+  const isDark = resolveIsDark(mode);
   const basePalette = getPreset(presetId)[isDark ? 'dark' : 'light'];
   const validHex = (v: string | null | undefined): string | null =>
     typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v.trim()) ? v.trim().toUpperCase() : null;
@@ -662,7 +693,12 @@ export function applyThemeTokens(
           line: '#1E202A',
         }
       : {}),
-    ...(customPaper ? {paper: customPaper, sidebar: customPaper} : {}),
+    ...(customPaper
+      ? {
+          paper: customPaper,
+          sidebar: mixHex(customPaper, isDark ? '#000000' : '#0B101B', isDark ? 0.28 : 0.06),
+        }
+      : {}),
     ...(customSurface ? {surface: customSurface} : {}),
     ...(customInk ? {ink: customInk} : {}),
     ...(customLine ? {line: customLine} : {}),
@@ -675,13 +711,16 @@ export function applyThemeTokens(
   const accentInk = useDarkInkOnLightMono ? DARK_INK : LIGHT_INK;
   const accentSingleInk = useDarkInkOnLightMono ? DARK_INK : LIGHT_INK;
   const accentBtnStart = useDarkInkOnLightMono
-    ? palette.accent
+    ? ensureDarkInkSurface(palette.accent, 4.5)
     : ensureWhiteInkSurface(palette.accent, 4.5);
   const accentBtnEnd = useDarkInkOnLightMono
-    ? palette.accentEnd
+    ? ensureDarkInkSurface(palette.accentEnd, 4.5)
     : ensureWhiteInkSurface(palette.accentEnd, 4.5);
-  const accentText = ensureAccentTextContrast(palette.accent, palette.surface, isDark);
+  const accentText = ensureAccentTextContrast(palette.accent, palette.surface, palette.inset, isDark);
   const dangerColor = isDark ? '#F87171' : '#DC2626';
+  const dangerBtn = ensureWhiteInkSurface(dangerColor, 4.6);
+  const dangerInk = LIGHT_INK;
+  const sliderThumbBorder = useDarkInkOnLightMono ? DARK_INK : LIGHT_INK;
   const [ar, ag, ab] = hexToRgb(palette.accent);
   const [er, eg, eb] = hexToRgb(palette.accentEnd);
   const softAlpha = isDark ? 0.16 : 0.12;
@@ -715,6 +754,9 @@ export function applyThemeTokens(
   root.style.setProperty('--accent-single-ink', accentSingleInk);
   root.style.setProperty('--accent-text', accentText);
   root.style.setProperty('--danger', dangerColor);
+  root.style.setProperty('--danger-btn', dangerBtn);
+  root.style.setProperty('--danger-ink', dangerInk);
+  root.style.setProperty('--slider-thumb-border', sliderThumbBorder);
 
   if (appearance) {
     root.dataset.uiScale = appearance.uiScale ?? 'default';

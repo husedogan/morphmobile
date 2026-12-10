@@ -4,8 +4,8 @@ import {
   ArrowDownWideNarrow,
   ArrowUpDown,
   ArrowUpNarrowWide,
-  ClipboardCopy,
   Code2,
+  Copy,
   Download,
   ExternalLink,
   FileArchive,
@@ -336,7 +336,7 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
                       onClick={() => copyText(info.sha256)}
                       className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] whitespace-nowrap transition-colors hover:border-[var(--accent)]"
                     >
-                      <ClipboardCopy className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                      <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                       <span>{t('CopySha256', lang)}</span>
                     </button>
                     <button

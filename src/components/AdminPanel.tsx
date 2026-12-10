@@ -48,9 +48,11 @@ import {
   Volume2,
   Wifi,
   WifiOff,
+  X,
   XCircle,
   Zap,
 } from 'lucide-react';
+import {applyThemeTokens, getPreset, resolveIsDark} from '../data/themes';
 import {Lang} from '../data/i18n';
 import {
   AudioEffectModelId,
@@ -93,6 +95,8 @@ interface AdminThemeDef {
   accentSoft: string;
   accentGlow: string;
   accentText: string;
+  btnGrad: string;
+  btnInk: string;
   ink: string;
   muted: string;
   mono?: boolean;
@@ -111,6 +115,8 @@ const ADMIN_THEMES: ReadonlyArray<AdminThemeDef> = [
     accentSoft: 'rgba(139, 92, 246, 0.16)',
     accentGlow: 'rgba(139, 92, 246, 0.28)',
     accentText: '#C4B5FD',
+    btnGrad: 'linear-gradient(90deg, #6D28D9, #0369A1)',
+    btnInk: '#FFFFFF',
     ink: '#F4F4F8',
     muted: '#9D9DB8',
   },
@@ -126,6 +132,8 @@ const ADMIN_THEMES: ReadonlyArray<AdminThemeDef> = [
     accentSoft: 'rgba(6, 182, 212, 0.16)',
     accentGlow: 'rgba(6, 182, 212, 0.28)',
     accentText: '#67E8F9',
+    btnGrad: 'linear-gradient(90deg, #22D3EE, #C084FC)',
+    btnInk: '#09090B',
     ink: '#ECFEFF',
     muted: '#94A3B8',
   },
@@ -141,6 +149,8 @@ const ADMIN_THEMES: ReadonlyArray<AdminThemeDef> = [
     accentSoft: 'rgba(228, 228, 231, 0.13)',
     accentGlow: 'rgba(228, 228, 231, 0.18)',
     accentText: '#FAFAFA',
+    btnGrad: 'linear-gradient(90deg, #FAFAFA, #D4D4D8)',
+    btnInk: '#09090B',
     ink: '#FAFAFA',
     muted: '#A1A1AA',
   },
@@ -156,6 +166,8 @@ const ADMIN_THEMES: ReadonlyArray<AdminThemeDef> = [
     accentSoft: 'rgba(34, 211, 238, 0.15)',
     accentGlow: 'rgba(99, 102, 241, 0.30)',
     accentText: '#67E8F9',
+    btnGrad: 'linear-gradient(90deg, #22D3EE, #818CF8)',
+    btnInk: '#09090B',
     ink: '#EEF2FF',
     muted: '#A5B4FC',
   },
@@ -171,6 +183,8 @@ const ADMIN_THEMES: ReadonlyArray<AdminThemeDef> = [
     accentSoft: 'rgba(34, 197, 94, 0.15)',
     accentGlow: 'rgba(34, 197, 94, 0.25)',
     accentText: '#86EFAC',
+    btnGrad: 'linear-gradient(90deg, #22C55E, #10B981)',
+    btnInk: '#09090B',
     ink: '#DCFCE7',
     muted: '#86EFAC',
     mono: true,
@@ -187,6 +201,8 @@ const ADMIN_THEMES: ReadonlyArray<AdminThemeDef> = [
     accentSoft: 'rgba(244, 63, 94, 0.16)',
     accentGlow: 'rgba(244, 63, 94, 0.28)',
     accentText: '#FDA4AF',
+    btnGrad: 'linear-gradient(90deg, #BE123C, #C2410C)',
+    btnInk: '#FFFFFF',
     ink: '#FFF1F2',
     muted: '#FCA5A5',
   },
@@ -723,10 +739,10 @@ function validateImportedPrefsPatch(raw: unknown): Partial<Prefs> | null {
   if (isStringArray(obj.mainWheelItems) && obj.mainWheelItems.length > 0 && obj.mainWheelItems.length <= 24) {
     patch.mainWheelItems = obj.mainWheelItems;
   }
-  const validSuites = new Set(['audio_studio', 'image_pro', 'pdf_organize', 'archive', 'pipeline']);
+  const validSuites = new Set(['audio_studio', 'image_pro', 'pdf_organize', 'archive', 'pipeline', 'qr_studio']);
   if (Array.isArray(obj.proSuitesOrder)) {
     const filtered = obj.proSuitesOrder.filter(
-      (s): s is 'audio_studio' | 'image_pro' | 'pdf_organize' | 'archive' | 'pipeline' =>
+      (s): s is 'audio_studio' | 'image_pro' | 'pdf_organize' | 'archive' | 'pipeline' | 'qr_studio' =>
         typeof s === 'string' && validSuites.has(s)
     );
     if (filtered.length > 0) patch.proSuitesOrder = filtered;
@@ -922,39 +938,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [runtimeLogs, setRuntimeLogs] = useState<RuntimeLogEntry[]>([]);
 
   const [wireframe, setWireframe] = useState<boolean>(
-    () => typeof document !== 'undefined' && document.documentElement.dataset.devWireframe === 'on'
+    () => Boolean(prefs.devLayoutWireframe) || (typeof document !== 'undefined' && document.documentElement.dataset.devWireframe === 'on')
   );
   const [hitboxes, setHitboxes] = useState<boolean>(
-    () => typeof document !== 'undefined' && document.documentElement.dataset.devHitboxes === 'on'
+    () => Boolean(prefs.devTouchHitboxOverlay) || (typeof document !== 'undefined' && document.documentElement.dataset.devHitboxes === 'on')
   );
   const [gridOverlay, setGridOverlay] = useState<boolean>(
-    () => typeof document !== 'undefined' && document.documentElement.dataset.devGrid === 'on'
+    () => Boolean(prefs.devPixelGrid) || (typeof document !== 'undefined' && document.documentElement.dataset.devGrid === 'on')
   );
   const [inspectedKey, setInspectedKey] = useState<{key: string; value: string} | null>(null);
   const [probeHistory, setProbeHistory] = useState<Array<{url: string; status: string; ms: number}>>([]);
   const [batteryInfo, setBatteryInfo] = useState<{pct: number; charging: boolean} | null>(null);
-  const [instantAnim, setInstantAnim] = useState<boolean>(
-    () => typeof document !== 'undefined' && document.documentElement.dataset.devAnim === 'instant'
-  );
-  const [animDurationMs, setAnimDurationMs] = useState<number>(220);
-  const [monoFont, setMonoFont] = useState<boolean>(
-    () => typeof document !== 'undefined' && document.documentElement.dataset.devFont === 'mono'
-  );
-  const [visionMode, setVisionMode] = useState<DevColorVisionMode>(
-    () => (typeof document !== 'undefined' && (document.documentElement.dataset.devVision as DevColorVisionMode)) || 'none'
-  );
-  const [radiusPx, setRadiusPx] = useState<number>(() => {
-    if (typeof document === 'undefined') return 24;
-    return document.documentElement.dataset.devRadius === 'on'
-      ? Number.parseInt(document.documentElement.style.getPropertyValue('--dev-radius-3xl') || '24', 10) || 24
-      : 24;
-  });
-  const [blurPx, setBlurPx] = useState<number>(() => {
-    if (typeof document === 'undefined') return 12;
-    return document.documentElement.dataset.devBlur === 'on'
-      ? Number.parseInt(document.documentElement.style.getPropertyValue('--dev-glass-blur') || '12', 10) || 12
-      : 12;
-  });
+  const [customCssOpen, setCustomCssOpen] = useState(false);
+  const [customCssDraft, setCustomCssDraft] = useState<string>(() => prefs.devCustomCss ?? '');
+
+  const instantAnim = prefs.devAnimationSpeed === 0;
+  const animDurationMs =
+    prefs.devAnimationSpeed === 0
+      ? 40
+      : typeof prefs.devAnimationSpeed === 'number' && prefs.devAnimationSpeed > 0
+        ? Math.max(40, Math.min(700, Math.round(220 / prefs.devAnimationSpeed)))
+        : 220;
+  const monoFont = prefs.devFontFamily === 'mono';
+  const visionMode: DevColorVisionMode = prefs.devColorVisionMode ?? 'none';
+  const radiusPx = typeof prefs.devGlobalRadius === 'number' ? prefs.devGlobalRadius : 24;
+  const blurPx = typeof prefs.devGlassBlur === 'number' ? prefs.devGlassBlur : 12;
+
+  const latestPrefsRef = React.useRef(prefs);
+  latestPrefsRef.current = prefs;
+
+  useEffect(() => {
+    setCustomCssDraft(prefs.devCustomCss ?? '');
+  }, [prefs.devCustomCss]);
 
   const [overflowList, setOverflowList] = useState<string[] | null>(null);
   const [diagRunning, setDiagRunning] = useState(false);
@@ -1102,19 +1117,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       window.removeEventListener('unhandledrejection', onRej);
       netAbortRef.current?.abort();
       const root = document.documentElement;
-      delete root.dataset.devWireframe;
-      delete root.dataset.devHitboxes;
       delete root.dataset.devGrid;
-      delete root.dataset.devAnim;
-      delete root.dataset.devFont;
-      delete root.dataset.devVision;
-      delete root.dataset.devRadius;
-      delete root.dataset.devBlur;
-      root.style.removeProperty('--dev-anim-dur');
-      root.style.removeProperty('--dev-radius-3xl');
-      root.style.removeProperty('--dev-radius-2xl');
-      root.style.removeProperty('--dev-radius-xl');
-      root.style.removeProperty('--dev-glass-blur');
+      const latest = latestPrefsRef.current;
+      applyThemeTokens(latest.theme, latest.preset, latest);
     };
   }, []);
 
@@ -1189,89 +1194,77 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const toggleWireframe = () => {
     const next = !wireframe;
     setWireframe(next);
-    document.documentElement.dataset.devWireframe = next ? 'on' : 'off';
+    onChangePrefs((p) => ({...p, devLayoutWireframe: next}));
   };
 
   const toggleHitboxes = () => {
     const next = !hitboxes;
     setHitboxes(next);
-    document.documentElement.dataset.devHitboxes = next ? 'on' : 'off';
+    onChangePrefs((p) => ({...p, devTouchHitboxOverlay: next}));
   };
 
   const toggleGridOverlay = () => {
     const next = !gridOverlay;
     setGridOverlay(next);
-    document.documentElement.dataset.devGrid = next ? 'on' : 'off';
+    if (next) document.documentElement.dataset.devGrid = 'on';
+    else delete document.documentElement.dataset.devGrid;
   };
 
   const toggleInstantAnim = () => {
-    const next = !instantAnim;
-    setInstantAnim(next);
-    if (next) document.documentElement.dataset.devAnim = 'instant';
-    else delete document.documentElement.dataset.devAnim;
+    onChangePrefs((p) => ({...p, devAnimationSpeed: p.devAnimationSpeed === 0 ? 1 : 0}));
   };
 
   const handleAnimDuration = (ms: number) => {
-    setAnimDurationMs(ms);
-    setInstantAnim(false);
-    document.documentElement.dataset.devAnim = 'scaled';
-    document.documentElement.style.setProperty('--dev-anim-dur', `${ms}ms`);
+    const nextSpeed = ms === 220 ? 1 : Number(Math.max(0.25, Math.min(2.5, 220 / ms)).toFixed(2));
+    onChangePrefs((p) => ({...p, devAnimationSpeed: nextSpeed}));
   };
 
   const toggleMonoFont = () => {
-    const next = !monoFont;
-    setMonoFont(next);
-    if (next) document.documentElement.dataset.devFont = 'mono';
-    else delete document.documentElement.dataset.devFont;
+    onChangePrefs((p) => ({...p, devFontFamily: p.devFontFamily === 'mono' ? 'default' : 'mono'}));
   };
 
   const selectVisionMode = (mode: DevColorVisionMode) => {
-    setVisionMode(mode);
-    if (mode === 'none') delete document.documentElement.dataset.devVision;
-    else document.documentElement.dataset.devVision = mode;
+    onChangePrefs((p) => ({...p, devColorVisionMode: mode}));
   };
 
   const handleRadiusChange = (val: number) => {
-    setRadiusPx(val);
-    const root = document.documentElement;
-    root.dataset.devRadius = 'on';
-    root.style.setProperty('--dev-radius-3xl', `${val}px`);
-    root.style.setProperty('--dev-radius-2xl', `${Math.max(4, Math.round(val * 0.66))}px`);
-    root.style.setProperty('--dev-radius-xl', `${Math.max(4, Math.round(val * 0.5))}px`);
+    onChangePrefs((p) => ({...p, devGlobalRadius: val}));
   };
 
   const handleBlurChange = (val: number) => {
-    setBlurPx(val);
-    const root = document.documentElement;
-    root.dataset.devBlur = 'on';
-    root.style.setProperty('--dev-glass-blur', `${val}px`);
+    onChangePrefs((p) => ({...p, devGlassBlur: val}));
   };
 
   const resetVisualFlags = () => {
     setWireframe(false);
     setHitboxes(false);
     setGridOverlay(false);
-    setInstantAnim(false);
-    setAnimDurationMs(220);
-    setMonoFont(false);
-    setVisionMode('none');
-    setRadiusPx(24);
-    setBlurPx(12);
     setOverflowList(null);
-    const root = document.documentElement;
-    delete root.dataset.devWireframe;
-    delete root.dataset.devHitboxes;
-    delete root.dataset.devGrid;
-    delete root.dataset.devAnim;
-    delete root.dataset.devFont;
-    delete root.dataset.devVision;
-    delete root.dataset.devRadius;
-    delete root.dataset.devBlur;
-    root.style.removeProperty('--dev-anim-dur');
-    root.style.removeProperty('--dev-radius-3xl');
-    root.style.removeProperty('--dev-radius-2xl');
-    root.style.removeProperty('--dev-radius-xl');
-    root.style.removeProperty('--dev-glass-blur');
+    setCustomCssDraft('');
+    delete document.documentElement.dataset.devGrid;
+    onChangePrefs((p) => ({
+      ...p,
+      devOledBlack: false,
+      devCustomAccent: null,
+      devCustomAccentEnd: null,
+      devCustomPaper: null,
+      devCustomSurface: null,
+      devCustomInk: null,
+      devCustomLine: null,
+      devFontFamily: 'default',
+      devGlobalFontScale: 100,
+      devLetterSpacing: 0,
+      devGlobalRadius: null,
+      devGlassBlur: null,
+      devAnimationSpeed: 1,
+      devGlobalHueRotate: 0,
+      devLayoutWireframe: false,
+      devTouchHitboxOverlay: false,
+      devPixelGrid: false,
+      devCrtScanlines: false,
+      devColorVisionMode: 'none',
+      devCustomCss: '',
+    }));
     onShowToast?.(tr('Görsel ayarlar sıfırlandı.', 'Visual overrides reset.'));
   };
 
@@ -2019,8 +2012,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     setConfirmPrompt(null);
                     fn();
                   }}
-                  className="rounded-xl px-3 py-1.5 text-xs font-bold"
-                  style={{background: gradBar, color: ['minimal', 'holographic', 'terminal', 'cyber'].includes(activeTheme.id) ? '#09090B' : '#FFFFFF'}}
+                  className="min-h-[42px] rounded-xl px-3.5 py-2 text-xs font-bold border border-white/15"
+                  style={{background: activeTheme.btnGrad, color: activeTheme.btnInk}}
                 >
                   {tr('Onayla', 'Confirm')}
                 </button>
@@ -2349,6 +2342,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             '--line': activeTheme.border,
                             '--surface': activeTheme.card,
                             '--ink': activeTheme.ink,
+                            '--slider-thumb-border': activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF',
                           } as React.CSSProperties
                         }
                       />
@@ -2539,6 +2533,335 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             )}
           </section>
+
+          {/* LIVE APP THEME & CUSTOM TOKENS */}
+          {(() => {
+            const appIsDark = resolveIsDark(prefs.theme);
+            const basePal = getPreset(prefs.preset)[appIsDark ? 'dark' : 'light'];
+            const tokenRows: Array<{
+              key: 'devCustomAccent' | 'devCustomAccentEnd' | 'devCustomPaper' | 'devCustomSurface' | 'devCustomInk' | 'devCustomLine';
+              label: string;
+              fallback: string;
+            }> = [
+              {key: 'devCustomAccent', label: tr('Vurgu', 'Accent'), fallback: basePal.accent},
+              {key: 'devCustomAccentEnd', label: tr('Vurgu 2', 'Accent 2'), fallback: basePal.accentEnd},
+              {key: 'devCustomPaper', label: tr('Arka Plan', 'Paper'), fallback: basePal.paper},
+              {key: 'devCustomSurface', label: tr('Yüzey', 'Surface'), fallback: basePal.surface},
+              {key: 'devCustomInk', label: tr('Metin', 'Ink'), fallback: basePal.ink},
+              {key: 'devCustomLine', label: tr('Çizgi', 'Border'), fallback: basePal.line},
+            ];
+            const fontScale = typeof prefs.devGlobalFontScale === 'number' ? prefs.devGlobalFontScale : 100;
+            const letterTracking = typeof prefs.devLetterSpacing === 'number' ? prefs.devLetterSpacing : 0;
+            const hueDeg = typeof prefs.devGlobalHueRotate === 'number' ? prefs.devGlobalHueRotate : 0;
+            const fontScalePct = Math.round(((fontScale - 85) / 35) * 100);
+            const trackingPct = Math.round(((letterTracking + 0.02) / 0.1) * 100);
+            const huePct = Math.round((hueDeg / 360) * 100);
+
+            return (
+              <section className="rounded-2xl p-3.5 sm:p-4 space-y-3" style={cardStyle}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Palette className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+                    <span className="truncate text-xs font-bold">
+                      {tr('Canlı Uygulama Teması & Tokenlar', 'Live App Theme & Tokens')}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangePrefs((p) => ({
+                        ...p,
+                        devOledBlack: false,
+                        devCustomAccent: null,
+                        devCustomAccentEnd: null,
+                        devCustomPaper: null,
+                        devCustomSurface: null,
+                        devCustomInk: null,
+                        devCustomLine: null,
+                        devFontFamily: 'default',
+                        devGlobalFontScale: 100,
+                        devLetterSpacing: 0,
+                        devGlobalHueRotate: 0,
+                        devPixelGrid: false,
+                        devCrtScanlines: false,
+                        devCustomCss: '',
+                      }))
+                    }
+                    className="flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition active:scale-95"
+                    style={insetStyle}
+                  >
+                    <RotateCcw className="h-3 w-3" style={{color: activeTheme.accent}} />
+                    <span>{tr('Token Sıfırla', 'Reset Tokens')}</span>
+                  </button>
+                </div>
+
+                {/* OLED + Screen Effect Flags */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    {
+                      active: Boolean(prefs.devOledBlack),
+                      label: tr('OLED Siyah', 'OLED Black'),
+                      onClick: () => onChangePrefs((p) => ({...p, devOledBlack: !p.devOledBlack})),
+                    },
+                    {
+                      active: Boolean(prefs.devPixelGrid),
+                      label: tr('Piksel Izgara', 'Pixel Grid'),
+                      onClick: () => onChangePrefs((p) => ({...p, devPixelGrid: !p.devPixelGrid})),
+                    },
+                    {
+                      active: Boolean(prefs.devCrtScanlines),
+                      label: 'CRT',
+                      onClick: () => onChangePrefs((p) => ({...p, devCrtScanlines: !p.devCrtScanlines})),
+                    },
+                  ].map((flag) => (
+                    <button
+                      key={flag.label}
+                      type="button"
+                      aria-pressed={flag.active}
+                      onClick={flag.onClick}
+                      className="min-h-[42px] rounded-xl px-2 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                      style={{
+                        backgroundColor: flag.active ? activeTheme.accentSoft : activeTheme.inset,
+                        border: `1px solid ${flag.active ? activeTheme.accent : activeTheme.border}`,
+                        color: flag.active ? activeTheme.accentText : activeTheme.muted,
+                      }}
+                    >
+                      {flag.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Global Font Family */}
+                <div>
+                  <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold" style={{color: activeTheme.muted}}>
+                    <Type className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
+                    <span>{tr('Uygulama Yazı Tipi', 'App Font Family')}</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5 rounded-xl p-1" style={insetStyle}>
+                    {(
+                      [
+                        {id: 'default', label: tr('Varsayılan', 'Default')},
+                        {id: 'mono', label: 'Mono'},
+                        {id: 'serif', label: 'Serif'},
+                        {id: 'system', label: tr('Sistem', 'System')},
+                      ] as const
+                    ).map((f) => {
+                      const active = (prefs.devFontFamily ?? 'default') === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => onChangePrefs((p) => ({...p, devFontFamily: f.id}))}
+                          className="min-h-[38px] rounded-lg px-2 text-[11px] font-semibold whitespace-nowrap transition"
+                          style={{
+                            backgroundColor: active ? activeTheme.accentSoft : 'transparent',
+                            border: `1px solid ${active ? activeTheme.accent : 'transparent'}`,
+                            color: active ? activeTheme.accentText : activeTheme.muted,
+                          }}
+                        >
+                          {f.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Font Scale, Letter Spacing & Global Hue Rotate */}
+                <div className="overflow-hidden rounded-xl" style={insetStyle}>
+                  <div className="grid sm:grid-cols-3">
+                    <label className="block px-3 py-2.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                        <span>{tr('Metin Ölçeği', 'Font Scale')}</span>
+                        <span className="font-mono font-bold tabular-nums" style={{color: activeTheme.accentText}}>
+                          {fontScale}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={85}
+                        max={120}
+                        step={1}
+                        value={fontScale}
+                        onChange={(e) => onChangePrefs((p) => ({...p, devGlobalFontScale: Number(e.target.value)}))}
+                        className="mt-2 w-full"
+                        style={
+                          {
+                            '--slider-pct': `${fontScalePct}%`,
+                            '--accent': activeTheme.accent,
+                            '--accent-end': activeTheme.accentEnd,
+                            '--line': activeTheme.border,
+                            '--surface': activeTheme.card,
+                            '--ink': activeTheme.ink,
+                            '--slider-thumb-border': activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF',
+                          } as React.CSSProperties
+                        }
+                      />
+                    </label>
+                    <label className="block border-t px-3 py-2.5 sm:border-l sm:border-t-0" style={{borderColor: activeTheme.border}}>
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                        <span>{tr('Harf Aralığı', 'Tracking')}</span>
+                        <span className="font-mono font-bold tabular-nums" style={{color: activeTheme.accentText}}>
+                          {letterTracking.toFixed(2)}em
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-0.02}
+                        max={0.08}
+                        step={0.01}
+                        value={letterTracking}
+                        onChange={(e) => onChangePrefs((p) => ({...p, devLetterSpacing: Number(e.target.value)}))}
+                        className="mt-2 w-full"
+                        style={
+                          {
+                            '--slider-pct': `${Math.max(0, Math.min(100, trackingPct))}%`,
+                            '--accent': activeTheme.accent,
+                            '--accent-end': activeTheme.accentEnd,
+                            '--line': activeTheme.border,
+                            '--surface': activeTheme.card,
+                            '--ink': activeTheme.ink,
+                            '--slider-thumb-border': activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF',
+                          } as React.CSSProperties
+                        }
+                      />
+                    </label>
+                    <label className="block border-t px-3 py-2.5 sm:border-l sm:border-t-0" style={{borderColor: activeTheme.border}}>
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                        <span>{tr('Ton Kaydırma', 'Hue Shift')}</span>
+                        <span className="font-mono font-bold tabular-nums" style={{color: activeTheme.accentText}}>
+                          {hueDeg}°
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={360}
+                        step={5}
+                        value={hueDeg}
+                        onChange={(e) => onChangePrefs((p) => ({...p, devGlobalHueRotate: Number(e.target.value)}))}
+                        className="mt-2 w-full"
+                        style={
+                          {
+                            '--slider-pct': `${huePct}%`,
+                            '--accent': activeTheme.accent,
+                            '--accent-end': activeTheme.accentEnd,
+                            '--line': activeTheme.border,
+                            '--surface': activeTheme.card,
+                            '--ink': activeTheme.ink,
+                            '--slider-thumb-border': activeTheme.id === 'minimal' ? '#09090B' : '#FFFFFF',
+                          } as React.CSSProperties
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Custom Hex Token Overrides */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {tokenRows.map((tok) => {
+                    const customVal = prefs[tok.key];
+                    const effectiveVal =
+                      typeof customVal === 'string' && /^#[0-9A-Fa-f]{6}$/.test(customVal)
+                        ? customVal.toUpperCase()
+                        : tok.fallback.toUpperCase();
+                    const isCustom = Boolean(customVal);
+                    return (
+                      <div
+                        key={tok.key}
+                        className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2"
+                        style={{
+                          ...insetStyle,
+                          borderColor: isCustom ? activeTheme.accent : activeTheme.border,
+                        }}
+                      >
+                        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                          <input
+                            type="color"
+                            value={effectiveVal}
+                            onChange={(e) =>
+                              onChangePrefs((p) => ({...p, [tok.key]: e.target.value.toUpperCase()}))
+                            }
+                            className="h-7 w-7 shrink-0 cursor-pointer rounded-md border-0 bg-transparent p-0"
+                            aria-label={tok.label}
+                          />
+                          <div className="min-w-0 leading-tight">
+                            <div className="truncate text-[11px] font-bold">{tok.label}</div>
+                            <div className="font-mono text-[10px] tabular-nums" style={{color: isCustom ? activeTheme.accentText : activeTheme.muted}}>
+                              {effectiveVal}
+                            </div>
+                          </div>
+                        </label>
+                        {isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => onChangePrefs((p) => ({...p, [tok.key]: null}))}
+                            aria-label={tr('Temizle', 'Clear')}
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                            style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Live Custom CSS Injector */}
+                <div className="rounded-xl p-2.5" style={insetStyle}>
+                  <button
+                    type="button"
+                    onClick={() => setCustomCssOpen((v) => !v)}
+                    className="flex min-h-[36px] w-full items-center justify-between gap-2 text-left text-[11px] font-bold"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Terminal className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
+                      <span>{tr('Canlı Özel CSS', 'Live Custom CSS')}</span>
+                    </span>
+                    <span style={{color: prefs.devCustomCss?.trim() ? activeTheme.accentText : activeTheme.muted}}>
+                      {prefs.devCustomCss?.trim() ? tr('Aktif', 'Active') : customCssOpen ? tr('Gizle', 'Hide') : tr('Düzenle', 'Edit')}
+                    </span>
+                  </button>
+                  {customCssOpen && (
+                    <div className="mt-2 space-y-2">
+                      <textarea
+                        rows={3}
+                        value={customCssDraft}
+                        onChange={(e) => setCustomCssDraft(e.target.value)}
+                        placeholder=":root { --accent: #38bdf8; }"
+                        className="w-full rounded-lg bg-transparent p-2 font-mono text-[11px] focus:outline-none"
+                        style={{border: `1px solid ${activeTheme.border}`}}
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onChangePrefs((p) => ({...p, devCustomCss: customCssDraft}));
+                            onShowToast?.(tr('Özel CSS uygulandı.', 'Custom CSS applied.'));
+                          }}
+                          className="min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold border border-white/15"
+                          style={{background: activeTheme.btnGrad, color: activeTheme.btnInk}}
+                        >
+                          {tr('CSS Uygula', 'Apply CSS')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomCssDraft('');
+                            onChangePrefs((p) => ({...p, devCustomCss: ''}));
+                          }}
+                          className="min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold"
+                          style={cardStyle}
+                        >
+                          {tr('Temizle', 'Clear')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            );
+          })()}
         </div>
       )}
 
@@ -2578,8 +2901,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="button"
                   disabled={diagRunning}
                   onClick={() => void runEightDiagnostics()}
-                  className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-                  style={{background: gradBar, color: ['minimal', 'holographic', 'terminal', 'cyber'].includes(activeTheme.id) ? '#09090B' : '#FFFFFF'}}
+                  className="flex min-h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+                  style={{background: activeTheme.btnGrad, color: activeTheme.btnInk}}
                 >
                   <Play className="h-3.5 w-3.5" />
                   {diagRunning ? '…' : tr('Analiz Et', 'Analyze')}
@@ -2719,8 +3042,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               type="button"
               disabled={mediaBench.running}
               onClick={() => void runMediaBenchmark()}
-              className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-              style={{background: gradBar, color: ['minimal', 'holographic', 'terminal', 'cyber'].includes(activeTheme.id) ? '#09090B' : '#FFFFFF'}}
+              className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/15 px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+              style={{background: activeTheme.btnGrad, color: activeTheme.btnInk}}
             >
               <Zap className="h-3.5 w-3.5" />
               {mediaBench.running ? '…' : tr('Test Et', 'Benchmark')}
@@ -2820,8 +3143,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               type="button"
               disabled={serverProbe.loading}
               onClick={() => void runServerProbe()}
-              className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-              style={{background: gradBar, color: ['minimal', 'holographic', 'terminal', 'cyber'].includes(activeTheme.id) ? '#09090B' : '#FFFFFF'}}
+              className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/15 px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+              style={{background: activeTheme.btnGrad, color: activeTheme.btnInk}}
             >
               <Activity className="h-3.5 w-3.5" />
               {serverProbe.loading ? '…' : 'Ping'}
@@ -3097,8 +3420,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 type="button"
                 onClick={handleSaveSnapshot}
                 aria-label="Save snapshot"
-                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold"
-                style={{background: gradBar, color: ['minimal', 'holographic', 'terminal', 'cyber'].includes(activeTheme.id) ? '#09090B' : '#FFFFFF'}}
+                className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/15 px-3.5 text-xs font-bold"
+                style={{background: activeTheme.btnGrad, color: activeTheme.btnInk}}
               >
                 <Camera className="h-3.5 w-3.5" />
                 <span>{tr('Anlık Kayıt', 'Snap')}</span>
@@ -3157,11 +3480,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="button"
                   onClick={handleUnregisterSw}
                   title={tr('Service Worker Kaldır', 'Unregister SW')}
-                  className="min-h-[36px] min-w-[36px] rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
+                  className="min-h-[42px] min-w-[42px] rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
                   style={{
-                    backgroundColor: 'rgba(244, 63, 94, 0.1)',
-                    border: '1px solid rgba(244, 63, 94, 0.28)',
-                    color: '#fda4af',
+                    backgroundColor: 'rgba(244, 63, 94, 0.14)',
+                    border: '1px solid rgba(244, 63, 94, 0.34)',
+                    color: '#FECDD3',
                   }}
                 >
                   {tr('Kaldır', 'Clear')}
@@ -3257,11 +3580,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <button
               type="button"
               onClick={handleResetAllSettings}
-              className="mt-2.5 flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-semibold transition active:scale-[0.98]"
+              className="mt-2.5 flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-semibold transition active:scale-[0.98]"
               style={{
-                backgroundColor: 'rgba(244, 63, 94, 0.1)',
-                border: '1px solid rgba(244, 63, 94, 0.28)',
-                color: '#fda4af',
+                backgroundColor: 'rgba(244, 63, 94, 0.14)',
+                border: '1px solid rgba(244, 63, 94, 0.34)',
+                color: '#FECDD3',
               }}
             >
               <span className="flex items-center gap-2">
@@ -3270,7 +3593,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </span>
               <span
                 className="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase whitespace-nowrap"
-                style={{backgroundColor: 'rgba(244, 63, 94, 0.18)', color: '#fecdd3'}}
+                style={{backgroundColor: 'rgba(244, 63, 94, 0.24)', color: '#FFF1F2'}}
               >
                 {tr('Sıfırla', 'Reset')}
               </span>

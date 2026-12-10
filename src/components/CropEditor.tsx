@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ArrowLeft, Check, RotateCcw, X} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {PickedFile} from '../data/models';
-import {decodeImage} from '../engine/imaging';
+import {computeStraightenScale, decodeImage} from '../engine/imaging';
 import {isNativeApp} from '../engine/nativeBridge';
 import type {ToolFlowBottomJobBar} from './ToolFlow';
 
@@ -11,6 +11,7 @@ interface CropRect {
   top: number;
   right: number;
   bottom: number;
+  angleDeg?: number;
 }
 
 interface CropEditorProps {
@@ -54,6 +55,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
   const [decodeError, setDecodeError] = useState<boolean>(false);
   const [rect, setRect] = useState<CropRect>(DEFAULT_RECT);
   const [aspect, setAspect] = useState<number | null>(null);
+  const [straightenDeg, setStraightenDeg] = useState<number>(0);
   const [wDraft, setWDraft] = useState<string>('');
   const [hDraft, setHDraft] = useState<string>('');
   const [editingDim, setEditingDim] = useState<'w' | 'h' | null>(null);
@@ -115,6 +117,17 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       if (url) URL.revokeObjectURL(url);
     };
   }, [file]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onBack();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onBack]);
 
   const recomputeBounds = useCallback(() => {
     const el = containerRef.current;
@@ -318,18 +331,28 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       >
         {previewSrc ? (
           <>
-            <img
-              src={previewSrc}
-              alt={file.name}
-              draggable={false}
-              className="pointer-events-none absolute object-contain"
+            <div
+              className="pointer-events-none absolute overflow-hidden"
               style={{
                 left: bounds.left,
                 top: bounds.top,
                 width: bounds.width,
                 height: bounds.height,
               }}
-            />
+            >
+              <img
+                src={previewSrc}
+                alt={file.name}
+                draggable={false}
+                className="h-full w-full object-contain will-change-transform"
+                style={{
+                  transform:
+                    Math.abs(straightenDeg) >= 0.05 && imgSize
+                      ? `rotate(${straightenDeg}deg) scale(${computeStraightenScale(imgSize.w, imgSize.h, straightenDeg)})`
+                      : undefined,
+                }}
+              />
+            </div>
             {/* Darkened outer overlay via box-shadow */}
             <div
               className="pointer-events-none absolute border border-white/85"
@@ -488,6 +511,35 @@ export const CropEditor: React.FC<CropEditorProps> = ({
             })}
           </div>
 
+          {/* ±45° Free Horizon Straighten Slider */}
+          <div className="mt-2.5 flex items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--inset)]/70 px-3 py-1.5 [@media(max-height:560px)]:mt-1.5 [@media(max-height:560px)]:py-1">
+            <span className="shrink-0 text-[11px] font-semibold text-[var(--muted)] break-normal">
+              {lang === 'tr' ? 'Ufuk Düzelt' : 'Straighten'}
+            </span>
+            <input
+              type="range"
+              min={-45}
+              max={45}
+              step={0.5}
+              aria-label={lang === 'tr' ? 'Ufuk Düzeltme Açısı' : 'Straighten Angle'}
+              value={straightenDeg}
+              onChange={(e) => setStraightenDeg(Number(e.target.value))}
+              className="h-1.5 min-w-0 flex-1 accent-[var(--accent)]"
+            />
+            <span className="font-mono-num w-12 shrink-0 text-right text-[11px] font-bold text-[var(--ink)]">
+              {straightenDeg > 0 ? `+${straightenDeg.toFixed(1)}°` : `${straightenDeg.toFixed(1)}°`}
+            </span>
+            {Math.abs(straightenDeg) >= 0.05 && (
+              <button
+                type="button"
+                onClick={() => setStraightenDeg(0)}
+                className="min-h-[30px] shrink-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                0°
+              </button>
+            )}
+          </div>
+
           <div className="mt-3 flex gap-2.5 pb-2 [@media(max-height:560px)]:mt-1.5 [@media(max-height:560px)]:pb-1">
             {bottomJobBar?.status === 'running' ? (
               <div className="flex min-h-[48px] w-full items-center gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)] px-3 py-1.5 shadow-lg">
@@ -556,6 +608,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                   type="button"
                   onClick={() => {
                     setAspect(null);
+                    setStraightenDeg(0);
                     setRect(DEFAULT_RECT);
                   }}
                   aria-label={t('Reset', lang)}
@@ -570,8 +623,13 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                 <button
                   type="button"
                   disabled={!imgSize}
-                  onClick={() => onApply(rect)}
-                  className="morph-accent-btn flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl text-sm font-bold shadow-md transition-transform active:scale-[0.98] disabled:opacity-40"
+                  onClick={() =>
+                    onApply({
+                      ...rect,
+                      angleDeg: Math.abs(straightenDeg) >= 0.05 ? straightenDeg : undefined,
+                    })
+                  }
+                  className="morph-accent-btn flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/60 text-sm font-bold shadow-md transition-transform active:scale-[0.98] disabled:opacity-40"
                 >
                   <Check className="h-4 w-4" />
                   <span>{t('Apply', lang)}</span>

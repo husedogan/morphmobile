@@ -283,15 +283,19 @@ export function loadPinnedTools(): QuickToolEntry[] {
   }
 }
 
+export function savePinnedTools(list: QuickToolEntry[]): void {
+  try {
+    localStorage.setItem(PINNED_TOOLS_KEY, JSON.stringify(list.slice(0, 10)));
+  } catch {
+    // ignore
+  }
+}
+
 export function togglePinnedTool(entry: QuickToolEntry): QuickToolEntry[] {
   const curr = loadPinnedTools();
   const exists = curr.some((e) => e.id === entry.id);
   const next = exists ? curr.filter((e) => e.id !== entry.id) : [entry, ...curr].slice(0, 10);
-  try {
-    localStorage.setItem(PINNED_TOOLS_KEY, JSON.stringify(next));
-  } catch {
-    // ignore
-  }
+  savePinnedTools(next);
   return next;
 }
 

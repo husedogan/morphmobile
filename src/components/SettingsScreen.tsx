@@ -9,10 +9,10 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ClipboardCopy,
   ClipboardPaste,
   Clock,
   Cloud,
+  Copy,
   Cpu,
   Download,
   ExternalLink,
@@ -54,6 +54,7 @@ import {
   Sun,
   Terminal,
   Trash2,
+  Upload,
   Volume2,
   Wand2,
   Wifi,
@@ -105,7 +106,7 @@ import {
   LauncherLabel,
   resolveLauncherLabelPrefs,
 } from './ExperimentalToolLauncher';
-import {THEME_PRESETS} from '../data/themes';
+import {THEME_PRESETS, getAccentButtonAppearance, getPreset} from '../data/themes';
 import {
   DIAGNOSTICS_UPDATED_EVENT,
   DownloadDiagnosticReport,
@@ -143,7 +144,18 @@ import {
   ensureStoragePermission,
   isNativeApp,
   requestAllAppPermissions,
+  saveOrDownloadBlob,
 } from '../engine/nativeBridge';
+import {
+  loadAutoCategoryRules,
+  loadLibraryFolders,
+  loadPinnedTools,
+  loadPipelines,
+  saveAutoCategoryRules,
+  saveLibraryFolders,
+  savePinnedTools,
+  savePipelines,
+} from '../engine/workspaceProStore';
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
 import {AdminSunsetVaultModal} from './AdminSunsetVault'; // [SUNSET]
 import {
@@ -422,6 +434,83 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     }
   };
 
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleExportSettingsBackup = async () => {
+    try {
+      const safePrefs: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(prefs)) {
+        if (k.startsWith('dev') || k.startsWith('exp')) continue;
+        safePrefs[k] = v;
+      }
+      const payload = {
+        app: 'Morph',
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        prefs: safePrefs,
+        pipelines: loadPipelines(),
+        libraryFolders: loadLibraryFolders(),
+        autoCategoryRules: loadAutoCategoryRules(),
+        pinnedTools: loadPinnedTools(),
+      };
+      const jsonBlob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      await saveOrDownloadBlob(jsonBlob, `morph-ayarlar-yedek-${stamp}.json`, true);
+      onShowToast?.(
+        lang === 'tr' ? 'Ayarlar ve tarifler JSON olarak yedeklendi.' : 'Settings & recipes exported as JSON.'
+      );
+    } catch {
+      onShowToast?.(t('ProcessFailed', lang));
+    }
+  };
+
+  const handleImportSettingsBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || parsed.app !== 'Morph') {
+        onShowToast?.(
+          lang === 'tr' ? 'Geçerli bir Morph ayar yedeği değil.' : 'Not a valid Morph settings backup.'
+        );
+        return;
+      }
+      if (parsed.prefs && typeof parsed.prefs === 'object') {
+        const incoming = parsed.prefs as Record<string, unknown>;
+        const sanitized: Partial<Prefs> = {};
+        for (const [k, v] of Object.entries(incoming)) {
+          if (k.startsWith('dev') || k.startsWith('exp')) continue;
+          (sanitized as Record<string, unknown>)[k] = v;
+        }
+        onChangePrefs((prev) => ({...prev, ...sanitized}));
+      }
+      if (Array.isArray(parsed.pipelines) && parsed.pipelines.length > 0) {
+        savePipelines(parsed.pipelines as ReturnType<typeof loadPipelines>);
+      }
+      if (Array.isArray(parsed.libraryFolders) && parsed.libraryFolders.length > 0) {
+        saveLibraryFolders(parsed.libraryFolders as ReturnType<typeof loadLibraryFolders>);
+      }
+      if (Array.isArray(parsed.autoCategoryRules) && parsed.autoCategoryRules.length > 0) {
+        saveAutoCategoryRules(parsed.autoCategoryRules as ReturnType<typeof loadAutoCategoryRules>);
+      }
+      if (Array.isArray(parsed.pinnedTools)) {
+        savePinnedTools(parsed.pinnedTools as ReturnType<typeof loadPinnedTools>);
+        onPinnedChanged?.();
+      }
+      onShowToast?.(
+        lang === 'tr' ? 'Yedek başarıyla geri yüklendi.' : 'Backup restored successfully.'
+      );
+    } catch {
+      onShowToast?.(
+        lang === 'tr' ? 'Yedek dosyası okunamadı veya bozuk.' : 'Backup file could not be read or is invalid.'
+      );
+    }
+  };
+
   const [perms, setPerms] = useState<AppPermissionsSummary>({
     storage: 'ready',
     media: 'ready',
@@ -571,9 +660,21 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   useEffect(() => {
     onModalCountChange?.(
-      (expGateOpen ? 1 : 0) + (sunsetVaultOpen ? 1 : 0) + (liveWheelPreviewStyle ? 1 : 0)
+      (expGateOpen ? 1 : 0) +
+        (sunsetVaultOpen ? 1 : 0) +
+        (liveWheelPreviewStyle ? 1 : 0) +
+        (confirmingClearLibrary ? 1 : 0) +
+        (adminPanelOpen && category === 'admin' ? 1 : 0)
     );
-  }, [expGateOpen, sunsetVaultOpen, liveWheelPreviewStyle, onModalCountChange]);
+  }, [
+    expGateOpen,
+    sunsetVaultOpen,
+    liveWheelPreviewStyle,
+    confirmingClearLibrary,
+    adminPanelOpen,
+    category,
+    onModalCountChange,
+  ]);
 
   useEffect(() => {
     if (closeSignal === prevCloseSignalRef.current) return;
@@ -586,8 +687,48 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       setExpPassError(false);
     } else if (liveWheelPreviewStyle) {
       setLiveWheelPreviewStyle(null);
+    } else if (confirmingClearLibrary) {
+      setConfirmingClearLibrary(false);
+    } else if (adminPanelOpen && category === 'admin') {
+      setAdminPanelOpen(false);
+      setCategory('system');
     }
-  }, [closeSignal, sunsetVaultOpen, expGateOpen, liveWheelPreviewStyle]);
+  }, [
+    closeSignal,
+    sunsetVaultOpen,
+    expGateOpen,
+    liveWheelPreviewStyle,
+    confirmingClearLibrary,
+    adminPanelOpen,
+    category,
+  ]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (sunsetVaultOpen) {
+        e.preventDefault();
+        setSunsetVaultOpen(false);
+      } else if (expGateOpen) {
+        e.preventDefault();
+        setExpGateOpen(false);
+        setExpPassInput('');
+        setExpPassError(false);
+      } else if (liveWheelPreviewStyle) {
+        e.preventDefault();
+        setLiveWheelPreviewStyle(null);
+      } else if (confirmingClearLibrary) {
+        e.preventDefault();
+        setConfirmingClearLibrary(false);
+      } else if (adminPanelOpen && category === 'admin') {
+        e.preventDefault();
+        setAdminPanelOpen(false);
+        setCategory('system');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sunsetVaultOpen, expGateOpen, liveWheelPreviewStyle, confirmingClearLibrary, adminPanelOpen, category]);
 
   useEffect(() => {
     return () => {
@@ -1292,7 +1433,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </p>
                 <span className="rounded-full border border-[var(--accent)]/45 bg-[var(--inset)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--ink)]">
                   {(() => {
-                    const p = THEME_PRESETS.find((x) => x.id === prefs.preset) ?? THEME_PRESETS[0];
+                    const p = getPreset(prefs.preset);
                     return lang === 'tr' ? p.nameTr : p.nameEn;
                   })()}
                 </span>
@@ -1422,7 +1563,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       disabled={clearingLibrary}
                       onClick={() => void handleConfirmClearLibrary()}
-                      className="min-h-[36px] rounded-lg border border-[var(--danger)] bg-[var(--danger)] px-3 text-xs font-bold text-white disabled:opacity-50"
+                      className="min-h-[36px] rounded-lg border border-[var(--danger-btn,var(--danger))] bg-[var(--danger-btn,var(--danger))] px-3 text-xs font-bold text-[var(--danger-ink,#ffffff)] disabled:opacity-50"
                     >
                       {clearingLibrary
                         ? lang === 'tr'
@@ -1508,7 +1649,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 disabled={clearingLibrary}
                 onClick={() => void handleConfirmClearLibrary()}
-                className="min-h-[36px] rounded-lg border border-[var(--danger)] bg-[var(--danger)] px-3 text-xs font-bold text-white disabled:opacity-50"
+                className="min-h-[36px] rounded-lg border border-[var(--danger-btn,var(--danger))] bg-[var(--danger-btn,var(--danger))] px-3 text-xs font-bold text-[var(--danger-ink,#ffffff)] disabled:opacity-50"
               >
                 {clearingLibrary
                   ? lang === 'tr'
@@ -2050,6 +2191,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             keywordsEn: 'system version update apk github repository about',
           },
           {
+            id: 'system-backup',
+            tab: 'system',
+            tabLabelTr: 'Sistem',
+            tabLabelEn: 'System',
+            titleTr: 'Ayarlar & Tarifler Yedeği (JSON)',
+            titleEn: 'Settings & Recipes Backup (JSON)',
+            keywordsTr: 'yedek dışa aktar içe aktar geri yükle json ayarlar tarifler klasörler',
+            keywordsEn: 'backup export import restore json settings recipes pipelines folders',
+          },
+          {
             id: 'system-developer',
             tab: 'system',
             tabLabelTr: 'Sistem',
@@ -2388,7 +2539,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             >
               {THEME_PRESETS.map((preset) => {
                 const pal = isDark ? preset.dark : preset.light;
-                const selected = prefs.preset === preset.id;
+                const selected = getPreset(prefs.preset).id === preset.id;
+                const checkBadge = getAccentButtonAppearance(pal.accent);
                 const presetLabel = lang === 'tr' ? preset.nameTr : preset.nameEn;
                 return (
                   <button
@@ -2439,8 +2591,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         <span
                           className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full shadow"
                           style={{
-                            backgroundColor: pal.accent,
-                            color: preset.id === 'monochrome' && isDark ? '#0D1320' : '#FFFFFF',
+                            backgroundColor: checkBadge.bg,
+                            color: checkBadge.ink,
                           }}
                         >
                           <Check className="h-2 w-2" />
@@ -2786,24 +2938,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             }
                             className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10.5px] font-bold transition-colors active:scale-[0.96] ${
                               isAutoInner
-                                ? 'border-sky-500/80 dark:border-sky-400/80 bg-sky-500/15 dark:bg-sky-400/15 text-sky-700 dark:text-sky-400 shadow-xs'
-                                : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-sky-500/45 dark:hover:border-sky-400/45 hover:text-[var(--ink)]'
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
+                                : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                             }`}
                           >
                             <span
                               className={`h-1.5 w-1.5 rounded-full ${
-                                isAutoInner ? 'bg-sky-600 dark:bg-sky-400' : 'bg-current opacity-45'
+                                isAutoInner ? 'bg-[var(--accent)]' : 'bg-current opacity-45'
                               }`}
                             />
                             <span>{lang === 'tr' ? 'Otomatik' : 'Auto'}</span>
                           </button>
                         </div>
                         {activeDisplayLabel && (
-                          <span
-                            className={`text-[11px] font-bold ${
-                              isAutoInner ? 'text-sky-700 dark:text-sky-400' : 'text-[var(--accent-text)]'
-                            }`}
-                          >
+                          <span className="text-[11px] font-bold text-[var(--accent-text)]">
                             {activeDisplayLabel}
                           </span>
                         )}
@@ -2835,7 +2983,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 isManualSelected
                                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                                   : isAutoMatched
-                                    ? 'border-dashed border-sky-500/90 dark:border-sky-400/90 bg-sky-500/15 dark:bg-sky-400/15 text-sky-700 dark:text-sky-400 ring-1 ring-sky-500/25 dark:ring-sky-400/25'
+                                    ? 'border-dashed border-[var(--accent)]/85 bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-[var(--accent)]/25'
                                     : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                               }`}
                             >
@@ -4297,7 +4445,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     onClick={handleCopyDiagnostics}
                     className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--inset)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
                   >
-                    <ClipboardCopy className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                    <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                     <span className="text-center leading-tight">
                       {copiedDiag
                         ? lang === 'tr'
@@ -4548,7 +4696,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                 <button
                   type="submit"
-                  className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/60 bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-single-ink)] shadow-sm transition-transform active:scale-[0.98]"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-[var(--accent-btn-start,var(--accent))]/60 bg-[var(--accent-btn-start,var(--accent))] px-4 text-xs font-bold text-[var(--accent-single-ink)] shadow-sm transition-transform active:scale-[0.98]"
                 >
                   <Lock className="h-3.5 w-3.5" />
                   <span>{lang === 'tr' ? 'Kilidi Aç' : 'Unlock'}</span>
@@ -5069,7 +5217,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 <span
                                   className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
                                     selected
-                                      ? 'bg-[var(--accent)] text-[var(--accent-single-ink)]'
+                                      ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-single-ink)]'
                                       : 'bg-[var(--inset)] text-[var(--muted)]'
                                   }`}
                                 >
@@ -5183,7 +5331,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             <span
                               className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition-colors ${
                                 selected
-                                  ? 'bg-[var(--accent)] text-[var(--accent-single-ink)]'
+                                  ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-single-ink)]'
                                   : 'bg-[var(--inset)] text-[var(--muted)]'
                               }`}
                             >
@@ -5710,7 +5858,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 <span
                                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
                                     selected && spinEnabled
-                                      ? 'bg-[var(--accent)] text-[var(--accent-single-ink)]'
+                                      ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-single-ink)]'
                                       : 'bg-[var(--surface)] text-[var(--accent-text)]'
                                   }`}
                                 >
@@ -6492,7 +6640,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 <span
                                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
                                     mod.checked
-                                      ? 'bg-[var(--accent)] text-[var(--accent-single-ink)]'
+                                      ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-single-ink)]'
                                       : 'bg-[var(--surface)] text-[var(--muted)]'
                                   }`}
                                 >
@@ -7550,6 +7698,61 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <span className="text-center leading-tight">{t('OpenGithubRepo', lang)}</span>
                 </a>
               </div>
+            </div>
+          </section>
+
+          {/* Settings & Recipes JSON Backup / Restore Card */}
+          <section
+            data-setting-id="system-backup"
+            className={`rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 ${
+              highlightedSettingId === 'system-backup' ? 'morph-search-highlight' : ''
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
+                <Archive className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base font-bold leading-tight text-[var(--ink)] break-normal">
+                  {lang === 'tr' ? 'Ayarlar & Tarifler Yedeği' : 'Settings & Recipes Backup'}
+                </h2>
+                <p className="mt-0.5 text-xs leading-snug text-[var(--muted)] break-normal">
+                  {lang === 'tr'
+                    ? 'Tema, düzen, otomasyon tarifleri ve klasör kurallarını tek JSON dosyasıyla yedekle veya yükle.'
+                    : 'Export or restore theme, layout, automation recipes, and folder rules in a single JSON file.'}
+                </p>
+              </div>
+            </div>
+
+            <input
+              ref={backupFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleImportSettingsBackup(e)}
+              className="hidden"
+            />
+
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleExportSettingsBackup()}
+                className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              >
+                <Download className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                <span className="break-normal text-center leading-tight">
+                  {lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => backupFileInputRef.current?.click()}
+                className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              >
+                <Upload className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                <span className="break-normal text-center leading-tight">
+                  {lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
+                </span>
+              </button>
             </div>
           </section>
 

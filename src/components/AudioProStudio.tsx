@@ -6,13 +6,16 @@ import {
   Disc3,
   Download,
   Image as ImageIcon,
+  Layers,
   Loader2,
+  Mic,
   Music,
   Pause,
   Play,
   RotateCcw,
   Scissors,
   Sliders,
+  Square,
   Upload,
   VolumeX,
   X,
@@ -34,13 +37,14 @@ import {
   estimateIntegratedLufs,
   extractWaveformPeaks,
   getAudioEffectModel,
+  mergeOrMixAudioBuffers,
   processAudioStudio,
   readId3Tags,
   writeId3Tags,
 } from '../engine/audioProOps';
 import {transcodeAudioBlob} from '../engine/ffmpegOps';
 
-export type AudioStudioTab = 'waveform' | 'eq' | 'silence' | 'id3';
+export type AudioStudioTab = 'waveform' | 'eq' | 'silence' | 'mix' | 'id3';
 
 interface AudioProStudioProps {
   open: boolean;
@@ -112,7 +116,24 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
   const [ditherEnabled, setDitherEnabled] = useState(true);
   const [autoDucking, setAutoDucking] = useState(false);
   const [gain, setGain] = useState(1);
+  const [pitchSemitones, setPitchSemitones] = useState(0);
+  const [tempoRate, setTempoRate] = useState(1);
   const measuredLufs = useMemo(() => (buffer ? estimateIntegratedLufs(buffer) : null), [buffer]);
+
+  // Microphone Recording
+  const [recording, setRecording] = useState(false);
+  const [recordSec, setRecordSec] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+
+  // Audio Merge / Overlay Mix
+  const [mixFile, setMixFile] = useState<File | null>(null);
+  const [mixMode, setMixMode] = useState<'append' | 'mix'>('append');
+  const [mixGain, setMixGain] = useState(0.85);
+  const [mixing, setMixing] = useState(false);
+  const [mixNotice, setMixNotice] = useState('');
 
   // Silence Remover
   const [removeSilence, setRemoveSilence] = useState(false);
@@ -127,6 +148,130 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
   const dragHandleRef = useRef<'start' | 'end' | 'scrub' | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
+  const mixFileInputRef = useRef<HTMLInputElement>(null);
+
+  const stopRecording = () => {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    const mr = mediaRecorderRef.current;
+    if (mr && mr.state !== 'inactive') {
+      try {
+        mr.stop();
+      } catch {
+        // Ignore stop errors
+      }
+    }
+    mediaRecorderRef.current = null;
+    const stream = mediaStreamRef.current;
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    setRecording(false);
+  };
+
+  const toggleRecording = async () => {
+    if (recording) {
+      stopRecording();
+      return;
+    }
+    setErrorMsg('');
+    stopPlayback();
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setErrorMsg(
+        isTr
+          ? 'Bu cihaz veya tarayıcı mikrofon kaydını desteklemiyor.'
+          : 'Microphone recording is not supported on this device or browser.'
+      );
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+      mediaStreamRef.current = stream;
+      const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      const chosenMime =
+        typeof MediaRecorder !== 'undefined'
+          ? mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? ''
+          : '';
+      const recorder = chosenMime
+        ? new MediaRecorder(stream, {mimeType: chosenMime})
+        : new MediaRecorder(stream);
+      recordChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const chunks = recordChunksRef.current;
+        recordChunksRef.current = [];
+        stream.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        if (chunks.length > 0) {
+          const mime = recorder.mimeType || chosenMime || 'audio/webm';
+          const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+          const blob = new Blob(chunks, {type: mime});
+          const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+          const recordedFile = new File([blob], `mikrofon-kayit-${stamp}.${ext}`, {type: mime});
+          setFile(recordedFile);
+          setTab('waveform');
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      setRecordSec(0);
+      setRecording(true);
+      const started = Date.now();
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSec((Date.now() - started) / 1000);
+      }, 250);
+      recorder.start(250);
+    } catch {
+      stopRecording();
+      setErrorMsg(
+        isTr
+          ? 'Mikrofon erişimi reddedildi veya başlatılamadı.'
+          : 'Microphone permission was denied or could not start.'
+      );
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopRecording();
+    };
+  }, []);
+
+  const handleApplyMix = async () => {
+    if (!buffer || !mixFile) return;
+    setMixing(true);
+    setErrorMsg('');
+    setMixNotice('');
+    try {
+      stopPlayback();
+      const secBuf = await decodeAudioBlob(mixFile);
+      const merged = mergeOrMixAudioBuffers(buffer, secBuf, mixMode, mixGain);
+      setBuffer(merged);
+      setPeaks(extractWaveformPeaks(merged, 1040));
+      setTrimStart(0);
+      setTrimEnd(merged.duration);
+      setMuteStart(merged.duration * 0.35);
+      setMuteEnd(merged.duration * 0.5);
+      setPlayhead(0);
+      setMixNotice(
+        isTr
+          ? `${mixMode === 'append' ? 'Uç uca birleştirildi' : 'Üst üste mikslendi'} (${fmtTime(merged.duration)}). Şimdi önizleyebilir veya dışa aktarabilirsiniz.`
+          : `${mixMode === 'append' ? 'Appended' : 'Mixed'} (${fmtTime(merged.duration)}). Ready to preview or export.`
+      );
+    } catch {
+      setErrorMsg(
+        isTr
+          ? 'İkinci ses dosyası çözümlenemedi. Geçerli bir ses dosyası seçin.'
+          : 'Could not decode secondary audio file. Please pick a valid audio file.'
+      );
+    } finally {
+      setMixing(false);
+    }
+  };
 
   const toggleEffectInQueue = (id: AudioEffectModelId) => {
     setEffectQueue((prev) => {
@@ -164,6 +309,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
       }
     } else {
       stopPlayback();
+      stopRecording();
     }
   }, [
     open,
@@ -473,6 +619,12 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     playCtxRef.current = ctx;
     const src = ctx.createBufferSource();
     src.buffer = buffer;
+    src.playbackRate.value = Math.max(0.5, Math.min(2.0, tempoRate));
+    if (src.detune) {
+      src.detune.value = Math.max(-1200, Math.min(1200, pitchSemitones * 100));
+    }
+    const effPreviewRate =
+      Math.max(0.5, Math.min(2.0, tempoRate)) * Math.pow(2, Math.max(-12, Math.min(12, pitchSemitones)) / 12);
 
     // Live EQ preview during playback
     let head: AudioNode = src;
@@ -564,7 +716,10 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
       gNode.gain.setValueAtTime(gainAt(startOffset), startedAt);
       for (let i = 1; i < pts.length; i++) {
         const pt = pts[i];
-        gNode.gain.linearRampToValueAtTime(gainAt(pt), startedAt + (pt - startOffset));
+        gNode.gain.linearRampToValueAtTime(
+          gainAt(pt),
+          startedAt + (pt - startOffset) / Math.max(0.25, effPreviewRate)
+        );
       }
     } else {
       gNode.gain.value = gain;
@@ -588,7 +743,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
 
     const tick = () => {
       if (playCtxRef.current !== ctx) return;
-      const elapsed = ctx.currentTime - startedAt;
+      const elapsed = (ctx.currentTime - startedAt) * effPreviewRate;
       const pos = startOffset + elapsed;
       if (pos >= trimEnd) {
         setPlayhead(trimStart);
@@ -719,6 +874,8 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         removeSilenceEnabled: removeSilence,
         silenceThresholdDb: silenceDb,
         silenceMinDurationSec: silenceMinSec,
+        pitchSemitones,
+        tempoRate,
         gain,
       });
       const targetFmt = expAudioMultiFormatExport ? exportFormat : 'wav';
@@ -801,6 +958,21 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
           }}
         />
 
+        <input
+          ref={mixFileInputRef}
+          type="file"
+          accept="audio/*,video/*"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) {
+              setMixFile(f);
+              setMixNotice('');
+            }
+            e.target.value = '';
+          }}
+        />
+
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3.5">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -812,15 +984,37 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                 {isTr ? 'Ses Stüdyosu' : 'Audio Studio'}
               </h2>
               <p className="truncate text-[11px] text-[var(--muted)]">
-                {file ? `${file.name} · ${formatBytes(file.size)}` : isTr ? 'Bir ses dosyası seçin' : 'Pick an audio file'}
+                {recording
+                  ? isTr
+                    ? `Mikrofon kaydı aktif · ${fmtTime(recordSec)}`
+                    : `Recording mic · ${fmtTime(recordSec)}`
+                  : file
+                    ? `${file.name} · ${formatBytes(file.size)}`
+                    : isTr
+                      ? 'Bir ses dosyası seçin veya kaydedin'
+                      : 'Pick or record an audio file'}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onClick={() => void toggleRecording()}
+              className={`flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                recording
+                  ? 'border-[var(--danger)] bg-[var(--danger)]/15 text-[var(--danger)]'
+                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
+              }`}
+            >
+              {recording ? <Square className="h-3.5 w-3.5 fill-current" /> : <Mic className="h-3.5 w-3.5" />}
+              <span className="font-mono-num">
+                {recording ? fmtTime(recordSec) : isTr ? 'Kayıt' : 'Rec'}
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+              className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
             >
               <Upload className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{isTr ? 'Dosya Değiştir' : 'Change File'}</span>
@@ -829,7 +1023,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
               type="button"
               onClick={onClose}
               aria-label={isTr ? 'Kapat' : 'Close'}
-              className="flex h-10 w-10 min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+              className="flex h-10 w-10 min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
             >
               <X className="h-4.5 w-4.5" />
             </button>
@@ -837,13 +1031,14 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="grid grid-cols-4 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
+        <div className="grid grid-cols-5 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
           {(
             [
-              {id: 'waveform' as const, icon: Scissors, tr: 'Dalga & Kırp', en: 'Waveform'},
-              {id: 'eq' as const, icon: Sliders, tr: 'EQ & Efekt', en: 'EQ & FX'},
-              {id: 'silence' as const, icon: VolumeX, tr: 'Sessizlik Sil', en: 'Silence'},
-              {id: 'id3' as const, icon: Disc3, tr: 'ID3 & Kapak', en: 'ID3 Tags'},
+              {id: 'waveform' as const, icon: Scissors, tr: 'Dalga', en: 'Wave'},
+              {id: 'eq' as const, icon: Sliders, tr: 'EQ & FX', en: 'EQ & FX'},
+              {id: 'silence' as const, icon: VolumeX, tr: 'Sessiz', en: 'Silence'},
+              {id: 'mix' as const, icon: Layers, tr: 'Birleştir', en: 'Mix'},
+              {id: 'id3' as const, icon: Disc3, tr: 'ID3', en: 'ID3'},
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -853,8 +1048,10 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 text-center text-[10.5px] leading-tight font-bold transition-all sm:flex-row sm:gap-1.5 sm:px-2 sm:text-xs ${
-                  active ? 'morph-accent-btn shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-center text-[10px] leading-tight font-bold transition-all sm:flex-row sm:gap-1.5 sm:px-2 sm:text-xs ${
+                  active
+                    ? 'morph-accent-btn border-transparent shadow-sm'
+                    : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -867,21 +1064,54 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         {/* Body */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 pb-[calc(var(--morph-safe-bottom)+1rem)]">
           {!file && (
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex w-full flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-[var(--line)] bg-[var(--inset)] py-14 text-center hover:border-[var(--accent)]"
-            >
-              <Upload className="h-8 w-8 text-[var(--accent-text)]" />
-              <div>
-                <p className="text-sm font-bold text-[var(--ink)]">
-                  {isTr ? 'Ses Dosyası Seç (MP3, WAV, M4A, OGG)' : 'Pick Audio File (MP3, WAV, M4A, OGG)'}
-                </p>
-                <p className="mt-1 text-xs text-[var(--muted)]">
-                  {isTr ? 'Dalga formu, 10 bant EQ, gürültü azaltma ve ID3 tamamen cihazda işlenir' : 'Waveform, 10-band EQ, denoise & ID3 run 100% locally'}
-                </p>
-              </div>
-            </button>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex w-full flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-[var(--line)] bg-[var(--inset)] px-4 py-12 text-center hover:border-[var(--accent)]"
+              >
+                <Upload className="h-8 w-8 text-[var(--accent-text)]" />
+                <div>
+                  <p className="text-sm font-bold text-[var(--ink)]">
+                    {isTr ? 'Ses Dosyası Seç' : 'Pick Audio File'}
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    {isTr ? 'MP3, WAV, M4A, OGG — tamamen cihazda' : 'MP3, WAV, M4A, OGG — 100% local'}
+                  </p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleRecording()}
+                className={`flex w-full flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed px-4 py-12 text-center transition-colors ${
+                  recording
+                    ? 'border-[var(--danger)] bg-[var(--danger)]/10 text-[var(--danger)]'
+                    : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]'
+                }`}
+              >
+                {recording ? (
+                  <Square className="h-8 w-8 fill-current text-[var(--danger)]" />
+                ) : (
+                  <Mic className="h-8 w-8 text-[var(--accent-text)]" />
+                )}
+                <div>
+                  <p className="text-sm font-bold text-[var(--ink)]">
+                    {recording
+                      ? isTr
+                        ? `Kaydı Bitir (${fmtTime(recordSec)})`
+                        : `Stop Recording (${fmtTime(recordSec)})`
+                      : isTr
+                        ? 'Mikrofondan Kaydet'
+                        : 'Record Microphone'}
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    {isTr
+                      ? 'Ses kaydını doğrudan dalga formunda düzenleyin'
+                      : 'Edit voice recording directly in the waveform studio'}
+                  </p>
+                </div>
+              </button>
+            </div>
           )}
 
           {loading && (
@@ -1079,6 +1309,65 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                         className="morph-slider mt-2"
                       />
                     </label>
+                  </div>
+
+                  {/* Pitch & Tempo Card */}
+                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-[var(--ink)]">
+                        {isTr ? 'Perde & Hız (Pitch & Tempo)' : 'Pitch & Tempo'}
+                      </p>
+                      {(pitchSemitones !== 0 || tempoRate !== 1) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPitchSemitones(0);
+                            setTempoRate(1);
+                          }}
+                          className="min-h-[34px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+                        >
+                          {isTr ? 'Sıfırla' : 'Reset'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="block text-[11px] text-[var(--muted)]">
+                        <span className="flex items-center justify-between">
+                          <span>{isTr ? 'Perde (Yarım Ton)' : 'Pitch (Semitones)'}</span>
+                          <span className="font-mono-num font-bold text-[var(--accent-text)]">
+                            {pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st
+                          </span>
+                        </span>
+                        <input
+                          type="range"
+                          min={-12}
+                          max={12}
+                          step={1}
+                          value={pitchSemitones}
+                          onChange={(e) => setPitchSemitones(Number(e.target.value))}
+                          style={{'--slider-pct': `${((pitchSemitones + 12) / 24) * 100}%`} as React.CSSProperties}
+                          className="morph-slider mt-2"
+                        />
+                      </label>
+                      <label className="block text-[11px] text-[var(--muted)]">
+                        <span className="flex items-center justify-between">
+                          <span>{isTr ? 'Tempo (Hız)' : 'Tempo (Speed)'}</span>
+                          <span className="font-mono-num font-bold text-[var(--accent-text)]">
+                            {tempoRate.toFixed(2)}×
+                          </span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={2.0}
+                          step={0.05}
+                          value={tempoRate}
+                          onChange={(e) => setTempoRate(Number(e.target.value))}
+                          style={{'--slider-pct': `${((tempoRate - 0.5) / 1.5) * 100}%`} as React.CSSProperties}
+                          className="morph-slider mt-2"
+                        />
+                      </label>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1483,7 +1772,113 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                 </div>
               )}
 
-              {/* TAB 4: ID3 TAG & ALBUM COVER EDITOR */}
+              {/* TAB 4: AUDIO MERGE & OVERLAY MIX */}
+              {tab === 'mix' && (
+                <div className="space-y-3.5">
+                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4 space-y-3.5">
+                    <div>
+                      <p className="text-sm font-extrabold text-[var(--ink)]">
+                        {isTr ? 'İkinci Ses Parçasını Birleştir veya Miksle' : 'Merge or Mix Secondary Track'}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[var(--muted)]">
+                        {isTr
+                          ? 'Mevcut sesin ucuna ikinci bir parça ekleyin ya da fon müziği olarak üst üste miksleyin.'
+                          : 'Append a second track end-to-end or overlay it as background music.'}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => mixFileInputRef.current?.click()}
+                      className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-left hover:border-[var(--accent)]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <Upload className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                        <span className="truncate text-xs font-bold text-[var(--ink)]">
+                          {mixFile
+                            ? `${mixFile.name} · ${formatBytes(mixFile.size)}`
+                            : isTr
+                              ? 'İkinci Ses Dosyası Seç (MP3, WAV, M4A, OGG)'
+                              : 'Pick Secondary Audio (MP3, WAV, M4A, OGG)'}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-[11px] font-bold text-[var(--accent-text)]">
+                        {mixFile ? (isTr ? 'Değiştir' : 'Change') : isTr ? 'Seç' : 'Pick'}
+                      </span>
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setMixMode('append')}
+                        className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                          mixMode === 'append'
+                            ? 'morph-accent-btn border-transparent'
+                            : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
+                        {isTr ? 'Uç Uca Ekle (Birleştir)' : 'Append End-to-End'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMixMode('mix')}
+                        className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                          mixMode === 'mix'
+                            ? 'morph-accent-btn border-transparent'
+                            : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
+                        {isTr ? 'Üst Üste Miksle' : 'Overlay Mix'}
+                      </button>
+                    </div>
+
+                    <label className="block text-xs text-[var(--muted)]">
+                      <span className="flex items-center justify-between">
+                        <span>{isTr ? '2. Parça Ses Düzeyi' : '2nd Track Volume'}</span>
+                        <span className="font-mono-num font-bold text-[var(--accent-text)]">
+                          {Math.round(mixGain * 100)}%
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={1.5}
+                        step={0.05}
+                        value={mixGain}
+                        onChange={(e) => setMixGain(Number(e.target.value))}
+                        style={{'--slider-pct': `${((mixGain - 0.1) / 1.4) * 100}%`} as React.CSSProperties}
+                        className="morph-slider mt-2"
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={!mixFile || mixing}
+                      onClick={() => void handleApplyMix()}
+                      className="morph-accent-btn flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-transparent px-4 text-xs font-extrabold disabled:opacity-40"
+                    >
+                      {mixing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Layers className="h-4 w-4" />}
+                      <span>
+                        {mixing
+                          ? isTr
+                            ? 'Birleştiriliyor...'
+                            : 'Processing...'
+                          : isTr
+                            ? 'Birleştir ve Stüdyoya Yükle'
+                            : 'Apply & Load into Studio'}
+                      </span>
+                    </button>
+
+                    {mixNotice && (
+                      <div className="rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3 py-2 text-xs font-semibold text-[var(--ink)]">
+                        {mixNotice}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 5: ID3 TAG & ALBUM COVER EDITOR */}
               {tab === 'id3' && (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-[160px_1fr]">
                   <div className="flex flex-col items-center gap-2">
@@ -1553,6 +1948,8 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                 setFadeIn(0);
                 setFadeOut(0);
                 setGain(1);
+                setPitchSemitones(0);
+                setTempoRate(1);
                 setRemoveSilence(false);
                 setWaveZoom(1);
                 if (buffer) {

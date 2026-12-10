@@ -215,34 +215,37 @@ export const ExperimentalFxLayer: React.FC<ExperimentalFxLayerProps> = ({
     };
   }, [uiSoundsEnabled, uiSoundProfile]);
 
-  if (!auroraEnabled) return null;
-
   return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
-    >
-      <div
-        className="morph-aurora-blob morph-aurora-blob-a"
-        style={{
-          background:
-            'radial-gradient(circle at center, color-mix(in srgb, var(--accent) 26%, transparent), transparent 68%)',
-        }}
-      />
-      <div
-        className="morph-aurora-blob morph-aurora-blob-b"
-        style={{
-          background:
-            'radial-gradient(circle at center, color-mix(in srgb, var(--accent-2, var(--accent)) 22%, transparent), transparent 68%)',
-        }}
-      />
-      <div
-        className="morph-aurora-blob morph-aurora-blob-c"
-        style={{
-          background:
-            'radial-gradient(circle at center, color-mix(in srgb, var(--accent-text, var(--accent)) 14%, transparent), transparent 72%)',
-        }}
-      />
-    </div>
+    <>
+      <div aria-hidden="true" className="morph-dev-filter-overlay" />
+      {auroraEnabled && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
+        >
+          <div
+            className="morph-aurora-blob morph-aurora-blob-a"
+            style={{
+              background:
+                'radial-gradient(circle at center, color-mix(in srgb, var(--accent) 26%, transparent), transparent 68%)',
+            }}
+          />
+          <div
+            className="morph-aurora-blob morph-aurora-blob-b"
+            style={{
+              background:
+                'radial-gradient(circle at center, color-mix(in srgb, var(--accent-end, var(--accent)) 22%, transparent), transparent 68%)',
+            }}
+          />
+          <div
+            className="morph-aurora-blob morph-aurora-blob-c"
+            style={{
+              background:
+                'radial-gradient(circle at center, color-mix(in srgb, var(--accent-text, var(--accent)) 14%, transparent), transparent 72%)',
+            }}
+          />
+        </div>
+      )}
+    </>
   );
 };

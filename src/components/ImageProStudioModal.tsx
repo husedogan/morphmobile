@@ -93,7 +93,7 @@ export const ImageCompareSlider: React.FC<{
       <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-lg bg-black/70 px-2 py-1 font-mono text-[10px] font-bold text-white">
         {beforeLabel}
       </span>
-      <span className="pointer-events-none absolute right-2.5 top-2.5 rounded-lg bg-[var(--accent)] px-2 py-1 font-mono text-[10px] font-bold text-[var(--accent-ink)]">
+      <span className="pointer-events-none absolute right-2.5 top-2.5 rounded-lg bg-[var(--accent-btn-start,var(--accent))] px-2 py-1 font-mono text-[10px] font-bold text-[var(--accent-ink)]">
         {afterLabel}
       </span>
     </div>
@@ -416,8 +416,8 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
           </div>
         </div>
 
-        {/* Tabs */}
-        <div className="no-scrollbar flex gap-1 overflow-x-auto border-b border-[var(--line)] bg-[var(--inset)] p-1.5 sm:grid sm:grid-cols-5">
+        {/* Tabs (3x2 mobile grid -> 5-col desktop grid so nothing clips on the right edge) */}
+        <div className="grid grid-cols-3 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5 sm:grid-cols-5">
           {(
             [
               {id: 'compare' as const, icon: SlidersHorizontal, tr: 'Kıyasla', en: 'Compare'},
@@ -434,14 +434,14 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-bold sm:px-2 ${
+                className={`flex min-h-[40px] min-w-0 items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-xs font-bold whitespace-nowrap ${
                   active
                     ? 'morph-accent-btn border-[var(--accent)]/60 shadow-sm'
                     : 'border-[var(--line)]/70 bg-[var(--surface)]/60 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span>{isTr ? item.tr : item.en}</span>
+                <span className="truncate">{isTr ? item.tr : item.en}</span>
               </button>
             );
           })}
@@ -534,7 +534,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                             onClick={() => setCmpMaxW(mw)}
                             className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-bold ${
                               cmpMaxW === mw
-                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
+                                ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)]'
                                 : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)]/50'
                             }`}
                           >
@@ -705,7 +705,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                             onClick={() => setBgMode(m)}
                             className={`min-h-[36px] rounded-xl border px-2.5 text-[11px] font-bold ${
                               bgMode === m
-                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
+                                ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)]'
                                 : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)]/50'
                             }`}
                           >

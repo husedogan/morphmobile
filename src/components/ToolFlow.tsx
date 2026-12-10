@@ -1,5 +1,6 @@
 import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
   ArrowUp,
@@ -12,6 +13,7 @@ import {
   ClipboardPaste,
   Contact,
   Contrast,
+  Copy,
   Crop,
   Droplets,
   Eye,
@@ -35,6 +37,8 @@ import {
   LayoutGrid,
   Link2,
   Loader2,
+  Lock,
+  MapPin,
   Maximize2,
   Minimize2,
   Minus,
@@ -48,8 +52,10 @@ import {
   RotateCcw,
   RotateCw,
   ScanLine,
+  ScanText,
   Scissors,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   SquareSplitHorizontal,
@@ -58,6 +64,7 @@ import {
   Trash2,
   Type,
   Undo2,
+  Unlock,
   VolumeX,
   X,
   ZoomIn,
@@ -78,7 +85,14 @@ import {
   serverToolsForSelection,
   toolsForSelection,
 } from '../data/models';
-import {BatchRenameRules, computeBatchRenamedNames} from '../engine/fileInspector';
+import {
+  BatchRenameRules,
+  InspectedFileInfo,
+  computeBatchRenamedNames,
+  inspectPickedFile,
+  normalizeSha256Input,
+} from '../engine/fileInspector';
+import {ExifSummary, readImageExif} from '../engine/exifReader';
 import {LinkDownloaderPro} from './LinkDownloaderPro';
 import {
   CollageCellTransform,
@@ -469,7 +483,7 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
             type="button"
             onClick={toggleAudio}
             aria-label={audioPlaying ? (lang === 'tr' ? 'Duraklat' : 'Pause') : (lang === 'tr' ? 'Oynat' : 'Play')}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm transition-transform active:scale-95"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm transition-transform active:scale-95"
           >
             {audioPlaying ? (
               <Pause className="h-4 w-4 fill-current" />
@@ -614,6 +628,8 @@ interface ToolFlowProps {
   onOpenDownloads?: () => void;
   onOpenDocumentPreview?: (file: PickedFile) => void;
   onOpenPdfPro?: (tab: 'pdf_organize' | 'pdf_sign', file?: PickedFile) => void;
+  subCloseSignal?: number;
+  onSubOverlayChange?: (open: boolean) => void;
   bottomJobBar?: ToolFlowBottomJobBar | null;
 }
 
@@ -697,11 +713,24 @@ function iconForTool(id: ToolId) {
       return PenLine;
     case 'FILE_HASH_INFO':
       return FileCheck2;
+    case 'OCR_TEXT':
+      return ScanText;
+    case 'FILE_ENCRYPT':
+      return Lock;
+    case 'FILE_DECRYPT':
+      return Unlock;
   }
 }
 
 function categoryForLocalTool(id: ToolId, firstKind?: string): ToolCategory {
-  if (id === 'BATCH_RENAME' || id === 'FILE_HASH_INFO' || id === 'ZIP_CREATE' || id === 'ZIP_EXTRACT') {
+  if (
+    id === 'BATCH_RENAME' ||
+    id === 'FILE_HASH_INFO' ||
+    id === 'FILE_ENCRYPT' ||
+    id === 'FILE_DECRYPT' ||
+    id === 'ZIP_CREATE' ||
+    id === 'ZIP_EXTRACT'
+  ) {
     return 'batch';
   }
   if (id.startsWith('PDF_') || firstKind === 'pdf') {
@@ -798,6 +827,8 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
   onOpenDownloads,
   onOpenDocumentPreview,
   onOpenPdfPro,
+  subCloseSignal = 0,
+  onSubOverlayChange,
   bottomJobBar = null,
 }) => {
   const [selectedTool, setSelectedTool] = useState<ToolId | null>(initialTool);
@@ -824,6 +855,48 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
     setSelectedServerTool(initialServerTool);
     setStudioFormatHint(null);
   }, [initialTool, initialConvertFormat, initialServerTool]);
+
+  const hasToolSubView =
+    !directEntry &&
+    mode !== 'web' &&
+    Boolean(selectedTool || convertFormat || selectedServerTool);
+
+  useEffect(() => {
+    onSubOverlayChange?.(hasToolSubView);
+  }, [hasToolSubView, onSubOverlayChange]);
+
+  useEffect(() => {
+    return () => {
+      onSubOverlayChange?.(false);
+    };
+  }, [onSubOverlayChange]);
+
+  const prevSubCloseSignalRef = useRef(subCloseSignal);
+  useEffect(() => {
+    if (subCloseSignal === prevSubCloseSignalRef.current) return;
+    prevSubCloseSignalRef.current = subCloseSignal;
+    if (selectedServerTool) {
+      setSelectedServerTool(null);
+    } else if (selectedTool) {
+      setSelectedTool(null);
+    } else if (convertFormat) {
+      setConvertFormat(null);
+    }
+  }, [subCloseSignal, selectedServerTool, selectedTool, convertFormat]);
+
+  useEffect(() => {
+    if (!hasToolSubView) return;
+    if (selectedTool === 'CROP' || selectedServerTool?.id === 'video_studio') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      if (selectedServerTool) setSelectedServerTool(null);
+      else if (selectedTool) setSelectedTool(null);
+      else if (convertFormat) setConvertFormat(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hasToolSubView, selectedTool, selectedServerTool, convertFormat]);
 
   const openVideoEditorStudio = (fmtHint?: string) => {
     const allowed: VideoEditorState['format'][] = ['mp4', 'mov', 'webm', 'mkv', 'gif'];
@@ -1091,6 +1164,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
             top: rect.top,
             right: rect.right,
             bottom: rect.bottom,
+            angleDeg: rect.angleDeg,
           })
         }
       />
@@ -1511,6 +1585,7 @@ const ConfigShell: React.FC<{
   subtitle: string;
   lang: Lang;
   exportLabel?: string;
+  exportDisabled?: boolean;
   showToolLabels?: boolean;
   onToggleToolLabels?: () => void;
   pdfFile?: PickedFile | null;
@@ -1522,6 +1597,7 @@ const ConfigShell: React.FC<{
   subtitle,
   lang,
   exportLabel,
+  exportDisabled = false,
   showToolLabels,
   onToggleToolLabels,
   pdfFile,
@@ -1658,9 +1734,9 @@ const ConfigShell: React.FC<{
           ) : (
             <button
               type="button"
-              disabled={exportPending}
+              disabled={exportPending || exportDisabled}
               onClick={() => {
-                if (exportPending) return;
+                if (exportPending || exportDisabled) return;
                 setExportPending(true);
                 try {
                   onExport();
@@ -1765,7 +1841,7 @@ const SliderField: React.FC<{
 
   const visibleLen = Math.max(1, (editing ? draft : String(value)).length);
   const inputWidthClass =
-    visibleLen <= 2 ? 'w-[16px]' : visibleLen === 3 ? 'w-[23px]' : 'w-[30px]';
+    visibleLen <= 2 ? 'w-[14px]' : visibleLen === 3 ? 'w-[21px]' : 'w-[28px]';
 
   return (
     <div>
@@ -1987,7 +2063,7 @@ const ImageLiveEstimatePreview: React.FC<{
             onClick={() => setShowOriginal(false)}
             className={`rounded-lg px-2.5 py-1 transition-colors ${
               !showOriginal
-                ? 'bg-[var(--accent)] text-white shadow-sm'
+                ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-single-ink)] shadow-sm'
                 : 'text-[var(--muted)] hover:text-[var(--ink)]'
             }`}
           >
@@ -1998,7 +2074,7 @@ const ImageLiveEstimatePreview: React.FC<{
             onClick={() => setShowOriginal(true)}
             className={`rounded-lg px-2.5 py-1 transition-colors ${
               showOriginal
-                ? 'bg-[var(--accent)] text-white shadow-sm'
+                ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-single-ink)] shadow-sm'
                 : 'text-[var(--muted)] hover:text-[var(--ink)]'
             }`}
           >
@@ -2397,8 +2473,30 @@ const LocalToolConfig: React.FC<{
   const [renameAdvancedOpen, setRenameAdvancedOpen] = useState(false);
   const [renameShowAllPreview, setRenameShowAllPreview] = useState(false);
 
-  // File Hash Report
+  // File Hash Report & Optional Verification
   const [hashReportFmt, setHashReportFmt] = useState<'txt' | 'json'>('txt');
+  const [hashExpectedInput, setHashExpectedInput] = useState('');
+  const [hashLiveMap, setHashLiveMap] = useState<Record<string, InspectedFileInfo>>({});
+  const [hashLiveLoading, setHashLiveLoading] = useState(false);
+  const [hashCopiedKey, setHashCopiedKey] = useState<string | null>(null);
+
+  // EXIF & GPS Viewer (METADATA)
+  const [exifInfo, setExifInfo] = useState<ExifSummary | null>(null);
+  const [exifLoading, setExifLoading] = useState(false);
+  const [exifCopied, setExifCopied] = useState(false);
+
+  // Offline OCR (OCR_TEXT)
+  const [ocrLang, setOcrLang] = useState<'tur+eng' | 'tur' | 'eng'>('tur+eng');
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrText, setOcrText] = useState('');
+  const [ocrError, setOcrError] = useState('');
+  const [ocrCopied, setOcrCopied] = useState(false);
+
+  // Offline AES-256-GCM File Encryption / Decryption
+  const [cryptoPassword, setCryptoPassword] = useState('');
+  const [cryptoConfirm, setCryptoConfirm] = useState('');
+  const [cryptoShowPass, setCryptoShowPass] = useState(false);
 
   // Live Canvas preview for image tools
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -2647,6 +2745,62 @@ const LocalToolConfig: React.FC<{
     passportCount,
   ]);
 
+  useEffect(() => {
+    if (toolId !== 'FILE_HASH_INFO' || files.length === 0) {
+      setHashLiveLoading(false);
+      return;
+    }
+    let alive = true;
+    setHashLiveLoading(true);
+    Promise.all(
+      files.map(async (f) => {
+        try {
+          const info = await inspectPickedFile(f);
+          return [f.id, info] as const;
+        } catch {
+          return null;
+        }
+      })
+    )
+      .then((entries) => {
+        if (!alive) return;
+        const next: Record<string, InspectedFileInfo> = {};
+        for (const entry of entries) {
+          if (entry) next[entry[0]] = entry[1];
+        }
+        setHashLiveMap(next);
+      })
+      .finally(() => {
+        if (alive) setHashLiveLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [toolId, files]);
+
+  useEffect(() => {
+    if (toolId !== 'METADATA' || !files[0] || files[0].kind === 'pdf') {
+      setExifInfo(null);
+      setExifLoading(false);
+      return;
+    }
+    let alive = true;
+    setExifLoading(true);
+    void readImageExif(files[0].file)
+      .then((res) => {
+        if (alive) setExifInfo(res);
+      })
+      .catch(() => {
+        if (alive) setExifInfo(null);
+      })
+      .finally(() => {
+        if (alive) setExifLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [toolId, files]);
+
   const firstIsPdf = files[0]?.kind === 'pdf';
 
   if (toolId === 'COMPRESS') {
@@ -2705,6 +2859,23 @@ const LocalToolConfig: React.FC<{
   }
 
   if (toolId === 'METADATA') {
+    const gpsCoords = exifInfo?.gps
+      ? `${exifInfo.gps.latitude.toFixed(6)}, ${exifInfo.gps.longitude.toFixed(6)}`
+      : null;
+    const cameraTitle = exifInfo?.camera ?? '';
+    const shotSpecs = [
+      exifInfo?.focalLength,
+      exifInfo?.aperture,
+      exifInfo?.exposure,
+      exifInfo?.iso
+        ? /^ISO\b/i.test(exifInfo.iso)
+          ? exifInfo.iso
+          : `ISO ${exifInfo.iso}`
+        : undefined,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
     return (
       <ConfigShell
         title={t('ToolMetadata', lang)}
@@ -2723,6 +2894,128 @@ const LocalToolConfig: React.FC<{
         )}
         {!firstIsPdf && (
           <>
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Camera className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                  <p className="break-normal text-xs font-bold text-[var(--ink)]">
+                    {lang === 'tr' ? 'Mevcut EXIF & GPS Meta Verileri' : 'Detected EXIF & GPS Metadata'}
+                  </p>
+                </div>
+                {exifInfo?.hasExif && (
+                  <span className="font-mono-num shrink-0 text-[11px] font-semibold text-[var(--accent-text)]">
+                    {exifInfo.tagCount} {lang === 'tr' ? 'etiket' : 'tags'}
+                  </span>
+                )}
+              </div>
+
+              {exifLoading ? (
+                <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2.5 text-xs text-[var(--muted)]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                  <span>{lang === 'tr' ? 'EXIF başlıkları okunuyor…' : 'Reading EXIF headers…'}</span>
+                </div>
+              ) : exifInfo?.hasExif ? (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {cameraTitle && (
+                      <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
+                        <p className="text-[10.5px] font-medium text-[var(--muted)]">
+                          {lang === 'tr' ? 'Kamera / Cihaz' : 'Camera / Device'}
+                        </p>
+                        <p className="mt-0.5 break-normal text-xs font-semibold text-[var(--ink)]">{cameraTitle}</p>
+                      </div>
+                    )}
+                    {exifInfo.dateTaken && (
+                      <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
+                        <p className="text-[10.5px] font-medium text-[var(--muted)]">
+                          {lang === 'tr' ? 'Çekim Tarihi' : 'Date Taken'}
+                        </p>
+                        <p className="font-mono-num mt-0.5 text-xs font-semibold text-[var(--ink)]">{exifInfo.dateTaken}</p>
+                      </div>
+                    )}
+                    {exifInfo.lens && (
+                      <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
+                        <p className="text-[10.5px] font-medium text-[var(--muted)]">
+                          {lang === 'tr' ? 'Lens' : 'Lens'}
+                        </p>
+                        <p className="mt-0.5 break-normal text-xs font-semibold text-[var(--ink)]">{exifInfo.lens}</p>
+                      </div>
+                    )}
+                    {shotSpecs && (
+                      <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
+                        <p className="text-[10.5px] font-medium text-[var(--muted)]">
+                          {lang === 'tr' ? 'Çekim Ayarları' : 'Exposure'}
+                        </p>
+                        <p className="font-mono-num mt-0.5 text-xs font-semibold text-[var(--ink)]">{shotSpecs}</p>
+                      </div>
+                    )}
+                    {exifInfo.software && (
+                      <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
+                        <p className="text-[10.5px] font-medium text-[var(--muted)]">
+                          {lang === 'tr' ? 'Yazılım' : 'Software'}
+                        </p>
+                        <p className="mt-0.5 break-normal text-xs font-semibold text-[var(--ink)]">{exifInfo.software}</p>
+                      </div>
+                    )}
+                    {exifInfo.orientation && (
+                      <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
+                        <p className="text-[10.5px] font-medium text-[var(--muted)]">
+                          {lang === 'tr' ? 'Yönelim' : 'Orientation'}
+                        </p>
+                        <p className="mt-0.5 break-normal text-xs font-semibold text-[var(--ink)]">{exifInfo.orientation}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {gpsCoords && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/45 bg-amber-500/10 px-3 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <MapPin className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <div className="min-w-0">
+                          <p className="text-[10.5px] font-bold text-amber-700 dark:text-amber-300">
+                            {lang === 'tr' ? 'GPS Konum Verisi Bulundu' : 'GPS Location Detected'}
+                          </p>
+                          <p className="font-mono-num truncate text-xs font-semibold text-[var(--ink)]">
+                            {gpsCoords}
+                            {exifInfo?.gps?.altitudeM !== undefined ? ` · ${exifInfo.gps.altitudeM}m` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(gpsCoords).catch(() => {});
+                          setExifCopied(true);
+                          window.setTimeout(() => setExifCopied(false), 1800);
+                        }}
+                        aria-label={lang === 'tr' ? 'GPS Koordinatını Kopyala' : 'Copy GPS Coordinates'}
+                        title={lang === 'tr' ? 'GPS Koordinatını Kopyala' : 'Copy GPS Coordinates'}
+                        className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                      >
+                        {exifCopied ? (
+                          <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <Copy className="h-4 w-4 text-[var(--accent-text)]" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  <p className="break-normal text-[11px] leading-relaxed text-[var(--muted)]">
+                    {lang === 'tr'
+                      ? 'Dışa aktar dediğinde bu EXIF, kamera ve GPS bilgileri yeni dosyadan tamamen silinir.'
+                      : 'Exporting will strip all EXIF, camera, and GPS tags cleanly from the output file.'}
+                  </p>
+                </div>
+              ) : (
+                <p className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2.5 break-normal text-xs text-[var(--muted)]">
+                  {lang === 'tr'
+                    ? 'Bu görselde EXIF veya GPS meta verisi bulunamadı. Yine de temiz yeniden kodlama yapabilirsin.'
+                    : 'No EXIF or GPS tags found in this image. You can still re-encode a clean copy.'}
+                </p>
+              )}
+            </div>
+
             <div>
               <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('Format', lang)}</p>
               <OptionPills
@@ -2867,7 +3160,7 @@ const LocalToolConfig: React.FC<{
                 onClick={() => setScanEditCorners(false)}
                 className={`min-h-[40px] min-w-0 truncate rounded-lg px-2 text-xs font-bold transition-colors ${
                   !scanEditCorners
-                    ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                    ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)]'
                     : 'text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -2878,7 +3171,7 @@ const LocalToolConfig: React.FC<{
                 onClick={() => setScanEditCorners(true)}
                 className={`min-h-[40px] min-w-0 truncate rounded-lg px-2 text-xs font-bold transition-colors ${
                   scanEditCorners
-                    ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                    ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)]'
                     : 'text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -2959,7 +3252,7 @@ const LocalToolConfig: React.FC<{
                     }}
                     className="absolute flex h-11 w-11 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
                   >
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--accent-ink)] bg-[var(--accent)] text-[8px] font-extrabold text-[var(--accent-ink)] shadow-lg" />
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--accent-ink)] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-lg text-[8px] font-extrabold" />
                   </div>
                 ))}
               </>
@@ -4942,6 +5235,52 @@ const LocalToolConfig: React.FC<{
   }
 
   if (toolId === 'FILE_HASH_INFO') {
+    const normalizedExpected = normalizeSha256Input(hashExpectedInput);
+    const hasInput = normalizedExpected.length > 0;
+    const isHexChars = /^[0-9a-f]*$/.test(normalizedExpected);
+    const isValidExpected = /^[0-9a-f]{64}$/.test(normalizedExpected);
+
+    const handlePasteHash = async () => {
+      try {
+        const clip = await navigator.clipboard.readText();
+        if (clip.trim()) setHashExpectedInput(clip.trim());
+      } catch {
+        // Clipboard permission unavailable; user can paste directly into input
+      }
+    };
+
+    const handleCopyHash = async (key: string, value: string) => {
+      try {
+        await navigator.clipboard.writeText(value);
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      setHashCopiedKey(key);
+      window.setTimeout(() => {
+        setHashCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1800);
+    };
+
+    const verifiedEntries = isValidExpected
+      ? files.map((f) => {
+          const info = hashLiveMap[f.id];
+          const sha = info?.sha256 ?? '';
+          const computable = /^[0-9a-f]{64}$/i.test(sha);
+          return {
+            id: f.id,
+            computable,
+            matched: computable && sha.toLowerCase() === normalizedExpected,
+          };
+        })
+      : [];
+    const matchedCount = verifiedEntries.filter((e) => e.matched).length;
+    const mismatchCount = verifiedEntries.filter((e) => e.computable && !e.matched).length;
+
     return (
       <ConfigShell
         title={t('ToolFileHashInfo', lang)}
@@ -4950,13 +5289,20 @@ const LocalToolConfig: React.FC<{
         showToolLabels={showToolLabels}
         onToggleToolLabels={onToggleToolLabels}
         onBack={onBack}
-        onExport={() => onExport({kind: 'fileHashInfo', format: hashReportFmt})}
+        onExport={() =>
+          onExport({
+            kind: 'fileHashInfo',
+            format: hashReportFmt,
+            expectedSha256: isValidExpected ? normalizedExpected : undefined,
+          })
+        }
       >
         {showToolLabels && (
           <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4 text-xs text-[var(--muted)]">
             {t('ToolFileHashInfoDesc', lang)}
           </div>
         )}
+
         <div>
           <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('ReportFormatLabel', lang)}</p>
           <OptionPills
@@ -4968,15 +5314,496 @@ const LocalToolConfig: React.FC<{
             ]}
           />
         </div>
+
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="morph-expected-sha256"
+              className="break-normal text-xs font-semibold text-[var(--ink)]"
+            >
+              {lang === 'tr'
+                ? 'Beklenen SHA-256 ile Doğrula (İsteğe Bağlı)'
+                : 'Verify Expected SHA-256 (Optional)'}
+            </label>
+            {hasInput && (
+              <span className="font-mono-num shrink-0 text-[11px] text-[var(--muted)]">
+                {normalizedExpected.length}/64
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-start gap-2">
+            <textarea
+              id="morph-expected-sha256"
+              rows={2}
+              value={hashExpectedInput}
+              onChange={(e) => setHashExpectedInput(e.target.value.replace(/[\r\n]+/g, ''))}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              placeholder={lang === 'tr' ? 'SHA-256 kodunu buraya yapıştır' : 'Paste SHA-256 hash here'}
+              className="font-mono-num min-h-[56px] min-w-0 flex-1 resize-none break-all rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2.5 text-xs leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+            />
+            <div className="flex shrink-0 flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handlePasteHash()}
+                title={lang === 'tr' ? 'Panodan yapıştır' : 'Paste from clipboard'}
+                aria-label={lang === 'tr' ? 'Panodan yapıştır' : 'Paste from clipboard'}
+                className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              >
+                <ClipboardPaste className="h-4 w-4 text-[var(--accent-text)]" />
+              </button>
+              {hashExpectedInput && (
+                <button
+                  type="button"
+                  onClick={() => setHashExpectedInput('')}
+                  title={lang === 'tr' ? 'Temizle' : 'Clear'}
+                  aria-label={lang === 'tr' ? 'Temizle' : 'Clear'}
+                  className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {!hasInput ? (
+            <p className="break-normal text-[11px] leading-relaxed text-[var(--muted)]">
+              {lang === 'tr'
+                ? 'Zorunlu değildir: boş bıraksanız da dosya SHA-256 özeti aşağıda otomatik hesaplanır.'
+                : 'Not required: file SHA-256 checksums are computed automatically below even when left blank.'}
+            </p>
+          ) : !isHexChars ? (
+            <p className="break-normal text-[11px] font-medium text-[var(--danger)]">
+              {lang === 'tr'
+                ? 'Geçersiz karakter: SHA-256 yalnızca 0–9 ve a–f karakterlerinden oluşmalıdır.'
+                : 'Invalid character: SHA-256 must only contain hex characters (0–9, a–f).'}
+            </p>
+          ) : !isValidExpected ? (
+            <p className="break-normal text-[11px] text-[var(--muted)]">
+              {lang === 'tr'
+                ? `Tam 64 karakter bekleniyor (${normalizedExpected.length}/64).`
+                : `Expecting 64 hex characters (${normalizedExpected.length}/64).`}
+            </p>
+          ) : !hashLiveLoading ? (
+            <div
+              className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                matchedCount > 0 && mismatchCount === 0
+                  ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                  : matchedCount > 0
+                    ? 'border-[var(--accent)]/45 bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                    : 'border-[var(--danger)]/45 bg-[var(--danger)]/10 text-[var(--danger)]'
+              }`}
+            >
+              {matchedCount > 0 ? (
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+              )}
+              <span className="break-normal">
+                {matchedCount > 0 && mismatchCount === 0
+                  ? lang === 'tr'
+                    ? 'Doğrulandı · SHA-256 birebir eşleşiyor.'
+                    : 'Verified · SHA-256 matches exactly.'
+                  : matchedCount > 0
+                    ? lang === 'tr'
+                      ? `${matchedCount} dosya eşleşti, ${mismatchCount} dosya uyuşmadı.`
+                      : `${matchedCount} matched, ${mismatchCount} did not match.`
+                    : lang === 'tr'
+                      ? 'Uyuşmuyor · Hesaplanan SHA-256 beklenen değerle farklı.'
+                      : 'Mismatch · Computed SHA-256 differs from expected value.'}
+              </span>
+            </div>
+          ) : null}
+        </div>
+
         <div className="divide-y divide-[var(--line)] rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
-          {files.map((f, i) => (
+          {files.map((f, i) => {
+            const info = hashLiveMap[f.id];
+            const sha256 = info?.sha256 ?? '';
+            const hasValidSha = /^[0-9a-f]{64}$/i.test(sha256);
+            const isMatch = isValidExpected && hasValidSha && sha256.toLowerCase() === normalizedExpected;
+            const isMismatch = isValidExpected && hasValidSha && sha256.toLowerCase() !== normalizedExpected;
+            const copied = hashCopiedKey === f.id;
+            return (
+              <div key={f.id} className="space-y-2.5 px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <span className="font-mono-num text-xs font-bold text-[var(--accent)]">{i + 1}.</span>
+                  <FileThumb previewUrl={f.previewUrl} kind={f.kind} alt={f.name} sizeClass="h-9 w-9" />
+                  <LongPressTruncatedText text={f.name} lang={lang} className="flex-1 truncate text-sm font-medium text-[var(--ink)]" />
+                  <span className="font-mono-num shrink-0 text-xs text-[var(--muted)]">{formatBytes(f.size)}</span>
+                </div>
+
+                {hashLiveLoading && !info ? (
+                  <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs text-[var(--muted)]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                    <span>{lang === 'tr' ? 'SHA-256 hesaplanıyor…' : 'Computing SHA-256…'}</span>
+                  </div>
+                ) : info ? (
+                  <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[var(--muted)]">SHA-256</span>
+                      {isMatch && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          {lang === 'tr' ? 'Eşleşiyor' : 'Match'}
+                        </span>
+                      )}
+                      {isMismatch && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--danger)]">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          {lang === 'tr' ? 'Uyuşmuyor' : 'Mismatch'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="font-mono-num break-all text-[11px] leading-relaxed text-[var(--ink)]">
+                      {info.sha256}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="font-mono-num truncate text-[10.5px] text-[var(--muted)]">
+                          SHA-1: {info.sha1}
+                        </p>
+                        <p className="truncate text-[10.5px] text-[var(--muted)]">
+                          {info.details} · {info.mime}
+                        </p>
+                      </div>
+                      {hasValidSha && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyHash(f.id, info.sha256)}
+                          title={
+                            copied
+                              ? lang === 'tr'
+                                ? 'Kopyalandı'
+                                : 'Copied'
+                              : lang === 'tr'
+                                ? 'SHA-256 Kopyala'
+                                : 'Copy SHA-256'
+                          }
+                          aria-label={
+                            copied
+                              ? lang === 'tr'
+                                ? 'Kopyalandı'
+                                : 'Copied'
+                              : lang === 'tr'
+                                ? 'SHA-256 Kopyala'
+                                : 'Copy SHA-256'
+                          }
+                          className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                        >
+                          {copied ? (
+                            <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                          ) : (
+                            <Copy className="h-4 w-4 text-[var(--accent-text)]" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      </ConfigShell>
+    );
+  }
+
+  if (toolId === 'OCR_TEXT') {
+    const runLiveOcr = async () => {
+      if (ocrRunning || !files[0]) return;
+      setOcrRunning(true);
+      setOcrError('');
+      setOcrProgress(5);
+      try {
+        const Tesseract = await import('tesseract.js');
+        const res = await Tesseract.recognize(files[0].file, ocrLang, {
+          logger: (m) => {
+            if (typeof m.progress === 'number') {
+              setOcrProgress(Math.max(5, Math.min(99, Math.round(m.progress * 100))));
+            }
+          },
+        });
+        setOcrText((res.data?.text || '').trim());
+        setOcrProgress(100);
+      } catch (err) {
+        setOcrError(
+          err instanceof Error
+            ? err.message
+            : lang === 'tr'
+              ? 'Metin okuma başlatılamadı.'
+              : 'Could not run OCR.'
+        );
+      } finally {
+        setOcrRunning(false);
+      }
+    };
+
+    return (
+      <ConfigShell
+        title={t('ToolOcrText', lang)}
+        subtitle={`${files.length} ${t('FilesCount', lang)}`}
+        lang={lang}
+        exportLabel={lang === 'tr' ? 'TXT Olarak Dışa Aktar' : 'Export as TXT'}
+        showToolLabels={showToolLabels}
+        onToggleToolLabels={onToggleToolLabels}
+        onBack={onBack}
+        onExport={() =>
+          onExport({
+            kind: 'ocrText',
+            ocrLang,
+            precomputedText: files.length === 1 && ocrText.trim() ? ocrText : undefined,
+          })
+        }
+      >
+        {showToolLabels && (
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4 text-xs text-[var(--muted)]">
+            {t('ToolOcrTextDesc', lang)}
+          </div>
+        )}
+
+        {files[0]?.previewUrl && (
+          <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-2.5">
+            <img
+              src={files[0].previewUrl}
+              alt={files[0].name}
+              className="mx-auto max-h-52 rounded-xl object-contain"
+            />
+          </div>
+        )}
+
+        <div>
+          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+            {lang === 'tr' ? 'Metin Dili' : 'Recognition Language'}
+          </p>
+          <OptionPills
+            selected={ocrLang}
+            onSelect={(v) => setOcrLang(v as 'tur+eng' | 'tur' | 'eng')}
+            options={[
+              {value: 'tur+eng', label: 'TR + EN'},
+              {value: 'tur', label: 'Türkçe'},
+              {value: 'eng', label: 'English'},
+            ]}
+          />
+        </div>
+
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={ocrRunning}
+              onClick={() => void runLiveOcr()}
+              className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--accent)]/55 bg-[var(--accent)]/12 px-4 text-xs font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] disabled:opacity-60"
+            >
+              {ocrRunning ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ScanText className="h-4 w-4" />
+              )}
+              <span>
+                {ocrRunning
+                  ? lang === 'tr'
+                    ? `Okunuyor… %${ocrProgress}`
+                    : `Reading… ${ocrProgress}%`
+                  : lang === 'tr'
+                    ? 'Metni Şimdi Oku'
+                    : 'Extract Text Now'}
+              </span>
+            </button>
+            {ocrText && (
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(ocrText).catch(() => {});
+                  setOcrCopied(true);
+                  window.setTimeout(() => setOcrCopied(false), 1800);
+                }}
+                aria-label={lang === 'tr' ? 'Metni Kopyala' : 'Copy Text'}
+                title={lang === 'tr' ? 'Metni Kopyala' : 'Copy Text'}
+                className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              >
+                {ocrCopied ? (
+                  <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Copy className="h-4 w-4 text-[var(--accent-text)]" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {ocrRunning && (
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--inset)]">
+              <div
+                className="h-full rounded-full bg-[var(--accent)] transition-all duration-200"
+                style={{width: `${ocrProgress}%`}}
+              />
+            </div>
+          )}
+
+          {ocrError && (
+            <p className="break-normal text-xs font-medium text-[var(--danger)]">{ocrError}</p>
+          )}
+
+          <textarea
+            rows={7}
+            value={ocrText}
+            onChange={(e) => setOcrText(e.target.value)}
+            placeholder={
+              lang === 'tr'
+                ? 'Çıkarılan metin burada görünür. Dilersen düzenleyip kopyalayabilir veya TXT olarak dışa aktarabilirsin.'
+                : 'Extracted text appears here. You can edit, copy, or export as a .txt file.'
+            }
+            className="w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 text-xs leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+          />
+        </div>
+      </ConfigShell>
+    );
+  }
+
+  if (toolId === 'FILE_ENCRYPT') {
+    const passTooShort = cryptoPassword.length > 0 && cryptoPassword.length < 4;
+    const passMismatch = cryptoConfirm.length > 0 && cryptoPassword !== cryptoConfirm;
+    const canEncrypt = cryptoPassword.length >= 4 && cryptoPassword === cryptoConfirm;
+
+    return (
+      <ConfigShell
+        title={t('ToolFileEncrypt', lang)}
+        subtitle={`${files.length} ${t('FilesCount', lang)}`}
+        lang={lang}
+        exportLabel={lang === 'tr' ? 'Şifrele (.morphlock)' : 'Encrypt (.morphlock)'}
+        exportDisabled={!canEncrypt}
+        showToolLabels={showToolLabels}
+        onToggleToolLabels={onToggleToolLabels}
+        onBack={onBack}
+        onExport={() => onExport({kind: 'fileEncrypt', password: cryptoPassword})}
+      >
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+            <p className="break-normal text-xs leading-relaxed text-[var(--muted)]">
+              {lang === 'tr'
+                ? 'Dosyalar cihazında PBKDF2-SHA256 + AES-256-GCM ile şifrelenir. Parolayı unutursan dosya kurtarılamaz.'
+                : 'Files are encrypted locally with PBKDF2-SHA256 + AES-256-GCM. Forgotten passwords cannot be recovered.'}
+            </p>
+          </div>
+
+          <div className="space-y-2.5">
+            <div>
+              <label htmlFor="morph-enc-pass" className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
+                {lang === 'tr' ? 'Parola' : 'Password'}
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="morph-enc-pass"
+                  type={cryptoShowPass ? 'text' : 'password'}
+                  value={cryptoPassword}
+                  onChange={(e) => setCryptoPassword(e.target.value)}
+                  placeholder={lang === 'tr' ? 'En az 4 karakter' : 'At least 4 characters'}
+                  className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCryptoShowPass((v) => !v)}
+                  aria-label={cryptoShowPass ? (lang === 'tr' ? 'Gizle' : 'Hide') : lang === 'tr' ? 'Göster' : 'Show'}
+                  className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                >
+                  {cryptoShowPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="morph-enc-confirm" className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
+                {lang === 'tr' ? 'Parolayı Doğrula' : 'Confirm Password'}
+              </label>
+              <input
+                id="morph-enc-confirm"
+                type={cryptoShowPass ? 'text' : 'password'}
+                value={cryptoConfirm}
+                onChange={(e) => setCryptoConfirm(e.target.value)}
+                placeholder={lang === 'tr' ? 'Parolayı tekrar gir' : 'Re-enter password'}
+                className="min-h-[44px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+          </div>
+
+          {passTooShort && (
+            <p className="break-normal text-xs font-medium text-[var(--danger)]">
+              {lang === 'tr' ? 'Parola en az 4 karakter olmalıdır.' : 'Password must be at least 4 characters.'}
+            </p>
+          )}
+          {passMismatch && (
+            <p className="break-normal text-xs font-medium text-[var(--danger)]">
+              {lang === 'tr' ? 'Parolalar birbiriyle eşleşmiyor.' : 'Passwords do not match.'}
+            </p>
+          )}
+        </div>
+
+        <div className="divide-y divide-[var(--line)] rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
+          {files.map((f) => (
             <div key={f.id} className="flex items-center gap-3 px-4 py-2.5">
-              <span className="font-mono-num text-xs font-bold text-[var(--accent)]">{i + 1}.</span>
               <FileThumb previewUrl={f.previewUrl} kind={f.kind} alt={f.name} sizeClass="h-9 w-9" />
-              <LongPressTruncatedText text={f.name} lang={lang} className="flex-1 truncate text-sm text-[var(--ink)]" />
-              <span className="font-mono-num text-xs text-[var(--muted)]">{formatBytes(f.size)}</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold text-[var(--ink)]">{f.name}</p>
+                <p className="font-mono-num truncate text-[11px] text-[var(--muted)]">
+                  → {f.name}.morphlock
+                </p>
+              </div>
             </div>
           ))}
+        </div>
+      </ConfigShell>
+    );
+  }
+
+  if (toolId === 'FILE_DECRYPT') {
+    const canDecrypt = cryptoPassword.length >= 1;
+    return (
+      <ConfigShell
+        title={t('ToolFileDecrypt', lang)}
+        subtitle={`${files.length} ${t('FilesCount', lang)}`}
+        lang={lang}
+        exportLabel={lang === 'tr' ? 'Kilidi Aç ve Çıkar' : 'Unlock & Restore'}
+        exportDisabled={!canDecrypt}
+        showToolLabels={showToolLabels}
+        onToggleToolLabels={onToggleToolLabels}
+        onBack={onBack}
+        onExport={() => onExport({kind: 'fileDecrypt', password: cryptoPassword})}
+      >
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <Unlock className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+            <p className="break-normal text-xs leading-relaxed text-[var(--muted)]">
+              {lang === 'tr'
+                ? 'Şifreleme sırasında belirlediğin parolayı gir. Orijinal dosya adı ve içeriği cihazında geri açılır.'
+                : 'Enter the password used to lock this .morphlock file to restore its original filename and content.'}
+            </p>
+          </div>
+          <div>
+            <label htmlFor="morph-dec-pass" className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
+              {lang === 'tr' ? 'Parola' : 'Password'}
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="morph-dec-pass"
+                type={cryptoShowPass ? 'text' : 'password'}
+                value={cryptoPassword}
+                onChange={(e) => setCryptoPassword(e.target.value)}
+                placeholder={lang === 'tr' ? 'Kasayı açmak için parolayı gir' : 'Enter vault password'}
+                className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              />
+              <button
+                type="button"
+                onClick={() => setCryptoShowPass((v) => !v)}
+                aria-label={cryptoShowPass ? (lang === 'tr' ? 'Gizle' : 'Hide') : lang === 'tr' ? 'Göster' : 'Show'}
+                className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
+              >
+                {cryptoShowPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
         </div>
       </ConfigShell>
     );

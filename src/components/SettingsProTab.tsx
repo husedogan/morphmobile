@@ -21,6 +21,7 @@ import {
   Music,
   Pin,
   Plus,
+  QrCode,
   RotateCcw,
   Shield,
   Sliders,
@@ -73,7 +74,7 @@ import {
   togglePinnedTool,
 } from '../engine/workspaceProStore';
 
-export type ProSuiteId = 'audio_studio' | 'image_pro' | 'pdf_organize' | 'archive' | 'pipeline';
+export type ProSuiteId = 'audio_studio' | 'image_pro' | 'pdf_organize' | 'archive' | 'pipeline' | 'qr_studio';
 
 export const DEFAULT_PRO_SUITES_ORDER: ProSuiteId[] = [
   'audio_studio',
@@ -81,6 +82,7 @@ export const DEFAULT_PRO_SUITES_ORDER: ProSuiteId[] = [
   'pdf_organize',
   'archive',
   'pipeline',
+  'qr_studio',
 ];
 
 const SUITE_META: Record<
@@ -104,8 +106,8 @@ const SUITE_META: Record<
   pdf_organize: {
     tr: 'PDF Sayfa & İmza',
     en: 'PDF Pages & Sign',
-    descTr: 'Küçük resimli sayfa sıralama, döndürme, imza ve sansürleme',
-    descEn: 'Visual page organizer, rotate, signature & redaction',
+    descTr: 'Küçük resimli sayfa sıralama, döndürme, imza, şifre ve sansürleme',
+    descEn: 'Visual page organizer, rotate, signature, password & redaction',
     icon: FileText,
   },
   archive: {
@@ -122,6 +124,13 @@ const SUITE_META: Record<
     descEn: 'Build & run reusable multi-step processing recipes',
     icon: Workflow,
   },
+  qr_studio: {
+    tr: 'QR Kod Stüdyosu',
+    en: 'QR Code Studio',
+    descTr: 'Link, Wi-Fi veya kartvizit QR üret (PNG/SVG) ve görsel/kameradan QR tara',
+    descEn: 'Create Link, Wi-Fi, or vCard QR codes (PNG/SVG) & scan offline',
+    icon: QrCode,
+  },
 };
 
 const PINNABLE_CATALOG: QuickToolEntry[] = [
@@ -133,6 +142,7 @@ const PINNABLE_CATALOG: QuickToolEntry[] = [
   {id: 'pro:pdf_sign', labelTr: 'PDF İmza & Sansür', labelEn: 'PDF Sign & Redact'},
   {id: 'pro:archive', labelTr: 'Arşiv Gezgini', labelEn: 'ZIP Explorer'},
   {id: 'pro:pipeline', labelTr: 'Tarif Zinciri', labelEn: 'Pipelines'},
+  {id: 'pro:qr_studio', labelTr: 'QR Stüdyosu', labelEn: 'QR Studio'},
 ];
 
 const SB_CATS = [
@@ -680,7 +690,7 @@ export const SettingsDownloadsExtra: React.FC<{
                     <span
                       className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
                         on
-                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-single-ink)]'
+                          ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-single-ink)]'
                           : 'border-[var(--line)] bg-[var(--inset)]'
                       }`}
                     >
@@ -775,10 +785,12 @@ export const SettingsStudioLayoutCard: React.FC<{
   const [folders, setFolders] = useState<LibraryFolder[]>(() => loadLibraryFolders());
   const [newFolderName, setNewFolderName] = useState('');
 
-  const suitesOrder: ProSuiteId[] =
-    prefs.proSuitesOrder && prefs.proSuitesOrder.length === DEFAULT_PRO_SUITES_ORDER.length
-      ? prefs.proSuitesOrder
-      : DEFAULT_PRO_SUITES_ORDER;
+  const suitesOrder: ProSuiteId[] = prefs.proSuitesOrder?.length
+    ? [
+        ...prefs.proSuitesOrder.filter((id): id is ProSuiteId => id in SUITE_META),
+        ...DEFAULT_PRO_SUITES_ORDER.filter((id) => !prefs.proSuitesOrder!.includes(id)),
+      ]
+    : DEFAULT_PRO_SUITES_ORDER;
   const hiddenSuites = prefs.proHiddenSuites ?? [];
 
   const activeStripCount =
@@ -1807,7 +1819,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                     <span
                       className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
                         isPinned
-                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-single-ink)]'
+                          ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-single-ink)]'
                           : 'border-[var(--line)] bg-[var(--inset)]'
                       }`}
                     >

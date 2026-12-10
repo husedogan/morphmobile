@@ -9,6 +9,7 @@ import {
   mimeFromExt,
 } from '../data/models';
 import {createZipArchive, extractZipArchive} from './archiveOps';
+import {decryptMorphLockFile, encryptFileToMorphLock} from './fileCrypto';
 import {runLocalFfmpegTool} from './ffmpegOps';
 import {BatchRenameRules, computeBatchRenamedNames, generateFileHashReportBlob} from './fileInspector';
 import {
@@ -70,7 +71,7 @@ export type ToolOptions =
   | {kind: 'compress'; quality: number; maxDim?: number; targetPercent?: number}
   | {kind: 'strip'; format: string; quality: number}
   | {kind: 'edit'; rotate: number; flipH: boolean; flipV: boolean; scalePercent: number; quality: number}
-  | {kind: 'crop'; left: number; top: number; right: number; bottom: number; quality?: number}
+  | {kind: 'crop'; left: number; top: number; right: number; bottom: number; angleDeg?: number; quality?: number}
   | {
       kind: 'filters';
       preset: FilterPreset;
@@ -149,7 +150,10 @@ export type ToolOptions =
   | {kind: 'pdfStamp'; text: string; pageNumbers: boolean; position: 'bottom' | 'top'}
   | {kind: 'pdfToImages'; format: string; quality: number; maxDim?: number}
   | {kind: 'batchRename'; rules: BatchRenameRules}
-  | {kind: 'fileHashInfo'; format: 'txt' | 'json'};
+  | {kind: 'fileHashInfo'; format: 'txt' | 'json'; expectedSha256?: string}
+  | {kind: 'ocrText'; ocrLang: 'tur' | 'eng' | 'tur+eng'; precomputedText?: string}
+  | {kind: 'fileEncrypt'; password: string}
+  | {kind: 'fileDecrypt'; password: string};
 
 interface RawOutput {
   name: string;
@@ -709,8 +713,84 @@ export async function runLocalTool(
 
     case 'FILE_HASH_INFO': {
       const fmt = options.kind === 'fileHashInfo' ? options.format : 'txt';
-      const report = await generateFileHashReportBlob(files, fmt, (r, step) => onProgress(r, step));
+      const expectedSha256 = options.kind === 'fileHashInfo' ? options.expectedSha256 : undefined;
+      const report = await generateFileHashReportBlob(
+        files,
+        fmt,
+        (r, step) => onProgress(r, step),
+        expectedSha256
+      );
       outputs.push(report);
+      break;
+    }
+
+    case 'OCR_TEXT': {
+      const opts =
+        options.kind === 'ocrText'
+          ? options
+          : {kind: 'ocrText' as const, ocrLang: 'tur+eng' as const};
+      if (opts.precomputedText && files.length === 1) {
+        onProgress(0.85, files[0].name);
+        outputs.push({
+          name: `${files[0].baseName}-ocr.txt`,
+          blob: new Blob([opts.precomputedText], {type: 'text/plain;charset=utf-8'}),
+        });
+        break;
+      }
+      const Tesseract = await import('tesseract.js');
+      const chunks: string[] = [];
+      for (let i = 0; i < files.length; i++) {
+        checkAbort();
+        const f = files[i];
+        onProgress((i / files.length) * 0.9, `OCR: ${f.name}`);
+        const res = await Tesseract.recognize(f.file, opts.ocrLang, {
+          logger: (m) => {
+            if (typeof m.progress === 'number') {
+              const frac = (i + m.progress) / files.length;
+              onProgress(Math.min(0.95, frac), `${f.name} (${Math.round(m.progress * 100)}%)`);
+            }
+          },
+        });
+        const text = (res.data?.text || '').trim();
+        if (files.length > 1) {
+          chunks.push(`===== ${f.name} =====\n${text}`);
+        } else {
+          chunks.push(text);
+        }
+      }
+      const finalText = chunks.join('\n\n').trim() || '(Metin algılanamadı / No text detected)';
+      outputs.push({
+        name: files.length === 1 ? `${files[0].baseName}-ocr.txt` : 'morph-ocr-metin.txt',
+        blob: new Blob([finalText], {type: 'text/plain;charset=utf-8'}),
+      });
+      break;
+    }
+
+    case 'FILE_ENCRYPT': {
+      const password = options.kind === 'fileEncrypt' ? options.password : '';
+      if (!password) throw new Error('Şifre gerekli.');
+      for (let i = 0; i < files.length; i++) {
+        checkAbort();
+        onProgress(i / files.length, files[i].name);
+        const enc = await encryptFileToMorphLock(files[i].file, files[i].name, files[i].mime, password);
+        outputs.push(enc);
+      }
+      break;
+    }
+
+    case 'FILE_DECRYPT': {
+      const password = options.kind === 'fileDecrypt' ? options.password : '';
+      if (!password) throw new Error('Şifre gerekli.');
+      const lockedFiles = files.filter(
+        (f) => f.ext.toLowerCase() === 'morphlock' || f.name.toLowerCase().endsWith('.morphlock')
+      );
+      const targets = lockedFiles.length > 0 ? lockedFiles : files;
+      for (let i = 0; i < targets.length; i++) {
+        checkAbort();
+        onProgress(i / targets.length, targets[i].name);
+        const dec = await decryptMorphLockFile(targets[i].file, targets[i].name, password);
+        outputs.push(dec);
+      }
       break;
     }
   }

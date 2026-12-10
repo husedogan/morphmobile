@@ -44,6 +44,7 @@ import {
   Music,
   Package,
   Palette,
+  PenLine,
   Plus,
   RotateCcw,
   Search,
@@ -90,6 +91,8 @@ interface LibraryScreenProps {
   onShare: (item: ExportItem) => void;
   onDelete: (id: string) => void;
   onDeleteBatch?: (ids: string[]) => void;
+  onRenameItem?: (id: string, newName: string) => void | Promise<void>;
+  onSendToStudio?: (items: ExportItem[]) => void | Promise<void>;
   onClearAll: () => void;
   onShowToast?: (msg: string) => void;
   onOpenArchivePreview?: (item: ExportItem) => void;
@@ -206,6 +209,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   onShare,
   onDelete,
   onDeleteBatch,
+  onRenameItem,
+  onSendToStudio,
   onClearAll,
   onShowToast,
   onOpenArchivePreview,
@@ -230,6 +235,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const [addingFolder, setAddingFolder] = useState(false);
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [moreMenuItem, setMoreMenuItem] = useState<ExportItem | null>(null);
+  const [renamingItem, setRenamingItem] = useState<ExportItem | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const [allFolderIconId, setAllFolderIconId] = useState<string>(() => {
     try {
       const saved = window.localStorage.getItem(ALL_FOLDER_ICON_KEY);
@@ -403,27 +410,33 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   }, []);
 
   useEffect(() => {
-    onModalCountChange?.((previewItem ? 1 : 0) + (confirmClear ? 1 : 0) + (moreMenuItem ? 1 : 0));
-  }, [previewItem, confirmClear, moreMenuItem, onModalCountChange]);
+    onModalCountChange?.(
+      (previewItem ? 1 : 0) + (confirmClear ? 1 : 0) + (moreMenuItem ? 1 : 0) + (renamingItem ? 1 : 0)
+    );
+  }, [previewItem, confirmClear, moreMenuItem, renamingItem, onModalCountChange]);
 
   useEffect(() => {
     if (closeSignal === prevCloseSignalRef.current) return;
     prevCloseSignalRef.current = closeSignal;
     if (previewItem) {
       closePreview();
+    } else if (renamingItem) {
+      setRenamingItem(null);
     } else if (moreMenuItem) {
       setMoreMenuItem(null);
     } else if (confirmClear) {
       setConfirmClear(false);
     }
-  }, [closeSignal, previewItem, confirmClear, moreMenuItem]);
+  }, [closeSignal, previewItem, confirmClear, moreMenuItem, renamingItem]);
 
   useEffect(() => {
-    if (!confirmClear && !previewItem && !moreMenuItem) return;
+    if (!confirmClear && !previewItem && !moreMenuItem && !renamingItem) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (previewItem) {
           closePreview();
+        } else if (renamingItem) {
+          setRenamingItem(null);
         } else if (moreMenuItem) {
           setMoreMenuItem(null);
         } else if (confirmClear) {
@@ -433,7 +446,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmClear, previewItem, moreMenuItem]);
+  }, [confirmClear, previewItem, moreMenuItem, renamingItem]);
 
   const toggleSelectItem = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -1165,7 +1178,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortKind)}
                 aria-label={lang === 'tr' ? 'Sırala' : 'Sort'}
-                className="min-h-[44px] appearance-none rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-3 pr-8 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35"
+                className="min-h-[44px] appearance-none rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-3 pr-8 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               >
                 <option value="newest">{lang === 'tr' ? 'En Yeni' : 'Newest'}</option>
                 <option value="oldest">{lang === 'tr' ? 'En Eski' : 'Oldest'}</option>
@@ -1215,31 +1228,54 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   {selectedIds.length} {lang === 'tr' ? 'seçili' : 'selected'}
                 </span>
               </div>
-              <button
-                type="button"
-                disabled={selectedIds.length === 0 || zipping}
-                onClick={() => void handleBatchZipDownload()}
-                className="morph-accent-btn flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-xs font-bold disabled:opacity-45"
-              >
-                {zipping ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <FileArchive className="h-3.5 w-3.5" />
+              <div className="flex flex-wrap items-center gap-2">
+                {onSendToStudio && (
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0}
+                    onClick={() => {
+                      const picked = items.filter((i) => selectedIds.includes(i.id));
+                      if (picked.length === 0) return;
+                      setSelectMode(false);
+                      setSelectedIds([]);
+                      void onSendToStudio(picked);
+                    }}
+                    className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-45"
+                  >
+                    <Send className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    <span className="break-normal">
+                      {lang === 'tr'
+                        ? `Stüdyoya Gönder (${selectedIds.length})`
+                        : `Send to Studio (${selectedIds.length})`}
+                    </span>
+                  </button>
                 )}
-                <span>
-                  {zipping
-                    ? lang === 'tr'
-                      ? 'Hazırlanıyor…'
-                      : 'Zipping…'
-                    : lang === 'tr'
-                      ? isNativeApp()
-                        ? `ZIP Kaydet (${selectedIds.length})`
-                        : `ZIP İndir (${selectedIds.length})`
-                      : isNativeApp()
-                        ? `Save ZIP (${selectedIds.length})`
-                        : `Download ZIP (${selectedIds.length})`}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.length === 0 || zipping}
+                  onClick={() => void handleBatchZipDownload()}
+                  className="morph-accent-btn flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--accent)]/60 px-3.5 text-xs font-bold disabled:opacity-45"
+                >
+                  {zipping ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileArchive className="h-3.5 w-3.5" />
+                  )}
+                  <span className="break-normal">
+                    {zipping
+                      ? lang === 'tr'
+                        ? 'Hazırlanıyor…'
+                        : 'Zipping…'
+                      : lang === 'tr'
+                        ? isNativeApp()
+                          ? `ZIP Kaydet (${selectedIds.length})`
+                          : `ZIP İndir (${selectedIds.length})`
+                        : isNativeApp()
+                          ? `Save ZIP (${selectedIds.length})`
+                          : `Download ZIP (${selectedIds.length})`}
+                  </span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1320,7 +1356,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       <span
                         className={`flex h-5 w-5 items-center justify-center rounded-md border transition-colors ${
                           isSelected
-                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
+                            ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)]'
                             : 'border-[var(--line)] bg-[var(--inset)] text-transparent'
                         }`}
                       >
@@ -1482,6 +1518,35 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               </button>
             </div>
             <div className="mt-3 space-y-2">
+              {onRenameItem && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = moreMenuItem;
+                    setMoreMenuItem(null);
+                    setRenamingItem(target);
+                    setRenameDraft(target.name);
+                  }}
+                  className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  <PenLine className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                  <span>{lang === 'tr' ? 'Yeniden Adlandır' : 'Rename'}</span>
+                </button>
+              )}
+              {onSendToStudio && hasReadableContent(moreMenuItem) && !isExpiredItem(moreMenuItem) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = moreMenuItem;
+                    setMoreMenuItem(null);
+                    void onSendToStudio([target]);
+                  }}
+                  className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  <Send className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                  <span>{lang === 'tr' ? 'Stüdyoya Gönder' : 'Send to Studio'}</span>
+                </button>
+              )}
               {Boolean(moreMenuItem.nativeUri && isNativeApp()) && (
                 <button
                   type="button"
@@ -1552,6 +1617,71 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </div>
       )}
 
+      {/* Rename Library Item Dialog */}
+      {renamingItem && onRenameItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'tr' ? 'Yeniden Adlandır' : 'Rename'}
+          onClick={() => setRenamingItem(null)}
+          className="fixed inset-0 z-[82] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clean = renameDraft.trim();
+              if (!clean) return;
+              const targetId = renamingItem.id;
+              setRenamingItem(null);
+              void onRenameItem(targetId, clean);
+            }}
+            className="w-full max-w-sm rounded-t-3xl border-t border-[var(--line)] bg-[var(--surface)] p-5 pb-[calc(var(--morph-safe-bottom)+1.25rem)] text-[var(--ink)] shadow-2xl sm:rounded-3xl sm:border"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <PenLine className="h-4 w-4 text-[var(--accent-text)]" />
+                <h3 className="text-sm font-bold text-[var(--ink)]">
+                  {lang === 'tr' ? 'Dosyayı Yeniden Adlandır' : 'Rename File'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRenamingItem(null)}
+                aria-label={t('Close', lang)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              autoFocus
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              placeholder={lang === 'tr' ? 'Yeni dosya adı…' : 'New file name…'}
+              className="mt-3.5 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-sm font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            />
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setRenamingItem(null)}
+                className="min-h-[44px] rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                {t('Cancel', lang)}
+              </button>
+              <button
+                type="submit"
+                disabled={!renameDraft.trim()}
+                className="morph-accent-btn min-h-[44px] rounded-xl border border-[var(--accent)]/60 px-3 text-xs font-bold disabled:opacity-45"
+              >
+                {lang === 'tr' ? 'Kaydet' : 'Save'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {!simpleMode && (
         <p className="mt-4 flex items-start gap-1.5 text-[11px] leading-snug text-[var(--muted)] sm:text-xs">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
@@ -1589,7 +1719,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   onClearAll();
                   setConfirmClear(false);
                 }}
-                className="min-h-[46px] flex-1 rounded-2xl bg-rose-600 text-sm font-bold text-white shadow-sm transition-transform active:scale-[0.98]"
+                className="min-h-[46px] flex-1 rounded-2xl border border-[var(--danger-btn,var(--danger))] bg-[var(--danger-btn,var(--danger))] text-sm font-bold text-[var(--danger-ink,#ffffff)] shadow-sm transition-transform active:scale-[0.98]"
               >
                 {t('Clear', lang)}
               </button>
@@ -1679,7 +1809,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                             mimeType: previewItem.item.mime,
                           })
                         }
-                        className="rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white shadow-lg transition active:scale-95"
+                        className="rounded-xl bg-[var(--accent-btn-start,var(--accent))] px-4 py-2 text-xs font-bold text-[var(--accent-single-ink)] shadow-lg transition active:scale-95"
                       >
                         {lang === 'tr' ? 'Cihaz Oynatıcısında Aç' : 'Open in Device Player'}
                       </button>

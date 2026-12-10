@@ -183,9 +183,32 @@ if (fs.existsSync(manifestPath)) {
     manifest = manifest.replace('</application>', `${svcDecl}    </application>`);
   }
 
+  if (!manifest.includes('android.intent.action.SEND')) {
+    const shareFilters =
+      '\n            <intent-filter>\n' +
+      '                <action android:name="android.intent.action.SEND" />\n' +
+      '                <category android:name="android.intent.category.DEFAULT" />\n' +
+      '                <data android:mimeType="text/plain" />\n' +
+      '            </intent-filter>\n' +
+      '            <intent-filter>\n' +
+      '                <action android:name="android.intent.action.SEND" />\n' +
+      '                <category android:name="android.intent.category.DEFAULT" />\n' +
+      '                <data android:mimeType="*/*" />\n' +
+      '            </intent-filter>\n' +
+      '            <intent-filter>\n' +
+      '                <action android:name="android.intent.action.SEND_MULTIPLE" />\n' +
+      '                <category android:name="android.intent.category.DEFAULT" />\n' +
+      '                <data android:mimeType="*/*" />\n' +
+      '            </intent-filter>';
+    manifest = manifest.replace(
+      /(<activity[^>]*android:name="[^"]*MainActivity"[^>]*>)/,
+      `$1${shareFilters}`
+    );
+  }
+
   fs.writeFileSync(manifestPath, manifest, 'utf8');
   console.log(
-    `Patched hardened AndroidManifest.xml (cleartext=false, allowBackup=false, fgService=dataSync, selfUpdateApk=${enableSelfUpdateApk})`
+    `Patched hardened AndroidManifest.xml (cleartext=false, allowBackup=false, fgService=dataSync, shareTarget=enabled, selfUpdateApk=${enableSelfUpdateApk})`
   );
 }
 

@@ -25,6 +25,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.os.PowerManager;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -153,6 +155,8 @@ public class MorphEnginesPlugin extends Plugin {
     private static final AtomicBoolean notifPermissionRequested = new AtomicBoolean(false);
     private volatile boolean newPipeInitialized = false;
     private volatile boolean ytDlpInitialized = false;
+    private volatile JSObject pendingSharePayload = null;
+    private volatile int lastProcessedShareIntentId = 0;
 
     @Override
     public void load() {
@@ -162,6 +166,22 @@ public class MorphEnginesPlugin extends Plugin {
         if (ctx != null) {
             final Context appCtx = ctx.getApplicationContext();
             executor.execute(() -> cleanupOrphanMorphParts(appCtx));
+        }
+        Activity act = getActivity();
+        if (act != null && act.getIntent() != null) {
+            captureShareIntent(act.getIntent(), false);
+        }
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        if (intent != null) {
+            Activity act = getActivity();
+            if (act != null) {
+                act.setIntent(intent);
+            }
+            captureShareIntent(intent, true);
         }
     }
 
@@ -7954,5 +7974,159 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             }
         });
+    }
+
+    @PluginMethod
+    public void consumePendingShare(PluginCall call) {
+        JSObject payload = pendingSharePayload;
+        pendingSharePayload = null;
+        if (payload == null) {
+            JSObject empty = new JSObject();
+            empty.put("text", "");
+            empty.put("urls", new JSArray());
+            empty.put("files", new JSArray());
+            call.resolve(empty);
+            return;
+        }
+        call.resolve(payload);
+    }
+
+    private void captureShareIntent(Intent intent, boolean emitEvent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            return;
+        }
+        int intentId = System.identityHashCode(intent);
+        if (intentId == lastProcessedShareIntentId) return;
+        lastProcessedShareIntentId = intentId;
+
+        Context ctx = getContext();
+        if (ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext();
+
+        executor.execute(() -> {
+            try {
+                String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
+                if (sharedText == null) sharedText = "";
+                JSArray urls = new JSArray();
+                if (!sharedText.trim().isEmpty()) {
+                    Matcher m = Pattern.compile("https?://\\S+", Pattern.CASE_INSENSITIVE).matcher(sharedText);
+                    Set<String> seenUrls = new LinkedHashSet<>();
+                    while (m.find()) {
+                        String found = m.group().replaceAll("[),.;!?\\]]+$", "");
+                        if (seenUrls.add(found)) {
+                            urls.put(found);
+                        }
+                    }
+                }
+
+                List<Uri> streamUris = new ArrayList<>();
+                if (Intent.ACTION_SEND.equals(action)) {
+                    Uri singleUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                    if (singleUri != null) streamUris.add(singleUri);
+                } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+                    ArrayList<Uri> multiUris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                    if (multiUris != null) {
+                        for (Uri u : multiUris) {
+                            if (u != null) streamUris.add(u);
+                        }
+                    }
+                }
+                if (streamUris.isEmpty() && intent.getClipData() != null) {
+                    ClipData cd = intent.getClipData();
+                    for (int i = 0; i < cd.getItemCount(); i++) {
+                        Uri u = cd.getItemAt(i).getUri();
+                        if (u != null) streamUris.add(u);
+                    }
+                }
+
+                JSArray filesArr = new JSArray();
+                if (!streamUris.isEmpty()) {
+                    File shareDir = new File(appCtx.getCacheDir(), "morph_shared");
+                    if (!shareDir.exists()) shareDir.mkdirs();
+                    for (Uri uri : streamUris) {
+                        if (uri == null) continue;
+                        try {
+                            String rawName = null;
+                            String mime = appCtx.getContentResolver().getType(uri);
+                            try (Cursor cursor = appCtx.getContentResolver().query(
+                                uri,
+                                new String[]{OpenableColumns.DISPLAY_NAME},
+                                null,
+                                null,
+                                null
+                            )) {
+                                if (cursor != null && cursor.moveToFirst()) {
+                                    int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                                    if (idx >= 0) rawName = cursor.getString(idx);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            String safeName = sanitizeSharedFileName(rawName, mime);
+                            File outFile = new File(shareDir, System.currentTimeMillis() + "-" + safeName);
+                            long copied = 0L;
+                            try (
+                                InputStream in = appCtx.getContentResolver().openInputStream(uri);
+                                OutputStream out = new FileOutputStream(outFile)
+                            ) {
+                                if (in == null) continue;
+                                byte[] buf = new byte[65536];
+                                int read;
+                                while ((read = in.read(buf)) != -1) {
+                                    out.write(buf, 0, read);
+                                    copied += read;
+                                }
+                            }
+                            if (copied > 0L) {
+                                JSObject fileObj = new JSObject();
+                                fileObj.put("name", safeName);
+                                fileObj.put("mimeType", mime != null ? mime : "application/octet-stream");
+                                fileObj.put("size", copied);
+                                fileObj.put("filePath", outFile.getAbsolutePath());
+                                fileObj.put("uri", Uri.fromFile(outFile).toString());
+                                filesArr.put(fileObj);
+                            } else if (outFile.exists()) {
+                                outFile.delete();
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+
+                if (urls.length() == 0 && filesArr.length() == 0 && sharedText.trim().isEmpty()) {
+                    return;
+                }
+
+                JSObject payload = new JSObject();
+                payload.put("text", sharedText.trim());
+                payload.put("urls", urls);
+                payload.put("files", filesArr);
+
+                try {
+                    intent.setAction(null);
+                } catch (Throwable ignored) {
+                }
+
+                if (emitEvent) {
+                    notifyListeners("incomingShare", payload);
+                } else {
+                    pendingSharePayload = payload;
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    private static String sanitizeSharedFileName(String rawName, String mimeType) {
+        String base = rawName != null ? rawName.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1F]", "_").trim() : "";
+        if (base.isEmpty() || ".".equals(base) || "..".equals(base)) {
+            String ext = null;
+            if (mimeType != null && !mimeType.isEmpty()) {
+                ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType);
+            }
+            base = "shared-" + System.currentTimeMillis() + (ext != null && !ext.isEmpty() ? "." + ext : "");
+        }
+        return base;
     }
 }

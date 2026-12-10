@@ -441,7 +441,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col overflow-x-hidden bg-[#07070d] text-[var(--ink)]"
+      className="fixed inset-0 z-50 flex flex-col overflow-x-hidden bg-[var(--paper)] text-[var(--ink)]"
       role="dialog"
       aria-modal="true"
       aria-label={isTr ? 'Canlı Yakalama Tarayıcısı' : 'Live Capture Browser'}
@@ -474,7 +474,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
             {addressFocused ? (
               <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
             ) : isSecureUrl ? (
-              <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             ) : activeUrl ? (
               <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
             ) : (
@@ -647,7 +647,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
               }
               className="w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
             />
-            {curlError && <p className="text-xs font-semibold text-amber-400">{curlError}</p>}
+            {curlError && <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">{curlError}</p>}
             <div className="flex justify-end">
               <button
                 type="button"
@@ -664,13 +664,13 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
       )}
 
       {/* Main Browser Viewport */}
-      <div className="relative flex-1 overflow-hidden bg-[#07070d]">
+      <div className="relative flex-1 overflow-hidden bg-[var(--paper)]">
         {activeUrl ? (
           proxyUnavailable ? (
             <div className="flex h-full items-center justify-center p-4">
               <div className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-2xl">
                 <div className="flex items-start gap-3.5">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/12 text-amber-400">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-400">
                     <ShieldAlert className="h-6 w-6" />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -737,10 +737,10 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
 
         {/* Modern Human-Verification Challenge Overlay (replaces stuck infinite verification spinners) */}
         {challengeWarning && !proxyUnavailable && !dismissChallengeOverlay && activeUrl && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#07070d]/92 p-4 backdrop-blur-md">
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--paper)]/92 p-4 backdrop-blur-md">
             <div className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-2xl">
               <div className="flex items-start gap-3.5">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/12 text-amber-400">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-400">
                   <ShieldAlert className="h-6 w-6" />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -890,7 +890,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                         }}
                         aria-label={isTr ? 'Listeyi Temizle' : 'Clear List'}
                         title={isTr ? 'Temizle' : 'Clear'}
-                        className="flex h-[42px] w-[42px] items-center justify-center rounded-2xl border border-rose-500/35 bg-rose-500/10 text-rose-400 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20 active:scale-95"
+                        className="flex h-[42px] w-[42px] items-center justify-center rounded-2xl border border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-400 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20 active:scale-95"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -1038,9 +1038,9 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                             }
                             className={`flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl border px-2.5 ${
                               isHls
-                                ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-400'
+                                ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
                                 : isAudio
-                                  ? 'border-sky-500/35 bg-sky-500/12 text-sky-400'
+                                  ? 'border-[var(--accent)]/45 bg-[var(--accent-soft)] text-[var(--accent-text)]'
                                   : 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)]'
                             }`}
                           >
@@ -1080,7 +1080,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                                   onClose();
                                   onQuickDownload(item, v.url, true, v.audioUrl);
                                 }}
-                                className="font-mono-num flex min-h-[42px] items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold break-normal text-emerald-300 hover:bg-emerald-500/20"
+                                className="font-mono-num flex min-h-[42px] items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold break-normal text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
                               >
                                 <Download className="h-3 w-3 shrink-0" />
                                 <span>{v.label}</span>
@@ -1155,18 +1155,18 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
             <Radar
               className={`h-3.5 w-3.5 shrink-0 ${
                 streams.length > 0
-                  ? 'text-emerald-400'
+                  ? 'text-emerald-600 dark:text-emerald-400'
                   : challengeWarning
-                    ? 'text-amber-400'
+                    ? 'text-amber-600 dark:text-amber-400'
                     : 'text-[var(--accent)]'
               }`}
             />
             <span
               className={`whitespace-nowrap break-normal font-semibold ${
                 streams.length > 0
-                  ? 'text-emerald-400'
+                  ? 'text-emerald-700 dark:text-emerald-400'
                   : challengeWarning
-                    ? 'text-amber-300'
+                    ? 'text-amber-700 dark:text-amber-300'
                     : 'text-[var(--muted)]'
               }`}
             >

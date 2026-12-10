@@ -13,6 +13,7 @@ import {
   FileText,
   Highlighter,
   LayoutGrid,
+  ListTree,
   Loader2,
   Maximize2,
   Moon,
@@ -85,6 +86,12 @@ interface SearchMatch {
   pageNum: number;
   count: number;
   snippet: string;
+}
+
+interface PdfOutlineEntry {
+  title: string;
+  pageNum: number;
+  depth: number;
 }
 
 const ZOOM_STEPS = [0.6, 0.8, 1, 1.25, 1.5, 1.8, 2.25, 2.75, 3];
@@ -591,7 +598,7 @@ const LazyPdfPage: React.FC<PageCanvasProps> = ({
             </span>
           )}
           {matchCount > 0 && (
-            <span className="font-mono-num rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-ink)] shadow">
+            <span className="font-mono-num rounded-md bg-[var(--accent-btn-start,var(--accent))] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-ink)] shadow">
               {matchCount}×
             </span>
           )}
@@ -621,6 +628,8 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
   const [flowMode, setFlowMode] = useState<PdfFlowMode>('scroll');
   const [chromeVisible, setChromeVisible] = useState(true);
   const [showGridDrawer, setShowGridDrawer] = useState(false);
+  const [showOutlineDrawer, setShowOutlineDrawer] = useState(false);
+  const [outlineItems, setOutlineItems] = useState<PdfOutlineEntry[]>([]);
   const [thumbs, setThumbs] = useState<Array<{pageNum: number; url: string}>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -690,6 +699,8 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
     setTotalPages(0);
     setCurrentPage(Math.max(1, initialPage));
     setThumbs([]);
+    setOutlineItems([]);
+    setShowOutlineDrawer(false);
     setSearchMatches([]);
     setActiveMatchIdx(0);
     setAnnotations([]);
@@ -722,6 +733,59 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
         loadedDoc = doc;
         setPdfDoc(doc);
         setTotalPages(doc.numPages);
+
+        // Resolve PDF Outline / Bookmarks asynchronously
+        void (async () => {
+          try {
+            const rawOutline = await doc.getOutline();
+            if (!rawOutline || rawOutline.length === 0 || cancelled) return;
+            const flat: PdfOutlineEntry[] = [];
+            type RawOutlineNode = {
+              title?: string;
+              dest?: string | unknown[] | null;
+              items?: RawOutlineNode[];
+            };
+            const walk = async (nodes: RawOutlineNode[], depth: number) => {
+              for (const node of nodes) {
+                if (cancelled || flat.length >= 250) return;
+                let pageNum: number | null = null;
+                try {
+                  let destArr: unknown[] | null = null;
+                  if (typeof node.dest === 'string') {
+                    destArr = (await doc.getDestination(node.dest)) as unknown[] | null;
+                  } else if (Array.isArray(node.dest)) {
+                    destArr = node.dest;
+                  }
+                  if (destArr && destArr.length > 0 && destArr[0]) {
+                    const ref = destArr[0];
+                    if (typeof ref === 'number') {
+                      pageNum = ref + 1;
+                    } else if (typeof ref === 'object') {
+                      const idx = await doc.getPageIndex(ref as Parameters<typeof doc.getPageIndex>[0]);
+                      pageNum = idx + 1;
+                    }
+                  }
+                } catch {
+                  pageNum = null;
+                }
+                if (pageNum !== null && pageNum >= 1 && pageNum <= doc.numPages) {
+                  flat.push({
+                    title: (node.title || '').trim() || (isTr ? `Sayfa ${pageNum}` : `Page ${pageNum}`),
+                    pageNum,
+                    depth: Math.min(3, depth),
+                  });
+                }
+                if (Array.isArray(node.items) && node.items.length > 0) {
+                  await walk(node.items, depth + 1);
+                }
+              }
+            };
+            await walk(rawOutline as RawOutlineNode[], 0);
+            if (!cancelled) setOutlineItems(flat);
+          } catch {
+            // Document has no readable outline
+          }
+        })();
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -1161,7 +1225,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
   const allPages = Array.from({length: totalPages}, (_, i) => i + 1);
   const activeSwatches = annotTool === 'highlight' ? HIGHLIGHT_SWATCHES : PEN_SWATCHES;
   const pageAnnotCount = (annotationsByPage.get(currentPage) ?? []).length;
-  const showChrome = chromeVisible || searchOpen || annotateMode || showGridDrawer;
+  const showChrome = chromeVisible || searchOpen || annotateMode || showGridDrawer || showOutlineDrawer;
 
   return (
     <div className={outerShellClass}>
@@ -1220,7 +1284,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
               title={isTr ? 'Metin Ara' : 'Search'}
               className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors sm:h-10 sm:w-10 ${
                 searchOpen
-                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
+                  ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)]'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
               }`}
             >
@@ -1263,21 +1327,49 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
               title={isTr ? 'İşaretle & Not Al' : 'Annotate'}
               className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors sm:h-10 sm:w-10 ${
                 annotateMode
-                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
+                  ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
               }`}
             >
               <Edit3 className="h-4 w-4" />
             </button>
 
+            {outlineItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowOutlineDrawer((v) => {
+                    const next = !v;
+                    if (next) setShowGridDrawer(false);
+                    return next;
+                  });
+                }}
+                aria-label={isTr ? 'İçindekiler' : 'Table of contents'}
+                title={isTr ? 'İçindekiler' : 'Outline / Bookmarks'}
+                className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors sm:h-10 sm:w-10 ${
+                  showOutlineDrawer
+                    ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)]'
+                    : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
+                }`}
+              >
+                <ListTree className="h-4 w-4" />
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => setShowGridDrawer((v) => !v)}
+              onClick={() => {
+                setShowGridDrawer((v) => {
+                  const next = !v;
+                  if (next) setShowOutlineDrawer(false);
+                  return next;
+                });
+              }}
               aria-label={isTr ? 'Sayfa ızgarası' : 'Pages grid'}
               title={isTr ? 'Sayfalar' : 'Pages'}
               className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors sm:h-10 sm:w-10 ${
                 showGridDrawer
-                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
+                  ? 'border-[var(--accent-btn-start,var(--accent))] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)]'
                   : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
               }`}
             >
@@ -1474,7 +1566,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                       </div>
                     )}
                     {hits > 0 && (
-                      <span className="font-mono-num absolute right-1 top-1 rounded bg-[var(--accent)] px-1 py-0.5 text-[9px] font-bold text-[var(--accent-ink)]">
+                      <span className="font-mono-num absolute right-1 top-1 rounded bg-[var(--accent-btn-start,var(--accent))] px-1 py-0.5 text-[9px] font-bold text-[var(--accent-ink)]">
                         {hits}×
                       </span>
                     )}
@@ -1599,7 +1691,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                         aria-label={sz}
                         className={`flex h-8 w-8 min-h-[36px] min-w-[36px] items-center justify-center rounded-md ${
                           penThickness === sz
-                            ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                            ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)]'
                             : 'text-[var(--muted)]'
                         }`}
                       >
@@ -1829,6 +1921,66 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
           </div>
         )}
       </div>
+
+      {/* Outline / Bookmarks Drawer */}
+      {showOutlineDrawer && outlineItems.length > 0 && (
+        <div
+          className="absolute inset-0 z-30 flex justify-end bg-black/50 backdrop-blur-[2px]"
+          onClick={() => setShowOutlineDrawer(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-full w-full max-w-xs flex-col border-l border-[var(--line)] bg-[var(--surface)] shadow-2xl"
+          >
+            <div
+              className={`flex items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-3 ${
+                fullScreen ? 'pt-[calc(var(--morph-safe-top)+0.75rem)]' : ''
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <ListTree className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                <span className="truncate text-sm font-bold text-[var(--ink)]">
+                  {isTr ? 'İçindekiler' : 'Contents'} ({outlineItems.length})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOutlineDrawer(false)}
+                aria-label={isTr ? 'Kapat' : 'Close'}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-2.5 pb-[calc(var(--morph-safe-bottom)+1rem)] space-y-1">
+              {outlineItems.map((entry, idx) => {
+                const isCurrent = entry.pageNum === currentPage;
+                return (
+                  <button
+                    key={`${entry.pageNum}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      jumpToPage(entry.pageNum);
+                      setShowOutlineDrawer(false);
+                    }}
+                    style={{paddingLeft: `${12 + entry.depth * 14}px`}}
+                    className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border pr-3 py-2 text-left text-xs transition-colors ${
+                      isCurrent
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/12 font-bold text-[var(--ink)]'
+                        : 'border-transparent bg-transparent font-medium text-[var(--ink)] hover:border-[var(--line)] hover:bg-[var(--inset)]'
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{entry.title}</span>
+                    <span className="font-mono-num shrink-0 text-[11px] font-bold text-[var(--muted)]">
+                      {entry.pageNum}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

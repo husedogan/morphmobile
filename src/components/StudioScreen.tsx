@@ -17,6 +17,7 @@ import {
   Music,
   Pin,
   Plus,
+  QrCode,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
@@ -62,7 +63,7 @@ interface StudioScreenProps {
   pinnedTools?: QuickToolEntry[];
   recentTools?: QuickToolEntry[];
   onQuickLaunchTool?: (toolEntryId: string) => void;
-  onOpenProSuite?: (suite: 'audio_studio' | 'image_pro' | 'pdf_organize' | 'pdf_sign' | 'archive' | 'pipeline') => void;
+  onOpenProSuite?: (suite: 'audio_studio' | 'image_pro' | 'pdf_organize' | 'pdf_sign' | 'archive' | 'pipeline' | 'qr_studio') => void;
   showSuitesBar?: boolean;
   suitesOrder?: ProSuiteId[];
   hiddenSuites?: string[];
@@ -391,6 +392,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
           pdf_organize: {id: 'pdf_organize', icon: FileText, tr: 'PDF Sayfa & İmza', en: 'PDF Studio', color: 'text-[var(--accent-text)]'},
           archive: {id: 'archive', icon: FolderArchive, tr: 'Arşiv Gezgini', en: 'ZIP Explorer', color: 'text-[var(--accent-text)]'},
           pipeline: {id: 'pipeline', icon: Workflow, tr: 'Tarif Zinciri', en: 'Pipelines', color: 'text-[var(--accent-text)]'},
+          qr_studio: {id: 'qr_studio', icon: QrCode, tr: 'QR Stüdyo', en: 'QR Studio', color: 'text-[var(--accent-text)]'},
         };
         const orderedIds: ProSuiteId[] = [
           ...suitesOrder.filter((id): id is ProSuiteId => id in suiteCatalog),

@@ -28,17 +28,56 @@
           var sysDark =
             window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
           var isDark = mode === 'dark' || (mode === 'system' && sysDark);
+          var pid = (prefs && prefs.preset === 'graphite') ? 'studio' : ((prefs && prefs.preset) || 'midnight');
+          var P = {
+            midnight: ['#101722', '#0B111B', '#182333', '#131D2B', '#F4F7FC', '#E94F78', '#42C9D9', '#EDEFF3', '#E2E7EE', '#F8FAFC', '#E7ECF2', '#182230', '#C83C60', '#2B7A8E'],
+            oled: ['#000000', '#05070A', '#10141C', '#0A0D13', '#F5F7FA', '#38BDF8', '#6366F1', '#F1F3F6', '#E6E9EF', '#FFFFFF', '#EAEFF5', '#0F172A', '#0284C7', '#4F46E5'],
+            aurora: ['#0A131F', '#060C15', '#122133', '#0D1928', '#F2FAFF', '#12C49A', '#5B67EA', '#EAF1F6', '#DDE8F0', '#FAFCFE', '#E3EDF5', '#102336', '#0D9488', '#4F46E5'],
+            nordic: ['#121820', '#0D1219', '#1B2430', '#151D27', '#EEF4FA', '#4FD1C5', '#38BDF8', '#EEF3F7', '#E2EAF1', '#FAFDFE', '#E7EEF4', '#172330', '#0F766E', '#0369A1'],
+            sapphire: ['#101927', '#0B121D', '#19273B', '#132032', '#F4F7FC', '#56A5F5', '#45D0C0', '#ECF1F7', '#E0E8F2', '#F9FBFE', '#E6EDF6', '#17263A', '#2563EB', '#0D9488'],
+            emerald: ['#0F1B17', '#0A1310', '#172923', '#12211C', '#F1FAF6', '#34D399', '#10B981', '#EDF3F0', '#E0EBE6', '#F9FCFA', '#E5EFEA', '#142922', '#0D8A60', '#0A6B50'],
+            forest: ['#111814', '#0B110E', '#19241E', '#141D18', '#EFF7F1', '#57C96B', '#22A06B', '#EEF2EE', '#E2E9E3', '#F9FBF9', '#E7EDE8', '#17251C', '#1F7A4C', '#166534'],
+            studio: ['#08080A', '#0B0B0E', '#141418', '#0F0F13', '#F5F5F7', '#F43F5E', '#FB7185', '#F4F4F6', '#EAEAEF', '#FFFFFF', '#EFEFF3', '#0E0E12', '#E11D48', '#F43F5E'],
+            sand: ['#1A1714', '#13100E', '#25211C', '#1F1B17', '#F8F4EE', '#E09F5A', '#C67D3B', '#F2EFE9', '#E7E2D9', '#FCFBF8', '#ECE7DF', '#29231C', '#9A5B1F', '#7C4416'],
+            copper: ['#1D1614', '#140F0E', '#2A201D', '#221A18', '#FAF3F0', '#F08C64', '#D96846', '#F4EEEA', '#E9DFD9', '#FCF9F7', '#EDE5DF', '#2D201C', '#C0502C', '#9A3B20'],
+            crimson: ['#141519', '#0E0F12', '#1E2026', '#181A1F', '#F6F6F8', '#F43F5E', '#E11D48', '#F0F0F3', '#E4E5EA', '#FAFAFC', '#E9EAEF', '#191B22', '#BE123C', '#9F1239'],
+            ruby: ['#111A28', '#0B121D', '#1A273B', '#141F30', '#F6F4F7', '#F07185', '#C83759', '#EDEFF2', '#E1E5EC', '#F8F9FB', '#E6E9EF', '#1C2430', '#C83C60', '#A32748'],
+            sunset: ['#1D151B', '#140E13', '#291E26', '#221820', '#FCF4F6', '#FF856D', '#DE7EB8', '#F4ECEF', '#EADEE3', '#FCF9FA', '#EFE4E8', '#31212B', '#C44B43', '#8E4A82'],
+            plum: ['#18141F', '#110E17', '#241E2E', '#1D1826', '#FAF5FC', '#E86B9A', '#A688EB', '#F3EFF5', '#E8E1EC', '#FCF9FD', '#EDE6F1', '#2A1F33', '#B53B6B', '#7551B0'],
+            obsidian: ['#19161B', '#121014', '#252028', '#1E1A21', '#FAF5F8', '#E2748F', '#B394C4', '#F2EFF2', '#E7E1E7', '#FCF9FC', '#ECE6EC', '#2D252D', '#B54560', '#77537A'],
+            nebula: ['#191524', '#120F1B', '#251F35', '#1E192B', '#F9F5FF', '#DF84B5', '#9E8FEF', '#F2EEF7', '#E7E0F0', '#FCF9FE', '#ECE6F4', '#2B2138', '#AD4A7F', '#6B50A0'],
+            astral: ['#121A2E', '#0C1221', '#1B2744', '#152038', '#F4F6FF', '#8596EE', '#63C5D6', '#EEF1FA', '#E1E7F5', '#FAFBFF', '#E8ECF7', '#1E2B45', '#4F5FC0', '#26798A'],
+            monochrome: ['#121316', '#0B0C0E', '#1C1E23', '#16181C', '#F5F6F8', '#E4E7EC', '#B8C0CC', '#F1F2F4', '#E5E7EB', '#FFFFFF', '#EAECEF', '#14171C', '#1F242D', '#374151']
+          };
+          var row = P[pid] || P.midnight;
+          var o = isDark ? 0 : 7;
+          var hx = function (v) { return typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v.trim()) ? v.trim().toUpperCase() : null; };
+          var oled = Boolean(prefs && prefs.devOledBlack) && isDark;
+          var paper = hx(prefs && prefs.devCustomPaper) || (oled ? '#000000' : row[o]);
+          var sidebar = hx(prefs && prefs.devCustomPaper) || (oled ? '#000000' : row[o + 1]);
+          var surface = hx(prefs && prefs.devCustomSurface) || (oled ? '#08080C' : row[o + 2]);
+          var inset = oled ? '#101016' : row[o + 3];
+          var ink = hx(prefs && prefs.devCustomInk) || row[o + 4];
+          var accent = hx(prefs && prefs.devCustomAccent) || row[o + 5];
+          var accentEnd = hx(prefs && prefs.devCustomAccentEnd) || hx(prefs && prefs.devCustomAccent) || row[o + 6];
           var root = document.documentElement;
           root.classList.toggle('dark', isDark);
           root.setAttribute('data-theme', isDark ? 'dark' : 'light');
           root.style.colorScheme = isDark ? 'dark' : 'light';
-          root.style.backgroundColor = isDark ? '#0F1724' : '#EDEFF3';
-          if (prefs && prefs.reducedMotion) {
-            root.classList.add('reduce-motion');
-          }
-          if (prefs && prefs.lang === 'en') {
-            root.lang = 'en';
-          }
+          root.style.backgroundColor = paper;
+          root.style.setProperty('--paper', paper);
+          root.style.setProperty('--sidebar', sidebar);
+          root.style.setProperty('--surface', surface);
+          root.style.setProperty('--inset', inset);
+          root.style.setProperty('--ink', ink);
+          root.style.setProperty('--accent', accent);
+          root.style.setProperty('--accent-end', accentEnd);
+          var metaTheme = document.querySelector('meta[name="theme-color"]');
+          if (metaTheme) metaTheme.setAttribute('content', paper);
+          if (prefs && prefs.uiScale) root.dataset.uiScale = prefs.uiScale;
+          if (prefs && prefs.cornerStyle) root.dataset.corners = prefs.cornerStyle;
+          if (prefs && prefs.reducedMotion) root.classList.add('reduce-motion');
+          if (prefs && prefs.lang === 'en') root.lang = 'en';
         } catch (e) {}
       })();
     </script>

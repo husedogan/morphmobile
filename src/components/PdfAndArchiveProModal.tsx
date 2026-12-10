@@ -12,9 +12,11 @@ import {
   ChevronDown,
   Download,
   Eye,
+  EyeOff,
   FileText,
   FolderArchive,
   Loader2,
+  Lock,
   Move,
   PenTool,
   Play,
@@ -26,6 +28,7 @@ import {
   Trash2,
   Type,
   Undo2,
+  Unlock,
   Upload,
   Workflow,
   X,
@@ -47,13 +50,15 @@ import {
   PdfFormFieldEntry,
   PdfSpaceAuditResult,
   auditPdfSpace,
+  encryptPdfWithPassword,
   fillAndFlattenPdfForm,
   loadBundledUnicodeTtf,
   readPdfFormFields,
   toAsciiSafePdfText,
+  unlockPdfWithPassword,
 } from '../engine/pdfProExtras';
 
-export type PdfArchiveTab = 'pdf_organize' | 'pdf_sign' | 'archive' | 'pipeline';
+export type PdfArchiveTab = 'pdf_organize' | 'pdf_sign' | 'pdf_security' | 'archive' | 'pipeline';
 
 interface PdfAndArchiveProModalProps {
   open: boolean;
@@ -137,6 +142,15 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   const [addPageNumbers, setAddPageNumbers] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [readerPage, setReaderPage] = useState<number | null>(null);
+
+  // ---- PDF Security (AES-256 Encrypt / Unlock) State ----
+  const [secMode, setSecMode] = useState<'encrypt' | 'unlock'>('encrypt');
+  const [secPassword, setSecPassword] = useState('');
+  const [secOwnerPassword, setSecOwnerPassword] = useState('');
+  const [secShowPwd, setSecShowPwd] = useState(false);
+  const [secAllowPrint, setSecAllowPrint] = useState(true);
+  const [secAllowCopy, setSecAllowCopy] = useState(true);
+  const [secAllowModify, setSecAllowModify] = useState(false);
 
   // ---- PDF Visual Sign, Multi-Redact, Watermark & Subject Metadata State ----
   const [signPageNum, setSignPageNum] = useState(1);
@@ -1016,6 +1030,54 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     }
   };
 
+  // ---- PDF Security Encrypt / Unlock ----
+  const handleRunPdfSecurity = async () => {
+    if (!pdfFile) {
+      onShowToast?.(isTr ? 'Önce bir PDF dosyası seçin.' : 'Pick a PDF file first.');
+      return;
+    }
+    if (!secPassword) {
+      onShowToast?.(isTr ? 'Lütfen parola girin.' : 'Please enter a password.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const stem = pdfFile.name.replace(/\.pdf$/i, '') || 'document';
+      if (secMode === 'encrypt') {
+        const outBlob = await encryptPdfWithPassword(pdfFile, {
+          userPassword: secPassword,
+          ownerPassword: secOwnerPassword.trim() || undefined,
+          allowPrinting: secAllowPrint,
+          allowCopying: secAllowCopy,
+          allowModifying: secAllowModify,
+        });
+        onExportBlobs(
+          [{blob: outBlob, name: `${stem}_sifreli.pdf`}],
+          isTr ? 'PDF Şifreleme (AES-256)' : 'PDF Encryption (AES-256)'
+        );
+      } else {
+        const outBlob = await unlockPdfWithPassword(pdfFile, secPassword);
+        onExportBlobs(
+          [{blob: outBlob, name: `${stem}_kilitsiz.pdf`}],
+          isTr ? 'PDF Kilit Açma' : 'PDF Unlock'
+        );
+      }
+      setSecPassword('');
+      setSecOwnerPassword('');
+      onClose();
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'PDF güvenlik işlemi başarısız oldu.'
+            : 'PDF security operation failed.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -1090,11 +1152,12 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="grid grid-cols-4 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
+        <div className="grid grid-cols-5 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
           {(
             [
-              {id: 'pdf_organize' as const, icon: FileText, tr: 'Sayfalar', en: 'Pages'},
+              {id: 'pdf_organize' as const, icon: FileText, tr: 'Sayfa', en: 'Pages'},
               {id: 'pdf_sign' as const, icon: PenTool, tr: 'İmza', en: 'Sign'},
+              {id: 'pdf_security' as const, icon: Lock, tr: 'Kilit', en: 'Lock'},
               {id: 'archive' as const, icon: FolderArchive, tr: 'Arşiv', en: 'Archive'},
               {id: 'pipeline' as const, icon: Workflow, tr: 'Tarif', en: 'Recipes'},
             ] as const
@@ -1106,7 +1169,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex min-h-[42px] items-center justify-center gap-1 rounded-xl px-1.5 py-1 text-[11px] font-bold whitespace-nowrap transition-colors sm:gap-1.5 sm:px-2 sm:text-xs ${
+                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10.5px] font-bold whitespace-nowrap transition-colors sm:flex-row sm:gap-1.5 sm:px-2 sm:text-xs ${
                   active ? 'morph-accent-btn shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -1639,7 +1702,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                                   setSelectedRedactId(null);
                                 }}
                                 aria-label={isTr ? 'Sil' : 'Delete'}
-                                className="absolute -right-3 -top-3 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--danger)] text-white shadow-md"
+                                className="absolute -right-3 -top-3 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--danger-btn,var(--danger))] text-[var(--danger-ink,#ffffff)] shadow-md"
                               >
                                 <X className="h-4 w-4" />
                               </button>
@@ -1661,7 +1724,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                                   };
                                   stage.setPointerCapture(e.pointerId);
                                 }}
-                                className="absolute -bottom-3 -right-3 flex h-9 w-9 cursor-nwse-resize items-center justify-center rounded-full border-2 border-white bg-[var(--accent)] text-[var(--accent-ink)] shadow-md"
+                                className="absolute -bottom-3 -right-3 flex h-9 w-9 cursor-nwse-resize items-center justify-center rounded-full border-2 border-[var(--accent-single-ink)] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-md"
                               >
                                 <Move className="h-3.5 w-3.5" />
                               </div>
@@ -1719,7 +1782,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                               };
                               stage.setPointerCapture(e.pointerId);
                             }}
-                            className="absolute -bottom-3 -right-3 flex h-9 w-9 cursor-nwse-resize items-center justify-center rounded-full border-2 border-white bg-[var(--accent)] text-[var(--accent-ink)] shadow-md"
+                            className="absolute -bottom-3 -right-3 flex h-9 w-9 cursor-nwse-resize items-center justify-center rounded-full border-2 border-[var(--accent-single-ink)] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-md"
                           >
                             <Move className="h-3.5 w-3.5" />
                           </div>
@@ -1776,7 +1839,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                               };
                               stage.setPointerCapture(e.pointerId);
                             }}
-                            className="absolute -bottom-3 -right-3 flex h-9 w-9 cursor-nwse-resize items-center justify-center rounded-full border-2 border-white bg-[var(--accent)] text-[var(--accent-ink)] shadow-md"
+                            className="absolute -bottom-3 -right-3 flex h-9 w-9 cursor-nwse-resize items-center justify-center rounded-full border-2 border-[var(--accent-single-ink)] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-md"
                             style={{opacity: 1}}
                           >
                             <Move className="h-3.5 w-3.5" />
@@ -2539,6 +2602,182 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     )}
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* ==================== TAB 5: PDF PASSWORD ENCRYPT / UNLOCK ==================== */}
+          {tab === 'pdf_security' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => pdfInputRef.current?.click()}
+                  className="flex min-h-[42px] min-w-0 max-w-full items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                  <span className="truncate">
+                    {pdfFile ? pdfFile.name : isTr ? 'PDF Dosyası Seç' : 'Pick PDF File'}
+                  </span>
+                </button>
+                {pdfFile && (
+                  <span className="font-mono-num text-[11px] font-semibold text-[var(--muted)]">
+                    {formatBytes(pdfFile.size)}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSecMode('encrypt')}
+                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                    secMode === 'encrypt'
+                      ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <Lock className="h-4 w-4 shrink-0" />
+                  <span className="break-normal">{isTr ? 'Şifrele (AES-256)' : 'Encrypt (AES-256)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSecMode('unlock')}
+                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                    secMode === 'unlock'
+                      ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <Unlock className="h-4 w-4 shrink-0" />
+                  <span className="break-normal">{isTr ? 'Kilidi Aç' : 'Unlock PDF'}</span>
+                </button>
+              </div>
+
+              <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4">
+                <div>
+                  <label className="block text-xs font-bold text-[var(--ink)]">
+                    {secMode === 'encrypt'
+                      ? isTr
+                        ? 'Açılış Parolası'
+                        : 'Open Password'
+                      : isTr
+                        ? 'Mevcut PDF Parolası'
+                        : 'Current PDF Password'}
+                  </label>
+                  <div className="relative mt-1.5">
+                    <input
+                      type={secShowPwd ? 'text' : 'password'}
+                      value={secPassword}
+                      onChange={(e) => setSecPassword(e.target.value)}
+                      placeholder={
+                        secMode === 'encrypt'
+                          ? isTr
+                            ? 'PDF açılış parolası belirle…'
+                            : 'Enter open password…'
+                          : isTr
+                            ? 'Kilidi açmak için parolayı gir…'
+                            : 'Enter password to unlock…'
+                      }
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] pl-3.5 pr-11 text-sm font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setSecShowPwd((v) => !v)}
+                      aria-label={secShowPwd ? (isTr ? 'Gizle' : 'Hide') : isTr ? 'Göster' : 'Show'}
+                      className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--ink)]"
+                    >
+                      {secShowPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {secMode === 'encrypt' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold text-[var(--ink)]">
+                        {isTr ? 'Yönetici Parolası (İsteğe Bağlı)' : 'Owner Password (Optional)'}
+                      </label>
+                      <input
+                        type={secShowPwd ? 'text' : 'password'}
+                        value={secOwnerPassword}
+                        onChange={(e) => setSecOwnerPassword(e.target.value)}
+                        placeholder={
+                          isTr ? 'Boş bırakılırsa açılış parolası kullanılır' : 'Defaults to open password'
+                        }
+                        className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-sm font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                      />
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                        {isTr ? 'Belge İzinleri' : 'Document Permissions'}
+                      </p>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <button
+                          type="button"
+                          onClick={() => setSecAllowPrint((v) => !v)}
+                          className={`flex min-h-[42px] items-center gap-2 rounded-xl border px-3 text-xs font-semibold ${
+                            secAllowPrint
+                              ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--ink)]'
+                              : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                          }`}
+                        >
+                          <Check className={`h-3.5 w-3.5 shrink-0 ${secAllowPrint ? 'text-[var(--accent-text)]' : 'opacity-25'}`} />
+                          <span className="break-normal">{isTr ? 'Yazdırma' : 'Printing'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSecAllowCopy((v) => !v)}
+                          className={`flex min-h-[42px] items-center gap-2 rounded-xl border px-3 text-xs font-semibold ${
+                            secAllowCopy
+                              ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--ink)]'
+                              : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                          }`}
+                        >
+                          <Check className={`h-3.5 w-3.5 shrink-0 ${secAllowCopy ? 'text-[var(--accent-text)]' : 'opacity-25'}`} />
+                          <span className="break-normal">{isTr ? 'Kopyalama' : 'Copying'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSecAllowModify((v) => !v)}
+                          className={`flex min-h-[42px] items-center gap-2 rounded-xl border px-3 text-xs font-semibold ${
+                            secAllowModify
+                              ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--ink)]'
+                              : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                          }`}
+                        >
+                          <Check className={`h-3.5 w-3.5 shrink-0 ${secAllowModify ? 'text-[var(--accent-text)]' : 'opacity-25'}`} />
+                          <span className="break-normal">{isTr ? 'Düzenleme' : 'Modifying'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!pdfFile || !secPassword || busy}
+                  onClick={() => void handleRunPdfSecurity()}
+                  className="morph-accent-btn flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/60 px-4 text-sm font-bold shadow-md disabled:opacity-45"
+                >
+                  {busy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : secMode === 'encrypt' ? (
+                    <Lock className="h-4 w-4" />
+                  ) : (
+                    <Unlock className="h-4 w-4" />
+                  )}
+                  <span className="break-normal">
+                    {secMode === 'encrypt'
+                      ? isTr
+                        ? 'PDF’yi Şifrele ve Kaydet'
+                        : 'Encrypt & Save PDF'
+                      : isTr
+                        ? 'PDF Kilidini Aç ve Kaydet'
+                        : 'Unlock & Save PDF'}
+                  </span>
+                </button>
               </div>
             </div>
           )}

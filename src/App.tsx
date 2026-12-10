@@ -37,16 +37,19 @@ import {
   Layers,
   LayoutGrid,
   Link2,
+  Lock,
   Maximize2,
   Minimize2,
   Music,
   Package,
   PenLine,
   Plus,
+  QrCode,
   RefreshCw,
   Repeat,
   RotateCw,
   ScanLine,
+  ScanText,
   Scissors,
   Settings,
   Share2,
@@ -58,6 +61,7 @@ import {
   Terminal,
   Trash2,
   Undo2,
+  Unlock,
   VolumeX,
   X,
 } from 'lucide-react';
@@ -72,6 +76,7 @@ import {MorphTerminalModal} from './components/MorphTerminalModal';
 import {OfflineBanner} from './components/PWAInstallButton';
 import {PdfAndArchiveProModal, PdfArchiveTab} from './components/PdfAndArchiveProModal';
 import {PdfCanvasViewer} from './components/PdfCanvasViewer';
+import {QrStudioModal} from './components/QrStudioModal';
 import {ErrorView, ResultView} from './components/ResultView';
 import {SettingsCategory, SettingsScreen} from './components/SettingsScreen';
 import {StudioScreen} from './components/StudioScreen';
@@ -137,7 +142,7 @@ import {
   smartToolIdsForSelection,
   toolsForSelection,
 } from './data/models';
-import {applyThemeTokens} from './data/themes';
+import {applyThemeTokens, resolveIsDark} from './data/themes';
 import {FloatingPerfHud} from './components/FloatingPerfHud';
 import {computeBatchRenamedNames} from './engine/fileInspector';
 import {
@@ -155,6 +160,7 @@ import {
   loadLibraryItems,
   loadPrefs,
   reconcileLibraryWithDisk,
+  renameExportItem,
   saveExportItems,
   savePrefs,
   subscribeLibraryChanges,
@@ -277,12 +283,18 @@ function wheelIconForLocalTool(id: ToolId) {
       return PenLine;
     case 'FILE_HASH_INFO':
       return FileCheck2;
+    case 'OCR_TEXT':
+      return ScanText;
+    case 'FILE_ENCRYPT':
+      return Lock;
+    case 'FILE_DECRYPT':
+      return Unlock;
   }
 }
 
 export default function App() {
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs());
-  const [isDark, setIsDark] = useState(true);
+  const [isDark, setIsDark] = useState<boolean>(() => resolveIsDark(prefs.theme));
   const [tab, setTab] = useState<Tab>('studio');
   const [toolMode, setToolMode] = useState<ToolMode>(null);
   const toolModeRef = useRef<ToolMode>(toolMode);
@@ -323,6 +335,8 @@ export default function App() {
   const [libraryCloseSignal, setLibraryCloseSignal] = useState(0);
   const [settingsOverlayCount, setSettingsOverlayCount] = useState(0);
   const [settingsCloseSignal, setSettingsCloseSignal] = useState(0);
+  const [toolSubOpen, setToolSubOpen] = useState(false);
+  const [toolCloseSignal, setToolCloseSignal] = useState(0);
   const [resultPreviewOpen, setResultPreviewOpen] = useState(false);
   const [resultPreviewCloseSignal, setResultPreviewCloseSignal] = useState(0);
   const [previewTarget, setPreviewTarget] = useState<PickedFile | null>(null);
@@ -399,7 +413,7 @@ export default function App() {
   const lang = prefs.lang;
   const serverReady = prefs.serverUrl.trim().length > 0;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dark = applyThemeTokens(prefs.theme, prefs.preset, prefs);
     setIsDark(dark);
     savePrefs(prefs);
@@ -640,6 +654,7 @@ export default function App() {
     initialZipFile?: File | null;
     initialPdfFile?: File | null;
   }>({open: false, tab: 'pdf_organize'});
+  const [qrStudioOpen, setQrStudioOpen] = useState(false);
   const [docViewerModal, setDocViewerModal] = useState<{
     open: boolean;
     file: File | Blob | null;
@@ -674,6 +689,9 @@ export default function App() {
       } else if (pdfArchiveModal.open) {
         e.preventDefault();
         setPdfArchiveModal((p) => ({...p, open: false}));
+      } else if (qrStudioOpen) {
+        e.preventDefault();
+        setQrStudioOpen(false);
       } else if (docViewerModal.open) {
         e.preventDefault();
         setDocViewerModal((p) => ({...p, open: false}));
@@ -710,6 +728,7 @@ export default function App() {
     audioStudioModal.open,
     imageProModal.open,
     pdfArchiveModal.open,
+    qrStudioOpen,
     docViewerModal.open,
     previewTarget,
     showMainWheelCustomize,
@@ -732,16 +751,23 @@ export default function App() {
     }
   }, [isSimpleMode, prefs.proShowClipboardBanner]);
 
-  // Item 8: Web Share Target (?url= / ?text=) & Smart Clipboard URL Detection
+  // Item 8: Web Share Target (?url= / ?text=), PWA Shortcuts (?action=download|library) & Smart Clipboard URL Detection
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
       const params = new URLSearchParams(window.location.search);
+      const actionParam = (params.get('action') || '').toLowerCase();
       const sharedRaw = params.get('url') || params.get('text') || '';
-      const matched = sharedRaw.match(/https?:\/\/\S+/i)?.[0];
-      if (matched && isSupportedMediaUrl(matched)) {
+      const matched = sharedRaw.match(/https?:\/\/\S+/i)?.[0]?.replace(/[),.;!?\]]+$/, '');
+      if (matched) {
         setInitialLinkUrl(matched);
         setToolMode('web');
+        window.history.replaceState({}, '', window.location.pathname);
+      } else if (actionParam === 'download') {
+        setToolMode('web');
+        window.history.replaceState({}, '', window.location.pathname);
+      } else if (actionParam === 'library') {
+        setTab('library');
         window.history.replaceState({}, '', window.location.pathname);
       }
     } catch {
@@ -790,6 +816,7 @@ export default function App() {
     audioStudioModal.open ||
     imageProModal.open ||
     pdfArchiveModal.open ||
+    qrStudioOpen ||
     showFileActions ||
     showManageTools ||
     customizeModal.open ||
@@ -817,6 +844,7 @@ export default function App() {
   const overlayDepth =
     (tab !== 'studio' ? 1 : 0) +
     (toolMode ? 1 : 0) +
+    (toolMode && toolSubOpen ? 1 : 0) +
     (jobOverlayExpanded ? 1 : 0) +
     (job.status === 'done' || job.status === 'failed' ? 1 : 0) +
     (job.status === 'done' && resultPreviewOpen ? 1 : 0) +
@@ -825,6 +853,7 @@ export default function App() {
     (audioStudioModal.open ? 1 : 0) +
     (imageProModal.open ? 1 : 0) +
     (pdfArchiveModal.open ? 1 : 0) +
+    (qrStudioOpen ? 1 : 0) +
     (docViewerModal.open ? 1 : 0) +
     (showFileActions ? 1 : 0) +
     (showManageTools ? 1 : 0) +
@@ -836,13 +865,16 @@ export default function App() {
   const pushedHistoryDepthRef = useRef(0);
 
   useEffect(() => {
+    if (!toolMode && toolSubOpen) {
+      setToolSubOpen(false);
+    }
     if (tab !== 'library' && libraryOverlayCount !== 0) {
       setLibraryOverlayCount(0);
     }
     if (tab !== 'settings' && settingsOverlayCount !== 0) {
       setSettingsOverlayCount(0);
     }
-  }, [tab, libraryOverlayCount, settingsOverlayCount]);
+  }, [toolMode, toolSubOpen, tab, libraryOverlayCount, settingsOverlayCount]);
 
   useEffect(() => {
     if (job.status !== 'done' && resultPreviewOpen) {
@@ -885,6 +917,10 @@ export default function App() {
       }
       if (pdfArchiveModal.open) {
         setPdfArchiveModal((p) => ({...p, open: false}));
+        return;
+      }
+      if (qrStudioOpen) {
+        setQrStudioOpen(false);
         return;
       }
       if (docViewerModal.open) {
@@ -941,6 +977,10 @@ export default function App() {
         setJob({status: 'idle'});
         return;
       }
+      if (toolMode && toolSubOpen) {
+        setToolCloseSignal((n) => n + 1);
+        return;
+      }
       if (toolMode) {
         resetNavigationFlow();
         window.scrollTo({top: 0});
@@ -977,6 +1017,7 @@ export default function App() {
     audioStudioModal.open,
     imageProModal.open,
     pdfArchiveModal.open,
+    qrStudioOpen,
     docViewerModal.open,
     previewTarget,
     showMainWheelCustomize,
@@ -988,6 +1029,7 @@ export default function App() {
     resultPreviewOpen,
     job.status,
     toolMode,
+    toolSubOpen,
     libraryOverlayCount,
     settingsOverlayCount,
     tab,
@@ -1226,6 +1268,68 @@ export default function App() {
       return next;
     });
   }, []);
+
+  // Android ACTION_SEND / ACTION_SEND_MULTIPLE share intent consumer
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let active = true;
+    const handleSharePayload = async (payload: {
+      text?: string;
+      urls?: string[];
+      files?: Array<{name: string; mimeType: string; size: number; uri: string}>;
+    } | null) => {
+      if (!active || !payload) return;
+      const sharedUrl =
+        payload.urls?.[0] ||
+        payload.text?.match(/https?:\/\/\S+/i)?.[0]?.replace(/[),.;!?\]]+$/, '') ||
+        '';
+      if (sharedUrl && (!payload.files || payload.files.length === 0)) {
+        setInitialLinkUrl(sharedUrl);
+        setToolMode('web');
+        return;
+      }
+      if (payload.files && payload.files.length > 0) {
+        const imported: File[] = [];
+        for (const sf of payload.files) {
+          try {
+            const resp = await fetch(Capacitor.convertFileSrc(sf.uri));
+            if (!resp.ok) continue;
+            const blob = await resp.blob();
+            if (blob.size > 0) {
+              imported.push(
+                new File([blob], sf.name, {type: sf.mimeType || blob.type || 'application/octet-stream'})
+              );
+            }
+          } catch {
+            // Skip unreadable shared URI
+          }
+        }
+        if (active && imported.length > 0) {
+          addFiles(imported);
+          resetNavigationFlow();
+          setTab('studio');
+          showToast(
+            lang === 'tr'
+              ? `${imported.length} paylaşılan dosya Stüdyo'ya eklendi.`
+              : `${imported.length} shared file(s) added to Studio.`
+          );
+        }
+      }
+    };
+
+    MorphEnginesNative.consumePendingShare()
+      .then((pending) => handleSharePayload(pending))
+      .catch(() => {});
+
+    const subPromise = MorphEnginesNative.addListener('incomingShare', (ev) => {
+      void handleSharePayload(ev);
+    });
+
+    return () => {
+      active = false;
+      subPromise.then((h) => h.remove()).catch(() => {});
+    };
+  }, [addFiles, lang, resetNavigationFlow, showToast]);
 
   const removeFile = useCallback((id: string) => {
     setFiles((prev) => {
@@ -2060,7 +2164,7 @@ export default function App() {
   );
 
   const handleOpenProSuite = useCallback(
-    (suite: 'audio_studio' | 'image_pro' | 'pdf_organize' | 'pdf_sign' | 'archive' | 'pipeline') => {
+    (suite: 'audio_studio' | 'image_pro' | 'pdf_organize' | 'pdf_sign' | 'archive' | 'pipeline' | 'qr_studio') => {
       if (suite === 'audio_studio') {
         const f = files.find((x) => x.kind === 'audio' || x.kind === 'video')?.file ?? null;
         setAudioStudioModal({open: true, tab: 'waveform', file: f});
@@ -2069,6 +2173,9 @@ export default function App() {
         const f = files.find((x) => x.kind === 'image')?.file ?? null;
         setImageProModal({open: true, tab: 'compare', file: f});
         recordRecentTool({id: 'pro:image_pro', labelTr: 'Görsel Stüdyosu', labelEn: 'Image Studio'});
+      } else if (suite === 'qr_studio') {
+        setQrStudioOpen(true);
+        recordRecentTool({id: 'pro:qr_studio', labelTr: 'QR Stüdyosu', labelEn: 'QR Studio'});
       } else {
         setPdfArchiveModal({open: true, tab: suite});
         recordRecentTool({
@@ -2100,6 +2207,8 @@ export default function App() {
         handleOpenProSuite('pipeline');
       } else if (entryId === 'pro:archive') {
         handleOpenProSuite('archive');
+      } else if (entryId === 'pro:qr_studio') {
+        handleOpenProSuite('qr_studio');
       } else if (entryId === 'pro:pdf_organize' || entryId === 'pro:pdf_sign') {
         handleOpenProSuite(entryId.replace('pro:', '') as 'pdf_organize' | 'pdf_sign');
       } else if (entryId.startsWith('local:')) {
@@ -2228,6 +2337,59 @@ export default function App() {
       return prev.filter((i) => !idSet.has(i.id));
     });
   }, []);
+
+  const handleRenameLibraryItem = useCallback(
+    async (id: string, newName: string) => {
+      const clean = newName.trim().replace(/[\\/:*?"<>|]+/g, '_');
+      if (!clean) return;
+      const ok = await renameExportItem(id, clean);
+      if (ok) {
+        setLibrary((prev) => prev.map((item) => (item.id === id ? {...item, name: clean} : item)));
+        showToast(lang === 'tr' ? `Ad güncellendi: ${clean}` : `Renamed to: ${clean}`);
+      } else {
+        showToast(t('ProcessFailed', lang));
+      }
+    },
+    [lang, showToast]
+  );
+
+  const handleSendLibraryItemsToStudio = useCallback(
+    async (items: ExportItem[]) => {
+      if (!items.length) return;
+      const loadedFiles: File[] = [];
+      for (const item of items) {
+        let blob: Blob | null = item.blob && item.blob.size > 0 ? item.blob : null;
+        if (!blob && item.nativeUri && isNativeApp()) {
+          try {
+            const resp = await fetch(Capacitor.convertFileSrc(item.nativeUri));
+            if (resp.ok) blob = await resp.blob();
+          } catch {
+            blob = null;
+          }
+        }
+        if (blob && blob.size > 0) {
+          loadedFiles.push(
+            blob instanceof File
+              ? new File([blob], item.name, {type: item.mime || blob.type || 'application/octet-stream'})
+              : new File([blob], item.name, {type: item.mime || blob.type || 'application/octet-stream'})
+          );
+        }
+      }
+      if (loadedFiles.length === 0) {
+        showToast(lang === 'tr' ? 'Seçili dosyalar okunamadı' : 'Could not load selected files');
+        return;
+      }
+      addFiles(loadedFiles);
+      setTab('studio');
+      window.scrollTo({top: 0});
+      showToast(
+        lang === 'tr'
+          ? `${loadedFiles.length} dosya Stüdyoya aktarıldı`
+          : `${loadedFiles.length} file(s) sent to Studio`
+      );
+    },
+    [addFiles, lang, showToast]
+  );
 
   const handleSaveSources = useCallback(async () => {
     if (files.length === 0) return;
@@ -2690,6 +2852,8 @@ export default function App() {
           return Contrast;
         case 'open:pdf_archive':
           return FileArchive;
+        case 'open:qr_studio':
+          return QrCode;
         case 'open:doc_viewer':
           return FileText;
         case 'open:convert':
@@ -3302,6 +3466,11 @@ export default function App() {
       handleOpenProSuite(hasZip ? 'archive' : 'pdf_organize');
       return;
     }
+    if (id === 'open:qr_studio') {
+      clearTerminalJobState();
+      handleOpenProSuite('qr_studio');
+      return;
+    }
     if (id === 'open:doc_viewer') {
       const richDoc = files.find(
         (f) => f.kind === 'document' || isRichDocumentExt(fileExtLower(f.name))
@@ -3723,6 +3892,8 @@ export default function App() {
             linkError={linkDownloadError}
             onClearLinkError={() => setLinkDownloadError(null)}
             directEntry={Boolean(directTool || directFormat || directServerTool)}
+            subCloseSignal={toolCloseSignal}
+            onSubOverlayChange={setToolSubOpen}
             bottomJobBar={
               !prefs.expJobFloatingDefault
                 ? job.status === 'running'
@@ -3832,6 +4003,8 @@ export default function App() {
             onShare={handleShareItem}
             onDelete={handleDeleteExport}
             onDeleteBatch={handleDeleteExportBatch}
+            onRenameItem={handleRenameLibraryItem}
+            onSendToStudio={handleSendLibraryItemsToStudio}
             onClearAll={handleClearLibrary}
             onShowToast={showToast}
             onOpenArchivePreview={(item) => {
@@ -4016,6 +4189,7 @@ export default function App() {
           customizeModal.open ||
           docViewerModal.open ||
           pdfArchiveModal.open ||
+          qrStudioOpen ||
           audioStudioModal.open ||
           imageProModal.open ||
           showTerminal ||
@@ -4830,6 +5004,26 @@ export default function App() {
         onClose={() => setPdfArchiveModal((p) => ({...p, open: false}))}
         onExportBlobs={(outputs, toolLabel) => {
           void handleProExportBlobs(outputs, toolLabel);
+        }}
+        onShowToast={showToast}
+      />
+
+      <QrStudioModal
+        open={qrStudioOpen}
+        lang={lang}
+        studioImages={files.filter((f) => f.kind === 'image')}
+        onClose={() => setQrStudioOpen(false)}
+        onAddFileToStudio={(file) => {
+          addFiles([file]);
+          setQrStudioOpen(false);
+          setTab('studio');
+          showToast(lang === 'tr' ? 'QR görseli Stüdyo kuyruğuna eklendi.' : 'QR image added to Studio queue.');
+        }}
+        onOpenInDownloader={(url) => {
+          setQrStudioOpen(false);
+          setInitialLinkUrl(url);
+          clearTerminalJobState();
+          openToolMode('web');
         }}
         onShowToast={showToast}
       />

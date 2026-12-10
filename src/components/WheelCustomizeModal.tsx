@@ -294,7 +294,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
             onClick={(e) => moveItemEarlier(listKey, itemId, e)}
             title={t('MoveLeftShort', lang)}
             aria-label={t('MoveLeftShort', lang)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-single-ink)]"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--accent-text,var(--accent))] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-btn-start,var(--accent))] hover:text-[var(--accent-single-ink)]"
           >
             <ArrowUp className="h-4 w-4" />
           </button>
