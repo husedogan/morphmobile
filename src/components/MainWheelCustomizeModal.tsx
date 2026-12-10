@@ -353,7 +353,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('SearchToolsPlaceholder', lang)}
-                className="h-11 w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-10 pr-4 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                className="morph-search-clean h-11 w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-10 pr-4 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
             </div>
 

@@ -11,6 +11,7 @@ import {
   Camera,
   Check,
   CheckSquare,
+  ChevronDown,
   Cloud,
   Code,
   Coffee,
@@ -88,6 +89,7 @@ interface LibraryScreenProps {
   onDownload: (item: ExportItem) => void;
   onShare: (item: ExportItem) => void;
   onDelete: (id: string) => void;
+  onDeleteBatch?: (ids: string[]) => void;
   onClearAll: () => void;
   onShowToast?: (msg: string) => void;
   onOpenArchivePreview?: (item: ExportItem) => void;
@@ -203,6 +205,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   onDownload,
   onShare,
   onDelete,
+  onDeleteBatch,
   onClearAll,
   onShowToast,
   onOpenArchivePreview,
@@ -697,7 +700,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    storage.olderThan7DaysIds.forEach((id) => onDelete(id));
+                    if (onDeleteBatch) {
+                      onDeleteBatch(storage.olderThan7DaysIds);
+                    } else {
+                      storage.olderThan7DaysIds.forEach((id) => onDelete(id));
+                    }
                     onShowToast?.(
                       lang === 'tr'
                         ? `7 günden eski ${storage.olderThan7DaysIds.length} dosya temizlendi.`
@@ -1131,7 +1138,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           />
 
           <div className="flex items-center gap-2">
-            <div className="relative flex-1">
+            <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
               <input
                 type="search"
@@ -1153,17 +1160,20 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               )}
             </div>
 
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKind)}
-              aria-label={lang === 'tr' ? 'Sırala' : 'Sort'}
-              className="min-h-[44px] shrink-0 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-            >
-              <option value="newest">{lang === 'tr' ? 'En Yeni' : 'Newest'}</option>
-              <option value="oldest">{lang === 'tr' ? 'En Eski' : 'Oldest'}</option>
-              <option value="largest">{lang === 'tr' ? 'En Büyük' : 'Largest'}</option>
-              <option value="smallest">{lang === 'tr' ? 'En Küçük' : 'Smallest'}</option>
-            </select>
+            <div className="relative shrink-0">
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortKind)}
+                aria-label={lang === 'tr' ? 'Sırala' : 'Sort'}
+                className="min-h-[44px] appearance-none rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-3 pr-8 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/35"
+              >
+                <option value="newest">{lang === 'tr' ? 'En Yeni' : 'Newest'}</option>
+                <option value="oldest">{lang === 'tr' ? 'En Eski' : 'Oldest'}</option>
+                <option value="largest">{lang === 'tr' ? 'En Büyük' : 'Largest'}</option>
+                <option value="smallest">{lang === 'tr' ? 'En Küçük' : 'Smallest'}</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+            </div>
             {isNativeApp() && (
               <button
                 type="button"

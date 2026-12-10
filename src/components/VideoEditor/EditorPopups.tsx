@@ -27,6 +27,7 @@ import {
   TimelineAudioClip,
   TimelineTextClip,
   TimelineVideoClip,
+  audioClipTimelineDuration,
   clipTimelineDuration,
   formatSecondsShort,
   getClipTrackIndex,
@@ -376,7 +377,7 @@ export const MediaLayerQuickPopup: React.FC<MediaLayerQuickPopupProps> = ({
   const row = isAudio ? (audioClip!.trackRow ?? 0) : (textClip!.trackRow ?? 0);
   const startSec = isAudio ? audioClip!.timelineStart : textClip!.timelineStart;
   const durSec = isAudio
-    ? Math.max(0.25, audioClip!.sourceEnd - audioClip!.sourceStart)
+    ? audioClipTimelineDuration(audioClip!)
     : textClip!.durationSec;
 
   return createPortal(

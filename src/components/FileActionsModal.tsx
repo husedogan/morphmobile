@@ -76,6 +76,9 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
       .then((res) => {
         if (alive) setInfo(res);
       })
+      .catch(() => {
+        if (alive) setInfo(null);
+      })
       .finally(() => {
         if (alive) setLoadingInfo(false);
       });

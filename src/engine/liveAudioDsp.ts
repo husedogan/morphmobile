@@ -3,6 +3,8 @@ import {AudioMasterDspSettings} from './videoTimelineEngine';
 interface MediaDspChain {
   ctx: AudioContext;
   source: MediaElementAudioSourceNode;
+  denoiseHp: BiquadFilterNode;
+  denoiseLp: BiquadFilterNode;
   bass: BiquadFilterNode;
   mid: BiquadFilterNode;
   treble: BiquadFilterNode;
@@ -34,14 +36,15 @@ export function isNonNeutralAudioDsp(dsp: AudioMasterDspSettings | undefined | n
     Math.abs(dsp.eqBass || 0) >= 0.5 ||
     Math.abs(dsp.eqMid || 0) >= 0.5 ||
     Math.abs(dsp.eqTreble || 0) >= 0.5 ||
-    Boolean(dsp.compressor)
+    Boolean(dsp.compressor) ||
+    Boolean(dsp.denoise)
   );
 }
 
 /**
  * Connects an HTMLMediaElement (<video> or <audio>) to a real-time Web Audio API
- * 3-band EQ (100Hz / 1kHz / 8kHz) + Compressor + Limiter chain that mirrors the
- * FFmpeg export master DSP filter graph.
+ * Denoise (85Hz–11.5kHz) + 3-band EQ (100Hz / 1kHz / 8kHz) + Compressor + Limiter chain
+ * that mirrors the FFmpeg export master DSP filter graph.
  *
  * Lazily attaches ONLY when the user enables non-neutral DSP so untouched playback
  * incurs zero Web Audio overhead and never interferes with mobile autoplay rules.
@@ -59,6 +62,14 @@ export function applyLiveAudioDsp(
     if (!ctx) return;
     try {
       const source = ctx.createMediaElementSource(el);
+      const denoiseHp = ctx.createBiquadFilter();
+      denoiseHp.type = 'highpass';
+      denoiseHp.frequency.value = 10;
+
+      const denoiseLp = ctx.createBiquadFilter();
+      denoiseLp.type = 'lowpass';
+      denoiseLp.frequency.value = Math.min(20000, ctx.sampleRate * 0.45);
+
       const bass = ctx.createBiquadFilter();
       bass.type = 'peaking';
       bass.frequency.value = 100;
@@ -77,14 +88,16 @@ export function applyLiveAudioDsp(
       const compressor = ctx.createDynamicsCompressor();
       const limiter = ctx.createDynamicsCompressor();
 
-      source.connect(bass);
+      source.connect(denoiseHp);
+      denoiseHp.connect(denoiseLp);
+      denoiseLp.connect(bass);
       bass.connect(mid);
       mid.connect(treble);
       treble.connect(compressor);
       compressor.connect(limiter);
       limiter.connect(ctx.destination);
 
-      chain = {ctx, source, bass, mid, treble, compressor, limiter};
+      chain = {ctx, source, denoiseHp, denoiseLp, bass, mid, treble, compressor, limiter};
       mediaChainMap.set(el, chain);
     } catch {
       // Element already bound or CORS-tainted; fail gracefully without interrupting playback
@@ -94,6 +107,13 @@ export function applyLiveAudioDsp(
 
   const now = chain.ctx.currentTime;
   const clampDb = (v: number) => Math.max(-12, Math.min(12, Number(v) || 0));
+
+  chain.denoiseHp.frequency.setTargetAtTime(dsp.denoise ? 85 : 10, now, 0.025);
+  chain.denoiseLp.frequency.setTargetAtTime(
+    dsp.denoise ? 11500 : Math.min(20000, chain.ctx.sampleRate * 0.45),
+    now,
+    0.025
+  );
 
   chain.bass.gain.setTargetAtTime(clampDb(dsp.eqBass), now, 0.025);
   chain.mid.gain.setTargetAtTime(clampDb(dsp.eqMid), now, 0.025);

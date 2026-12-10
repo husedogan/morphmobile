@@ -1,5 +1,6 @@
 import React, {useRef} from 'react';
 import {
+  ChevronDown,
   Grid3X3,
   Image as ImageIcon,
   Move,
@@ -237,17 +238,20 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
                   placeholder={tr('Örn: @kullaniciadi veya Marka Adı', 'e.g. @username or Brand Name')}
                   className="min-h-[38px] min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] focus:border-[#FB923C] focus:outline-none"
                 />
-                <select
-                  value={watermark.fontFamily}
-                  onChange={(e) => onChange({fontFamily: e.target.value})}
-                  className="min-h-[38px] min-w-0 max-w-[136px] shrink-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)]"
-                >
-                  {WATERMARK_FONTS.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative shrink-0">
+                  <select
+                    value={watermark.fontFamily}
+                    onChange={(e) => onChange({fontFamily: e.target.value})}
+                    className="min-h-[38px] min-w-0 max-w-[136px] appearance-none rounded-lg border border-[var(--line)] bg-[var(--inset)] pl-2 pr-7 text-[11px] font-bold text-[var(--ink)] outline-none focus:border-[#FB923C]"
+                  >
+                    {WATERMARK_FONTS.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">

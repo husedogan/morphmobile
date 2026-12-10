@@ -9,6 +9,7 @@ import {
   ArrowRight,
   Check,
   CheckSquare,
+  ChevronDown,
   Download,
   Eye,
   FileText,
@@ -971,6 +972,14 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
       const name = zipFile ? zipFile.name.replace(/\.zip$/i, '_updated.zip') : 'morph-archive.zip';
       onExportBlobs([{blob, name}], isTr ? 'Arşiv Düzenleyici' : 'Archive Editor');
       onClose();
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Güncel ZIP arşivi kaydedilemedi.'
+            : 'Failed to save updated ZIP archive.'
+      );
     } finally {
       setBusy(false);
     }
@@ -994,6 +1003,14 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         pipe.name
       );
       onClose();
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Otomasyon tarifi çalıştırılamadı.'
+            : 'Automation pipeline failed.'
+      );
     } finally {
       setBusy(false);
     }
@@ -1982,20 +1999,23 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                             ) : (field.kind === 'dropdown' || field.kind === 'radio') &&
                               field.options &&
                               field.options.length > 0 ? (
-                                <select
-                                  value={String(pdfFormValues[field.name] ?? '')}
-                                  onChange={(e) =>
-                                    setPdfFormValues((prev) => ({...prev, [field.name]: e.target.value}))
-                                  }
-                                  className="min-h-[38px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                                >
-                                  <option value="">{isTr ? 'Seçiniz...' : 'Select...'}</option>
-                                  {field.options.map((opt) => (
-                                    <option key={opt} value={opt}>
-                                      {opt}
-                                    </option>
-                                  ))}
-                                </select>
+                                <div className="relative min-w-0 flex-1">
+                                  <select
+                                    value={String(pdfFormValues[field.name] ?? '')}
+                                    onChange={(e) =>
+                                      setPdfFormValues((prev) => ({...prev, [field.name]: e.target.value}))
+                                    }
+                                    className="min-h-[38px] w-full appearance-none rounded-lg border border-[var(--line)] bg-[var(--surface)] pl-2.5 pr-7 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                                  >
+                                    <option value="">{isTr ? 'Seçiniz...' : 'Select...'}</option>
+                                    {field.options.map((opt) => (
+                                      <option key={opt} value={opt}>
+                                        {opt}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+                                </div>
                               ) : (
                                 <input
                                   type="text"
@@ -2020,6 +2040,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                             const base = pdfFile.name.replace(/\.pdf$/i, '') || 'document';
                             onExportBlobs([{blob, name: `${base}_filled.pdf`}], isTr ? 'PDF Form' : 'PDF Form');
                             onShowToast?.(isTr ? 'Form doldurulup kaydedildi' : 'Form filled & saved');
+                            onClose();
                           } catch {
                             onShowToast?.(isTr ? 'Form kaydedilemedi' : 'Failed to save form');
                           } finally {
@@ -2384,26 +2405,29 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     {newPipeSteps.map((st, i) => (
                       <div key={st.id} className="flex flex-wrap items-center gap-1.5">
                         <span className="font-mono text-[10px] font-bold text-[var(--muted)]">{i + 1}.</span>
-                        <select
-                          value={st.type}
-                          onChange={(e) => {
-                            const nextType = e.target.value as PipelineStepType;
-                            setNewPipeSteps((prev) =>
-                              prev.map((x) =>
-                                x.id === st.id
-                                  ? {...x, type: nextType, param: STEP_LABELS[nextType].defaultParam}
-                                  : x
-                              )
-                            );
-                          }}
-                          className="min-h-[38px] min-w-[180px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 text-xs text-[var(--ink)]"
-                        >
-                          {Object.entries(STEP_LABELS).map(([k, meta]) => (
-                            <option key={k} value={k}>
-                              {isTr ? meta.tr : meta.en}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="relative min-w-[180px] flex-1">
+                          <select
+                            value={st.type}
+                            onChange={(e) => {
+                              const nextType = e.target.value as PipelineStepType;
+                              setNewPipeSteps((prev) =>
+                                prev.map((x) =>
+                                  x.id === st.id
+                                    ? {...x, type: nextType, param: STEP_LABELS[nextType].defaultParam}
+                                    : x
+                                )
+                              );
+                            }}
+                            className="min-h-[38px] w-full appearance-none rounded-lg border border-[var(--line)] bg-[var(--surface)] pl-2.5 pr-7 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                          >
+                            {Object.entries(STEP_LABELS).map(([k, meta]) => (
+                              <option key={k} value={k}>
+                                {isTr ? meta.tr : meta.en}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+                        </div>
                         {STEP_LABELS[st.type].defaultParam !== undefined && (
                           <input
                             type="text"

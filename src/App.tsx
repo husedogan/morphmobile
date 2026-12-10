@@ -1978,6 +1978,9 @@ export default function App() {
       await saveExportItems(exportItems);
       prependLibraryItems(exportItems);
       const sourceBytes = files.reduce((s, f) => s + f.size, 0) || exportItems.reduce((s, x) => s + x.size, 0);
+      setAudioStudioModal((p) => (p.open ? {...p, open: false} : p));
+      setImageProModal((p) => (p.open ? {...p, open: false} : p));
+      setPdfArchiveModal((p) => (p.open ? {...p, open: false} : p));
       setJob({status: 'done', result: {items: exportItems, tool: toolLabel, sourceBytes}});
       showToast(lang === 'tr' ? `${exportItems.length} çıktı kaydedildi` : `Saved ${exportItems.length} output(s)`);
     },
@@ -2605,7 +2608,7 @@ export default function App() {
         const chosen = wheelConfig.pinnedActions
           .filter((id) => fullActionMap.has(id))
           .slice(0, maxWheelSlices)
-          .map((id) => ({...fullActionMap.get(id)!, disabled: false}));
+          .map((id) => fullActionMap.get(id)!);
         const hasSheet = chosen.some((c) => c.id === 'action:sheet');
         const compatibleCount = Array.from(fullActionMap.values()).filter((a) => !a.disabled).length;
         const activeChosenCount = chosen.filter((a) => !a.disabled).length;
@@ -3476,7 +3479,7 @@ export default function App() {
         <FloatingPerfHud onClose={() => setPrefs((p) => ({...p, devPerfHud: false}))} />
       )}
 
-      <div>
+      <div className="relative z-[1]">
       {/* Compact 3-Zone Top Bar with Android/iOS Safe-Area Top & Horizontal Insets */}
       <header className="morph-app-header sticky top-0 z-30 border-b border-[var(--line)]/50 bg-[var(--paper)]/92 pt-safe px-safe backdrop-blur-md">
         <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-4 px-4 sm:h-[52px] sm:gap-8 sm:px-6">
@@ -3828,6 +3831,7 @@ export default function App() {
             onDownload={handleSaveOrDownload}
             onShare={handleShareItem}
             onDelete={handleDeleteExport}
+            onDeleteBatch={handleDeleteExportBatch}
             onClearAll={handleClearLibrary}
             onShowToast={showToast}
             onOpenArchivePreview={(item) => {
@@ -4955,7 +4959,7 @@ export default function App() {
               void handleProExportBlobs(outputs, toolLabel);
             },
             onDeleteLibraryIds: (ids) => {
-              ids.forEach((id) => handleDeleteExport(id));
+              void handleDeleteExportBatch(ids);
             },
             onChainLastResult: () => {
               if (job.status === 'done') {

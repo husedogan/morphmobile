@@ -466,41 +466,44 @@ export const SettingsDownloadsExtra: React.FC<{
                         </p>
                       </div>
                     </button>
-                    <select
-                      value={rule.folderId}
-                      disabled={!rule.enabled}
-                      aria-label={
-                        isTr
-                          ? `${rule.labelTr} hedef klasörü`
-                          : `${rule.labelEn} target folder`
-                      }
-                      onChange={(e) => {
-                        const chosenId = e.target.value;
-                        const foundFolder = folders.find((f) => f.id === chosenId);
-                        const next = autoCatRules.map((r) =>
-                          r.bucket === rule.bucket
-                            ? {
-                                ...r,
-                                folderId: chosenId,
-                                folderName: foundFolder?.name || r.folderName,
-                                folderColor: foundFolder?.color || r.folderColor,
-                              }
-                            : r
-                        );
-                        setAutoCatRules(next);
-                        saveAutoCategoryRules(next);
-                      }}
-                      className="min-h-[36px] min-w-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--ink)] disabled:opacity-40"
-                    >
-                      {!folders.some((f) => f.id === rule.folderId) && (
-                        <option value={rule.folderId}>{rule.folderName}</option>
-                      )}
-                      {folders.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          → {f.name}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="relative shrink-0">
+                      <select
+                        value={rule.folderId}
+                        disabled={!rule.enabled}
+                        aria-label={
+                          isTr
+                            ? `${rule.labelTr} hedef klasörü`
+                            : `${rule.labelEn} target folder`
+                        }
+                        onChange={(e) => {
+                          const chosenId = e.target.value;
+                          const foundFolder = folders.find((f) => f.id === chosenId);
+                          const next = autoCatRules.map((r) =>
+                            r.bucket === rule.bucket
+                              ? {
+                                  ...r,
+                                  folderId: chosenId,
+                                  folderName: foundFolder?.name || r.folderName,
+                                  folderColor: foundFolder?.color || r.folderColor,
+                                }
+                              : r
+                          );
+                          setAutoCatRules(next);
+                          saveAutoCategoryRules(next);
+                        }}
+                        className="min-h-[36px] min-w-0 appearance-none rounded-lg border border-[var(--line)] bg-[var(--surface)] pl-2.5 pr-7 py-1 text-[11px] font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:opacity-40"
+                      >
+                        {!folders.some((f) => f.id === rule.folderId) && (
+                          <option value={rule.folderId}>{rule.folderName}</option>
+                        )}
+                        {folders.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            → {f.name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+                    </div>
                   </div>
                 ))}
               </div>
@@ -715,7 +718,7 @@ export const SettingsDownloadsExtra: React.FC<{
                   saveCookieProfile(cookieDraft);
                   onShowToast?.(isTr ? 'Çerez profili kaydedildi.' : 'Cookie profile saved.');
                 }}
-                className="morph-accent-btn min-h-[42px] shrink-0 rounded-xl px-4 text-xs font-bold"
+                className="morph-accent-btn min-h-[42px] shrink-0 rounded-xl border border-[var(--accent)]/60 px-4 text-xs font-bold"
               >
                 {isTr ? 'Kaydet' : 'Save'}
               </button>
@@ -1063,7 +1066,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                   setFolders(next);
                   setNewFolderName('');
                 }}
-                className="morph-accent-btn flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold"
+                className="morph-accent-btn flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--accent)]/60 px-3.5 text-xs font-bold"
               >
                 <FolderPlus className="h-3.5 w-3.5" />
                 <span>{isTr ? 'Ekle' : 'Add'}</span>

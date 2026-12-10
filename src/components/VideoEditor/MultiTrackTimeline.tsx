@@ -3101,7 +3101,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
           {/* LANE A1 + DYNAMIC EXTRA AUDIO LANES (Attached Original Video Audio from V1..V5 + Independent Audio) */}
           {(() => {
-            const renderAttachedOrigAudioCards = (clips: TimelineVideoClip[]) =>
+            const renderAttachedOrigAudioCards = (clips: TimelineVideoClip[], targetRowIdx: number) =>
               clips.map((clip) => {
                 const dur = clipTimelineDuration(clip);
                 const leftPct = (clip.timelineStart / safeCanvasDur) * 100;
@@ -3110,7 +3110,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 const isSelected = selectedLayerType === 'audio' && selectedAudioId === origVirtualId;
                 const clipTrackIdx = getClipTrackIndex(clip);
                 const isV2Plus = clipTrackIdx > 0;
-                const laneAudible = isV2Plus ? trackVisibility.a2 : trackVisibility.a1;
+                const isA2PlusRow = targetRowIdx > 0;
+                const laneAudible = isA2PlusRow ? trackVisibility.a2 : trackVisibility.a1;
                 const isClipMuted = project.masterMuted || !laneAudible || clip.muted;
                 const clipBars = getClipWaveformSlice(clip.sourceStart, clip.sourceEnd);
 
@@ -3127,7 +3128,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
                     }}
                     className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md ${
-                      isV2Plus
+                      isA2PlusRow
                         ? isSelected
                           ? 'z-20 cursor-grab touch-none border-l-[3px] border-l-[#38BDF8] bg-[#123047] ring-2 ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.35)] active:cursor-grabbing'
                           : 'z-10 cursor-grab border-l-[3px] border-l-[#38BDF8]/80 bg-[#0E2030] ring-1 ring-[#38BDF8]/40 hover:ring-[#38BDF8]/75'
@@ -3146,7 +3147,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             className={`flex-1 rounded-full ${
                               isClipMuted
                                 ? 'bg-rose-400/45'
-                                : isV2Plus
+                                : isA2PlusRow
                                   ? 'bg-[#38BDF8]/80'
                                   : 'bg-[#34D399]/80'
                             }`}
@@ -3162,12 +3163,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     {/* Inner-Left Audio Icon + Label */}
                     <div
                       className={`pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden pl-2 text-[9.5px] font-bold ${
-                        isV2Plus ? 'text-[#E0F2FE]' : 'text-[#A7F3D0]'
+                        isA2PlusRow ? 'text-[#E0F2FE]' : 'text-[#A7F3D0]'
                       } ${isSelected && widthPct >= 20 ? 'pr-8' : 'pr-2.5'}`}
                     >
                       <span
                         className={`flex h-4 w-4 shrink-0 items-center justify-center rounded ${
-                          isV2Plus
+                          isA2PlusRow
                             ? 'bg-[#38BDF8]/22 text-[#7DD3FC]'
                             : 'bg-[#34D399]/22 text-[#34D399]'
                         }`}
@@ -3202,7 +3203,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         title={tr('Ses İşlemleri', 'Audio Actions')}
                         aria-label={tr('Ses İşlemleri', 'Audio Actions')}
                         className={`absolute right-2 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/80 hover:bg-black after:absolute after:-inset-2 after:content-[''] ${
-                          isV2Plus ? 'text-[#7DD3FC]' : 'text-[#34D399]'
+                          isA2PlusRow ? 'text-[#7DD3FC]' : 'text-[#34D399]'
                         }`}
                       >
                         <MoreHorizontal className="h-2.5 w-2.5" />
@@ -3342,7 +3343,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       )}
                     </div>
                   )}
-                  {renderAttachedOrigAudioCards(a1AttachedOrig)}
+                  {renderAttachedOrigAudioCards(a1AttachedOrig, 0)}
                   {renderDetachPromptForClips(a1AttachedOrig)}
                   {renderIndependentAudioCards(a1Audios)}
                 </div>
@@ -3421,7 +3422,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           )}
                         </div>
                       )}
-                      {renderAttachedOrigAudioCards(rowAttachedOrig)}
+                      {renderAttachedOrigAudioCards(rowAttachedOrig, rowIdx)}
                       {renderDetachPromptForClips(rowAttachedOrig)}
                       {renderIndependentAudioCards(rowAudios)}
                     </div>

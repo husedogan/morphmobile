@@ -1314,7 +1314,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                   }
                 }}
                 placeholder={isTr ? 'Belgede ara...' : 'Search in document...'}
-                className="min-h-[38px] min-w-0 flex-1 bg-transparent text-xs text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
+                className="morph-search-clean min-h-[38px] min-w-0 flex-1 bg-transparent text-xs text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
               />
               {searchingText && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-text)]" />}
             </div>
@@ -1744,7 +1744,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                       onChange={(e) => setJumpDraft(e.target.value)}
                       onBlur={commitPageJump}
                       aria-label={isTr ? 'Sayfa numarası' : 'Page number'}
-                      className="font-mono-num h-10 w-14 rounded-xl border border-[var(--accent)] bg-[var(--inset)] px-1.5 text-center text-xs font-bold text-[var(--ink)] outline-none"
+                      className="font-mono-num h-10 w-12 rounded-xl border border-[var(--accent)] bg-[var(--inset)] px-1 text-center text-xs font-bold text-[var(--ink)] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     />
                     <span className="font-mono-num text-xs font-semibold text-[var(--muted)]">
                       / {totalPages}

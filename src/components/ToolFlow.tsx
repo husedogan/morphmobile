@@ -1763,11 +1763,15 @@ const SliderField: React.FC<{
     }
   };
 
+  const visibleLen = Math.max(1, (editing ? draft : String(value)).length);
+  const inputWidthClass =
+    visibleLen <= 2 ? 'w-[16px]' : visibleLen === 3 ? 'w-[23px]' : 'w-[30px]';
+
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
         <span className="font-semibold text-[var(--muted)]">{label}</span>
-        <div className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-1.5 py-0.5 focus-within:border-[var(--accent)]">
+        <div className="inline-flex h-[22px] shrink-0 items-center gap-0.5 rounded-md border border-[var(--line)] bg-[var(--inset)] px-1.5 focus-within:border-[var(--accent)]">
           <input
             type="number"
             inputMode="numeric"
@@ -1799,10 +1803,10 @@ const SliderField: React.FC<{
                 (e.target as HTMLInputElement).blur();
               }
             }}
-            className="font-mono-num w-12 bg-transparent text-right text-xs font-bold text-[var(--accent)] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            className={`font-mono-num morph-num-input ${inputWidthClass} bg-transparent p-0 text-right text-[11px] leading-none font-bold text-[var(--accent)] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
           />
           {suffix.trim() && (
-            <span className="font-mono-num text-[10.5px] font-semibold text-[var(--muted)]">
+            <span className="font-mono-num text-[10px] leading-none font-semibold text-[var(--muted)]">
               {suffix.trim()}
             </span>
           )}
@@ -2426,25 +2430,29 @@ const LocalToolConfig: React.FC<{
       'PASSPORT_GRID',
     ];
     if (singlePreviewTools.includes(toolId) && files[0]) {
-      decodeImage(files[0].file, 900).then((d) => {
-        if (!active) {
-          d.bitmap.close();
-          return;
-        }
-        decodedSingleRef.current?.bitmap.close();
-        decodedSingleRef.current = d;
-        setPreviewTick((n) => n + 1);
-      });
+      decodeImage(files[0].file, 900)
+        .then((d) => {
+          if (!active) {
+            d.bitmap.close();
+            return;
+          }
+          decodedSingleRef.current?.bitmap.close();
+          decodedSingleRef.current = d;
+          setPreviewTick((n) => n + 1);
+        })
+        .catch(() => {});
     } else if (toolId === 'COLLAGE' && files.length > 0) {
-      Promise.all(files.slice(0, 12).map((f) => decodeImage(f.file, 500))).then((list) => {
-        if (!active) {
-          list.forEach((d) => d.bitmap.close());
-          return;
-        }
-        decodedListRef.current.forEach((d) => d.bitmap.close());
-        decodedListRef.current = list;
-        setPreviewTick((n) => n + 1);
-      });
+      Promise.all(files.slice(0, 12).map((f) => decodeImage(f.file, 500)))
+        .then((list) => {
+          if (!active) {
+            list.forEach((d) => d.bitmap.close());
+            return;
+          }
+          decodedListRef.current.forEach((d) => d.bitmap.close());
+          decodedListRef.current = list;
+          setPreviewTick((n) => n + 1);
+        })
+        .catch(() => {});
     }
     return () => {
       active = false;
@@ -4824,7 +4832,7 @@ const LocalToolConfig: React.FC<{
                     max={9999}
                     value={renameStartNum}
                     onChange={(e) => setRenameStartNum(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                    className="font-mono-num h-10 w-16 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    className="font-mono-num h-10 w-14 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                   />
                   <button
                     type="button"
@@ -5320,7 +5328,7 @@ const ServerToolConfig: React.FC<{
           value={interval}
           onChange={(e) => setInterval(e.target.value)}
           placeholder={t('Interval', lang)}
-          className="min-h-[46px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+          className="min-h-[46px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
         />
       )}
       {files.length > 1 && !usesVisualJoiner && (
@@ -5397,7 +5405,14 @@ const WebLinkConfig: React.FC<{
       exportLabel={t('Download', lang)}
       onBack={onBack}
       onExport={() => {
-        if (!url.trim()) return;
+        if (!url.trim()) {
+          setPasteHint(
+            lang === 'tr'
+              ? 'Lütfen önce bir bağlantı girin veya yapıştırın.'
+              : 'Please enter or paste a link first.'
+          );
+          return;
+        }
         onRun(url.trim(), {format, engine: activeEngine});
       }}
     >

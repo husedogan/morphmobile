@@ -434,8 +434,10 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold sm:px-2 ${
-                  active ? 'morph-accent-btn shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                className={`flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-bold sm:px-2 ${
+                  active
+                    ? 'morph-accent-btn border-[var(--accent)]/60 shadow-sm'
+                    : 'border-[var(--line)]/70 bg-[var(--surface)]/60 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -463,16 +465,30 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
               {/* TAB 1: LIVE COMPARE */}
               {tab === 'compare' && (
                 <div className="space-y-3.5">
-                  {origUrl && cmpPreview && (
-                    <ImageCompareSlider
-                      beforeUrl={origUrl}
-                      afterUrl={cmpPreview.url}
-                      beforeLabel={`${isTr ? 'Orijinal' : 'Original'} · ${formatBytes(file.size)}`}
-                      afterLabel={`${cmpFormat.toUpperCase()} · ${formatBytes(cmpPreview.size)} ${
-                        savingsPct !== null && savingsPct > 0 ? `(-%${savingsPct})` : ''
-                      }`}
-                    />
-                  )}
+                  {origUrl && cmpPreview && (() => {
+                    const mimeLower = (cmpPreview.mime || cmpPreview.blob.type || '').toLowerCase();
+                    const actualFmtLabel = mimeLower.includes('avif')
+                      ? 'AVIF'
+                      : mimeLower.includes('webp')
+                        ? cmpFormat === 'avif'
+                          ? 'WEBP (AVIF Fallback)'
+                          : 'WEBP'
+                        : mimeLower.includes('png')
+                          ? 'PNG'
+                          : mimeLower.includes('jpeg') || mimeLower.includes('jpg')
+                            ? 'JPEG'
+                            : cmpFormat.toUpperCase();
+                    return (
+                      <ImageCompareSlider
+                        beforeUrl={origUrl}
+                        afterUrl={cmpPreview.url}
+                        beforeLabel={`${isTr ? 'Orijinal' : 'Original'} · ${formatBytes(file.size)}`}
+                        afterLabel={`${actualFmtLabel} · ${formatBytes(cmpPreview.size)} ${
+                          savingsPct !== null && savingsPct > 0 ? `(-%${savingsPct})` : ''
+                        }`}
+                      />
+                    );
+                  })()}
                   <div className="grid grid-cols-1 gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 sm:grid-cols-2">
                     <div>
                       <p className="mb-1.5 text-[11px] font-bold text-[var(--muted)]">
@@ -516,10 +532,10 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                             key={mw}
                             type="button"
                             onClick={() => setCmpMaxW(mw)}
-                            className={`min-h-[36px] rounded-lg px-2.5 text-[11px] font-bold ${
+                            className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-bold ${
                               cmpMaxW === mw
-                                ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                                : 'bg-[var(--surface)] text-[var(--muted)]'
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
+                                : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)]/50'
                             }`}
                           >
                             {mw === 0 ? (isTr ? 'Orijinal' : 'Orig') : `${mw}px`}
@@ -568,7 +584,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                         max={20000}
                         value={targetKb}
                         onChange={(e) => setTargetKb(Math.max(20, Number(e.target.value) || 500))}
-                        className="font-mono-num min-h-[40px] w-32 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm font-bold text-[var(--ink)]"
+                        className="font-mono-num min-h-[40px] w-24 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                       />
                       <span className="text-xs font-bold text-[var(--muted)]">KB</span>
                       <div className="ml-auto flex gap-1">
@@ -592,7 +608,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={handleRunTargetKb}
-                      className="morph-accent-btn flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl text-xs font-bold"
+                      className="morph-accent-btn flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent)]/60 text-xs font-bold"
                     >
                       {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Gauge className="h-4 w-4" />}
                       <span>{isTr ? 'En İyi Kaliteyi Hesapla' : 'Calculate Optimal Quality'}</span>
@@ -622,12 +638,27 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                       </span>
                       <button
                         type="button"
+                        disabled={palette.length === 0 || busy}
                         onClick={async () => {
                           if (palette.length === 0) return;
-                          const png = await renderPaletteCardPng(palette, file.name);
-                          onExportBlob(png, `${file.name.replace(/\.[^.]+$/, '')}_palette.png`, isTr ? 'Renk Paleti' : 'Color Palette');
+                          setBusy(true);
+                          try {
+                            const png = await renderPaletteCardPng(palette, file.name);
+                            onExportBlob(png, `${file.name.replace(/\.[^.]+$/, '')}_palette.png`, isTr ? 'Renk Paleti' : 'Color Palette');
+                            onClose();
+                          } catch (err) {
+                            onShowToast?.(
+                              err instanceof Error
+                                ? err.message
+                                : isTr
+                                  ? 'Palet kartı oluşturulamadı.'
+                                  : 'Failed to export swatch PNG.'
+                            );
+                          } finally {
+                            setBusy(false);
+                          }
                         }}
-                        className="min-h-[36px] rounded-xl px-2 text-[11px] font-bold text-[var(--accent-text)] hover:underline"
+                        className="min-h-[36px] rounded-xl border border-[var(--accent)]/45 bg-[var(--accent)]/10 px-2 text-[11px] font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/18 disabled:opacity-40"
                       >
                         {isTr ? 'Palet Kartı İndir (PNG)' : 'Export Swatch PNG'}
                       </button>
@@ -672,10 +703,10 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                             key={m}
                             type="button"
                             onClick={() => setBgMode(m)}
-                            className={`min-h-[36px] rounded-xl px-2.5 text-[11px] font-bold ${
+                            className={`min-h-[36px] rounded-xl border px-2.5 text-[11px] font-bold ${
                               bgMode === m
-                                ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                                : 'bg-[var(--surface)] text-[var(--muted)]'
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
+                                : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)]/50'
                             }`}
                           >
                             {m === 'edges' ? (isTr ? 'Kenardan' : 'Edge Fill') : isTr ? 'Tüm Renk' : 'Global'}
@@ -721,7 +752,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={handleRunRemoveBg}
-                      className="morph-accent-btn flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl text-xs font-bold"
+                      className="morph-accent-btn flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/60 text-xs font-bold"
                     >
                       {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eraser className="h-4 w-4" />}
                       <span>{isTr ? 'Arka Planı Önizle' : 'Preview Transparent Result'}</span>
@@ -803,7 +834,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
               type="button"
               disabled={!file || busy}
               onClick={handleExportCurrent}
-              className="morph-accent-btn flex min-h-[42px] items-center gap-2 rounded-2xl px-6 text-xs font-extrabold shadow-md disabled:opacity-40"
+              className="morph-accent-btn flex min-h-[42px] items-center gap-2 rounded-2xl border border-[var(--accent)]/60 px-6 text-xs font-extrabold shadow-md disabled:opacity-40"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               <span>{isTr ? 'Dışa Aktar ve Kaydet' : 'Export & Save'}</span>

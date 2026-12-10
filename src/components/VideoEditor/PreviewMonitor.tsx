@@ -786,23 +786,30 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           {/* Split-Screen Before/After Wipe Comparison Layer */}
           {splitCompareEnabled && !compareOriginal && !isInGap && activePreviewVideoSrc && (
             <>
-              <video
-                ref={compareVideoRef}
-                src={activePreviewVideoSrc}
-                muted
-                playsInline
-                preload="auto"
-                poster={TRANSPARENT_POSTER}
+              <div
                 style={{
-                  opacity: trackVisibility.v1 ? 1 : 0,
-                  filter: 'none',
-                  transform: previewTransform,
+                  opacity: v1Opacity,
                   clipPath: `inset(0 ${(100 - splitComparePct).toFixed(1)}% 0 0)`,
                 }}
-                className={`morph-nle-video pointer-events-none absolute inset-0 z-[2] h-full w-full ${
-                  project.fitMode === 'blur' ? '' : 'bg-black'
-                } ${isCropFillActive ? 'object-cover' : 'object-contain'}`}
-              />
+                className="pointer-events-none absolute inset-0 z-[2] overflow-hidden"
+              >
+                <video
+                  ref={compareVideoRef}
+                  src={activePreviewVideoSrc}
+                  muted
+                  playsInline
+                  preload="auto"
+                  poster={TRANSPARENT_POSTER}
+                  style={{
+                    filter: 'none',
+                    transform: previewTransform,
+                    clipPath: customCropClipPath,
+                  }}
+                  className={`morph-nle-video h-full w-full ${
+                    project.fitMode === 'blur' ? '' : 'bg-black'
+                  } ${isCropFillActive ? 'object-cover' : 'object-contain'}`}
+                />
+              </div>
               <div
                 onPointerDown={startSplitHandleDrag}
                 style={{left: `${splitComparePct}%`}}
@@ -1985,6 +1992,53 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
     if (!el) return;
     applyLiveAudioDsp(el, audioDsp);
   }, [audioDsp, src]);
+
+  const playheadRef = React.useRef(playhead);
+  playheadRef.current = playhead;
+
+  React.useEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
+    if (!isPlaying || !pipClip.reversed || pipClip.isFreezeFrame) return;
+
+    const startPlayhead = playheadRef.current;
+    const startTs = performance.now();
+    let lastSeekTs = 0;
+    let rafId = 0;
+
+    const stepReverse = (now: number) => {
+      const elapsedSec = Math.max(0, (now - startTs) / 1000);
+      const virtualPlayhead = startPlayhead + elapsedSec;
+      const localOffset = Math.max(0, virtualPlayhead - pipClip.timelineStart);
+      const spd = Math.min(4, Math.max(0.25, pipClip.speed || 1));
+      const targetSrcTime = Math.max(
+        pipClip.sourceStart,
+        pipClip.sourceEnd - localOffset * spd
+      );
+      if (now - lastSeekTs >= 33 && Math.abs(el.currentTime - targetSrcTime) > 0.035) {
+        lastSeekTs = now;
+        try {
+          el.currentTime = targetSrcTime;
+        } catch {
+          // Ignore seek errors while loading
+        }
+      }
+      if (virtualPlayhead <= pipClip.timelineStart + clipTimelineDuration(pipClip)) {
+        rafId = requestAnimationFrame(stepReverse);
+      }
+    };
+
+    rafId = requestAnimationFrame(stepReverse);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    isPlaying,
+    pipClip.reversed,
+    pipClip.isFreezeFrame,
+    pipClip.timelineStart,
+    pipClip.sourceStart,
+    pipClip.sourceEnd,
+    pipClip.speed,
+  ]);
 
   React.useEffect(() => {
     const el = localRef.current;

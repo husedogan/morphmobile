@@ -344,7 +344,10 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
     renderToCanvas(outCanvas, imgEl, recipe, spots, false, 2400);
     outCanvas.toBlob(
       (blob) => {
-        if (!blob) return;
+        if (!blob) {
+          onShowToast?.(isTr ? 'Görsel dışa aktarılamadı.' : 'Failed to export developed image.');
+          return;
+        }
         const base = file.name.replace(/\.[^/.]+$/, '') || 'morph-photo';
         onExportBlob(blob, `${base}_developed.jpg`, isTr ? 'Fotoğraf Geliştir' : 'Photo Develop');
       },

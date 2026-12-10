@@ -1376,7 +1376,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       disabled={(!isOnline && !apkDownloaded) || Boolean(updateDownload?.active)}
                       onClick={onApplyUpdate}
-                      className="morph-accent-btn min-h-[42px] rounded-xl px-3.5 text-xs font-bold disabled:opacity-60"
+                      className="morph-accent-btn min-h-[42px] rounded-xl border border-[var(--accent)]/60 px-3.5 text-xs font-bold disabled:opacity-60"
                     >
                       {updateDownload?.active
                         ? updateDownload.phase === 'installing'
@@ -1422,7 +1422,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       disabled={clearingLibrary}
                       onClick={() => void handleConfirmClearLibrary()}
-                      className="min-h-[36px] rounded-lg bg-[var(--danger)] px-3 text-xs font-bold text-white disabled:opacity-50"
+                      className="min-h-[36px] rounded-lg border border-[var(--danger)] bg-[var(--danger)] px-3 text-xs font-bold text-white disabled:opacity-50"
                     >
                       {clearingLibrary
                         ? lang === 'tr'
@@ -1508,7 +1508,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 disabled={clearingLibrary}
                 onClick={() => void handleConfirmClearLibrary()}
-                className="min-h-[36px] rounded-lg bg-[var(--danger)] px-3 text-xs font-bold text-white disabled:opacity-50"
+                className="min-h-[36px] rounded-lg border border-[var(--danger)] bg-[var(--danger)] px-3 text-xs font-bold text-white disabled:opacity-50"
               >
                 {clearingLibrary
                   ? lang === 'tr'
@@ -1788,10 +1788,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             tab: 'appearance',
             tabLabelTr: 'Görünüm',
             tabLabelEn: 'Appearance',
-            titleTr: 'Arayüz Ölçeği, Aurora & Arama',
-            titleEn: 'UI Scale, Aurora & Search',
-            keywordsTr: 'ölçek yazı boyutu köşe yumuşaklığı hareket azaltma titreşim aurora ortam ışığı arama görünüm',
-            keywordsEn: 'scale font size corner softness reduced motion haptics aurora search appearance',
+            titleTr: 'Arayüz Ölçeği & Arama',
+            titleEn: 'UI Scale & Search',
+            keywordsTr: 'ölçek yazı boyutu köşe yumuşaklığı hareket azaltma titreşim arama görünüm',
+            keywordsEn: 'scale font size corner softness reduced motion haptics search appearance',
             accordionKey: 'appearance-interface',
           },
           {
@@ -1984,10 +1984,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   tab: 'experimental' as const,
                   tabLabelTr: 'Deneysel',
                   tabLabelEn: 'Experimental',
-                  titleTr: 'Arayüz Deneyleri & Ayarlarda Arama',
-                  titleEn: 'UI Experiments & Search in Settings',
-                  keywordsTr: 'deneysel arama dokunma sesleri aurora terminal sekme geçiş depolama',
-                  keywordsEn: 'experimental search sounds aurora terminal tab transition storage',
+                  titleTr: 'Arayüz Deneyleri, Aurora & Arama',
+                  titleEn: 'UI Experiments, Aurora & Search',
+                  keywordsTr: 'deneysel arama dokunma sesleri aurora ortam ışığı terminal sekme geçiş depolama',
+                  keywordsEn: 'experimental search sounds aurora ambient glow terminal tab transition storage',
                   accordionKey: 'experimental-ui',
                 },
                 {
@@ -2240,10 +2240,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onChangePrefs((p) => ({...p, lang: code}))}
-                      className={`min-h-[36px] rounded-lg px-3 text-xs font-bold transition-all whitespace-nowrap break-normal ${
+                      className={`min-h-[36px] rounded-lg border px-3 text-xs font-bold transition-all whitespace-nowrap break-normal ${
                         active
-                          ? 'bg-[var(--surface)] text-[var(--accent-text)] shadow-sm ring-1 ring-[var(--accent)]/45'
-                          : 'bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                       }`}
                     >
                       {label}
@@ -2311,7 +2311,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   onChangePrefs((p) => ({...p, showQuickWheel: true}));
                   onShowToast?.(t('QuickWheelEnabledToast', lang));
                 }}
-                className="morph-accent-btn flex min-h-[36px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold whitespace-nowrap sm:w-auto"
+                className="morph-accent-btn flex min-h-[36px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/60 px-3.5 text-xs font-bold whitespace-nowrap sm:w-auto"
               >
                 <Eye className="h-3.5 w-3.5" />
                 <span>{t('QuickWheelEnableNow', lang)}</span>
@@ -2340,10 +2340,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     aria-pressed={prefs.theme === 'system'}
                     title={t('ThemeModeSystem', lang)}
                     aria-label={t('ThemeModeSystem', lang)}
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 ${
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-95 ${
                       prefs.theme === 'system'
-                        ? 'bg-[var(--surface)] text-[var(--accent-text)] shadow-sm ring-1 ring-[var(--accent)]/45'
-                        : 'bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     <Monitor className="h-4 w-4" />
@@ -2355,10 +2355,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     aria-pressed={dayNightSelected}
                     title={dayNightActionLabel}
                     aria-label={dayNightActionLabel}
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 ${
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-95 ${
                       dayNightSelected
-                        ? 'bg-[var(--surface)] text-[var(--accent-text)] shadow-sm ring-1 ring-[var(--accent)]/45'
-                        : 'bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -2680,10 +2680,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   wheelSide: s,
                                 }))
                               }
-                              className={`flex min-h-[36px] items-center justify-center rounded-lg px-2 transition-colors ${
+                              className={`flex min-h-[36px] items-center justify-center rounded-lg border px-2 transition-colors ${
                                 i === idx
-                                  ? 'bg-[var(--surface)] text-[var(--accent-text)] ring-1 ring-[var(--accent)]/60 shadow-sm'
-                                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                                  ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                                  : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                               }`}
                             >
                               <svg viewBox="0 0 28 18" fill="none" className="h-4 w-7">
@@ -3133,10 +3133,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 uiScale: scaleSteps[i] ?? 'default',
                               }))
                             }
-                            className={`flex min-h-[38px] items-center justify-center rounded-lg px-1.5 font-extrabold transition-colors ${
+                            className={`flex min-h-[38px] items-center justify-center rounded-lg border px-1.5 font-extrabold transition-colors ${
                               i === idx
-                                ? 'bg-[var(--surface)] text-[var(--accent-text)] ring-1 ring-[var(--accent)]/60 shadow-sm'
-                                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                                ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                                : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                             }`}
                           >
                             <span style={{fontSize: `${sz}px`, lineHeight: 1}}>Aa</span>
@@ -3207,10 +3207,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 cornerStyle: cornerSteps[i] ?? 'balanced',
                               }))
                             }
-                            className={`flex min-h-[38px] items-center justify-center rounded-lg px-1.5 transition-colors ${
+                            className={`flex min-h-[38px] items-center justify-center rounded-lg border px-1.5 transition-colors ${
                               i === idx
-                                ? 'bg-[var(--surface)] text-[var(--accent-text)] ring-1 ring-[var(--accent)]/60 shadow-sm'
-                                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                                ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
+                                : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                             }`}
                           >
                             <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5">
@@ -3440,42 +3440,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
                 </div>
                 <span className="morph-switch shrink-0" data-checked={hapticsEnabled ? 'true' : 'false'}>
-                  <span className="morph-switch-thumb" />
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={Boolean(prefs.expAmbientAurora)}
-                data-active={prefs.expAmbientAurora ? 'true' : 'false'}
-                onClick={() =>
-                  onChangePrefs((p) => ({...p, expAmbientAurora: !p.expAmbientAurora}))
-                }
-                className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <span
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                      prefs.expAmbientAurora
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'bg-[var(--surface)] text-[var(--muted)]'
-                    }`}
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="break-normal text-xs font-bold text-[var(--ink)]">
-                      {lang === 'tr' ? 'Ortam Işığı (Aurora)' : 'Ambient Aurora Glow'}
-                    </p>
-                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                      {lang === 'tr'
-                        ? 'Arka planda seçili Morph temanın renkleriyle süzülen yumuşak ortam ışığı ekler.'
-                        : 'Adds a gentle ambient glow in the background tinted to your active Morph theme.'}
-                    </p>
-                  </div>
-                </div>
-                <span className="morph-switch shrink-0" data-checked={prefs.expAmbientAurora ? 'true' : 'false'}>
                   <span className="morph-switch-thumb" />
                 </span>
               </button>
@@ -4584,7 +4548,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                 <button
                   type="submit"
-                  className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-single-ink)] shadow-sm transition-transform active:scale-[0.98]"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/60 bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-single-ink)] shadow-sm transition-transform active:scale-[0.98]"
                 >
                   <Lock className="h-3.5 w-3.5" />
                   <span>{lang === 'tr' ? 'Kilidi Aç' : 'Unlock'}</span>
@@ -4629,6 +4593,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expLegacySliders ||
                 prefs.expFolderLabels ||
                 prefs.expTerminal ||
+                prefs.expAmbientAurora ||
                 prefs.expUiSounds ||
                 (prefs.expUiSoundProfile && prefs.expUiSoundProfile !== 'mechanical') ||
                 (prefs.expTabTransition && prefs.expTabTransition !== 'instant') ||
@@ -4688,6 +4653,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expLegacySliders: false,
                       expFolderLabels: false,
                       expTerminal: false,
+                      expAmbientAurora: false,
                       expUiSounds: false,
                       expUiSoundProfile: 'mechanical',
                       expTabTransition: 'instant',
@@ -5808,6 +5774,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   'Üst çubuğa etkileşimli komut satırı (ve Ctrl+` kısayolu) ekler. Komutlarla uygulamayı doğrudan kontrol edebilirsin.',
                 descEn:
                   'Adds an interactive command shell to the top bar (and Ctrl+` shortcut) to control tools, themes, and downloads via CLI.',
+              },
+              {
+                key: 'expAmbientAurora' as const,
+                Icon: Sparkles,
+                titleTr: 'Ortam Işığı (Aurora)',
+                titleEn: 'Ambient Aurora Glow',
+                descTr:
+                  'Arka planda seçili Morph temanın renkleriyle süzülen yumuşak ortam ışığı ekler.',
+                descEn:
+                  'Adds a gentle ambient glow in the background tinted to your active Morph theme.',
               },
               {
                 key: 'expUiSounds' as const,
@@ -7357,7 +7333,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       onClick={onApplyUpdate}
                       disabled={Boolean(updateDownload?.active)}
-                      className="morph-accent-btn flex min-h-[48px] w-full min-w-0 items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-center text-xs font-semibold leading-snug shadow transition-transform active:scale-[0.98] disabled:opacity-75"
+                      className="morph-accent-btn flex min-h-[48px] w-full min-w-0 items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/60 px-4 py-2.5 text-center text-xs font-semibold leading-snug shadow transition-transform active:scale-[0.98] disabled:opacity-75"
                     >
                       {updateDownload?.active ? (
                         <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
@@ -7775,7 +7751,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                 <button
                   type="submit"
-                  className="morph-accent-solid flex h-10 w-full items-center justify-center gap-1.5 rounded-2xl text-xs font-bold shadow-sm transition-transform active:scale-[0.98]"
+                  className="morph-accent-solid flex h-10 w-full items-center justify-center gap-1.5 rounded-2xl border border-[var(--accent)]/60 text-xs font-bold shadow-sm transition-transform active:scale-[0.98]"
                 >
                   <span>{lang === 'tr' ? 'Aç' : 'Unlock'}</span>
                 </button>

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Captions,
+  ChevronDown,
   Download,
   Languages,
   Loader2,
@@ -100,50 +101,59 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
           <span className="block truncate text-[9.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
             {tr('Konuşma Dili', 'Spoken Lang')}
           </span>
-          <select
-            value={language}
-            disabled={isGenerating}
-            onChange={(e) => onChangeLanguage(e.target.value)}
-            className="min-h-[40px] w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
-          >
-            {CAPTION_SOURCE_LANGUAGES.map((opt) => (
-              <option key={opt.code} value={opt.code}>
-                {tr(opt.labelTr, opt.labelEn)}
-              </option>
-            ))}
-          </select>
+          <div className="relative">
+            <select
+              value={language}
+              disabled={isGenerating}
+              onChange={(e) => onChangeLanguage(e.target.value)}
+              className="min-h-[40px] w-full min-w-0 appearance-none rounded-lg border border-[var(--line)] bg-[var(--inset)] pl-2 pr-7 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
+            >
+              {CAPTION_SOURCE_LANGUAGES.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {tr(opt.labelTr, opt.labelEn)}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+          </div>
         </label>
 
         <label className="min-w-0 space-y-1">
           <span className="block truncate text-[9.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
             {tr('Altyazı Stili', 'Caption Style')}
           </span>
-          <select
-            value={stylePreset}
-            disabled={isGenerating}
-            onChange={(e) => onChangeStylePreset(e.target.value as CaptionStylePresetId)}
-            className="min-h-[40px] w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
-          >
-            <option value="classic">{tr('Klasik Bant', 'Classic Box')}</option>
-            <option value="reels">{tr('Reels / Kalın', 'Reels / Bold')}</option>
-            <option value="highlight">{tr('Vurgulu Sarı (Reels)', 'Highlight Yellow (Reels)')}</option>
-            <option value="cinema">{tr('Sinematik', 'Cinema')}</option>
-          </select>
+          <div className="relative">
+            <select
+              value={stylePreset}
+              disabled={isGenerating}
+              onChange={(e) => onChangeStylePreset(e.target.value as CaptionStylePresetId)}
+              className="min-h-[40px] w-full min-w-0 appearance-none rounded-lg border border-[var(--line)] bg-[var(--inset)] pl-2 pr-7 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
+            >
+              <option value="classic">{tr('Klasik Bant', 'Classic Box')}</option>
+              <option value="reels">{tr('Reels / Kalın', 'Reels / Bold')}</option>
+              <option value="highlight">{tr('Vurgulu Sarı (Reels)', 'Highlight Yellow (Reels)')}</option>
+              <option value="cinema">{tr('Sinematik', 'Cinema')}</option>
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+          </div>
         </label>
 
         <label className="col-span-2 min-w-0 space-y-1 sm:col-span-1">
           <span className="block truncate text-[9.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
             {tr('Satır Boyu', 'Line Length')}
           </span>
-          <select
-            value={density}
-            disabled={isGenerating}
-            onChange={(e) => onChangeDensity(e.target.value as CaptionDensityMode)}
-            className="min-h-[40px] w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
-          >
-            <option value="standard">{tr('Standart', 'Standard')}</option>
-            <option value="short">{tr('Kısa (Reels)', 'Short (Reels)')}</option>
-          </select>
+          <div className="relative">
+            <select
+              value={density}
+              disabled={isGenerating}
+              onChange={(e) => onChangeDensity(e.target.value as CaptionDensityMode)}
+              className="min-h-[40px] w-full min-w-0 appearance-none rounded-lg border border-[var(--line)] bg-[var(--inset)] pl-2 pr-7 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
+            >
+              <option value="standard">{tr('Standart', 'Standard')}</option>
+              <option value="short">{tr('Kısa (Reels)', 'Short (Reels)')}</option>
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+          </div>
         </label>
       </div>
 
@@ -199,18 +209,21 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
         <div className="space-y-2 border-t border-[var(--line)] pt-2.5">
           {/* One-click Translation Row */}
           <div className="flex items-center gap-1.5">
-            <select
-              value={translateLang}
-              disabled={isTranslating || isGenerating}
-              onChange={(e) => onChangeTranslateLang(e.target.value)}
-              className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
-            >
-              {CAPTION_TRANSLATE_LANGUAGES.map((opt) => (
-                <option key={opt.code} value={opt.code}>
-                  {tr(`Hedef Dil: ${opt.labelTr}`, `Translate to: ${opt.labelEn}`)}
-                </option>
-              ))}
-            </select>
+            <div className="relative min-w-0 flex-1">
+              <select
+                value={translateLang}
+                disabled={isTranslating || isGenerating}
+                onChange={(e) => onChangeTranslateLang(e.target.value)}
+                className="min-h-[40px] w-full min-w-0 appearance-none rounded-xl border border-[var(--line)] bg-[var(--inset)] pl-2.5 pr-7 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
+              >
+                {CAPTION_TRANSLATE_LANGUAGES.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {tr(`Hedef Dil: ${opt.labelTr}`, `Translate to: ${opt.labelEn}`)}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+            </div>
             <button
               type="button"
               disabled={isTranslating || isGenerating}

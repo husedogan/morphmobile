@@ -1112,6 +1112,7 @@ async function runLocalFfmpegToolInternal(
       }
       outW = makeEven(outW);
       outH = makeEven(outH);
+      const gifFps = Math.min(30, Math.max(8, targetFps > 0 ? targetFps : 12));
 
       let hasOverlayPng = false;
       if (overlayPngData) {
@@ -1546,7 +1547,7 @@ async function runLocalFfmpegToolInternal(
             post.push(...kfOpacityFades);
           }
           if (forGif) {
-            post.push('fps=12');
+            post.push(`fps=${gifFps}`);
           } else if (forceFps && forceFps > 0) {
             post.push(`fps=${forceFps}`);
           } else if (targetFps > 0) {
@@ -2997,9 +2998,9 @@ async function runLocalFfmpegToolInternal(
             onProgress(0.8, outFile);
             const postGraph = isBoomerang
               ? isGif
-                ? '[0:v]fps=12,split[bf][br];[br]reverse[brv];[bf][brv]concat=n=2:v=1:a=0,split[ga][gb];[ga]palettegen[gp];[gb][gp]paletteuse[vout]'
+                ? `[0:v]fps=${gifFps},split[bf][br];[br]reverse[brv];[bf][brv]concat=n=2:v=1:a=0,split[ga][gb];[ga]palettegen[gp];[gb][gp]paletteuse[vout]`
                 : '[0:v]split[bf][br];[br]reverse[brv];[bf][brv]concat=n=2:v=1:a=0[vout]'
-              : '[0:v]fps=12,split[ga][gb];[ga]palettegen[gp];[gb][gp]paletteuse[vout]';
+              : `[0:v]fps=${gifFps},split[ga][gb];[ga]palettegen[gp];[gb][gp]paletteuse[vout]`;
             const postCodec = isGif
               ? ['-an']
               : outFmt === 'webm'
@@ -3253,39 +3254,200 @@ async function runLocalFfmpegToolInternal(
               !ov.isFreezeFrame && Math.abs(ov.speed - 1) > 0.01
                 ? `${(1 / ov.speed).toFixed(3)}*(PTS-STARTPTS)`
                 : 'PTS-STARTPTS';
-            const pipPreOps: string[] = isFullFrame
-              ? [
-                  `scale=${outW}:${outH}:force_original_aspect_ratio=decrease`,
-                  `pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black`,
-                  'setsar=1',
-                ]
-              : [
-                  `scale=${pipW}:${pipH}:force_original_aspect_ratio=increase`,
-                  `crop=${pipW}:${pipH}`,
-                  'setsar=1',
-                ];
+
             if (isFullFrame) {
-              pipPreOps.push(...buildColorGradeFilters());
-            }
-            if (ov.isFreezeFrame) {
-              pipPreOps.push(
-                `trim=duration=0.1`,
-                'setpts=PTS-STARTPTS',
-                `tpad=stop_mode=clone:stop_duration=${ovTimelineDur.toFixed(3)}`,
-                `trim=duration=${ovTimelineDur.toFixed(3)}`
+              const pfx = `ov${ovIdx}_`;
+              const ovKfs = ov.keyframes ?? [];
+              const ovKfZoomVals = ovKfs.map((item) => Math.max(1, item.zoom || 1));
+              const hasOvAnimKfZoom =
+                ovKfs.length >= 2 && Math.max(...ovKfZoomVals) - Math.min(...ovKfZoomVals) > 0.03;
+              const ovStaticZoom = hasOvAnimKfZoom
+                ? zoom
+                : ovKfs.length > 0
+                  ? Math.max(zoom, ovKfZoomVals.reduce((s, v) => s + v, 0) / ovKfZoomVals.length)
+                  : zoom;
+              const ovPre = buildPreFilters(ovStaticZoom, true);
+              let ovCurPad = `${inpIdx}:v`;
+              if (ovPre.length > 0) {
+                pipChains.push(`[${ovCurPad}]${ovPre.join(',')}[${pfx}pre]`);
+                ovCurPad = `${pfx}pre`;
+              }
+
+              if (targetRatio && fitMode === 'blur') {
+                pipChains.push(`[${ovCurPad}]split=2[${pfx}fgsrc][${pfx}bgsrc]`);
+                pipChains.push(
+                  `[${pfx}bgsrc]scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},setsar=1,boxblur=14:2[${pfx}bgblur]`
+                );
+                pipChains.push(
+                  `[${pfx}fgsrc]scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[${pfx}fgfit]`
+                );
+                pipChains.push(`[${pfx}bgblur][${pfx}fgfit]overlay=(W-w)/2:(H-h)/2[${pfx}framed]`);
+                ovCurPad = `${pfx}framed`;
+              } else if (targetRatio && fitMode === 'pad') {
+                pipChains.push(
+                  `[${ovCurPad}]scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[${pfx}framed]`
+                );
+                ovCurPad = `${pfx}framed`;
+              } else {
+                const cropSteps: string[] = [];
+                if (targetRatio && !hasCustomCropBox) {
+                  if (cropAspect === '1:1') cropSteps.push("crop='trunc(min(iw,ih)/2)*2':'trunc(min(ih,iw)/2)*2'");
+                  else if (cropAspect === '16:9')
+                    cropSteps.push("crop='trunc(min(iw,ih*16/9)/2)*2':'trunc(min(ih,iw*9/16)/2)*2'");
+                  else if (cropAspect === '9:16')
+                    cropSteps.push("crop='trunc(min(iw,ih*9/16)/2)*2':'trunc(min(ih,iw*16/9)/2)*2'");
+                  else if (cropAspect === '4:5')
+                    cropSteps.push("crop='trunc(min(iw,ih*4/5)/2)*2':'trunc(min(ih,iw*5/4)/2)*2'");
+                  else if (cropAspect === '3:4')
+                    cropSteps.push("crop='trunc(min(iw,ih*3/4)/2)*2':'trunc(min(ih,iw*4/3)/2)*2'");
+                }
+                cropSteps.push(`scale=${outW}:${outH}:force_original_aspect_ratio=decrease`);
+                cropSteps.push(`pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black`);
+                cropSteps.push('setsar=1');
+                pipChains.push(`[${ovCurPad}]${cropSteps.join(',')}[${pfx}framed]`);
+                ovCurPad = `${pfx}framed`;
+              }
+
+              if (visualFx === 'neon_glow') {
+                const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
+                pipChains.push(`[${ovCurPad}]split=2[${pfx}ngbase][${pfx}ngsrc]`);
+                pipChains.push(
+                  `[${pfx}ngsrc]gblur=sigma=${(4 + 8 * k).toFixed(1)},eq=brightness=${(0.1 * k).toFixed(2)}:saturation=${(1.35 + 0.45 * k).toFixed(2)}[${pfx}ngbloom]`
+                );
+                pipChains.push(
+                  `[${pfx}ngbase][${pfx}ngbloom]blend=all_mode=screen:all_opacity=${(0.32 + 0.36 * k).toFixed(2)}[${pfx}neon]`
+                );
+                ovCurPad = `${pfx}neon`;
+              }
+
+              if (hasOvAnimKfZoom) {
+                const zoomExpr = buildPiecewiseLerpExpr(ovKfs, (k) => Math.max(1, k.zoom || 1));
+                pipChains.push(
+                  `[${ovCurPad}]scale=w='trunc(${outW}*(${zoomExpr})/2)*2':h='trunc(${outH}*(${zoomExpr})/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${pfx}kfzoom]`
+                );
+                ovCurPad = `${pfx}kfzoom`;
+              }
+
+              if (visualFx === 'mirror') {
+                const halfW = makeEven(Math.max(2, Math.floor(outW / 2)));
+                pipChains.push(`[${ovCurPad}]split=2[${pfx}ml][${pfx}mr]`);
+                pipChains.push(`[${pfx}ml]crop=${halfW}:${outH}:0:0[${pfx}mlc]`);
+                pipChains.push(`[${pfx}mr]crop=${halfW}:${outH}:0:0,hflip[${pfx}mrc]`);
+                pipChains.push(`[${pfx}mlc][${pfx}mrc]hstack=inputs=2,scale=${outW}:${outH}[${pfx}mir]`);
+                ovCurPad = `${pfx}mir`;
+              }
+
+              if (ovKfs.some((k) => Math.abs(k.rotation) > 0.5)) {
+                const rotDegExpr = buildPiecewiseLerpExpr(ovKfs, (k) => k.rotation);
+                pipChains.push(`[${ovCurPad}]rotate='(${rotDegExpr})*PI/180':fillcolor=black[${pfx}kfrot]`);
+                ovCurPad = `${pfx}kfrot`;
+              }
+
+              const hasOvKfPos = ovKfs.some((k) => Math.abs(k.posX) > 0.3 || Math.abs(k.posY) > 0.3);
+              const hasOvPan = Math.abs(canvasPosX) > 0.3 || Math.abs(canvasPosY) > 0.3;
+              if (hasOvPan || hasOvKfPos) {
+                const basePxX = Math.round((canvasPosX / 100) * outW);
+                const basePxY = Math.round((canvasPosY / 100) * outH);
+                const xExpr = hasOvKfPos
+                  ? `${basePxX}+(${buildPiecewiseLerpExpr(ovKfs, (k) => (k.posX / 100) * outW)})`
+                  : String(basePxX);
+                const yExpr = hasOvKfPos
+                  ? `${basePxY}+(${buildPiecewiseLerpExpr(ovKfs, (k) => (k.posY / 100) * outH)})`
+                  : String(basePxY);
+                pipChains.push(`color=c=black:s=${outW}x${outH}[${pfx}panbg]`);
+                pipChains.push(`[${pfx}panbg][${ovCurPad}]overlay=x='${xExpr}':y='${yExpr}':shortest=1[${pfx}panout]`);
+                ovCurPad = `${pfx}panout`;
+              }
+
+              const ovPostOps: string[] = [];
+              if (ov.isFreezeFrame) {
+                ovPostOps.push(
+                  'trim=duration=0.1',
+                  'setpts=PTS-STARTPTS',
+                  `tpad=stop_mode=clone:stop_duration=${ovTimelineDur.toFixed(3)}`,
+                  `trim=duration=${ovTimelineDur.toFixed(3)}`
+                );
+              } else {
+                ovPostOps.push(`setpts=${speedExpr}`);
+                if (ov.reversed) ovPostOps.push('reverse');
+              }
+
+              const ovSortedKfs = [...ovKfs].sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
+              const ovKfOps = ovSortedKfs.map((k) => (Number.isFinite(k.opacity) ? k.opacity : 100));
+              let effAlpha = alpha;
+              if (ovSortedKfs.length >= 2 && Math.max(...ovKfOps) - Math.min(...ovKfOps) > 12) {
+                for (let ki = 0; ki < ovSortedKfs.length - 1; ki++) {
+                  const a = ovSortedKfs[ki];
+                  const b = ovSortedKfs[ki + 1];
+                  const opA = Number.isFinite(a.opacity) ? a.opacity : 100;
+                  const opB = Number.isFinite(b.opacity) ? b.opacity : 100;
+                  const dt = Math.max(0.12, b.timeOffsetSec - a.timeOffsetSec);
+                  if (opB - opA >= 20) {
+                    ovPostOps.push(`fade=t=in:st=${Math.max(0, a.timeOffsetSec).toFixed(3)}:d=${dt.toFixed(3)}`);
+                  } else if (opA - opB >= 20) {
+                    ovPostOps.push(`fade=t=out:st=${Math.max(0, a.timeOffsetSec).toFixed(3)}:d=${dt.toFixed(3)}`);
+                  }
+                }
+              } else if (ovSortedKfs.length > 0) {
+                const avgOp = ovKfOps.reduce((s, v) => s + v, 0) / ovKfOps.length;
+                effAlpha = Math.min(1, Math.max(0.05, avgOp / 100)).toFixed(2);
+              }
+              if (ov.fadeInSec > 0.05) {
+                const dIn = Math.min(ov.fadeInSec, Math.max(0.15, ovTimelineDur * 0.45));
+                ovPostOps.push(`fade=t=in:st=0:d=${dIn.toFixed(2)}`);
+              }
+              if (ov.fadeOutSec > 0.05 && ovTimelineDur > 0.25) {
+                const dOut = Math.min(ov.fadeOutSec, Math.max(0.15, ovTimelineDur * 0.45));
+                if (ovTimelineDur > dOut * 1.4) {
+                  ovPostOps.push(`fade=t=out:st=${Math.max(0, ovTimelineDur - dOut).toFixed(2)}:d=${dOut.toFixed(2)}`);
+                }
+              }
+              if (chromaKeyEnabled) {
+                ovPostOps.push(`colorkey=${chromaKeyColor}:${chromaKeySim.toFixed(2)}:0.1`);
+              }
+              ovPostOps.push(
+                'format=rgba',
+                `colorchannelmixer=aa=${effAlpha}`,
+                `setpts=PTS+${startT}/TB`
               );
-            } else if (ov.reversed) {
-              pipPreOps.push('reverse');
+              pipChains.push(`[${ovCurPad}]${ovPostOps.join(',')}[pip${ovIdx}]`);
+            } else {
+              const pipPreOps: string[] = [
+                `scale=${pipW}:${pipH}:force_original_aspect_ratio=increase`,
+                `crop=${pipW}:${pipH}`,
+                'setsar=1',
+              ];
+              if (ov.isFreezeFrame) {
+                pipPreOps.push(
+                  'trim=duration=0.1',
+                  'setpts=PTS-STARTPTS',
+                  `tpad=stop_mode=clone:stop_duration=${ovTimelineDur.toFixed(3)}`,
+                  `trim=duration=${ovTimelineDur.toFixed(3)}`
+                );
+              } else {
+                pipPreOps.push(`setpts=${speedExpr}`);
+                if (ov.reversed) pipPreOps.push('reverse');
+              }
+              if (ov.fadeInSec > 0.05) {
+                const dIn = Math.min(ov.fadeInSec, Math.max(0.15, ovTimelineDur * 0.45));
+                pipPreOps.push(`fade=t=in:st=0:d=${dIn.toFixed(2)}`);
+              }
+              if (ov.fadeOutSec > 0.05 && ovTimelineDur > 0.25) {
+                const dOut = Math.min(ov.fadeOutSec, Math.max(0.15, ovTimelineDur * 0.45));
+                if (ovTimelineDur > dOut * 1.4) {
+                  pipPreOps.push(`fade=t=out:st=${Math.max(0, ovTimelineDur - dOut).toFixed(2)}:d=${dOut.toFixed(2)}`);
+                }
+              }
+              if (chromaKeyEnabled) {
+                pipPreOps.push(`colorkey=${chromaKeyColor}:${chromaKeySim.toFixed(2)}:0.1`);
+              }
+              pipPreOps.push(
+                'format=rgba',
+                `colorchannelmixer=aa=${alpha}`,
+                `setpts=PTS+${startT}/TB`
+              );
+              pipChains.push(`[${inpIdx}:v]${pipPreOps.join(',')}[pip${ovIdx}]`);
             }
-            if (chromaKeyEnabled) {
-              pipPreOps.push(`colorkey=${chromaKeyColor}:${chromaKeySim.toFixed(2)}:0.1`);
-            }
-            pipPreOps.push(
-              'format=rgba',
-              `colorchannelmixer=aa=${alpha}`,
-              `setpts=${speedExpr}+${startT}/TB`
-            );
-            pipChains.push(`[${inpIdx}:v]${pipPreOps.join(',')}[pip${ovIdx}]`);
             const nextPad = `vcomp${ovIdx}`;
             pipChains.push(
               `[${curVidPad}][pip${ovIdx}]overlay=x=${pipX}:y=${pipY}:enable='between(t,${startT},${endT})':eof_action=pass[${nextPad}]`
@@ -3578,7 +3740,8 @@ async function runLocalFfmpegToolInternal(
               .filter((t) => t.clip.kind === 'voiceover')
               .map(({clip}) => {
                 const st = mapTimelineSecToExportSec(clip.timelineStart);
-                const dur = Math.max(0.2, Number((clip.sourceEnd - clip.sourceStart).toFixed(3)));
+                const rate = Math.min(4, Math.max(0.25, clip.playbackRate || 1));
+                const dur = Math.max(0.2, Number(((clip.sourceEnd - clip.sourceStart) / rate).toFixed(3)));
                 return {start: st, end: Number((st + dur).toFixed(3))};
               });
             const hasVoiceover = voWindows.length > 0;

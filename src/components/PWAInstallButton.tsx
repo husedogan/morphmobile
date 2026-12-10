@@ -27,8 +27,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({lang, variant
           onClick={install}
           className={
             variant === 'card'
-              ? 'morph-accent-btn flex h-12 w-full items-center justify-center gap-2 rounded-2xl px-4 text-xs font-semibold transition-transform active:scale-[0.98] whitespace-nowrap'
-              : 'morph-accent-btn flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-transform active:scale-[0.97]'
+              ? 'morph-accent-btn flex h-12 w-full items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/60 px-4 text-xs font-semibold transition-transform active:scale-[0.98] whitespace-nowrap'
+              : 'morph-accent-btn flex min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--accent)]/60 px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-transform active:scale-[0.97]'
           }
         >
           <Download className="h-3.5 w-3.5 shrink-0" />
@@ -63,7 +63,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({lang, variant
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--inset)]"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/50 hover:text-[var(--ink)]"
                 aria-label={t('Close', lang)}
               >
                 <X className="h-4 w-4" />

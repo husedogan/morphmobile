@@ -2744,23 +2744,36 @@ export async function downloadBuiltInLink(
         const directCt = (directRes.headers.get('content-type') || '').toLowerCase();
         const directBlob = await directRes.blob();
         if (directBlob.size > 0 && !directCt.includes('text/html')) {
+          await validateDownloadedMediaBlob(
+            directBlob,
+            directCt,
+            mode === 'thumbnail' ? 'thumbnail' : 'file',
+            normalized,
+            lang
+          );
+          const resolvedMime =
+            directBlob.type ||
+            directCt.split(';')[0] ||
+            (guessedExt ? mimeFromExt(guessedExt) : 'application/octet-stream');
           diag.step('builtin', `Doğrudan dosya indirmesi tamamlandı (${formatBytes(directBlob.size)})`);
           diag.finish('success', {outputBytes: directBlob.size});
           onProgress(0.98, safeFileName);
           return {
             id: createId(),
             name: safeFileName,
-            mime: directBlob.type || directCt.split(';')[0] || (guessedExt ? mimeFromExt(guessedExt) : 'application/octet-stream'),
+            mime: resolvedMime,
             size: directBlob.size,
             createdAt: Date.now(),
             tool: title,
             blob: directBlob,
-            previewUrl: URL.createObjectURL(directBlob),
+            previewUrl: resolvedMime.toLowerCase().startsWith('image/')
+              ? URL.createObjectURL(directBlob)
+              : undefined,
           };
         }
       }
     } catch {
-      // Fall through to /api/download-link proxy if CORS blocks direct browser fetch
+      // Fall through to /api/download-link proxy if CORS blocks or payload fails validation
     }
   }
 
@@ -2773,6 +2786,8 @@ export async function downloadBuiltInLink(
         const directCt = directRes.headers.get('content-type') || '';
         const directBlob = await directRes.blob();
         if (directBlob.size > 512 && !directCt.toLowerCase().includes('text/html')) {
+          await validateDownloadedMediaBlob(directBlob, directCt, mode || 'video', normalized, lang);
+          const resolvedMime = directBlob.type || directCt.split(';')[0] || 'video/mp4';
           const urlName = decodeURIComponent(
             normalized.split('?')[0].split('#')[0].split('/').pop() || 'morph-media.mp4'
           );
@@ -2782,17 +2797,19 @@ export async function downloadBuiltInLink(
           return {
             id: createId(),
             name: urlName,
-            mime: directBlob.type || directCt.split(';')[0] || 'video/mp4',
+            mime: resolvedMime,
             size: directBlob.size,
             createdAt: Date.now(),
             tool: title,
             blob: directBlob,
-            previewUrl: URL.createObjectURL(directBlob),
+            previewUrl: resolvedMime.toLowerCase().startsWith('image/')
+              ? URL.createObjectURL(directBlob)
+              : undefined,
           };
         }
       }
     } catch {
-      // Fall through to server/engine chain if CORS blocks direct browser fetch
+      // Fall through to server/engine chain if CORS blocks or payload fails validation
     }
   }
 

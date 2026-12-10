@@ -418,19 +418,23 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
           break;
         }
         pushLines([{kind: 'muted', text: isTr ? `Taranıyor: ${targetUrl} ...` : `Scanning: ${targetUrl} ...`}]);
-        void sniffMediaStreams(targetUrl).then((items) => {
-          if (items.length === 0) {
-            pushLines([{kind: 'err', text: isTr ? 'Doğrudan medya akışı bulunamadı.' : 'No embedded media streams found.'}]);
-          } else {
-            pushLines([
-              {kind: 'accent', text: `[sniff] ${items.length} ${isTr ? 'akış bulundu:' : 'streams detected:'}`},
-              ...items.slice(0, 12).map((it, idx) => ({
-                kind: 'out' as const,
-                text: `  ${idx + 1}. [${it.ext}] ${it.url}`,
-              })),
-            ]);
-          }
-        });
+        void sniffMediaStreams(targetUrl)
+          .then((items) => {
+            if (items.length === 0) {
+              pushLines([{kind: 'err', text: isTr ? 'Doğrudan medya akışı bulunamadı.' : 'No embedded media streams found.'}]);
+            } else {
+              pushLines([
+                {kind: 'accent', text: `[sniff] ${items.length} ${isTr ? 'akış bulundu:' : 'streams detected:'}`},
+                ...items.slice(0, 12).map((it, idx) => ({
+                  kind: 'out' as const,
+                  text: `  ${idx + 1}. [${it.ext}] ${it.url}`,
+                })),
+              ]);
+            }
+          })
+          .catch((err) => {
+            pushLines([{kind: 'err', text: err instanceof Error ? err.message : isTr ? 'Medya taraması başarısız.' : 'Stream sniff failed.'}]);
+          });
         break;
       }
 
@@ -535,15 +539,19 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
           break;
         }
         pushLines([{kind: 'muted', text: `Extracting palette from ${imgFile.name}...`}]);
-        void extractColorPalette(imgFile.file, 6).then((swatches) => {
-          pushLines([
-            {kind: 'accent', text: `Dominant Palette (${imgFile.name}):`},
-            ...swatches.map((s) => ({
-              kind: 'ok' as const,
-              text: `  ■ ${s.hex}   rgb(${s.rgb.join(', ')})   ~${s.percent}%`,
-            })),
-          ]);
-        });
+        void extractColorPalette(imgFile.file, 6)
+          .then((swatches) => {
+            pushLines([
+              {kind: 'accent', text: `Dominant Palette (${imgFile.name}):`},
+              ...swatches.map((s) => ({
+                kind: 'ok' as const,
+                text: `  ■ ${s.hex}   rgb(${s.rgb.join(', ')})   ~${s.percent}%`,
+              })),
+            ]);
+          })
+          .catch((err) => {
+            pushLines([{kind: 'err', text: err instanceof Error ? err.message : isTr ? 'Renk paleti çıkarılamadı.' : 'Failed to extract palette.'}]);
+          });
         break;
       }
 
@@ -559,16 +567,20 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
           break;
         }
         pushLines([{kind: 'muted', text: `Compressing ${imgFile.name} under ${targetKb} KB...`}]);
-        void compressImageToTargetKb(imgFile.file, targetKb, 'webp').then((res) => {
-          pushLines([
-            {
-              kind: 'ok',
-              text: `✓ ${formatBytes(imgFile.size)} → ${formatBytes(res.blob.size)} (Q:${res.qualityUsed}%, Scale:${res.scaleUsed}%)`,
-            },
-          ]);
-          const stem = imgFile.name.replace(/\.[^.]+$/, '');
-          ctx.onExportBlobs?.([{blob: res.blob, name: `${stem}_${targetKb}kb.${res.ext}`}], 'CLI Smart Compress');
-        });
+        void compressImageToTargetKb(imgFile.file, targetKb, 'webp')
+          .then((res) => {
+            pushLines([
+              {
+                kind: 'ok',
+                text: `✓ ${formatBytes(imgFile.size)} → ${formatBytes(res.blob.size)} (Q:${res.qualityUsed}%, Scale:${res.scaleUsed}%)`,
+              },
+            ]);
+            const stem = imgFile.name.replace(/\.[^.]+$/, '');
+            ctx.onExportBlobs?.([{blob: res.blob, name: `${stem}_${targetKb}kb.${res.ext}`}], 'CLI Smart Compress');
+          })
+          .catch((err) => {
+            pushLines([{kind: 'err', text: err instanceof Error ? err.message : isTr ? 'Sıkıştırma başarısız.' : 'Compression failed.'}]);
+          });
         break;
       }
 
@@ -638,14 +650,18 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
             break;
           }
           pushLines([{kind: 'muted', text: `Running "${pipe.name}" on ${files.length} file(s)...`}]);
-          void executePipeline(files, pipe).then((out) => {
-            pushLines([{kind: 'ok', text: `✓ Pipeline finished: ${out.length} output file(s).`}]);
-            ctx.onExportBlobs?.(
-              out.map((o) => ({blob: o.blob, name: o.name})),
-              pipe.name
-            );
-            onClose();
-          });
+          void executePipeline(files, pipe)
+            .then((out) => {
+              pushLines([{kind: 'ok', text: `✓ Pipeline finished: ${out.length} output file(s).`}]);
+              ctx.onExportBlobs?.(
+                out.map((o) => ({blob: o.blob, name: o.name})),
+                pipe.name
+              );
+              onClose();
+            })
+            .catch((err) => {
+              pushLines([{kind: 'err', text: err instanceof Error ? err.message : isTr ? 'Tarif çalıştırılamadı.' : 'Pipeline execution failed.'}]);
+            });
         } else {
           pushLines([{kind: 'err', text: 'Usage: pipeline [list | run <num|name> | new]'}]);
         }

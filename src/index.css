@@ -34,12 +34,14 @@ html:not(.dark) {
   --warn-bg: rgba(217, 119, 6, 0.12);
   --warn-border: rgba(217, 119, 6, 0.35);
   --warn-text: #92400E;
+  color-scheme: light;
 }
 
 html.dark {
   --warn-bg: rgba(245, 158, 11, 0.12);
   --warn-border: rgba(245, 158, 11, 0.35);
   --warn-text: #FDE68A;
+  color-scheme: dark;
 }
 
 /* Isolated Dark Cinema Studio theme for VideoEditor so Light Mode never clashes with NLE panels */
@@ -196,9 +198,10 @@ html[data-corners="soft"] .rounded-xl {
   a:focus-visible,
   [role="button"]:focus-visible,
   select:focus-visible,
-  input:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 52%, transparent);
   }
 
   .overflow-hidden button:focus-visible,
@@ -206,8 +209,25 @@ html[data-corners="soft"] .rounded-xl {
   .overflow-hidden [role="button"]:focus-visible,
   .overflow-hidden [role="switch"]:focus-visible,
   .overflow-hidden [role="checkbox"]:focus-visible,
-  .overflow-hidden [role="radio"]:focus-visible {
-    outline-offset: -2px;
+  .overflow-hidden [role="radio"]:focus-visible,
+  .overflow-hidden select:focus-visible,
+  .overflow-hidden input:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 52%, transparent);
+  }
+
+  .morph-num-input {
+    field-sizing: content;
+    min-width: 1.4ch;
+  }
+
+  input[type="color"]::-webkit-color-swatch-wrapper {
+    padding: 2px;
+  }
+
+  input[type="color"]::-webkit-color-swatch {
+    border: 1px solid var(--line);
+    border-radius: 6px;
   }
 
   input,
@@ -1119,6 +1139,60 @@ html.reduce-motion *::after {
   }
 }
 
+@keyframes morph-aurora-drift-c {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-4vw, 5vh, 0) scale(1.08);
+  }
+}
+
+.morph-aurora-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(44px);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.morph-aurora-blob-a {
+  top: -12vh;
+  left: -12vw;
+  width: 62vw;
+  height: 62vw;
+  max-width: 520px;
+  max-height: 520px;
+  min-width: 260px;
+  min-height: 260px;
+  animation: morph-aurora-drift-a 16s ease-in-out infinite;
+}
+
+.morph-aurora-blob-b {
+  bottom: -14vh;
+  right: -12vw;
+  width: 66vw;
+  height: 66vw;
+  max-width: 560px;
+  max-height: 560px;
+  min-width: 280px;
+  min-height: 280px;
+  animation: morph-aurora-drift-b 20s ease-in-out infinite;
+}
+
+.morph-aurora-blob-c {
+  top: 28vh;
+  right: 8vw;
+  width: 46vw;
+  height: 46vw;
+  max-width: 380px;
+  max-height: 380px;
+  min-width: 200px;
+  min-height: 200px;
+  animation: morph-aurora-drift-c 24s ease-in-out infinite;
+}
+
 .morph-aurora-orb-a {
   animation: morph-aurora-drift-a 16s ease-in-out infinite;
   will-change: transform;
@@ -1179,6 +1253,10 @@ html.reduce-motion *::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .morph-aurora-blob,
+  .morph-aurora-blob-a,
+  .morph-aurora-blob-b,
+  .morph-aurora-blob-c,
   .morph-aurora-orb-a,
   .morph-aurora-orb-b,
   .morph-wheel-shockwave-ring,

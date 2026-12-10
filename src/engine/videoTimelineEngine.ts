@@ -274,6 +274,7 @@ export interface AudioMasterDspSettings {
   eqTreble: number; // -12..+12 dB (8000Hz)
   compressor: boolean;
   limiter: boolean;
+  denoise?: boolean;
 }
 
 export const DEFAULT_AUDIO_DSP: AudioMasterDspSettings = {
@@ -282,6 +283,7 @@ export const DEFAULT_AUDIO_DSP: AudioMasterDspSettings = {
   eqTreble: 0,
   compressor: false,
   limiter: true,
+  denoise: false,
 };
 
 export type VideoVisualFxPreset =
@@ -425,6 +427,12 @@ export interface NleProjectState {
   loopCount: 2 | 3 | 4;
   extraTrackRows?: {audio: number; text: number; pip: number};
   exportSettings: ExportProjectSettings;
+}
+
+let _uidSeq = 0;
+function nextUidSuffix(): string {
+  _uidSeq = (_uidSeq + 1) % 46656;
+  return `${Date.now().toString(36).slice(-4)}${_uidSeq.toString(36).padStart(2, '0')}`;
 }
 
 export function secToFrames(sec: number, fps: ProjectFps): number {
@@ -919,7 +927,7 @@ export function splitVideoClipAtPlayhead(
     };
   }
 
-  const stamp = Date.now().toString(36).slice(-4);
+  const stamp = nextUidSuffix();
   const idA = `${target.id}-a-${stamp}`;
   const idB = `${target.id}-b-${stamp}`;
 
@@ -999,14 +1007,16 @@ export function trimVideoClipHandle(
   newSourceTimeSec: number,
   maxSourceDuration: number,
   fps: ProjectFps,
-  lockAfterTrim = false
+  lockAfterTrim = false,
+  allowVideoLayerOverlap = false
 ): TimelineVideoClip[] {
   const minDur = Math.max(0.15, framesToSec(4, fps));
   const target = videoClips.find((c) => c.id === clipId);
   if (!target) return videoClips;
   const targetTrack = getClipTrackIndex(target);
+  const targetIsPip = isClipPipOverlay(target);
 
-  const updated = videoClips.map((c) => {
+  let updated = videoClips.map((c) => {
     if (c.id !== clipId) return c;
     const speed = Math.max(0.25, c.speed || 1);
     if (side === 'left') {
@@ -1076,81 +1086,113 @@ export function trimVideoClipHandle(
     }
   });
 
-  if (targetTrack >= 1) {
-    // V2 overlays keep their completely independent timelineStart positions
+  if (targetIsPip) {
+    // Explicit PiP overlays keep their independent timelineStart positions across V2..V5
     return relabelTrackClips(updated);
   }
 
-  // For V1 clips: preserve intentional gaps & positions, only nudging overlapping neighbors!
+  // Non-PiP normal clips (V1..V5) must respect neighboring blockers so right/left trim stops cleanly at adjacent clips.
+  const blockers = updated
+    .filter((c) => {
+      if (c.id === clipId) return false;
+      if (allowVideoLayerOverlap) {
+        return getClipTrackIndex(c) === targetTrack && !isClipPipOverlay(c);
+      }
+      return !isClipPipOverlay(c);
+    })
+    .sort((a, b) => a.timelineStart - b.timelineStart);
+
+  const movedClip = updated.find((c) => c.id === clipId);
+  if (movedClip) {
+    const speed = Math.max(0.25, movedClip.speed || 1);
+    let clampedMoved = movedClip;
+
+    if (side === 'right') {
+      const nextBlocker = blockers.find((b) => b.timelineStart >= target.timelineStart + clipTimelineDuration(target) - 0.05 || b.timelineStart >= movedClip.timelineStart - 0.001);
+      if (nextBlocker && nextBlocker.timelineStart >= movedClip.timelineStart + minDur - 0.001) {
+        const maxEnd = nextBlocker.timelineStart;
+        if (movedClip.timelineStart + clipTimelineDuration(movedClip) > maxEnd + 0.001) {
+          const allowedSourceSpan = Math.max(minDur, (maxEnd - movedClip.timelineStart) * speed);
+          if (movedClip.reversed) {
+            const cappedStart = snapToFrame(
+              Math.min(movedClip.sourceEnd - minDur, movedClip.sourceEnd - allowedSourceSpan),
+              fps
+            );
+            const nextStart = Math.max(movedClip.sourceStart, cappedStart);
+            clampedMoved = {
+              ...movedClip,
+              sourceStart: nextStart,
+              ...(lockAfterTrim ? {lockedSourceStart: nextStart} : {}),
+            };
+          } else {
+            const cappedEnd = snapToFrame(
+              Math.max(movedClip.sourceStart + minDur, movedClip.sourceStart + allowedSourceSpan),
+              fps
+            );
+            const nextEnd = Math.min(movedClip.sourceEnd, cappedEnd);
+            clampedMoved = {
+              ...movedClip,
+              sourceEnd: nextEnd,
+              ...(lockAfterTrim ? {lockedSourceEnd: nextEnd} : {}),
+            };
+          }
+        }
+      }
+    } else if (side === 'left') {
+      const prevBlocker = [...blockers]
+        .reverse()
+        .find((b) => clipTimelineEnd(b) <= target.timelineStart + 0.05);
+      if (prevBlocker) {
+        const prevEnd = clipTimelineEnd(prevBlocker);
+        if (movedClip.timelineStart < prevEnd - 0.001) {
+          const backSec = (prevEnd - movedClip.timelineStart) * speed;
+          if (movedClip.reversed) {
+            const cappedEnd = snapToFrame(
+              Math.max(movedClip.sourceStart + minDur, movedClip.sourceEnd - backSec),
+              fps
+            );
+            const nextEnd = Math.min(movedClip.sourceEnd, cappedEnd);
+            clampedMoved = {
+              ...movedClip,
+              sourceEnd: nextEnd,
+              ...(lockAfterTrim ? {lockedSourceEnd: nextEnd} : {}),
+              timelineStart: prevEnd,
+            };
+          } else {
+            const cappedStart = snapToFrame(
+              Math.min(movedClip.sourceEnd - minDur, movedClip.sourceStart + backSec),
+              fps
+            );
+            const nextStart = Math.max(movedClip.sourceStart, cappedStart);
+            clampedMoved = {
+              ...movedClip,
+              sourceStart: nextStart,
+              ...(lockAfterTrim ? {lockedSourceStart: nextStart} : {}),
+              timelineStart: prevEnd,
+            };
+          }
+        }
+      }
+    }
+
+    updated = updated.map((c) => (c.id === clipId ? clampedMoved : c));
+  }
+
+  if (targetTrack >= 1) {
+    return relabelTrackClips(updated);
+  }
+
   const v1Sorted = updated
     .filter((c) => getClipTrackIndex(c) === 0)
     .sort((a, b) => a.timelineStart - b.timelineStart);
   const v2Clips = updated.filter((c) => getClipTrackIndex(c) >= 1);
 
-  // Extending a clip on the right must NOT push its neighbour to the right: that silently grows
-  // the whole timeline (a 5s project turned into 7s+). Instead the extension stops where the
-  // neighbour begins, so cutting a 10s video in half keeps 5s + 5s forever.
-  const movedIndex = v1Sorted.findIndex((c) => c.id === clipId);
-  if (movedIndex >= 0) {
-    const moved = v1Sorted[movedIndex];
-    const updatedMoved = updated.find((c) => c.id === clipId)!;
-    if (side === 'right' && movedIndex + 1 < v1Sorted.length) {
-      const nextStart = v1Sorted[movedIndex + 1].timelineStart;
-      const speed = Math.max(0.25, updatedMoved.speed || 1);
-      const maxEnd = moved.timelineStart + Math.max(minDur, (nextStart - moved.timelineStart));
-      if (moved.timelineStart + clipTimelineDuration(moved) > maxEnd + 0.001) {
-        const allowedSourceSpan = Math.max(minDur, (maxEnd - moved.timelineStart) * speed);
-        if (updatedMoved.reversed) {
-          const cappedStart = snapToFrame(
-            Math.min(updatedMoved.sourceEnd - minDur, updatedMoved.sourceEnd - allowedSourceSpan),
-            fps
-          );
-          v1Sorted[movedIndex] = {
-            ...moved,
-            sourceStart: Math.max(updatedMoved.sourceStart, cappedStart),
-          };
-        } else {
-          const cappedEnd = snapToFrame(
-            Math.max(updatedMoved.sourceStart + minDur, updatedMoved.sourceStart + allowedSourceSpan),
-            fps
-          );
-          v1Sorted[movedIndex] = {...moved, sourceEnd: Math.min(updatedMoved.sourceEnd, cappedEnd)};
-        }
-      }
-    }
-    if (side === 'left' && movedIndex > 0) {
-      const prevEnd = clipTimelineEnd(v1Sorted[movedIndex - 1]);
-      if (moved.timelineStart < prevEnd - 0.001) {
-        const speed = Math.max(0.25, updatedMoved.speed || 1);
-        const backSec = (prevEnd - moved.timelineStart) * speed;
-        if (updatedMoved.reversed) {
-          const cappedEnd = snapToFrame(
-            Math.max(updatedMoved.sourceStart + minDur, updatedMoved.sourceEnd - backSec),
-            fps
-          );
-          v1Sorted[movedIndex] = {
-            ...moved,
-            sourceEnd: Math.min(updatedMoved.sourceEnd, cappedEnd),
-            timelineStart: prevEnd,
-          };
-        } else {
-          const cappedStart = snapToFrame(
-            Math.min(updatedMoved.sourceEnd - minDur, updatedMoved.sourceStart + backSec),
-            fps
-          );
-          v1Sorted[movedIndex] = {
-            ...moved,
-            sourceStart: Math.max(updatedMoved.sourceStart, cappedStart),
-            timelineStart: prevEnd,
-          };
-        }
-      }
-    }
-  }
-
   let prevEnd = 0;
   const resolvedV1 = v1Sorted.map((c, idx) => {
-    const start = idx === 0 ? Math.max(0, snapToFrame(c.timelineStart, fps)) : Math.max(prevEnd, snapToFrame(c.timelineStart, fps));
+    const start =
+      idx === 0
+        ? Math.max(0, snapToFrame(c.timelineStart, fps))
+        : Math.max(prevEnd, snapToFrame(c.timelineStart, fps));
     prevEnd = snapToFrame(start + clipTimelineDuration(c), fps);
     return {...c, timelineStart: start};
   });
@@ -1313,31 +1355,70 @@ export function reorderClipByStep(
   videoClips: TimelineVideoClip[],
   clipId: string,
   direction: -1 | 1,
-  fps: ProjectFps
+  fps: ProjectFps,
+  allowVideoLayerOverlap = false
 ): TimelineVideoClip[] {
   const target = videoClips.find((c) => c.id === clipId);
   if (!target) return videoClips;
   const targetTrack = getClipTrackIndex(target);
+  const targetIsPip = isClipPipOverlay(target);
 
   if (targetTrack >= 1) {
-    // Shift V2 overlay clip by +/- 0.5s on timeline
+    const desiredStart = Math.max(0, snapToFrame(target.timelineStart + direction * 0.5, fps));
+    if (targetIsPip) {
+      return relabelTrackClips(
+        videoClips.map((c) => (c.id === clipId ? {...c, timelineStart: desiredStart} : c))
+      );
+    }
+    const dur = clipTimelineDuration(target);
+    const blockers: TrackTimeInterval[] = videoClips
+      .filter((c) => {
+        if (c.id === clipId) return false;
+        if (allowVideoLayerOverlap) {
+          return getClipTrackIndex(c) === targetTrack && !isClipPipOverlay(c);
+        }
+        return !isClipPipOverlay(c);
+      })
+      .map((c) => ({id: c.id, start: c.timelineStart, end: clipTimelineEnd(c)}));
+    const safeStart = resolveNonOverlappingStart(desiredStart, dur, blockers, fps);
     return relabelTrackClips(
-      videoClips.map((c) =>
-        c.id === clipId
-          ? {...c, timelineStart: Math.max(0, snapToFrame(c.timelineStart + direction * 0.5, fps))}
-          : c
-      )
+      videoClips.map((c) => (c.id === clipId ? {...c, timelineStart: safeStart} : c))
     );
   }
 
   const v1Sorted = videoClips
     .filter((c) => getClipTrackIndex(c) === 0)
     .sort((a, b) => a.timelineStart - b.timelineStart);
-  const v2Clips = videoClips.filter((c) => getClipTrackIndex(c) >= 1);
   const idx = v1Sorted.findIndex((c) => c.id === clipId);
   const swapIdx = idx + direction;
   if (idx === -1 || swapIdx < 0 || swapIdx >= v1Sorted.length) return videoClips;
 
+  const swapClip = v1Sorted[swapIdx];
+  const lowerNormal = videoClips.filter((c) => getClipTrackIndex(c) >= 1 && !isClipPipOverlay(c));
+  const pipClips = videoClips.filter((c) => isClipPipOverlay(c));
+
+  if (!allowVideoLayerOverlap && lowerNormal.length > 0) {
+    const mainSeq = [...v1Sorted, ...lowerNormal].sort(
+      (a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(a) - getClipTrackIndex(b)
+    );
+    const seqA = mainSeq.findIndex((c) => c.id === clipId);
+    const seqB = mainSeq.findIndex((c) => c.id === swapClip.id);
+    if (seqA >= 0 && seqB >= 0) {
+      const swapped = [...mainSeq];
+      const tmp = swapped[seqA];
+      swapped[seqA] = swapped[seqB];
+      swapped[seqB] = tmp;
+      let cursor = 0;
+      const packedMain = swapped.map((c) => {
+        const start = snapToFrame(cursor, fps);
+        cursor = start + clipTimelineDuration(c);
+        return {...c, timelineStart: start};
+      });
+      return relabelTrackClips([...packedMain, ...pipClips]);
+    }
+  }
+
+  const v2Clips = videoClips.filter((c) => getClipTrackIndex(c) >= 1);
   const temp = v1Sorted[idx];
   v1Sorted[idx] = v1Sorted[swapIdx];
   v1Sorted[swapIdx] = temp;
@@ -1354,13 +1435,15 @@ export function reorderClipByStep(
 export function duplicateVideoClip(
   videoClips: TimelineVideoClip[],
   clipId: string,
-  fps: ProjectFps
+  fps: ProjectFps,
+  allowVideoLayerOverlap = false
 ): {clips: TimelineVideoClip[]; newClipId: string | null} {
   const orig = videoClips.find((c) => c.id === clipId);
   if (!orig) return {clips: videoClips, newClipId: null};
-  const newId = `${orig.id}-copy-${Date.now().toString(36).slice(-4)}`;
+  const newId = `${orig.id}-copy-${nextUidSuffix()}`;
+  const targetTrack = getClipTrackIndex(orig);
 
-  if (getClipTrackIndex(orig) >= 1) {
+  if (isClipPipOverlay(orig)) {
     const copyV2: TimelineVideoClip = {
       ...orig,
       id: newId,
@@ -1369,22 +1452,35 @@ export function duplicateVideoClip(
     return {clips: relabelTrackClips([...videoClips, copyV2]), newClipId: newId};
   }
 
-  const v1Sorted = videoClips
-    .filter((c) => getClipTrackIndex(c) === 0)
-    .sort((a, b) => a.timelineStart - b.timelineStart);
-  const v2Clips = videoClips.filter((c) => getClipTrackIndex(c) >= 1);
-  const idx = v1Sorted.findIndex((c) => c.id === clipId);
-  const copyClip: TimelineVideoClip = {...orig, id: newId};
-  v1Sorted.splice(idx + 1, 0, copyClip);
+  const origEnd = snapToFrame(clipTimelineEnd(orig), fps);
+  const copyDur = clipTimelineDuration(orig);
+  const copyClip: TimelineVideoClip = {
+    ...orig,
+    id: newId,
+    timelineStart: origEnd,
+    fadeInSec: 0,
+    transitionIn: 'none',
+  };
 
-  let cursor = 0;
-  const packedV1 = v1Sorted.map((c) => {
-    const start = snapToFrame(cursor, fps);
-    cursor = start + clipTimelineDuration(c);
-    return {...c, timelineStart: start};
-  });
+  const nextClips: TimelineVideoClip[] = [];
+  for (const c of videoClips) {
+    if (c.id === orig.id) {
+      nextClips.push(c, copyClip);
+    } else if (
+      !isClipPipOverlay(c) &&
+      (allowVideoLayerOverlap ? getClipTrackIndex(c) === targetTrack : true) &&
+      c.timelineStart >= origEnd - 0.05
+    ) {
+      nextClips.push({
+        ...c,
+        timelineStart: snapToFrame(c.timelineStart + copyDur, fps),
+      });
+    } else {
+      nextClips.push(c);
+    }
+  }
 
-  return {clips: relabelTrackClips([...packedV1, ...v2Clips]), newClipId: newId};
+  return {clips: relabelTrackClips(nextClips), newClipId: newId};
 }
 
 export function insertFreezeFrameAtPlayhead(
@@ -1406,7 +1502,7 @@ export function insertFreezeFrameAtPlayhead(
   const clipEnd = clipTimelineEnd(target);
   const safeFreezeDur = Math.max(0.25, snapToFrame(freezeDurationSec, fps));
   const minEdge = Math.max(0.08, framesToSec(2, fps));
-  const stamp = Date.now().toString(36).slice(-4);
+  const stamp = nextUidSuffix();
   const freezeId = `freeze-${stamp}`;
 
   const mapped = timelineToSourceTime(videoClips, playheadSec, 0);
@@ -1463,19 +1559,27 @@ export function insertFreezeFrameAtPlayhead(
           Math.min(target.sourceEnd - 0.04, Math.max(target.sourceStart + 0.04, rawSourceSplit)),
           fps
         );
+        const fStart = target.reversed ? sourceSplit : target.sourceStart;
+        const fEnd = target.reversed ? target.sourceEnd : sourceSplit;
+        const sStart = target.reversed ? target.sourceStart : sourceSplit;
+        const sEnd = target.reversed ? sourceSplit : target.sourceEnd;
         const firstPart: TimelineVideoClip = {
           ...target,
           id: `${target.id}-fa-${stamp}`,
-          sourceStart: target.reversed ? sourceSplit : target.sourceStart,
-          sourceEnd: target.reversed ? target.sourceEnd : sourceSplit,
+          sourceStart: fStart,
+          sourceEnd: fEnd,
+          lockedSourceStart: fStart,
+          lockedSourceEnd: fEnd,
           timelineStart: clipStart,
           fadeOutSec: 0,
         };
         const secondPart: TimelineVideoClip = {
           ...target,
           id: `${target.id}-fb-${stamp}`,
-          sourceStart: target.reversed ? target.sourceStart : sourceSplit,
-          sourceEnd: target.reversed ? sourceSplit : target.sourceEnd,
+          sourceStart: sStart,
+          sourceEnd: sEnd,
+          lockedSourceStart: sStart,
+          lockedSourceEnd: sEnd,
           timelineStart: snapToFrame(insertAtSec + safeFreezeDur, fps),
           fadeInSec: 0,
           transitionIn: 'none',
@@ -1681,14 +1785,14 @@ export function createAppendedVideoClip(
   playheadSec: number,
   fps: ProjectFps
 ): {clips: TimelineVideoClip[]; newClipId: string} {
-  const v1Clips = existingClips.filter((c) => getClipTrackIndex(c) === 0);
-  const v1End = v1Clips.reduce((acc, c) => Math.max(acc, clipTimelineEnd(c)), 0);
+  const mainClips = existingClips.filter((c) => !isClipPipOverlay(c));
+  const mainEnd = mainClips.reduce((acc, c) => Math.max(acc, clipTimelineEnd(c)), 0);
   const isPip = targetTrackIndex >= 1;
-  const clipId = `clip-${isPip ? 'pip' : 'src'}-${Date.now().toString(36).slice(-5)}`;
+  const clipId = `clip-${isPip ? 'pip' : 'src'}-${nextUidSuffix()}`;
   const safeDur = Math.max(0.4, Number(asset.durationSec.toFixed(3)));
   const startSec = isPip
     ? snapToFrame(Math.max(0, playheadSec), fps)
-    : snapToFrame(v1End, fps);
+    : snapToFrame(mainEnd, fps);
 
   const resolvedTrackIndex = isPip
     ? findAvailableTrackRow(
@@ -1723,7 +1827,7 @@ export function createAppendedVideoClip(
     fadeInSec: 0,
     fadeOutSec: 0,
     opacity: 100,
-    transitionIn: !isPip && v1Clips.length > 0 ? 'dissolve' : 'none',
+    transitionIn: !isPip && mainClips.length > 0 ? 'dissolve' : 'none',
     transitionDurationSec: 0.4,
     keyframes: [],
   };
@@ -1937,6 +2041,29 @@ export function moveVideoClipOnTimeline(
   if (insertIdx !== origIdx) {
     const reordered = [...others];
     reordered.splice(insertIdx, 0, target);
+    const lowerNormal = v2Clips.filter((c) => !isClipPipOverlay(c));
+    if (!allowVideoLayerOverlap && lowerNormal.length > 0) {
+      const swappedTarget = reordered[insertIdx];
+      const neighborClip = v1Sorted[insertIdx];
+      const mainSeq = [...v1Sorted, ...lowerNormal].sort(
+        (a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(a) - getClipTrackIndex(b)
+      );
+      const idxA = mainSeq.findIndex((c) => c.id === swappedTarget.id);
+      const idxB = neighborClip ? mainSeq.findIndex((c) => c.id === neighborClip.id) : -1;
+      if (idxA >= 0 && idxB >= 0 && idxA !== idxB) {
+        const nextMainSeq = mainSeq.filter((c) => c.id !== swappedTarget.id);
+        const newTargetIdx = nextMainSeq.findIndex((c) => c.id === neighborClip.id);
+        const destIdx = idxA < idxB ? newTargetIdx + 1 : newTargetIdx;
+        nextMainSeq.splice(Math.max(0, destIdx), 0, swappedTarget);
+        let cursor = 0;
+        const packedMain = nextMainSeq.map((c) => {
+          const start = snapToFrame(cursor, fps);
+          cursor = start + clipTimelineDuration(c);
+          return {...c, timelineStart: start};
+        });
+        return relabelTrackClips([...packedMain, ...v2Clips.filter((c) => isClipPipOverlay(c))]);
+      }
+    }
     let cursor = 0;
     const packedV1 = reordered.map((c) => {
       const start = snapToFrame(cursor, fps);
@@ -2081,7 +2208,7 @@ export function duplicateTextClip(
 ): {textClips: TimelineTextClip[]; newId: string | null} {
   const orig = textClips.find((t) => t.id === textId);
   if (!orig) return {textClips, newId: null};
-  const newId = `txt-${Date.now().toString(36).slice(-5)}`;
+  const newId = `txt-${nextUidSuffix()}`;
   const desiredStart = snapToFrame(orig.timelineStart + orig.durationSec + 0.1, fps);
   const prefRow = orig.trackRow ?? 0;
   const row = findAvailableTextRow(
@@ -2164,7 +2291,7 @@ export function splitTextClipAtPlayhead(
   if (snapped <= target.timelineStart + minDur || snapped >= end - minDur) {
     return {textClips, secondId: null, didSplit: false};
   }
-  const stamp = Date.now().toString(36).slice(-4);
+  const stamp = nextUidSuffix();
   const first: TimelineTextClip = {
     ...target,
     durationSec: snapToFrame(snapped - target.timelineStart, fps),
@@ -2230,7 +2357,7 @@ export function duplicateAudioClip(
   const orig = audioClips.find((a) => a.id === audioId);
   if (!orig) return {audioClips, newId: null};
   const dur = audioClipTimelineDuration(orig);
-  const newId = `aud-${Date.now().toString(36).slice(-5)}`;
+  const newId = `aud-${nextUidSuffix()}`;
   const desiredStart = snapToFrame(orig.timelineStart + dur + 0.1, fps);
   const prefRow = orig.trackRow ?? 0;
   const row = findAvailableAudioRow(
@@ -2366,7 +2493,7 @@ export function splitAudioClipAtPlayhead(
     target.sourceEnd - 0.05,
     Math.max(target.sourceStart + 0.05, snapToFrame(target.sourceStart + offsetTimeline * rate, fps))
   );
-  const secondId = `${target.id}-b-${Date.now().toString(36).slice(-4)}`;
+  const secondId = `${target.id}-b-${nextUidSuffix()}`;
   const first: TimelineAudioClip = {
     ...target,
     sourceEnd: srcSplit,
@@ -2411,16 +2538,20 @@ export function autoCutSilenceIntervals(
   let removedCount = 0;
   let removedSec = 0;
 
-  const v1Clips = videoClips.filter((c) => getClipTrackIndex(c) === 0);
-  const v2Clips = videoClips.filter((c) => getClipTrackIndex(c) >= 1);
+  const mainClips = videoClips
+    .filter((c) => !isClipPipOverlay(c))
+    .sort((a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(a) - getClipTrackIndex(b));
+  const pipClips = videoClips.filter((c) => isClipPipOverlay(c));
 
-  for (const clip of [...v1Clips].sort((a, b) => a.timelineStart - b.timelineStart)) {
-    if (getClipMediaId(clip) !== PRIMARY_MEDIA_ID) {
+  for (const clip of mainClips) {
+    if (getClipMediaId(clip) !== PRIMARY_MEDIA_ID || clip.isFreezeFrame) {
       result.push(clip);
       continue;
     }
     let segStart = clip.sourceStart;
     const clipEnd = clip.sourceEnd;
+    const speed = Math.max(0.25, clip.speed || 1);
+    const clipPieces: TimelineVideoClip[] = [];
     let pieceIdx = 0;
 
     for (const sil of sortedSilences) {
@@ -2429,7 +2560,7 @@ export function autoCutSilenceIntervals(
       if (ovEnd - ovStart < 0.25) continue;
 
       if (ovStart - segStart >= 0.2) {
-        result.push({
+        clipPieces.push({
           ...clip,
           id: pieceIdx === 0 ? clip.id : `${clip.id}-sc${pieceIdx}`,
           sourceStart: snapToFrame(segStart, fps),
@@ -2439,12 +2570,12 @@ export function autoCutSilenceIntervals(
         pieceIdx++;
       }
       removedCount++;
-      removedSec += ovEnd - ovStart;
+      removedSec += (ovEnd - ovStart) / speed;
       segStart = ovEnd;
     }
 
     if (clipEnd - segStart >= 0.2) {
-      result.push({
+      clipPieces.push({
         ...clip,
         id: pieceIdx === 0 ? clip.id : `${clip.id}-sc${pieceIdx}`,
         sourceStart: snapToFrame(segStart, fps),
@@ -2452,6 +2583,11 @@ export function autoCutSilenceIntervals(
         keyframes: pieceIdx === 0 ? clip.keyframes : [],
       });
     }
+
+    if (clip.reversed && clipPieces.length > 1) {
+      clipPieces.reverse();
+    }
+    result.push(...clipPieces);
   }
 
   if (result.length === 0 || removedCount === 0) {
@@ -2459,7 +2595,7 @@ export function autoCutSilenceIntervals(
   }
 
   let cursor = 0;
-  const packedV1 = result.map((c) => {
+  const packedMain = result.map((c) => {
     const start = snapToFrame(cursor, fps);
     cursor = start + clipTimelineDuration(c);
     return {
@@ -2469,7 +2605,7 @@ export function autoCutSilenceIntervals(
   });
 
   return {
-    clips: relabelTrackClips([...packedV1, ...v2Clips]),
+    clips: relabelTrackClips([...packedMain, ...pipClips]),
     removedCount,
     removedSec: Number(removedSec.toFixed(2)),
   };
@@ -2509,9 +2645,11 @@ export function parseSrtSubtitles(srtContent: string): TimelineTextClip[] {
       .trim();
     if (!textBody) return;
 
+    const assignedRow = findAvailableTextRow(results, startSec, startSec + dur, 0);
     results.push({
-      id: `srt-${idx + 1}-${Date.now().toString(36).slice(-3)}`,
+      id: `srt-${idx + 1}-${nextUidSuffix()}`,
       text: textBody,
+      trackRow: assignedRow,
       timelineStart: startSec,
       durationSec: dur,
       fontFamily: 'Inter, system-ui, sans-serif',
