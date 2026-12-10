@@ -61,7 +61,7 @@ declare const __MORPH_VERSION__: string | undefined;
 const MORPH_AGENT_VERSION =
   typeof __MORPH_VERSION__ === 'string' && __MORPH_VERSION__.trim().length > 0
     ? __MORPH_VERSION__
-    : '1.3.57';
+    : '1.3.59';
 
 export const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
@@ -221,15 +221,26 @@ export function isSocialPlatformUrl(rawUrl: string): boolean {
       host === 'spotify.com' ||
       host === 'open.spotify.com' ||
       host === 'soundcloud.com' ||
+      host.endsWith('.soundcloud.com') ||
       host === 'pinterest.com' ||
+      host.includes('.pinterest.') ||
+      host.startsWith('pinterest.') ||
       host === 'pin.it' ||
       host === 'vimeo.com' ||
-      host === 'twitch.tv'
+      host === 'player.vimeo.com' ||
+      host === 'twitch.tv' ||
+      host === 'clips.twitch.tv' ||
+      host === 'dailymotion.com' ||
+      host === 'dai.ly' ||
+      host === 'bsky.app'
     );
   } catch {
     return false;
   }
 }
+
+let cachedSoundCloudClientId = '';
+let cachedSoundCloudClientIdTs = 0;
 
 export function extractInstagramShortcode(rawUrl: string): string | null {
   try {
@@ -711,9 +722,10 @@ export async function resolvePlatformMedia(
     }
   }
 
-  // 2. X / Twitter (via FxTwitter public JSON API)
+  // 2. X / Twitter (FxTwitter primary + official Twitter Syndication CDN fallback)
   const tw = extractTwitterStatusPath(normalizedUrl);
   if (tw) {
+    const base = sanitizeSuggestedBase(`x-${tw.user}-${tw.id}`, `x-${tw.id}`);
     try {
       const res = await http.fetchText(`https://api.fxtwitter.com/${tw.user}/status/${tw.id}`, {
         Accept: 'application/json',
@@ -724,7 +736,6 @@ export async function resolvePlatformMedia(
         const tweet = json?.tweet;
         const media = tweet?.media;
         if (media) {
-          const base = sanitizeSuggestedBase(`x-${tw.user}-${tw.id}`, `x-${tw.id}`);
           if (mode === 'thumbnail') {
             const thumb =
               media.videos?.[0]?.thumbnail_url ||
@@ -755,11 +766,65 @@ export async function resolvePlatformMedia(
         }
       }
     } catch {
+      // Fall through to official Twitter Syndication fallback
+    }
+
+    // Fallback: Official Twitter Syndication API (no auth, no Cloudflare)
+    try {
+      const numId = Number(tw.id);
+      const token = Number.isFinite(numId)
+        ? ((numId / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '')
+        : '4c2mmul6mnh';
+      const synRes = await http.fetchText(
+        `https://cdn.syndication.twimg.com/tweet-result?id=${encodeURIComponent(tw.id)}&lang=en&token=${encodeURIComponent(token)}`,
+        {Accept: 'application/json', 'User-Agent': BROWSER_USER_AGENT}
+      );
+      if (synRes.status >= 200 && synRes.status < 300 && synRes.text) {
+        const syn = JSON.parse(synRes.text) as {
+          video?: {
+            poster?: string;
+            variants?: Array<{type?: string; src?: string}>;
+          };
+          photos?: Array<{url?: string}>;
+          mediaDetails?: Array<{
+            type?: string;
+            media_url_https?: string;
+            video_info?: {variants?: Array<{content_type?: string; bitrate?: number; url?: string}>};
+          }>;
+        };
+        if (mode === 'thumbnail') {
+          const thumb =
+            syn.video?.poster ||
+            syn.photos?.[0]?.url ||
+            syn.mediaDetails?.[0]?.media_url_https;
+          if (thumb) return {url: thumb, suggestedName: `${base}-cover.jpg`};
+        } else {
+          const mdVid = syn.mediaDetails?.find((m) => m.video_info?.variants?.length);
+          const mdMp4s = (mdVid?.video_info?.variants || [])
+            .filter((v) => String(v.content_type || '').includes('mp4') && Boolean(v.url))
+            .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+          if (mdMp4s[0]?.url) {
+            return {url: mdMp4s[0].url, suggestedName: `${base}.mp4`};
+          }
+          const synMp4s = (syn.video?.variants || []).filter(
+            (v) => String(v.type || '').includes('mp4') && Boolean(v.src)
+          );
+          if (synMp4s.length > 0) {
+            const best = synMp4s[synMp4s.length - 1];
+            if (best?.src) return {url: best.src, suggestedName: `${base}.mp4`};
+          }
+          const photoUrl = syn.photos?.[0]?.url || syn.mediaDetails?.[0]?.media_url_https;
+          if (photoUrl) {
+            return {url: photoUrl, suggestedName: `${base}.jpg`};
+          }
+        }
+      }
+    } catch {
       // Fall through
     }
   }
 
-  // 3. Reddit (v.redd.it & post .json fallback_url)
+  // 3. Reddit (v.redd.it with HLS/audio track + post .json + vxreddit fallback for server IPs)
   if (isRedditUrl(normalizedUrl)) {
     try {
       const parsed = new URL(normalizedUrl);
@@ -767,7 +832,11 @@ export async function resolvePlatformMedia(
       if (host === 'v.redd.it') {
         const vidId = parsed.pathname.split('/').filter(Boolean)[0];
         if (vidId && mode !== 'thumbnail') {
-          return {url: `https://v.redd.it/${vidId}/DASH_720.mp4`, suggestedName: `reddit-${vidId}.mp4`};
+          // Prefer HLSPlaylist.m3u8 which includes synchronized audio + highest video quality
+          return {
+            url: `https://v.redd.it/${vidId}/HLSPlaylist.m3u8`,
+            suggestedName: `reddit-${vidId}.mp4`,
+          };
         }
       }
       // Follow shortlinks like redd.it or reddit.com/r/.../s/... first if needed
@@ -795,13 +864,32 @@ export async function resolvePlatformMedia(
               return {url: previewImg.replace(/&amp;/g, '&'), suggestedName: `${base}-cover.jpg`};
             }
           } else {
-            const fallbackVideo =
-              post.secure_media?.reddit_video?.fallback_url ||
-              post.media?.reddit_video?.fallback_url ||
-              post.preview?.reddit_video_preview?.fallback_url ||
-              post.crosspost_parent_list?.[0]?.secure_media?.reddit_video?.fallback_url;
-            if (fallbackVideo) {
-              return {url: String(fallbackVideo).split('?')[0], suggestedName: `${base}.mp4`};
+            const rVid =
+              post.secure_media?.reddit_video ||
+              post.media?.reddit_video ||
+              post.preview?.reddit_video_preview ||
+              post.crosspost_parent_list?.[0]?.secure_media?.reddit_video;
+            if (rVid) {
+              const hasAudio = rVid.has_audio !== false && !rVid.is_gif;
+              if (hasAudio && typeof rVid.hls_url === 'string' && /^https?:\/\//i.test(rVid.hls_url)) {
+                return {
+                  url: String(rVid.hls_url).replace(/&amp;/g, '&'),
+                  suggestedName: `${base}.mp4`,
+                  durationSec: Number(rVid.duration) || undefined,
+                };
+              }
+              if (typeof rVid.fallback_url === 'string' && /^https?:\/\//i.test(rVid.fallback_url)) {
+                const videoClean = String(rVid.fallback_url).split('?')[0];
+                const audioUrl = hasAudio
+                  ? videoClean.replace(/\/DASH_[^/]+\.mp4$/i, '/DASH_AUDIO_128.mp4')
+                  : undefined;
+                return {
+                  url: videoClean,
+                  audioUrl: audioUrl && audioUrl !== videoClean ? audioUrl : undefined,
+                  suggestedName: `${base}.mp4`,
+                  durationSec: Number(rVid.duration) || undefined,
+                };
+              }
             }
             const dest = post.url_overridden_by_dest || post.url;
             if (typeof dest === 'string' && /\.(?:jpg|jpeg|png|webp|gif|mp4)(?:\?|$)/i.test(dest)) {
@@ -809,6 +897,28 @@ export async function resolvePlatformMedia(
               return {url: dest, suggestedName: `${base}.${ext}`};
             }
           }
+        }
+      }
+
+      // Fallback when Reddit blocks server/datacenter IPs with HTTP 403: vxreddit.com embed proxy
+      const vxUrl = `https://vxreddit.com${cleanPost.pathname}`;
+      const vxRes = await http.fetchText(vxUrl, {
+        'User-Agent': 'Discordbot/2.0 (+https://discordapp.com)',
+        Accept: 'text/html,application/xhtml+xml',
+      });
+      if (vxRes.status >= 200 && vxRes.status < 300 && vxRes.text) {
+        const vxTitle = extractMetaTag(vxRes.text, ['og:title']) || 'reddit-media';
+        const base = sanitizeSuggestedBase(vxTitle, 'reddit');
+        const vxVideo = extractMetaTag(vxRes.text, ['og:video:secure_url', 'og:video', 'twitter:player:stream']);
+        const vxImage = extractMetaTag(vxRes.text, ['og:image', 'twitter:image']);
+        if (mode === 'thumbnail' && vxImage && /^https?:\/\//i.test(vxImage)) {
+          return {url: vxImage, suggestedName: `${base}-cover.jpg`};
+        }
+        if (vxVideo && /^https?:\/\//i.test(vxVideo) && !isLikelyHtmlEmbed(vxVideo)) {
+          return {url: vxVideo, suggestedName: `${base}.mp4`};
+        }
+        if (vxImage && /^https?:\/\//i.test(vxImage)) {
+          return {url: vxImage, suggestedName: `${base}.jpg`};
         }
       }
     } catch {
@@ -1121,11 +1231,11 @@ export async function resolvePlatformMedia(
       const clients: Array<{clientId: string; clientVer: string; ua: string; ctx: Record<string, unknown>}> = [
         {
           clientId: '28',
-          clientVer: '1.62.27',
-          ua: 'com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+          clientVer: '1.65.10',
+          ua: 'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
           ctx: {
             clientName: 'ANDROID_VR',
-            clientVersion: '1.62.27',
+            clientVersion: '1.65.10',
             deviceMake: 'Oculus',
             deviceModel: 'Quest 3',
             androidSdkVersion: 32,
@@ -1338,6 +1448,355 @@ export async function resolvePlatformMedia(
         };
       }
     }
+  }
+
+  // 5b. SoundCloud (window.__sc_hydration + dynamic JS client_id -> progressive MP3 or HLS AAC stream)
+  try {
+    const scUrl = new URL(normalizedUrl);
+    const scHost = scUrl.hostname.toLowerCase().replace(/^(?:www|m)\./, '');
+    if (scHost === 'soundcloud.com' || scHost === 'on.soundcloud.com') {
+      const desktopUa =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      const pageRes = await http.fetchText(normalizedUrl, {
+        'User-Agent': desktopUa,
+        Accept: 'text/html,application/xhtml+xml',
+      });
+      if (pageRes.status >= 200 && pageRes.status < 300 && pageRes.text) {
+        const hydMatch = pageRes.text.match(/window\.__sc_hydration\s*=\s*(\[[\s\S]*?\]);<\/script>/);
+        if (hydMatch?.[1]) {
+          const hyd = JSON.parse(hydMatch[1]) as Array<{
+            hydratable?: string;
+            data?: {
+              title?: string;
+              duration?: number;
+              artwork_url?: string;
+              user?: {avatar_url?: string};
+              media?: {
+                transcodings?: Array<{
+                  url?: string;
+                  preset?: string;
+                  format?: {protocol?: string; mime_type?: string};
+                }>;
+              };
+            };
+          }>;
+          const sound = hyd.find((x) => x.hydratable === 'sound')?.data;
+          if (sound) {
+            const base = sanitizeSuggestedBase(sound.title || 'soundcloud-track', 'soundcloud-track');
+            const durationSec = sound.duration ? Math.round(sound.duration / 1000) : undefined;
+            if (mode === 'thumbnail') {
+              const art = (sound.artwork_url || sound.user?.avatar_url || '').replace('-large', '-t500x500');
+              if (art && /^https?:\/\//i.test(art)) {
+                return {url: art, suggestedName: `${base}-cover.jpg`};
+              }
+            }
+            const transcodings = sound.media?.transcodings || [];
+            if (transcodings.length > 0) {
+              let clientId =
+                cachedSoundCloudClientId && Date.now() - cachedSoundCloudClientIdTs < 6 * 60 * 60 * 1000
+                  ? cachedSoundCloudClientId
+                  : '';
+              if (!clientId) {
+                const jsUrls = Array.from(
+                  pageRes.text.matchAll(/src=["'](https:\/\/a-v2\.sndcdn\.com\/assets\/[^"']+\.js)["']/g)
+                ).map((m) => m[1]);
+                for (const jsUrl of jsUrls.slice(-5).reverse()) {
+                  try {
+                    const jr = await http.fetchText(jsUrl, {'User-Agent': desktopUa});
+                    const cm = jr.text.match(/client_id["']?\s*[:=]\s*["']([a-zA-Z0-9]{24,40})["']/);
+                    if (cm?.[1]) {
+                      clientId = cm[1];
+                      cachedSoundCloudClientId = clientId;
+                      cachedSoundCloudClientIdTs = Date.now();
+                      break;
+                    }
+                  } catch {
+                    // try next bundle
+                  }
+                }
+              }
+              if (clientId) {
+                const ordered = [
+                  ...transcodings.filter((t) => t.format?.protocol === 'progressive'),
+                  ...transcodings.filter(
+                    (t) => t.format?.protocol === 'hls' && String(t.format?.mime_type || '').includes('mp4')
+                  ),
+                  ...transcodings.filter((t) => t.format?.protocol === 'hls'),
+                ];
+                for (const tr of ordered) {
+                  if (!tr.url) continue;
+                  try {
+                    const sep = tr.url.includes('?') ? '&' : '?';
+                    const streamRes = await http.fetchText(`${tr.url}${sep}client_id=${encodeURIComponent(clientId)}`, {
+                      'User-Agent': desktopUa,
+                      Accept: 'application/json',
+                    });
+                    if (streamRes.status >= 200 && streamRes.status < 300 && streamRes.text) {
+                      const sJson = JSON.parse(streamRes.text) as {url?: string};
+                      if (sJson.url && /^https?:\/\//i.test(sJson.url)) {
+                        const isProg = tr.format?.protocol === 'progressive';
+                        return {
+                          url: sJson.url,
+                          suggestedName: `${base}.${isProg ? 'mp3' : 'm4a'}`,
+                          durationSec,
+                          headers: {'User-Agent': desktopUa},
+                        };
+                      }
+                    }
+                  } catch {
+                    // try next transcoding
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall through
+  }
+
+  // 5c. Dailymotion (official player metadata JSON -> HLS qualities + poster)
+  try {
+    const dmUrl = new URL(normalizedUrl);
+    const dmHost = dmUrl.hostname.toLowerCase().replace(/^(?:www|m|geo)\./, '');
+    if (dmHost === 'dailymotion.com' || dmHost === 'dai.ly') {
+      const dmId =
+        dmHost === 'dai.ly'
+          ? dmUrl.pathname.replace(/^\//, '').split('/')[0]
+          : dmUrl.pathname.match(/\/(?:video|embed\/video)\/([a-zA-Z0-9]+)/i)?.[1];
+      if (dmId && /^[a-zA-Z0-9]{4,20}$/.test(dmId)) {
+        const metaRes = await http.fetchText(
+          `https://www.dailymotion.com/player/metadata/video/${encodeURIComponent(dmId)}`,
+          {'User-Agent': BROWSER_USER_AGENT, Accept: 'application/json'}
+        );
+        if (metaRes.status >= 200 && metaRes.status < 300 && metaRes.text) {
+          const j = JSON.parse(metaRes.text) as {
+            title?: string;
+            duration?: number;
+            posters?: Record<string, string>;
+            qualities?: Record<string, Array<{type?: string; url?: string}>>;
+          };
+          const base = sanitizeSuggestedBase(j.title || `dailymotion-${dmId}`, `dailymotion-${dmId}`);
+          if (mode === 'thumbnail' && j.posters) {
+            const poster = j.posters['1080'] || j.posters['720'] || Object.values(j.posters)[0];
+            if (poster && /^https?:\/\//i.test(poster)) {
+              return {url: poster, suggestedName: `${base}-cover.jpg`};
+            }
+          }
+          const qAuto = j.qualities?.auto?.[0]?.url;
+          const anyStream =
+            qAuto ||
+            Object.values(j.qualities || {})
+              .flat()
+              .find((q) => q?.url && /^https?:\/\//i.test(q.url))?.url;
+          if (anyStream && /^https?:\/\//i.test(anyStream)) {
+            return {
+              url: anyStream,
+              suggestedName: `${base}.mp4`,
+              durationSec: Number(j.duration) || undefined,
+              headers: {Referer: 'https://www.dailymotion.com/'},
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall through
+  }
+
+  // 5d. Pinterest (pin.it redirect + v1.pinimg.com MP4/HLS video & i.pinimg.com/originals HD image)
+  try {
+    const pinUrl = new URL(normalizedUrl);
+    const pinHost = pinUrl.hostname.toLowerCase().replace(/^www\./, '');
+    if (pinHost === 'pin.it' || pinHost === 'pinterest.com' || pinHost.includes('.pinterest.') || pinHost.startsWith('pinterest.')) {
+      const desktopUa =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      const pRes = await http.fetchText(normalizedUrl, {
+        'User-Agent': desktopUa,
+        Accept: 'text/html,application/xhtml+xml',
+      });
+      if (pRes.status >= 200 && pRes.status < 300 && pRes.text) {
+        const pinId = (pRes.finalUrl || normalizedUrl).match(/\/pin\/(\d+)/)?.[1] || 'pin';
+        const rawTitle = extractMetaTag(pRes.text, ['og:title']) || pRes.text.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1] || `pinterest-${pinId}`;
+        const base = sanitizeSuggestedBase(rawTitle.replace(/\s*\|\s*Pinterest.*$/i, ''), `pinterest-${pinId}`);
+        const normHtml = pRes.text.replace(/\\\//g, '/').replace(/\\u002F/gi, '/');
+
+        if (mode !== 'thumbnail') {
+          const mp4Match = normHtml.match(/https?:\/\/v\d?\.pinimg\.com\/videos\/[A-Za-z0-9/_\-.]+\.mp4(?:\?[A-Za-z0-9=&_%-]+)?/i);
+          if (mp4Match?.[0]) {
+            return {url: mp4Match[0], suggestedName: `${base}.mp4`};
+          }
+          const hlsMatch = normHtml.match(/https?:\/\/v\d?\.pinimg\.com\/videos\/[A-Za-z0-9/_\-.]+\.m3u8(?:\?[A-Za-z0-9=&_%-]+)?/i);
+          if (hlsMatch?.[0]) {
+            return {url: hlsMatch[0], suggestedName: `${base}.mp4`};
+          }
+        }
+        const origImg = normHtml.match(/https?:\/\/i\.pinimg\.com\/originals\/[A-Za-z0-9/_\-]+\.(?:jpe?g|png|webp|gif)/i);
+        if (origImg?.[0]) {
+          const ext = origImg[0].split('.').pop()?.toLowerCase() || 'jpg';
+          return {url: origImg[0], suggestedName: `${base}.${ext}`};
+        }
+        const hiImg = normHtml.match(/https?:\/\/i\.pinimg\.com\/(?:1200x|736x)\/[A-Za-z0-9/_\-]+\.(?:jpe?g|png|webp)/i);
+        if (hiImg?.[0]) {
+          const ext = hiImg[0].split('.').pop()?.toLowerCase() || 'jpg';
+          return {url: hiImg[0], suggestedName: `${base}.${ext}`};
+        }
+      }
+    }
+  } catch {
+    // Fall through
+  }
+
+  // 5e. Bluesky (public ATProto API -> HLS video playlist or fullsize image)
+  try {
+    const bUrl = new URL(normalizedUrl);
+    const bHost = bUrl.hostname.toLowerCase().replace(/^www\./, '');
+    if (bHost === 'bsky.app') {
+      const bm = bUrl.pathname.match(/^\/profile\/([^/]+)\/post\/([^/?#]+)/i);
+      if (bm?.[1] && bm?.[2]) {
+        const atUri = `at://${bm[1]}/app.bsky.feed.post/${bm[2]}`;
+        const bRes = await http.fetchText(
+          `https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(atUri)}&depth=0`,
+          {Accept: 'application/json', 'User-Agent': BROWSER_USER_AGENT}
+        );
+        if (bRes.status >= 200 && bRes.status < 300 && bRes.text) {
+          const bj = JSON.parse(bRes.text) as {
+            thread?: {
+              post?: {
+                author?: {handle?: string};
+                embed?: {
+                  playlist?: string;
+                  thumbnail?: string;
+                  images?: Array<{fullsize?: string; thumb?: string}>;
+                  media?: {
+                    playlist?: string;
+                    thumbnail?: string;
+                    images?: Array<{fullsize?: string; thumb?: string}>;
+                  };
+                };
+              };
+            };
+          };
+          const embed = bj.thread?.post?.embed?.media || bj.thread?.post?.embed;
+          const base = sanitizeSuggestedBase(`bsky-${bm[1]}-${bm[2]}`, `bsky-${bm[2]}`);
+          if (embed) {
+            if (mode === 'thumbnail') {
+              const thumb = embed.thumbnail || embed.images?.[0]?.fullsize || embed.images?.[0]?.thumb;
+              if (thumb && /^https?:\/\//i.test(thumb)) {
+                return {url: thumb, suggestedName: `${base}-cover.jpg`};
+              }
+            }
+            if (embed.playlist && /^https?:\/\//i.test(embed.playlist)) {
+              return {url: embed.playlist, suggestedName: `${base}.mp4`};
+            }
+            if (embed.images?.[0]?.fullsize && /^https?:\/\//i.test(embed.images[0].fullsize)) {
+              return {url: embed.images[0].fullsize, suggestedName: `${base}.jpg`};
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall through
+  }
+
+  // 5f. Twitch Clips (public GQL VideoAccessToken_Clip -> signed MP4 stream)
+  try {
+    const twUrl = new URL(normalizedUrl);
+    const twHost = twUrl.hostname.toLowerCase().replace(/^(?:www|m)\./, '');
+    if ((twHost === 'clips.twitch.tv' || twHost === 'twitch.tv') && http.postJson) {
+      const slug =
+        twHost === 'clips.twitch.tv'
+          ? twUrl.pathname.replace(/^\//, '').split('/')[0]
+          : twUrl.pathname.match(/\/clip\/([A-Za-z0-9_-]+)/i)?.[1];
+      if (slug && /^[A-Za-z0-9_-]{8,120}$/.test(slug)) {
+        const gqlRes = await http.postJson(
+          'https://gql.twitch.tv/gql',
+          {
+            operationName: 'VideoAccessToken_Clip',
+            variables: {slug},
+            extensions: {
+              persistedQuery: {
+                version: 1,
+                sha256Hash: '36b89d2507fce29e5ca551df756d27c1cfe079e2609642b4390aa4c35796eb11',
+              },
+            },
+          },
+          {
+            'Client-ID': 'kimne78kx3ncx6brgo4mv6wki5h1ko',
+            'User-Agent': BROWSER_USER_AGENT,
+          }
+        );
+        if (gqlRes.status >= 200 && gqlRes.status < 300 && gqlRes.text) {
+          const tj = JSON.parse(gqlRes.text) as {
+            data?: {
+              clip?: {
+                playbackAccessToken?: {signature?: string; value?: string};
+                videoQualities?: Array<{quality?: string; sourceURL?: string}>;
+              };
+            };
+          };
+          const clip = tj.data?.clip;
+          const sig = clip?.playbackAccessToken?.signature;
+          const val = clip?.playbackAccessToken?.value;
+          const qualities = clip?.videoQualities || [];
+          if (sig && val && qualities.length > 0) {
+            const targetH = preferredQuality ? parseInt(preferredQuality.replace(/\D+/g, ''), 10) || 0 : 0;
+            const sorted = [...qualities].sort((a, b) => (Number(b.quality) || 0) - (Number(a.quality) || 0));
+            const picked =
+              (targetH > 0 ? sorted.find((q) => (Number(q.quality) || 0) <= targetH) : sorted[0]) || sorted[0];
+            if (picked?.sourceURL && /^https?:\/\//i.test(picked.sourceURL)) {
+              const signedUrl = `${picked.sourceURL}?sig=${encodeURIComponent(sig)}&token=${encodeURIComponent(val)}`;
+              return {url: signedUrl, suggestedName: `${sanitizeSuggestedBase(`twitch-${slug}`, 'twitch-clip')}.mp4`};
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall through
+  }
+
+  // 5g. Facebook Public Videos / Reels (fb.watch & facebook.com/reel|/videos)
+  try {
+    const fbUrl = new URL(normalizedUrl);
+    const fbHost = fbUrl.hostname.toLowerCase().replace(/^(?:www|m|mbasic|web)\./, '');
+    if (fbHost === 'facebook.com' || fbHost === 'fb.watch') {
+      const desktopUa =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      const fbRes = await http.fetchText(normalizedUrl, {
+        'User-Agent': desktopUa,
+        Accept: 'text/html,application/xhtml+xml',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Sec-Fetch-Mode': 'navigate',
+        ...(options?.cookie ? {Cookie: options.cookie} : {}),
+      });
+      if (fbRes.status >= 200 && fbRes.status < 300 && fbRes.text) {
+        const patterns = [
+          /"browser_native_hd_url"\s*:\s*"([^"]+)"/,
+          /"playable_url_quality_hd"\s*:\s*"([^"]+)"/,
+          /"browser_native_sd_url"\s*:\s*"([^"]+)"/,
+          /"playable_url"\s*:\s*"([^"]+)"/,
+        ];
+        for (const pat of patterns) {
+          const m = fbRes.text.match(pat);
+          if (m?.[1]) {
+            const candidate = unescapeJsonString(m[1]);
+            if (/^https?:\/\//i.test(candidate) && !isLikelyHtmlEmbed(candidate)) {
+              const fbTitle = extractMetaTag(fbRes.text, ['og:title']) || 'facebook-video';
+              return {
+                url: candidate,
+                suggestedName: `${sanitizeSuggestedBase(fbTitle, 'facebook-video')}.mp4`,
+              };
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall through
   }
 
   // 6. Pixeldrain (pixeldrain.com/u/<id>, /api/file/<id>)

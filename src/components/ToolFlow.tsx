@@ -5663,9 +5663,9 @@ const LocalToolConfig: React.FC<{
   }
 
   if (toolId === 'FILE_ENCRYPT') {
-    const passTooShort = cryptoPassword.length > 0 && cryptoPassword.length < 4;
+    const passTooShort = cryptoPassword.length > 0 && cryptoPassword.length < 6;
     const passMismatch = cryptoConfirm.length > 0 && cryptoPassword !== cryptoConfirm;
-    const canEncrypt = cryptoPassword.length >= 4 && cryptoPassword === cryptoConfirm;
+    const canEncrypt = cryptoPassword.length >= 6 && cryptoPassword === cryptoConfirm;
 
     return (
       <ConfigShell
@@ -5700,7 +5700,7 @@ const LocalToolConfig: React.FC<{
                   type={cryptoShowPass ? 'text' : 'password'}
                   value={cryptoPassword}
                   onChange={(e) => setCryptoPassword(e.target.value)}
-                  placeholder={lang === 'tr' ? 'En az 4 karakter' : 'At least 4 characters'}
+                  placeholder={lang === 'tr' ? 'En az 6 karakter' : 'At least 6 characters'}
                   className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
                 <button
@@ -5731,7 +5731,7 @@ const LocalToolConfig: React.FC<{
 
           {passTooShort && (
             <p className="break-normal text-xs font-medium text-[var(--danger)]">
-              {lang === 'tr' ? 'Parola en az 4 karakter olmalıdır.' : 'Password must be at least 4 characters.'}
+              {lang === 'tr' ? 'Parola en az 6 karakter olmalıdır.' : 'Password must be at least 6 characters.'}
             </p>
           )}
           {passMismatch && (

@@ -1,5 +1,16 @@
 # Sürüm Geçmişi
 
+## [1.3.59] — Beta
+- **İndirme Motoru, HLS/Ses Birleştirici & Sosyal Medya Çözücüleri (`server.ts`, `mediaUrlResolver.ts`, `linkMetadata.ts`):**
+  - Sunucu FFmpeg HLS/ses birleştirme hattında `httpproxy` protokol izni, `audio` modunda gerçek MP3 çıktısı, başlangıç/bitiş kesme (`-ss`/`-to`), başlık erteleme ve `aac_adtstoasc` uyumsuz akışlarda otomatik yedek deneme eklendi.
+  - `/api/probe-media` Master HLS akışlarında ilk varyant listesini yoklayarak gerçek süre ve tahmini dosya boyutu hesaplaması eklendi.
+  - **SoundCloud** (MP3/HLS), **Dailymotion**, **Pinterest** (video/HD görsel), **Bluesky**, **Twitch Klipleri** ve herkese açık **Facebook** videoları için yerleşik çözücüler + canlı önizleme (oEmbed/API) desteği eklendi.
+  - **Reddit** videoları için sesli HLS/DASH ses birleştirme ve `vxreddit.com` yedeği, **X/Twitter** için resmi syndication yedeği ve **YouTube** için güncel `ANDROID_VR` istemci sürümü eklendi.
+- **Tarayıcı Yakala İyileştirmeleri (`server.ts`):**
+  - `<base href>` altındaki iç içe `<iframe>` 404 hatası mutlak güvenli proxy tabanı (`PROXY_BASE`) ile giderildi; canlı ağ kaynağı taraması, medya oynatma olayı yakalama, sayfa içi medya taraması ve `window.open` yakalama eklendi.
+- **Dosya Araçları & Güvenlik Cilası (`ToolFlow.tsx`, `FileActionsModal.tsx`):**
+  - AES-256 dosya şifreleme minimum parola uzunluğu 6 karaktere çıkarıldı, uzun hızlı işlem etiketleri tek satır/tam sığacak biçimde düzenlendi ve kopyala düğmesi yalın kopyala simgesine geçirildi.
+
 ## [1.3.57] — Beta
 - **Çoklu Katman Video, Geçişler, Chroma Key & Canlı Ses DSP (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `ffmpegOps.ts`, `liveAudioDsp.ts`, `autoCaptionEngine.ts`):**
   - `origin/main` üzerindeki çoklu katman ses yönlendirmesi, responsive düzen, geçiş alt-kare katmanı, canlı Chroma Key, canlı Web Audio DSP ve Android/çevrimdışı Otomatik Altyazı iyileştirmeleri `v1.3.57-beta` sürümünde birleştirildi.

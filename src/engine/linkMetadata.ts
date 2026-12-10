@@ -125,8 +125,10 @@ export function detectPlatformFromUrl(rawUrl: string): {platform: string; videoI
     if (host.includes('reddit.com') || host === 'redd.it') return {platform: 'Reddit'};
     if (host.includes('facebook.com') || host === 'fb.watch') return {platform: 'Facebook'};
     if (host.includes('twitch.tv')) return {platform: 'Twitch'};
+    if (host.includes('dailymotion.com') || host === 'dai.ly') return {platform: 'Dailymotion'};
+    if (host === 'bsky.app') return {platform: 'Bluesky'};
     if (host.includes('spotify.com')) return {platform: 'Spotify'};
-    if (host.includes('pinterest.')) return {platform: 'Pinterest'};
+    if (host.includes('pinterest.') || host === 'pin.it') return {platform: 'Pinterest'};
     if (host.includes('pixeldrain.')) return {platform: 'Pixeldrain'};
     if (host === 'gofile.io') return {platform: 'Gofile'};
     if (host.includes('mediafire.com') || host === 'mfi.re') return {platform: 'MediaFire'};
@@ -678,6 +680,24 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
     };
   }
 
+  // 13b. Bluesky
+  if (host === 'bsky.app') {
+    return {
+      valid: true,
+      normalizedUrl,
+      platformId: 'web',
+      platformName: 'Bluesky',
+      contentKind: 'video',
+      contentTypeTr: 'Bluesky Gönderisi',
+      contentTypeEn: 'Bluesky Post',
+      accentHex: '#0085FF',
+      suggestedFormat: 'video',
+      badgeText: 'BSKY',
+      host,
+      verifiedMedia: true,
+    };
+  }
+
   // 14. Cloud storage & file hosters
   if (
     host === 'drive.google.com' ||
@@ -893,7 +913,7 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
 export function isSupportedMediaUrl(text: string): boolean {
   const trimmed = text.trim();
   if (!/^https?:\/\/\S+$/i.test(trimmed)) return false;
-  return /(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|twitter\.com|x\.com|vimeo\.com|soundcloud\.com|reddit\.com|redd\.it|facebook\.com|fb\.watch|twitch\.tv|dailymotion\.com|pinterest\.|\.(mp4|webm|m3u8|mpd|mp3|m4a|wav|ogg|mov|mkv)(\?|$))/i.test(
+  return /(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|twitter\.com|x\.com|vimeo\.com|soundcloud\.com|reddit\.com|redd\.it|facebook\.com|fb\.watch|twitch\.tv|dailymotion\.com|dai\.ly|bsky\.app|pinterest\.|pin\.it|\.(mp4|webm|m3u8|mpd|mp3|m4a|wav|ogg|mov|mkv)(\?|$))/i.test(
     trimmed
   );
 }
@@ -1112,6 +1132,94 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
       }
     } catch {
       // Fallback to noembed below
+    }
+  }
+
+  // 1b) Direct official oEmbed / public API metadata for Dailymotion, SoundCloud, Vimeo & Bluesky
+  if (!baseMeta && (platform === 'Dailymotion' || platform === 'SoundCloud' || platform === 'Vimeo')) {
+    const directOembed =
+      platform === 'Dailymotion'
+        ? `https://www.dailymotion.com/services/oembed?url=${encodeURIComponent(url)}&format=json`
+        : platform === 'SoundCloud'
+          ? `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(url)}`
+          : `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(url)}`;
+    try {
+      let data: {
+        title?: string;
+        author_name?: string;
+        thumbnail_url?: string;
+        provider_name?: string;
+        duration?: number;
+      } | null = null;
+      if (isNativeApp()) {
+        const res = await CapacitorHttp.get({
+          url: directOembed,
+          headers: {Accept: 'application/json', 'User-Agent': BROWSER_USER_AGENT},
+          connectTimeout: 7_000,
+          readTimeout: 7_000,
+          responseType: 'json',
+        });
+        if (res.status >= 200 && res.status < 300 && res.data) {
+          data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+        }
+      } else {
+        const res = await fetch(directOembed, {signal});
+        if (res.ok) data = (await res.json()) as typeof data;
+      }
+      if (data && (data.title || data.thumbnail_url)) {
+        baseMeta = {
+          url,
+          title: data.title?.trim() || '',
+          author: data.author_name?.trim() || platform,
+          platform: data.provider_name || platform,
+          thumbnailUrl: data.thumbnail_url || undefined,
+          durationSec: typeof data.duration === 'number' && data.duration > 0 ? data.duration : undefined,
+        };
+      }
+    } catch {
+      // Fall through to noembed below
+    }
+  }
+
+  if (!baseMeta && platform === 'Bluesky') {
+    try {
+      const bm = new URL(url).pathname.match(/^\/profile\/([^/]+)\/post\/([^/?#]+)/i);
+      if (bm?.[1] && bm?.[2]) {
+        const apiUrl = `https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(
+          `at://${bm[1]}/app.bsky.feed.post/${bm[2]}`
+        )}&depth=0`;
+        const res = await fetch(apiUrl, {signal});
+        if (res.ok) {
+          const j = (await res.json()) as {
+            thread?: {
+              post?: {
+                author?: {displayName?: string; handle?: string};
+                record?: {text?: string};
+                embed?: {
+                  thumbnail?: string;
+                  images?: Array<{thumb?: string; fullsize?: string}>;
+                  media?: {thumbnail?: string; images?: Array<{thumb?: string; fullsize?: string}>};
+                };
+              };
+            };
+          };
+          const post = j.thread?.post;
+          const embed = post?.embed?.media || post?.embed;
+          const title = (post?.record?.text || '').replace(/\s+/g, ' ').trim().slice(0, 110);
+          const thumb = embed?.thumbnail || embed?.images?.[0]?.thumb || embed?.images?.[0]?.fullsize;
+          if (title || thumb) {
+            baseMeta = {
+              url,
+              title: title || `Bluesky @${bm[1]}`,
+              author: post?.author?.displayName || post?.author?.handle || bm[1],
+              platform: 'Bluesky',
+              thumbnailUrl: thumb,
+            };
+          }
+        }
+      }
+    } catch {
+      // Ignore
     }
   }
 

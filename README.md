@@ -2,7 +2,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.57--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.59--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -43,10 +43,10 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.57` (Beta)
+## What's New in `v1.3.59` (Beta)
 
-- **Multi-Track Video, Transitions, Chroma Key & Live Audio DSP:** Refined responsive layouts, timeline V1–V5 / A1–A6 audio routing, underlay transition canvas, live Chroma Key preview + FFmpeg export parity, live Web Audio API DSP (`liveAudioDsp.ts`), and Android/offline Auto Captions error handling.
-- **Build, i18n & Cache Hardening:** Added missing `LinkDownloadTitle`/`CustomizeWheel` i18n keys, exported `clearAudioClipBlobs`/`clearProxyCache` helpers, migrated `vite.config.ts` to `import.meta.dirname`, and excluded large reference JPGs from PWA precache.
+- **Downloader, HLS/MP3 Muxer & Social Resolvers:** Fixed server-side FFmpeg HLS protocol whitelist, added true MP3 audio HLS export, trim support, automatic `aac_adtstoasc` fallback, and accurate Master HLS duration/size probing. Added built-in resolvers & metadata previews for **SoundCloud, Dailymotion, Pinterest, Bluesky, Twitch Clips, and public Facebook videos**, plus audio-merged Reddit + `vxreddit` fallback and X/Twitter syndication fallback.
+- **Browser Capture & File Tools Polish:** Fixed nested `<iframe>` 404s inside Capture Browser under `<base href>`, added live network resource & playback event capture, raised AES-256 encryption minimum password length to 6 characters, and refined compact file-action rows and copy icons.
 
 ## Development Commands
 

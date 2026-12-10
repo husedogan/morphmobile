@@ -46,8 +46,8 @@ export async function encryptFileToMorphLock(
   originalMime: string,
   password: string
 ): Promise<{name: string; blob: Blob}> {
-  if (!password || password.length < 4) {
-    throw new Error('Şifreleme parolası en az 4 karakter olmalıdır.');
+  if (!password || password.length < 6) {
+    throw new Error('Şifreleme parolası en az 6 karakter olmalıdır.');
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));

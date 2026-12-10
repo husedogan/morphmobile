@@ -652,6 +652,14 @@ async function startServer() {
         );
       };
 
+      const sanitizeTrimTime = (raw: unknown): string => {
+        const s = typeof raw === 'string' ? raw.trim() : '';
+        if (!s) return '';
+        return /^(?:\d{1,2}:)?\d{1,2}:\d{2}(?:\.\d{1,3})?$|^\d+(?:\.\d{1,3})?$/.test(s) ? s : '';
+      };
+      const reqTrimStart = sanitizeTrimTime(req.body?.trimStart);
+      const reqTrimEnd = sanitizeTrimTime(req.body?.trimEnd);
+
       const tryServerHlsMux = async (
         hlsUrl: string,
         filenameBase: string,
@@ -665,6 +673,13 @@ async function startServer() {
           return true;
         }
         const parsedAudio = explicitAudioUrl ? parseExternalHttpUrl(explicitAudioUrl, true) : null;
+        try {
+          await assertSafeUrl(parsedHls);
+          if (parsedAudio) await assertSafeUrl(parsedAudio);
+        } catch {
+          res.status(403).json({detail: 'Engellenen veya güvensiz akış adresi.'});
+          return true;
+        }
         const ffmpegOk = await hasSystemFfmpeg();
         if (!ffmpegOk) {
           res.status(422).json({
@@ -674,9 +689,10 @@ async function startServer() {
           return true;
         }
         const MAX_SERVER_HLS_BYTES = 150 * 1024 * 1024;
-        const cleanName = `${filenameBase.replace(/\.[^.]+$/, '') || 'morph-hls'}.mp4`;
-        res.setHeader('Content-Type', 'video/mp4');
-        res.setHeader('X-Morph-Filename', encodeURIComponent(cleanName));
+        const isAudioOutput = mode === 'audio';
+        const cleanBase = filenameBase.replace(/\.[^.]+$/, '') || 'morph-hls';
+        const cleanName = `${cleanBase}.${isAudioOutput ? 'mp3' : 'mp4'}`;
+        const outMime = isAudioOutput ? 'audio/mpeg' : 'video/mp4';
 
         const effRef = overrideReferer || mergedUpstreamHeaders.Referer || '';
         const effOrigin = mergedUpstreamHeaders.Origin || '';
@@ -692,68 +708,97 @@ async function startServer() {
           if (ffmpegHeaderLines.length > 0) {
             targetArgs.push('-headers', `${ffmpegHeaderLines.join('\r\n')}\r\n`);
           }
-          targetArgs.push('-protocol_whitelist', 'file,http,https,tcp,tls,crypto', '-i', inputUrl);
+          targetArgs.push(
+            '-protocol_whitelist',
+            'file,http,https,tcp,tls,crypto,httpproxy',
+            '-i',
+            inputUrl
+          );
         };
 
-        await new Promise<void>((resolveMux) => {
-          const args = ['-y', '-nostdin', '-loglevel', 'error'];
-          pushInputWithHeaders(args, parsedHls.toString());
-          if (parsedAudio) {
-            pushInputWithHeaders(args, parsedAudio.toString());
-            args.push('-map', '0:v:0', '-map', '1:a:0');
-          }
-          args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero');
-          if (useAdtsBsf) {
-            args.push('-bsf:a', 'aac_adtstoasc');
-          }
-          if (parsedAudio) {
-            args.push('-shortest');
-          }
-          args.push('-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov', 'pipe:1');
-          const child = spawn('ffmpeg', args, {stdio: ['ignore', 'pipe', 'pipe']});
-          let sentBytes = 0;
-          let stderrText = '';
-          const onAbort = () => {
-            child.kill('SIGKILL');
-          };
-          streamAbort.signal.addEventListener('abort', onAbort, {once: true});
+        const runFfmpegOnce = (applyAdtsBsf: boolean): Promise<{sentBytes: number; code: number | null; stderr: string}> =>
+          new Promise((resolveRun) => {
+            const args = ['-y', '-nostdin', '-loglevel', 'error'];
+            pushInputWithHeaders(args, parsedHls.toString());
+            if (parsedAudio && !isAudioOutput) {
+              pushInputWithHeaders(args, parsedAudio.toString());
+              args.push('-map', '0:v:0', '-map', '1:a:0');
+            }
+            if (reqTrimStart) args.push('-ss', reqTrimStart);
+            if (reqTrimEnd) args.push('-to', reqTrimEnd);
 
-          child.stdout.on('data', (chunk: Buffer) => {
-            sentBytes += chunk.length;
-            if (sentBytes > MAX_SERVER_HLS_BYTES) {
-              child.kill('SIGKILL');
-              if (!res.headersSent) {
-                res.status(422).json({detail: 'HLS akışı 150 MB sunucu sınırını aştı.'});
-              } else {
-                res.destroy();
-              }
-              return;
-            }
-            res.write(chunk);
-          });
-          child.stderr.on('data', (d: Buffer) => {
-            if (stderrText.length < 1024) stderrText += d.toString('utf8');
-          });
-          child.on('error', () => {
-            streamAbort.signal.removeEventListener('abort', onAbort);
-            if (!res.headersSent) res.status(422).json({detail: 'Sunucu ffmpeg akışı birleştiremedi.'});
-            else res.end();
-            resolveMux();
-          });
-          child.on('close', (code) => {
-            streamAbort.signal.removeEventListener('abort', onAbort);
-            if (code !== 0 && sentBytes === 0 && !res.headersSent) {
-              res.status(422).json({
-                detail: stderrText.trim()
-                  ? `HLS MP4 birleştirme başarısız: ${stderrText.trim()}`
-                  : 'HLS akışı sunucuda MP4 olarak birleştirilemedi.',
-              });
+            if (isAudioOutput) {
+              args.push('-vn', '-c:a', 'libmp3lame', '-q:a', '2', '-f', 'mp3', 'pipe:1');
             } else {
-              res.end();
+              args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero');
+              if (applyAdtsBsf) {
+                args.push('-bsf:a', 'aac_adtstoasc');
+              }
+              if (parsedAudio) {
+                args.push('-shortest');
+              }
+              args.push('-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov', 'pipe:1');
             }
-            resolveMux();
+
+            const child = spawn('ffmpeg', args, {stdio: ['ignore', 'pipe', 'pipe']});
+            let sentBytes = 0;
+            let stderrText = '';
+            let headersApplied = false;
+            const onAbort = () => {
+              child.kill('SIGKILL');
+            };
+            streamAbort.signal.addEventListener('abort', onAbort, {once: true});
+
+            child.stdout.on('data', (chunk: Buffer) => {
+              sentBytes += chunk.length;
+              if (sentBytes > MAX_SERVER_HLS_BYTES) {
+                child.kill('SIGKILL');
+                if (!res.headersSent) {
+                  res.status(422).json({detail: 'HLS akışı 150 MB sunucu sınırını aştı.'});
+                } else {
+                  res.destroy();
+                }
+                return;
+              }
+              if (!headersApplied && !res.headersSent) {
+                headersApplied = true;
+                res.setHeader('Content-Type', outMime);
+                res.setHeader('X-Morph-Filename', encodeURIComponent(cleanName));
+              }
+              res.write(chunk);
+            });
+            child.stderr.on('data', (d: Buffer) => {
+              if (stderrText.length < 1024) stderrText += d.toString('utf8');
+            });
+            child.on('error', () => {
+              streamAbort.signal.removeEventListener('abort', onAbort);
+              resolveRun({sentBytes, code: -1, stderr: stderrText || 'Sunucu ffmpeg akışı birleştiremedi.'});
+            });
+            child.on('close', (code) => {
+              streamAbort.signal.removeEventListener('abort', onAbort);
+              resolveRun({sentBytes, code, stderr: stderrText});
+            });
           });
-        });
+
+        let result = await runFfmpegOnce(useAdtsBsf && !isAudioOutput);
+        // Retry cleanly without ADTS bitstream filter for fMP4 HLS / non-ADTS audio / silent video streams
+        if (result.sentBytes === 0 && result.code !== 0 && useAdtsBsf && !isAudioOutput && !streamAbort.signal.aborted) {
+          result = await runFfmpegOnce(false);
+        }
+
+        if (streamAbort.signal.aborted) {
+          if (!res.writableEnded) res.end();
+          return true;
+        }
+        if (result.sentBytes === 0 && !res.headersSent) {
+          res.status(422).json({
+            detail: result.stderr.trim()
+              ? `HLS akış birleştirme başarısız: ${result.stderr.trim().slice(0, 260)}`
+              : 'HLS akışı sunucuda birleştirilemedi.',
+          });
+        } else if (!res.writableEnded) {
+          res.end();
+        }
         return true;
       };
 
@@ -1364,10 +1409,22 @@ async function startServer() {
         ((upstream.status === 403 || upstream.status === 503) && hasChallengeBody) ||
         (isCompactChallengeHtml && (hasChallengeTitle || hasChallengeBody));
 
+      // Compute safe absolute proxy origin so nested iframe URLs NEVER break under <base href="...">
+      const rawFwdProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      const safeProxyProto = rawFwdProto === 'https' ? 'https' : 'http';
+      const rawFwdHost = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000')
+        .split(',')[0]
+        .trim();
+      const safeProxyHost = /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(rawFwdHost) ? rawFwdHost : 'localhost:3000';
+      const proxyBaseUrl = `${safeProxyProto}://${safeProxyHost}/api/idm-proxy`;
+
       // Strip meta CSP / X-Frame-Options tags so player can render inside our isolated sandbox
       html = html.replace(/<meta[^>]+http-equiv\s*=\s*["']?(?:content-security-policy|x-frame-options)[^"']*["']?[^>]*>/gi, '');
 
-      // Rewrite static nested player iframes through /api/idm-proxy so nested video players are also spied on
+      // Rewrite static nested player iframes through absolute proxyBaseUrl so <base href> never 404s them
       html = html.replace(
         /(<iframe\b[^>]*?\b(?:src|data-src)\s*=\s*)(["'])([^"']+)\2/gi,
         (full, prefix, quote, rawSrc) => {
@@ -1377,7 +1434,7 @@ async function startServer() {
             decoded.startsWith('about:') ||
             decoded.startsWith('javascript:') ||
             decoded.startsWith('data:') ||
-            decoded.startsWith('/api/idm-proxy')
+            decoded.includes('/api/idm-proxy')
           ) {
             return full;
           }
@@ -1387,7 +1444,7 @@ async function startServer() {
           try {
             const abs = new URL(decoded.startsWith('//') ? `https:${decoded}` : decoded, finalUrl).toString();
             if (!/^https?:\/\//i.test(abs)) return full;
-            const proxied = `/api/idm-proxy?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(finalUrl)}&mode=${mode}`;
+            const proxied = `${proxyBaseUrl}?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(finalUrl)}&mode=${mode}`;
             return `${prefix}${quote}${proxied}${quote}`;
           } catch {
             return full;
@@ -1400,6 +1457,7 @@ async function startServer() {
       const safeUaJson = JSON.stringify(effUa).replace(/</g, '\\u003c');
       const safeHostJson = JSON.stringify(finalObj.hostname).replace(/</g, '\\u003c');
       const safeModeJson = JSON.stringify(mode);
+      const safeProxyBaseJson = JSON.stringify(proxyBaseUrl).replace(/</g, '\\u003c');
       const safeBaseHref = finalUrl.replace(/["<>]/g, '');
 
       const spyBootstrap = `<base href="${safeBaseHref}">
@@ -1409,6 +1467,7 @@ async function startServer() {
   var PAGE_UA=${safeUaJson};
   var PAGE_HOST=${safeHostJson};
   var PAGE_MODE=${safeModeJson};
+  var PROXY_BASE=${safeProxyBaseJson};
   try{
     var _ls=window.localStorage;
     void _ls.length;
@@ -1448,6 +1507,17 @@ async function startServer() {
   };
   var isTopProxied=(function(){try{return window.parent===window.top;}catch(e){return true;}})();
   if(isTopProxied){
+    try{
+      var _origOpen=window.open;
+      window.open=function(u){
+        var abs=resolveAbs(typeof u==='string'?u:'');
+        if(abs&&abs.indexOf('http')===0){
+          post({__morphIdm:1,type:'navigate',url:unwrapSearchRedirect(abs)});
+          return null;
+        }
+        return _origOpen?_origOpen.apply(this,arguments):null;
+      };
+    }catch(_oe){}
     document.addEventListener('click',function(ev){
       try{
         if(ev.defaultPrevented)return;
@@ -1489,9 +1559,9 @@ async function startServer() {
   }
   var report=function(rawUrl,kind,ext,srcTag){
     var abs=resolveAbs(rawUrl);
-    if(!abs||abs.indexOf('http')!==0)return;
+    if(!abs||abs.indexOf('http')!==0||abs.indexOf('/api/idm-proxy')!==-1)return;
     var low=abs.split('?')[0].toLowerCase();
-    if(/\\.(ts|m4s|key|js|css|woff2?|ttf|svg|ico|vtt|srt)$/.test(low))return;
+    if(/\\.(ts|m4s|key|js|css|woff2?|ttf|svg|ico|vtt|srt|png|jpe?g|gif|webp)$/.test(low))return;
     if(sent[abs])return;
     sent[abs]=1;
     var isHls=(ext==='M3U8')||/\\.m3u8([?#&]|$)|\\/hls2?\\/|master\\.txt|chunklist/i.test(abs);
@@ -1558,26 +1628,63 @@ async function startServer() {
     });
     return origSend.apply(this,arguments);
   };
+  var captureMediaEl=function(el,tag){
+    try{
+      if(!el)return;
+      var s=el.currentSrc||el.src||(el.getAttribute&&(el.getAttribute('src')||el.getAttribute('data-src')));
+      if(s)inspectUrl(s,el.tagName==='AUDIO'?'audio/mpeg':'video/mp4',tag||'Canlı-DOM');
+    }catch(x){}
+  };
+  ['play','loadedmetadata','loadeddata'].forEach(function(evName){
+    document.addEventListener(evName,function(ev){captureMediaEl(ev.target,'Canlı-Oynat');},true);
+  });
+  var perfCursor=0;
+  var scanPerf=function(){
+    try{
+      if(!window.performance||!performance.getEntriesByType)return;
+      var entries=performance.getEntriesByType('resource');
+      for(var i=perfCursor;i<entries.length;i++){
+        var name=entries[i]&&entries[i].name;
+        if(name)inspectUrl(name,'','Canlı-Ağ');
+      }
+      perfCursor=entries.length;
+    }catch(x){}
+  };
+  var scannedScripts=false;
+  var scanInlineScripts=function(){
+    if(scannedScripts)return;
+    scannedScripts=true;
+    try{
+      var re=/https?:\\/\\/[^"'\\s<>\\\\]+?\\.(?:m3u8|mpd|mp4|webm|mp3|m4a)(?:\\?[^"'\\s<>\\\\]*)?/gi;
+      document.querySelectorAll('script:not([src])').forEach(function(sc){
+        var txt=sc.textContent||'';
+        if(!txt||txt.indexOf('__morphIdm')!==-1||txt.length>400000)return;
+        var norm=txt.replace(/\\\\\\//g,'/').replace(/\\\\u002F/gi,'/');
+        var ms=norm.match(re);
+        if(ms){for(var k=0;k<ms.length&&k<12;k++)inspectUrl(ms[k],'','Canlı-JS');}
+      });
+    }catch(x){}
+  };
   var scanDom=function(){
     try{
       document.querySelectorAll('video,audio,source').forEach(function(el){
-        var s=el.currentSrc||el.src||el.getAttribute('src')||el.getAttribute('data-src');
-        if(s)inspectUrl(s,el.tagName==='AUDIO'?'audio/mpeg':'video/mp4','Canlı-DOM');
+        captureMediaEl(el,'Canlı-DOM');
       });
       document.querySelectorAll('iframe').forEach(function(fr){
         if(fr.dataset&&fr.dataset.morphProxied)return;
         var s=fr.getAttribute('src')||fr.getAttribute('data-src');
-        if(!s||s.indexOf('/api/idm-proxy')===0||s.indexOf('about:')===0||s.indexOf('javascript:')===0)return;
+        if(!s||s.indexOf('/api/idm-proxy')!==-1||s.indexOf('about:')===0||s.indexOf('javascript:')===0)return;
         if(/doubleclick|googlesyndication|recaptcha|hcaptcha|turnstile|cloudflare/i.test(s))return;
         var abs=resolveAbs(s);
         if(abs&&abs.indexOf('http')===0){
           fr.dataset.morphProxied='1';
-          fr.src='/api/idm-proxy?url='+encodeURIComponent(abs)+'&ref='+encodeURIComponent(PAGE_URL)+'&mode='+PAGE_MODE;
+          fr.src=PROXY_BASE+'?url='+encodeURIComponent(abs)+'&ref='+encodeURIComponent(PAGE_URL)+'&mode='+PAGE_MODE;
         }
       });
+      scanPerf();
     }catch(x){}
   };
-  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',scanDom);}else{scanDom();}
+  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){scanDom();scanInlineScripts();});}else{scanDom();scanInlineScripts();}
   setInterval(scanDom,900);
 })();</script>`;
 
@@ -1750,6 +1857,36 @@ async function startServer() {
           for (const v of variants) {
             if ((labelCounts.get(v.label) || 0) > 1 && v.bandwidth) {
               v.label = `${v.label} · ${(v.bandwidth / 1_000_000).toFixed(1)} Mbps`;
+            }
+          }
+          // Probe top variant playlist for real duration & estimated total size when master playlist has no #EXTINF
+          if (durationSec === 0 && variants.length > 0) {
+            try {
+              const topVariantUrl = parseExternalHttpUrl(variants[0].url, true);
+              if (topVariantUrl) {
+                const subRes = await safeFetch(topVariantUrl.toString(), {
+                  method: 'GET',
+                  headers: hdrs,
+                  signal: AbortSignal.timeout(5_500),
+                });
+                if (subRes.ok) {
+                  const subText = await readTextWithLimit(subRes, 256_000);
+                  for (const subRaw of subText.split(/\r?\n/)) {
+                    const subLine = subRaw.trim();
+                    if (subLine.startsWith('#EXTINF:')) {
+                      const sec = parseFloat(subLine.slice(8).split(',')[0]);
+                      if (Number.isFinite(sec) && sec > 0) durationSec += sec;
+                    }
+                  }
+                  if (durationSec > 0 && variants[0].bandwidth && variants[0].bandwidth > 0) {
+                    sizeBytes = Math.round((variants[0].bandwidth * durationSec) / 8);
+                  }
+                } else {
+                  await subRes.body?.cancel().catch(() => {});
+                }
+              }
+            } catch {
+              // Variant duration probe is best-effort
             }
           }
         }

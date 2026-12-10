@@ -2,7 +2,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.57--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.59--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
 [![Derleme Durumu](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
@@ -43,10 +43,10 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.57` (Beta) Yenilikleri
+## `v1.3.59` (Beta) Yenilikleri
 
-- **Çoklu Katman Video, Geçişler, Chroma Key & Canlı Ses DSP:** Responsive düzen, `V1–V5` / `A1–A6` ses yönlendirmesi, geçiş alt-kare (underlay) katmanı, canlı Chroma Key önizlemesi + FFmpeg dışa aktarım uyumu, canlı Web Audio API DSP (`liveAudioDsp.ts`) ve Android/çevrimdışı Otomatik Altyazı hata yönetimi eklendi.
-- **Derleme, i18n & Önbellek İyileştirmeleri:** Eksik `LinkDownloadTitle` / `CustomizeWheel` i18n anahtarları, `clearAudioClipBlobs` / `clearProxyCache` temizleyicileri, `vite.config.ts` `import.meta.dirname` geçişi ve büyük referans JPG'lerin PWA precache dışına alınması tamamlandı.
+- **İndirme Motoru, HLS/MP3 Birleştirici & Sosyal Çözücüler:** Sunucu FFmpeg HLS protokol izni hatası giderildi; ses modunda gerçek MP3 çıktısı, kesme desteği, otomatik `aac_adtstoasc` yedeği ve Master HLS gerçek süre/boyut ölçümü eklendi. **SoundCloud, Dailymotion, Pinterest, Bluesky, Twitch Klipleri ve herkese açık Facebook videoları** için yerleşik çözücüler ile Reddit sesli indirme + `vxreddit` yedeği ve X/Twitter syndication yedeği eklendi.
+- **Tarayıcı Yakala & Dosya Araçları:** `<base href>` altındaki iç içe `<iframe>` 404 hatası giderildi, canlı ağ/oynatma medya yakalama güçlendirildi; AES-256 şifrelemede minimum parola uzunluğu 6 karaktere çıkarıldı ve dosya işlem butonları ile kopyala simgesi sadeleştirildi.
 
 ## Geliştirme Komutları
 

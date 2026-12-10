@@ -151,133 +151,179 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5 pb-[calc(var(--morph-safe-bottom)+1.25rem)] sm:pb-5">
           {/* 1. Quick Actions */}
-          <div>
-            <p className="mb-2.5 text-xs font-semibold text-[var(--muted)]">{t('QuickActionsGroup', lang)}</p>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {activeFile && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onPreviewFile(activeFile);
-                  }}
-                  className="flex min-h-[48px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-left text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-                >
-                  <ExternalLink className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                  <span className="truncate">{t('OpenFile', lang)}</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
+          {(() => {
+            type ActionBtn = {
+              id: string;
+              label: string;
+              icon: React.ComponentType<{className?: string}>;
+              onClick: () => void;
+            };
+            const quickActions: ActionBtn[] = [
+              ...(activeFile
+                ? [
+                    {
+                      id: 'open',
+                      label: t('OpenFile', lang),
+                      icon: ExternalLink,
+                      onClick: () => {
+                        onClose();
+                        onPreviewFile(activeFile);
+                      },
+                    },
+                  ]
+                : []),
+              {
+                id: 'share',
+                label: t('Share', lang),
+                icon: Share2,
+                onClick: () => {
                   onClose();
                   onShareSources();
-                }}
-                className="flex min-h-[48px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-left text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-              >
-                <Share2 className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                <span className="truncate">{t('Share', lang)}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
+                },
+              },
+              {
+                id: 'save',
+                label: t('SaveAllSourcesBtn', lang),
+                icon: Download,
+                onClick: () => {
                   onClose();
                   onSaveSources();
-                }}
-                className="flex min-h-[48px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-left text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-              >
-                <Download className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                <span className="truncate">{t('SaveAllSourcesBtn', lang)}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
+                },
+              },
+              {
+                id: 'rename',
+                label: t('ToolBatchRename', lang),
+                icon: PenLine,
+                onClick: () => {
                   onClose();
                   onOpenBatchRename();
-                }}
-                className="flex min-h-[48px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-left text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-              >
-                <PenLine className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                <span className="truncate">{t('ToolBatchRename', lang)}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
+                },
+              },
+              {
+                id: 'zip',
+                label: t('WheelZip', lang),
+                icon: FileArchive,
+                onClick: () => {
                   onClose();
                   onCreateZip();
-                }}
-                className="flex min-h-[48px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-left text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-              >
-                <FileArchive className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                <span className="truncate">{t('WheelZip', lang)}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
+                },
+              },
+              {
+                id: 'hash',
+                label: lang === 'tr' ? 'SHA-256 Raporu' : 'SHA-256 Report',
+                icon: FileCheck2,
+                onClick: () => {
                   onClose();
                   onOpenHashReport();
-                }}
-                className="flex min-h-[48px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-left text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-              >
-                <FileCheck2 className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                <span className="truncate">{lang === 'tr' ? 'SHA-256 Raporu' : 'SHA-256 Report'}</span>
-              </button>
-            </div>
-          </div>
+                },
+              },
+            ];
 
-          {/* 2. Queue Sort & Reorder (when 2+ files selected) */}
-          {files.length > 1 && (
-            <div>
-              <p className="mb-2.5 text-xs font-semibold text-[var(--muted)]">{t('SortOrderGroup', lang)}</p>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => onSortQueue('reverse')}
-                  className="flex min-h-[44px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-                >
-                  <ArrowUpDown className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                  <span className="truncate">{t('ReverseOrderBtn', lang)}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSortQueue('az')}
-                  className="flex min-h-[44px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-                >
-                  <ArrowDownAZ className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                  <span className="truncate">{t('SortAZ', lang)}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSortQueue('sizeAsc')}
-                  className="flex min-h-[44px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-                >
-                  <ArrowUpNarrowWide className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                  <span className="truncate">{t('SortSizeAsc', lang)}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSortQueue('sizeDesc')}
-                  className="flex min-h-[44px] items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-                >
-                  <ArrowDownWideNarrow className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                  <span className="truncate">{t('SortSizeDesc', lang)}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onAutoNumberQueue}
-                  className="col-span-2 flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-                >
-                  <Hash className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                  <span className="truncate">{t('ApplyRenameToQueue', lang)}</span>
-                </button>
-              </div>
-            </div>
-          )}
+            const sortActions: ActionBtn[] = [
+              {
+                id: 'reverse',
+                label: t('ReverseOrderBtn', lang),
+                icon: ArrowUpDown,
+                onClick: () => onSortQueue('reverse'),
+              },
+              {
+                id: 'az',
+                label: t('SortAZ', lang),
+                icon: ArrowDownAZ,
+                onClick: () => onSortQueue('az'),
+              },
+              {
+                id: 'sizeAsc',
+                label: t('SortSizeAsc', lang),
+                icon: ArrowUpNarrowWide,
+                onClick: () => onSortQueue('sizeAsc'),
+              },
+              {
+                id: 'sizeDesc',
+                label: t('SortSizeDesc', lang),
+                icon: ArrowDownWideNarrow,
+                onClick: () => onSortQueue('sizeDesc'),
+              },
+              {
+                id: 'autoNumber',
+                label: t('ApplyRenameToQueue', lang),
+                icon: Hash,
+                onClick: onAutoNumberQueue,
+              },
+            ];
+
+            const markFullRow = (items: ActionBtn[]): boolean[] => {
+              const full = items.map((item) => item.label.length > 16);
+              let runStart = -1;
+              for (let i = 0; i <= full.length; i++) {
+                const isShort = i < full.length && !full[i];
+                if (isShort && runStart === -1) {
+                  runStart = i;
+                } else if (!isShort && runStart !== -1) {
+                  const runLen = i - runStart;
+                  if (runLen % 2 === 1) {
+                    full[i - 1] = true;
+                  }
+                  runStart = -1;
+                }
+              }
+              return full;
+            };
+
+            const quickFull = markFullRow(quickActions);
+            const sortFull = markFullRow(sortActions);
+
+            return (
+              <>
+                <div>
+                  <p className="mb-2.5 text-xs font-semibold text-[var(--muted)]">
+                    {t('QuickActionsGroup', lang)}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {quickActions.map((act, idx) => {
+                      const Icon = act.icon;
+                      return (
+                        <button
+                          key={act.id}
+                          type="button"
+                          onClick={act.onClick}
+                          className={`${quickFull[idx] ? 'col-span-2' : ''} flex min-h-[48px] items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2 text-left text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]`}
+                        >
+                          <Icon className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                          <span className="break-normal leading-snug">{act.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Queue Sort & Reorder (when 2+ files selected) */}
+                {files.length > 1 && (
+                  <div>
+                    <p className="mb-2.5 text-xs font-semibold text-[var(--muted)]">
+                      {t('SortOrderGroup', lang)}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {sortActions.map((act, idx) => {
+                        const Icon = act.icon;
+                        return (
+                          <button
+                            key={act.id}
+                            type="button"
+                            onClick={act.onClick}
+                            className={`${sortFull[idx] ? 'col-span-2' : ''} flex min-h-[44px] items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2 text-left text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]`}
+                          >
+                            <Icon className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                            <span className="break-normal leading-snug">{act.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           {/* 3. Live Cryptographic & Metadata Inspector */}
           <div>
