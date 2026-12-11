@@ -83,17 +83,48 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
     const f = e.target.files?.[0];
     e.target.value = '';
     if (!f) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-      onChange({
-        mode: 'image',
-        imagePreset: 'custom',
-        imageDataUrl: dataUrl,
-      });
+    const objectUrl = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxSide = 512;
+        const w = img.naturalWidth || 256;
+        const h = img.naturalHeight || 256;
+        const scale = Math.min(1, maxSide / Math.max(w, h));
+        const cw = Math.max(1, Math.round(w * scale));
+        const ch = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, cw, ch);
+          ctx.drawImage(img, 0, 0, cw, ch);
+          let dataUrl = canvas.toDataURL('image/png');
+          if (dataUrl.length > 360_000) {
+            dataUrl = canvas.toDataURL('image/webp', 0.84);
+          }
+          if (dataUrl.length > 360_000) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+          }
+          if (dataUrl) {
+            onChange({
+              mode: 'image',
+              imagePreset: 'custom',
+              imageDataUrl: dataUrl,
+            });
+          }
+        }
+        canvas.width = 0;
+        canvas.height = 0;
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
     };
-    reader.readAsDataURL(f);
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+    img.src = objectUrl;
   };
 
   const applyMorphLogo = () => {
@@ -242,6 +273,7 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
                   <select
                     value={watermark.fontFamily}
                     onChange={(e) => onChange({fontFamily: e.target.value})}
+                    aria-label={tr('Filigran yazı tipi', 'Watermark font family')}
                     className="min-h-[38px] min-w-0 max-w-[136px] appearance-none rounded-lg border border-[var(--line)] bg-[var(--inset)] pl-2 pr-7 text-[11px] font-bold text-[var(--ink)] outline-none focus:border-[#FB923C]"
                   >
                     {WATERMARK_FONTS.map((f) => (
@@ -256,20 +288,34 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
-                  {WATERMARK_COLORS.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() => onChange({textColor: hex})}
-                      style={{backgroundColor: hex}}
-                      aria-label={hex}
-                      className={`h-[var(--ve-swatch-size,32px)] w-[var(--ve-swatch-size,32px)] rounded-full border-2 transition-transform ${
-                        watermark.textColor === hex
-                          ? 'scale-110 border-[#FB923C]'
-                          : 'border-white/25'
-                      }`}
-                    />
-                  ))}
+                  {WATERMARK_COLORS.map((hex) => {
+                    const colorNames: Record<string, [string, string]> = {
+                      '#FFFFFF': ['Beyaz', 'White'],
+                      '#000000': ['Siyah', 'Black'],
+                      '#FDE047': ['Sarı', 'Yellow'],
+                      '#FB923C': ['Turuncu', 'Orange'],
+                      '#38BDF8': ['Açık Mavi', 'Sky Blue'],
+                      '#F472B6': ['Pembe', 'Pink'],
+                      '#34D399': ['Yeşil', 'Green'],
+                    };
+                    const namePair = colorNames[hex.toUpperCase()];
+                    const colorLabel = namePair ? tr(namePair[0], namePair[1]) : hex;
+                    return (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => onChange({textColor: hex})}
+                        style={{backgroundColor: hex}}
+                        aria-label={`${tr('Filigran rengi', 'Watermark color')}: ${colorLabel}`}
+                        aria-pressed={watermark.textColor === hex}
+                        className={`h-[var(--ve-swatch-size,32px)] w-[var(--ve-swatch-size,32px)] rounded-full border-2 transition-transform ${
+                          watermark.textColor === hex
+                            ? 'scale-110 border-[#FB923C]'
+                            : 'border-white/25'
+                        }`}
+                      />
+                    );
+                  })}
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -432,6 +478,7 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
                   max={100}
                   step={5}
                   value={watermark.opacity}
+                  aria-label={tr('Filigran opaklığı', 'Watermark opacity')}
                   onChange={(e) => onChange({opacity: Number(e.target.value)})}
                   style={{'--nle-pct': `${((watermark.opacity - 10) / 90) * 100}%`} as React.CSSProperties}
                   className="morph-nle-range"
@@ -451,6 +498,7 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
                   max={220}
                   step={5}
                   value={Math.round(watermark.scale * 100)}
+                  aria-label={tr('Filigran boyutu', 'Watermark scale')}
                   onChange={(e) => onChange({scale: Number((Number(e.target.value) / 100).toFixed(2))})}
                   style={{'--nle-pct': `${((Math.round(watermark.scale * 100) - 35) / 185) * 100}%`} as React.CSSProperties}
                   className="morph-nle-range"
@@ -468,6 +516,7 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
                   max={45}
                   step={1}
                   value={watermark.rotation}
+                  aria-label={tr('Filigran açısı', 'Watermark rotation')}
                   onChange={(e) => onChange({rotation: Number(e.target.value)})}
                   style={{'--nle-pct': `${((watermark.rotation + 45) / 90) * 100}%`} as React.CSSProperties}
                   className="morph-nle-range"
@@ -532,6 +581,7 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
                     max={Math.max(0.5, totalTimelineDur - 0.3)}
                     step={0.1}
                     value={Math.min(watermark.startSec, Math.max(0, totalTimelineDur - 0.3))}
+                    aria-label={tr('Filigran başlangıç zamanı', 'Watermark start time')}
                     onChange={(e) => {
                       const nextStart = Number(e.target.value);
                       onChange({
@@ -558,6 +608,7 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
                     max={Math.max(0.5, totalTimelineDur)}
                     step={0.1}
                     value={Math.min(totalTimelineDur, Math.max(watermark.startSec + 0.3, watermark.endSec))}
+                    aria-label={tr('Filigran bitiş zamanı', 'Watermark end time')}
                     onChange={(e) => onChange({endSec: Number(e.target.value)})}
                     style={{
                       '--nle-pct': `${(() => {

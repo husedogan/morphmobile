@@ -1,5 +1,26 @@
 # Sürüm Geçmişi
 
+## [1.3.61] — Beta
+- **İşlevsel Hata Düzeltmeleri (`server.ts`, `VideoEditor.tsx`, `PreviewMonitor.tsx`, `autoCaptionEngine.ts`, `CropEditor.tsx`, `WatermarkPanel.tsx`, `projectStorage.ts`, `LibraryScreen.tsx`, `SettingsScreen.tsx`, `SettingsProTab.tsx`):**
+  - Web QR tarayıcısında kamera erişimini engelleyen `Permissions-Policy: camera=()` başlığı `camera=(self)` olarak düzeltildi.
+  - Video Düzenleyici özel saat `rAF` döngüsünde `setPlayhead` güncelleyici içine sızan yan etkiler `playheadRef` ile dışarı taşındı.
+  - SRT/VTT altyazı dışa aktarımı `saveOrDownloadBlob` köprüsüne geçirilerek Android/Capacitor uyumu sağlandı ve hata bildirimi eklendi.
+  - PNG kare dizisi dışa aktarımı ayrı gizli `<video>` elemanı kullanacak şekilde yeniden yazıldı; canlı oynatmayı duraklatır, aktif klip kırpma aralığını ve filtre/döndürme/çevirme efektlerini uygular.
+  - `CropEditor` kenar çubuklarına dokunmatik sürükleme desteği (serbest ve oran kilitli) eklendi.
+  - Normal Ayarlar sekmelerine sızan 8 deneysel anahtar (`expSettingsSearch`, `expDlSmartDetect`, `expDlErrorAdvisor`, `expArmadillo*`, `expVideoMobile*`) yalnızca Deneysel sekmesine taşındı.
+  - Filigran özel logosu `localStorage` taşmasını önlemek için `<canvas>` üzerinden maks. 512 px olarak ölçeklendirildi.
+  - `duplicateNleProjectIdb` oturum `blob:` URL kaydını kirletmeden doğrudan IndexedDB içinde kopyalama yapacak şekilde düzeltildi.
+  - Ayrılmış sesli kliplerin `audioDetached` sessize alma kuralı tüm geçişlerde ve canlı oynatmada tutarlı hale getirildi; önizleme ses mini çubuklarında `audioClipTimelineDuration` kullanıldı.
+  - Kitaplıkta silinen klasör etiketleri temizlendi ve toplu ZIP bildiriminde gerçek eklenen/atlanan dosya sayısı gösterildi.
+- **Tasarım, Onay Diyalogları & Erişilebilirlik (`ResultView.tsx`, `StudioScreen.tsx`, `ProjectsModal.tsx`, `StudioDock.tsx`, `AutoCaptionPanel.tsx`, `MultiTrackTimeline.tsx`, `AudioProStudio.tsx`, `PdfAndArchiveProModal.tsx`, `focusTrap.ts` vb.):**
+  - Kenarlıksız aksiyon butonlarına tutarlı kenarlık eklendi (düğme boyutlarına dokunulmadı), yatay kırpan şeritler `flex-wrap` düzenine geçirildi ve `StudioScreen` ölü prop'ları temizlendi.
+  - Kitaplık 7+ gün temizliği, İndirme geçmişi/kuyruğu temizliği ve Video Projesi silme işlemlerine onay diyaloğu eklendi.
+  - Tüm `<input type="range">` kaydırıcılarına `aria-label`, modal pencerelere `useModalFocusTrap` + `aria-label`, zaman çizelgesi kliplerine ve önizleme mini çubuğuna klavye erişilebilirliği eklendi.
+- **Performans & Paket Boyutu (`App.tsx`, `VideoEditor.tsx`, `PreviewMonitor.tsx`, `src/assets/images/`):**
+  - Video Düzenleyici dosya değişimi/kapanışında `clearAudioClipBlobs()` ve `clearProxyCache()` çağrısı eklendi.
+  - `ChromaKeyCanvasOverlay` `rAF` döngüsü ve `applyLiveAudioDsp` 60fps `playhead` bağımlılıklarından ayrıştırıldı.
+  - Ağır ekranlar ve modallar `React.lazy` + `Suspense` ile bölündü, büyük referans JPG dosyaları ~2 MB'tan 87 KB'a optimize edildi.
+
 ## [1.3.59] — Beta
 - **İndirme Motoru, HLS/Ses Birleştirici & Sosyal Medya Çözücüleri (`server.ts`, `mediaUrlResolver.ts`, `linkMetadata.ts`):**
   - Sunucu FFmpeg HLS/ses birleştirme hattında `httpproxy` protokol izni, `audio` modunda gerçek MP3 çıktısı, başlangıç/bitiş kesme (`-ss`/`-to`), başlık erteleme ve `aac_adtstoasc` uyumsuz akışlarda otomatik yedek deneme eklendi.

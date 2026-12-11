@@ -348,15 +348,19 @@ export function loadLibraryItemTags(): Record<string, string> {
   }
 }
 
-export function setLibraryItemFolder(itemId: string, folderId: string | null): Record<string, string> {
-  const map = loadLibraryItemTags();
-  if (folderId) map[itemId] = folderId;
-  else delete map[itemId];
+export function saveLibraryItemTags(map: Record<string, string>): void {
   try {
     localStorage.setItem(LIB_TAGS_KEY, JSON.stringify(map));
   } catch {
     // ignore
   }
+}
+
+export function setLibraryItemFolder(itemId: string, folderId: string | null): Record<string, string> {
+  const map = loadLibraryItemTags();
+  if (folderId) map[itemId] = folderId;
+  else delete map[itemId];
+  saveLibraryItemTags(map);
   return map;
 }
 

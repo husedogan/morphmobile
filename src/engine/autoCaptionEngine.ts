@@ -453,37 +453,25 @@ export function exportTextClipsToSrt(textClips: TimelineTextClip[]): string {
     .join('\n\n');
 }
 
-export function downloadSrtFile(textClips: TimelineTextClip[], baseFileName: string): boolean {
+export async function downloadSrtFile(textClips: TimelineTextClip[], baseFileName: string): Promise<boolean> {
   const content = exportTextClipsToSrt(textClips);
   if (!content.trim()) return false;
   const cleanBase = baseFileName.replace(/\.[^/.]+$/, '') || 'morph-subtitles';
   const blob = new Blob([content], {type: 'text/plain;charset=utf-8'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${cleanBase}.srt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  const {saveOrDownloadBlob} = await import('./nativeBridge');
+  await saveOrDownloadBlob(blob, `${cleanBase}.srt`);
   return true;
 }
 
-export function downloadVttFile(textClips: TimelineTextClip[], baseFileName: string): boolean {
+export async function downloadVttFile(textClips: TimelineTextClip[], baseFileName: string): Promise<boolean> {
   const srt = exportTextClipsToSrt(textClips);
   if (!srt.trim()) return false;
   const vttBody = srt.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
   const content = `WEBVTT\n\n${vttBody}`;
   const cleanBase = baseFileName.replace(/\.[^/.]+$/, '') || 'morph-subtitles';
   const blob = new Blob([content], {type: 'text/vtt;charset=utf-8'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${cleanBase}.vtt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  const {saveOrDownloadBlob} = await import('./nativeBridge');
+  await saveOrDownloadBlob(blob, `${cleanBase}.vtt`);
   return true;
 }
 

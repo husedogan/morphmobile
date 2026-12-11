@@ -319,7 +319,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
 
           {/* Category Filter + Search */}
           <div className="space-y-2.5">
-            <div className="flex flex-wrap gap-1.5">
+            <div className="grid grid-cols-4 gap-1.5">
               {(
                 [
                   ['all', t('CatAll', lang)],
@@ -334,7 +334,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                     key={cid}
                     type="button"
                     onClick={() => setCategory(cid)}
-                    className={`min-h-[40px] rounded-xl border px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    className={`flex min-h-[42px] min-w-0 items-center justify-center rounded-xl border px-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap break-normal [hyphens:none] sm:px-2.5 sm:text-xs ${
                       active
                         ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--ink)]'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'

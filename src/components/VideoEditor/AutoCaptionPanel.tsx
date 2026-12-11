@@ -163,7 +163,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
           type="button"
           disabled={isGenerating || isTranslating}
           onClick={onGenerate}
-          className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#F43F5E] px-3 text-xs font-extrabold text-white shadow-[0_4px_16px_rgba(244,63,94,0.28)] transition-colors hover:bg-[#E11D48] disabled:cursor-not-allowed disabled:opacity-60"
+          className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-[#F43F5E] px-3 text-xs font-extrabold text-white shadow-[0_4px_16px_rgba(244,63,94,0.28)] transition-colors hover:bg-[#E11D48] disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isGenerating ? (
             <>

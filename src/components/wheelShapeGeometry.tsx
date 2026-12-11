@@ -333,7 +333,7 @@ export const WheelPolygonBorder: React.FC<{
   if (!isPolygonOuterShape(shape) || width <= 0.1) return null;
   const geom = getWheelOuterShapeGeometry(shape);
   const points = geom.polygonPoints ?? '50,3 94,25 86,77 50,98 14,77 6,25';
-  const sw = Math.max(1.5, width * 1.9);
+  const sw = Math.max(1.15, width * 1.35);
 
   return (
     <svg
@@ -344,6 +344,7 @@ export const WheelPolygonBorder: React.FC<{
     >
       <polygon
         points={points}
+        transform="translate(50 50) scale(0.976) translate(-50 -50)"
         fill="none"
         stroke={color}
         strokeWidth={sw}

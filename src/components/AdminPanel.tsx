@@ -332,6 +332,8 @@ function validateImportedPrefsPatch(raw: unknown): Partial<Prefs> | null {
     'expArmadilloHideOnPlay',
     'expVideoMobileGridInHeader',
     'expVideoMobileMuteInTransport',
+    'expTimelineAudioLayoutEnabled',
+    'expTimelineWaveformStyleEnabled',
     'expVideoExtraTimecodes',
     'expWheelCenterHoldCustomize',
     'expTouchTooltips',
@@ -1990,6 +1992,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <section
           role="alertdialog"
           aria-modal="false"
+          aria-label={confirmPrompt.title}
           className="rounded-2xl p-3.5"
           style={{
             backgroundColor: activeTheme.card,
@@ -2328,6 +2331,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </div>
                       <input
                         type="range"
+                        aria-label={sl.label}
                         min={sl.min}
                         max={sl.max}
                         step={sl.step}
@@ -2678,6 +2682,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </div>
                       <input
                         type="range"
+                        aria-label={tr('Metin Ölçeği', 'Font Scale')}
                         min={85}
                         max={120}
                         step={1}
@@ -2706,6 +2711,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </div>
                       <input
                         type="range"
+                        aria-label={tr('Harf Aralığı', 'Tracking')}
                         min={-0.02}
                         max={0.08}
                         step={0.01}
@@ -2734,6 +2740,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </div>
                       <input
                         type="range"
+                        aria-label={tr('Ton Kaydırma', 'Hue Shift')}
                         min={0}
                         max={360}
                         step={5}

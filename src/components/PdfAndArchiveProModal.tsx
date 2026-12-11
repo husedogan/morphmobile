@@ -38,6 +38,7 @@ import {Lang} from '../data/i18n';
 import {PickedFile, formatBytes} from '../data/models';
 import {ensurePdfWorker} from '../engine/pdfOps';
 import {PdfCanvasViewer, PdfReaderModal} from './PdfCanvasViewer';
+import {useModalFocusTrap} from '../utils/focusTrap';
 import {
   MorphPipeline,
   PipelineStep,
@@ -1078,12 +1079,18 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     }
   };
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocusTrap(dialogRef, open);
+
   if (!open) return null;
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
+      aria-label={isTr ? 'PDF ve Arşiv Stüdyosu' : 'PDF and Archive Studio'}
+      tabIndex={-1}
       className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 px-safe sm:p-5 backdrop-blur-sm"
       onClick={onClose}
     >

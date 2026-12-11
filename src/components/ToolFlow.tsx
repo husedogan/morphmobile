@@ -1086,6 +1086,32 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           expArmadilloHideOnPlay={prefs?.expArmadilloHideOnPlay !== false}
           expVideoMobileGridInHeader={prefs?.expVideoMobileGridInHeader !== false}
           expVideoMobileMuteInTransport={prefs?.expVideoMobileMuteInTransport !== false}
+          expTimelineAudioLayoutEnabled={!simpleMode && Boolean(prefs?.expTimelineAudioLayoutEnabled)}
+          expTimelineAudioLayoutMode={prefs?.expTimelineAudioLayoutMode ?? 'paired'}
+          onChangeTimelineAudioLayoutMode={
+            onChangePrefs
+              ? (mode) =>
+                  onChangePrefs((prev) => ({
+                    ...prev,
+                    expTimelineAudioLayoutEnabled: true,
+                    expTimelineAudioLayoutMode: mode,
+                  }))
+              : undefined
+          }
+          expTimelineWaveformStyleEnabled={
+            !simpleMode && Boolean(prefs?.expTimelineWaveformStyleEnabled)
+          }
+          expTimelineWaveformStyle={prefs?.expTimelineWaveformStyle ?? 'mountain'}
+          onChangeTimelineWaveformStyle={
+            onChangePrefs
+              ? (style) =>
+                  onChangePrefs((prev) => ({
+                    ...prev,
+                    expTimelineWaveformStyleEnabled: true,
+                    expTimelineWaveformStyle: style,
+                  }))
+              : undefined
+          }
           expVideoExtraTimecodes={!simpleMode && Boolean(prefs?.expVideoExtraTimecodes)}
           expAltLauncher={!simpleMode && Boolean(prefs?.expAltLauncher) && prefs?.expAltLauncherForVideo !== false}
           expAltLauncherStyle={prefs?.expAltLauncherStyle ?? 'cascade_sheet'}
@@ -1890,6 +1916,7 @@ const SliderField: React.FC<{
       </div>
       <input
         type="range"
+        aria-label={label}
         min={min}
         max={max}
         step={step}
@@ -4168,6 +4195,7 @@ const LocalToolConfig: React.FC<{
               </div>
               <input
                 type="range"
+                aria-label={isTr ? `Hücre #${selectedCollageCell + 1} Yakınlaştır` : `Cell #${selectedCollageCell + 1} Zoom`}
                 min={100}
                 max={300}
                 value={Math.round(currentCellTf.zoom * 100)}

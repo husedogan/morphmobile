@@ -484,6 +484,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
           </div>
           <input
             type="range"
+            aria-label={isTr ? 'Fırça Boyutu' : 'Brush Size'}
             min={0.015}
             max={0.06}
             step={0.005}
@@ -515,6 +516,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
               </div>
               <input
                 type="range"
+                aria-label={ctrl.label}
                 min={ctrl.min}
                 max={ctrl.max}
                 step={ctrl.step}

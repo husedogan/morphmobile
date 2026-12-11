@@ -313,6 +313,7 @@ export const SettingsDownloadsExtra: React.FC<{
   const isTr = lang === 'tr';
   const [historyCount, setHistoryCount] = useState(() => loadDownloadHistory().length);
   const [queueCount, setQueueCount] = useState(() => loadDownloadQueue().length);
+  const [confirmClearTarget, setConfirmClearTarget] = useState<'history' | 'queue' | null>(null);
   const [cookieDraft, setCookieDraft] = useState(() => loadSavedCookieProfile());
   const [resumeCacheCount, setResumeCacheCount] = useState(0);
   const [folders] = useState<LibraryFolder[]>(() => loadLibraryFolders());
@@ -539,13 +540,6 @@ export const SettingsDownloadsExtra: React.FC<{
         <div className="space-y-3">
           <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
             <ToggleRow
-              icon={<Sparkles className="h-3.5 w-3.5" />}
-              title={isTr ? 'Platform Tanıma' : 'Platform Detect'}
-              desc={isTr ? 'Yapıştırılan bağlantının platformunu ve türünü simgeyle otomatik göster' : 'Automatically detect platform and media type with icon'}
-              checked={prefs.expDlSmartDetect !== false}
-              onToggle={() => onChangePrefs((p) => ({...p, expDlSmartDetect: p.expDlSmartDetect === false}))}
-            />
-            <ToggleRow
               icon={<Eye className="h-3.5 w-3.5" />}
               title={isTr ? 'Otomatik Canlı Önizleme Kartı' : 'Auto Live Preview Card'}
               desc={isTr ? 'Link yapıştırıldığında kapak, başlık ve tahmini boyutu otomatik getir' : 'Fetch cover, title & size estimate automatically on URL paste'}
@@ -738,9 +732,11 @@ export const SettingsDownloadsExtra: React.FC<{
               <button
                 type="button"
                 onClick={() => {
-                  clearDownloadHistory();
-                  setHistoryCount(0);
-                  onShowToast?.(isTr ? 'İndirme geçmişi temizlendi.' : 'Download history cleared.');
+                  if (historyCount === 0) {
+                    onShowToast?.(isTr ? 'İndirme geçmişi zaten boş.' : 'Download history is already empty.');
+                    return;
+                  }
+                  setConfirmClearTarget('history');
                 }}
                 className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
               >
@@ -752,9 +748,11 @@ export const SettingsDownloadsExtra: React.FC<{
               <button
                 type="button"
                 onClick={() => {
-                  saveDownloadQueue([]);
-                  setQueueCount(0);
-                  onShowToast?.(isTr ? 'İndirme kuyruğu temizlendi.' : 'Download queue cleared.');
+                  if (queueCount === 0) {
+                    onShowToast?.(isTr ? 'İndirme kuyruğu zaten boş.' : 'Download queue is already empty.');
+                    return;
+                  }
+                  setConfirmClearTarget('queue');
                 }}
                 className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
               >
@@ -764,6 +762,59 @@ export const SettingsDownloadsExtra: React.FC<{
                 </span>
               </button>
             </div>
+
+            {confirmClearTarget && (
+              <div
+                role="alertdialog"
+                aria-label={
+                  confirmClearTarget === 'history'
+                    ? isTr
+                      ? 'İndirme geçmişini silme onayı'
+                      : 'Confirm clearing download history'
+                    : isTr
+                      ? 'İndirme kuyruğunu silme onayı'
+                      : 'Confirm clearing download queue'
+                }
+                className="space-y-2 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger)]/10 p-3"
+              >
+                <p className="text-xs font-bold text-[var(--ink)]">
+                  {confirmClearTarget === 'history'
+                    ? isTr
+                      ? `${historyCount} indirme geçmişi kaydı silinsin mi?`
+                      : `Clear ${historyCount} download history entries?`
+                    : isTr
+                      ? `${queueCount} kuyruk öğesi silinsin mi?`
+                      : `Clear ${queueCount} queued download items?`}
+                </p>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearTarget(null)}
+                    className="min-h-[36px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--ink)]"
+                  >
+                    {isTr ? 'Vazgeç' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (confirmClearTarget === 'history') {
+                        clearDownloadHistory();
+                        setHistoryCount(0);
+                        onShowToast?.(isTr ? 'İndirme geçmişi temizlendi.' : 'Download history cleared.');
+                      } else {
+                        saveDownloadQueue([]);
+                        setQueueCount(0);
+                        onShowToast?.(isTr ? 'İndirme kuyruğu temizlendi.' : 'Download queue cleared.');
+                      }
+                      setConfirmClearTarget(null);
+                    }}
+                    className="min-h-[36px] rounded-xl border border-[var(--danger)]/50 bg-[var(--danger)]/15 px-3 py-1.5 text-xs font-bold text-[var(--danger)] hover:bg-[var(--danger)]/25"
+                  >
+                    {isTr ? 'Evet, Sil' : 'Yes, Clear'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </SettingsAccordionCard>
@@ -1111,11 +1162,6 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
   const handleResetAllStudioPrefs = () => {
     onChangePrefs((p) => ({
       ...p,
-      expArmadilloReel: true,
-      expArmadilloHideOnFullPreview: true,
-      expArmadilloHideOnPlay: true,
-      expVideoMobileGridInHeader: true,
-      expVideoMobileMuteInTransport: true,
       proAudioDefaultEq: 'flat',
       proAudioEffectQueue: [],
       proAudioNormalizeDefault: true,
@@ -1167,9 +1213,9 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
   const imgTargetKb = prefs.proImageDefaultTargetKb ?? 500;
   const imageBadge = `${imgFormat} · %${imgQuality} · ${imgTargetKb >= 1024 ? `${imgTargetKb / 1024}MB` : `${imgTargetKb}KB`}`;
 
-  const videoBadge = prefs.expArmadilloReel !== false
-    ? isTr ? 'Sinema Çarkı Açık' : 'Cinema Wheel On'
-    : isTr ? 'Düz Alt Çubuk' : 'Flat Bottom Bar';
+  const videoBadge = isCustomSizing
+    ? isTr ? 'Özel Boyut' : 'Custom Size'
+    : isTr ? 'Standart Boyut' : 'Standard Size';
 
   const workflowBadge = `${pinned.length} ${isTr ? 'sabit' : 'pinned'} · ${pipelines.length} ${isTr ? 'tarif' : 'recipes'}`;
 
@@ -1187,7 +1233,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
         </button>
       </div>
 
-      {/* 1. VIDEO EDITOR (Mobile UI + Control Sizes) — Default Open */}
+      {/* 1. VIDEO EDITOR (Control Sizes) — Default Open */}
       <SettingsAccordionCard
         settingId="studio-video"
         forceOpenSignal={forceOpenSignals['studio-video'] || 0}
@@ -1195,98 +1241,13 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
         title={isTr ? 'Video Düzenleyici' : 'Video Editor'}
         subtitle={
           isTr
-            ? 'Sinema çarkı, mobil üst/oynatma çubuğu ve dokunma boyutları'
-            : 'Cinema wheel, mobile header/transport bar & control sizes'
+            ? 'Video düzenleyici kontrol ve dokunma boyutları'
+            : 'Video editor control & touch target sizing'
         }
         badge={videoBadge}
         defaultOpen={true}
       >
         <div className="space-y-3.5">
-          {/* Mobile Video Editor Controls */}
-          <div>
-            <p className="mb-1.5 px-0.5 text-[11px] font-bold text-[var(--ink)]">
-              {isTr ? 'Mobil Arayüz & Sinema Çarkı' : 'Mobile UI & Cinema Wheel'}
-            </p>
-            <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
-              <ToggleRow
-                icon={<Film className="h-3.5 w-3.5" />}
-                title={isTr ? 'Katlanan Armadillo Sinema Çarkı' : 'Armadillo Fold Cinema Wheel'}
-                desc={
-                  isTr
-                    ? 'Dikey mobil düzenleyicide 3B katlanan sinema çarkı kullanır; kapatıldığında sabit alt çubuk gelir.'
-                    : 'Uses the 3D folding cinema reel in portrait editor; turn off for a flat bottom dock.'
-                }
-                checked={prefs.expArmadilloReel !== false}
-                onToggle={() =>
-                  onChangePrefs((p) => ({...p, expArmadilloReel: p.expArmadilloReel === false}))
-                }
-              />
-              <ToggleRow
-                icon={<EyeOff className="h-3.5 w-3.5" />}
-                title={isTr ? 'Tam Önizlemede Sinema Çarkını Gizle' : 'Hide Cinema Wheel in Full Preview'}
-                desc={
-                  isTr
-                    ? 'Önizlemeyi en alta çekip tam görünüm açtığında köşedeki çark otomatik gizlenir.'
-                    : 'Automatically hides the corner wheel when expanding preview all the way down.'
-                }
-                checked={prefs.expArmadilloHideOnFullPreview !== false}
-                onToggle={() =>
-                  onChangePrefs((p) => ({
-                    ...p,
-                    expArmadilloHideOnFullPreview: p.expArmadilloHideOnFullPreview === false,
-                  }))
-                }
-              />
-              <ToggleRow
-                icon={<Eye className="h-3.5 w-3.5" />}
-                title={isTr ? 'Video Oynatırken Sinema Çarkını Gizle' : 'Hide Cinema Wheel While Playing'}
-                desc={
-                  isTr
-                    ? 'Oynatma sırasında çark gizlenir, duraklattığında anında geri görünür.'
-                    : 'Hides the corner wheel during playback and restores it on pause.'
-                }
-                checked={prefs.expArmadilloHideOnPlay !== false}
-                onToggle={() =>
-                  onChangePrefs((p) => ({
-                    ...p,
-                    expArmadilloHideOnPlay: p.expArmadilloHideOnPlay === false,
-                  }))
-                }
-              />
-              <ToggleRow
-                icon={<Layers className="h-3.5 w-3.5" />}
-                title={isTr ? 'Üst Çubukta 3×3 Izgara & Kıyaslama' : 'Header 3×3 Grid & Split Compare'}
-                desc={
-                  isTr
-                    ? 'Mobil üst çubukta kadraj ızgarası ve önce/sonra kısayollarını gösterir.'
-                    : 'Shows 3×3 grid and split before/after shortcuts in the mobile header.'
-                }
-                checked={prefs.expVideoMobileGridInHeader !== false}
-                onToggle={() =>
-                  onChangePrefs((p) => ({
-                    ...p,
-                    expVideoMobileGridInHeader: p.expVideoMobileGridInHeader === false,
-                  }))
-                }
-              />
-              <ToggleRow
-                icon={<Volume2 className="h-3.5 w-3.5" />}
-                title={isTr ? 'Oynatma Çubuğunda Sessize Al (Mute)' : 'Transport Bar Master Mute'}
-                desc={
-                  isTr
-                    ? 'Mobil oynatma çubuğunda kompakt tek dokunuş ana ses kapatma düğmesi gösterir.'
-                    : 'Shows a compact Master Mute toggle directly in the mobile transport bar.'
-                }
-                checked={prefs.expVideoMobileMuteInTransport !== false}
-                onToggle={() =>
-                  onChangePrefs((p) => ({
-                    ...p,
-                    expVideoMobileMuteInTransport: p.expVideoMobileMuteInTransport === false,
-                  }))
-                }
-              />
-            </div>
-          </div>
 
           {/* Control Sizing — Unified Segmented Track + Hairline Grid */}
           <div className="space-y-2.5">

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {Prefs, formatBytes} from '../data/models';
+import {useModalFocusTrap} from '../utils/focusTrap';
 import {
   AUDIO_EFFECT_MODELS,
   AudioEffectModelId,
@@ -922,12 +923,18 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     });
   };
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocusTrap(dialogRef, open);
+
   if (!open) return null;
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
+      aria-label={isTr ? 'Ses Stüdyosu' : 'Audio Studio'}
+      tabIndex={-1}
       className="morph-studio-dark fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-3 px-safe sm:p-5 backdrop-blur-sm"
       onClick={onClose}
     >
@@ -1217,6 +1224,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                       </span>
                       <input
                         type="range"
+                        aria-label="Fade In"
                         min={0}
                         max={8}
                         step={0.2}
@@ -1233,6 +1241,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                       </span>
                       <input
                         type="range"
+                        aria-label="Fade Out"
                         min={0}
                         max={8}
                         step={0.2}
@@ -1265,6 +1274,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                           {isTr ? 'Başlangıç:' : 'Start:'} {fmtTime(muteStart)}
                           <input
                             type="range"
+                            aria-label={isTr ? 'Sessiz bölge başlangıcı' : 'Mute region start'}
                             min={0}
                             max={buffer.duration}
                             step={0.1}
@@ -1280,6 +1290,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                           {isTr ? 'Bitiş:' : 'End:'} {fmtTime(muteEnd)}
                           <input
                             type="range"
+                            aria-label={isTr ? 'Sessiz bölge bitişi' : 'Mute region end'}
                             min={0}
                             max={buffer.duration}
                             step={0.1}
@@ -1300,6 +1311,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                       </span>
                       <input
                         type="range"
+                        aria-label={isTr ? 'Ses Düzeyi' : 'Gain'}
                         min={0.2}
                         max={2.4}
                         step={0.05}
@@ -1340,6 +1352,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                         </span>
                         <input
                           type="range"
+                          aria-label={isTr ? 'Perde (Yarım Ton)' : 'Pitch (Semitones)'}
                           min={-12}
                           max={12}
                           step={1}
@@ -1358,6 +1371,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                         </span>
                         <input
                           type="range"
+                          aria-label={isTr ? 'Tempo (Hız)' : 'Tempo (Speed)'}
                           min={0.5}
                           max={2.0}
                           step={0.05}
@@ -1520,6 +1534,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                                 </span>
                                 <input
                                   type="range"
+                                  aria-label={isTr ? 'Efekt yoğunluğu' : 'Effect intensity'}
                                   min={10}
                                   max={100}
                                   step={5}
@@ -1570,6 +1585,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                         </span>
                         <input
                           type="range"
+                          aria-label={`EQ ${freq >= 1000 ? `${freq / 1000} kHz` : `${freq} Hz`}`}
                           min={-12}
                           max={12}
                           step={0.5}
@@ -1605,6 +1621,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                       </label>
                       <input
                         type="range"
+                        aria-label={isTr ? 'Gürültü Azaltma (Denoise)' : 'Noise Reduction (Denoise)'}
                         min={0}
                         max={100}
                         step={5}
@@ -1737,6 +1754,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                       </span>
                       <input
                         type="range"
+                        aria-label={isTr ? 'Sessizlik Eşiği' : 'Silence Threshold'}
                         min={-55}
                         max={-18}
                         step={1}
@@ -1756,6 +1774,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                       </span>
                       <input
                         type="range"
+                        aria-label={isTr ? 'Min. Boşluk Süresi' : 'Min Gap Duration'}
                         min={0.2}
                         max={2.0}
                         step={0.05}
@@ -1841,6 +1860,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                       </span>
                       <input
                         type="range"
+                        aria-label={isTr ? '2. Parça Ses Düzeyi' : '2nd Track Volume'}
                         min={0.1}
                         max={1.5}
                         step={0.05}

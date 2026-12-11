@@ -72,6 +72,7 @@ import {
   loadLibraryFolders,
   loadLibraryItemTags,
   saveLibraryFolders,
+  saveLibraryItemTags,
   setLibraryItemFolder,
 } from '../engine/workspaceProStore';
 import {FileThumb} from './FileThumb';
@@ -225,6 +226,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [zipping, setZipping] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmCleanOld, setConfirmCleanOld] = useState(false);
   const [previewItem, setPreviewItem] = useState<{item: ExportItem; url: string} | null>(null);
   const [previewVideoError, setPreviewVideoError] = useState(false);
   const ownedPreviewUrlRef = useRef<string | null>(null);
@@ -411,9 +413,13 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 
   useEffect(() => {
     onModalCountChange?.(
-      (previewItem ? 1 : 0) + (confirmClear ? 1 : 0) + (moreMenuItem ? 1 : 0) + (renamingItem ? 1 : 0)
+      (previewItem ? 1 : 0) +
+        (confirmClear ? 1 : 0) +
+        (confirmCleanOld ? 1 : 0) +
+        (moreMenuItem ? 1 : 0) +
+        (renamingItem ? 1 : 0)
     );
-  }, [previewItem, confirmClear, moreMenuItem, renamingItem, onModalCountChange]);
+  }, [previewItem, confirmClear, confirmCleanOld, moreMenuItem, renamingItem, onModalCountChange]);
 
   useEffect(() => {
     if (closeSignal === prevCloseSignalRef.current) return;
@@ -424,13 +430,15 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       setRenamingItem(null);
     } else if (moreMenuItem) {
       setMoreMenuItem(null);
+    } else if (confirmCleanOld) {
+      setConfirmCleanOld(false);
     } else if (confirmClear) {
       setConfirmClear(false);
     }
-  }, [closeSignal, previewItem, confirmClear, moreMenuItem, renamingItem]);
+  }, [closeSignal, previewItem, confirmClear, confirmCleanOld, moreMenuItem, renamingItem]);
 
   useEffect(() => {
-    if (!confirmClear && !previewItem && !moreMenuItem && !renamingItem) return;
+    if (!confirmClear && !confirmCleanOld && !previewItem && !moreMenuItem && !renamingItem) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (previewItem) {
@@ -439,6 +447,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           setRenamingItem(null);
         } else if (moreMenuItem) {
           setMoreMenuItem(null);
+        } else if (confirmCleanOld) {
+          setConfirmCleanOld(false);
         } else if (confirmClear) {
           setConfirmClear(false);
         }
@@ -446,7 +456,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmClear, previewItem, moreMenuItem, renamingItem]);
+  }, [confirmClear, confirmCleanOld, previewItem, moreMenuItem, renamingItem]);
 
   const toggleSelectItem = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -558,10 +568,24 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 
   const deleteEditingFolder = () => {
     if (!editingFolderId || editingFolderId === 'all' || !editingFolderId.startsWith('fld_')) return;
-    const next = folders.filter((f) => f.id !== editingFolderId);
+    const removedId = editingFolderId;
+    const next = folders.filter((f) => f.id !== removedId);
     setFolders(next);
     saveLibraryFolders(next);
-    if (activeFolder === editingFolderId) setActiveFolder('all');
+    setItemTags((prev) => {
+      let changed = false;
+      const cleaned: Record<string, string> = {};
+      for (const [itemId, folderId] of Object.entries(prev)) {
+        if (folderId === removedId) {
+          changed = true;
+        } else {
+          cleaned[itemId] = folderId;
+        }
+      }
+      if (changed) saveLibraryItemTags(cleaned);
+      return changed ? cleaned : prev;
+    });
+    if (activeFolder === removedId) setActiveFolder('all');
     setEditingFolderId(null);
     setNewFolderName('');
     UserFeedback.silent(lang === 'tr' ? 'Klasör kaldırıldı.' : 'Folder removed.');
@@ -617,10 +641,15 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       const pad = (v: number) => String(v).padStart(2, '0');
       const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
       await saveOrDownloadBlob(zipBlob, `morph-library-${stamp}.zip`, true);
+      const skipped = picked.length - addedCount;
       onShowToast?.(
-        lang === 'tr'
-          ? `${picked.length} dosya ZIP olarak kaydedildi.`
-          : `Saved ${picked.length} files as ZIP.`
+        skipped > 0
+          ? lang === 'tr'
+            ? `${addedCount} dosya ZIP olarak kaydedildi (${skipped} okunamayan dosya atlandı).`
+            : `Saved ${addedCount} files as ZIP (${skipped} unreadable skipped).`
+          : lang === 'tr'
+            ? `${addedCount} dosya ZIP olarak kaydedildi.`
+            : `Saved ${addedCount} files as ZIP.`
       );
       setSelectMode(false);
       setSelectedIds([]);
@@ -712,18 +741,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               {storage.olderThan7DaysIds.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (onDeleteBatch) {
-                      onDeleteBatch(storage.olderThan7DaysIds);
-                    } else {
-                      storage.olderThan7DaysIds.forEach((id) => onDelete(id));
-                    }
-                    onShowToast?.(
-                      lang === 'tr'
-                        ? `7 günden eski ${storage.olderThan7DaysIds.length} dosya temizlendi.`
-                        : `Cleaned ${storage.olderThan7DaysIds.length} files older than 7 days.`
-                    );
-                  }}
+                  onClick={() => setConfirmCleanOld(true)}
                   className="min-h-[36px] rounded-xl border border-[var(--accent)]/45 bg-[var(--accent)]/12 px-3 py-1 text-[11px] font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
                 >
                   {lang === 'tr'
@@ -1722,6 +1740,63 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 className="min-h-[46px] flex-1 rounded-2xl border border-[var(--danger-btn,var(--danger))] bg-[var(--danger-btn,var(--danger))] text-sm font-bold text-[var(--danger-ink,#ffffff)] shadow-sm transition-transform active:scale-[0.98]"
               >
                 {t('Clear', lang)}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Clean 7+ Days Old Files Dialog */}
+      {confirmCleanOld && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'tr' ? 'Eski dosyaları temizle' : 'Clean old files'}
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:pt-[max(1rem,var(--morph-safe-top))] sm:pb-[max(1rem,var(--morph-safe-bottom))] sm:pl-[max(1rem,var(--morph-safe-left))] sm:pr-[max(1rem,var(--morph-safe-right))]"
+          onClick={() => setConfirmCleanOld(false)}
+        >
+          <div
+            className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-3xl border-t border-[var(--line)] bg-[var(--surface)] px-5 pt-3 pb-[calc(var(--morph-safe-bottom)+1.25rem)] text-[var(--ink)] shadow-2xl sm:rounded-3xl sm:border sm:px-6 sm:pt-6 sm:pb-[max(1.5rem,var(--morph-safe-bottom))]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3.5 h-1.5 w-11 rounded-full bg-[var(--line)] sm:hidden" />
+            <h3 className="text-lg font-bold">
+              {lang === 'tr'
+                ? `7 günden eski ${storage.olderThan7DaysIds.length} dosya silinsin mi?`
+                : `Delete ${storage.olderThan7DaysIds.length} files older than 7 days?`}
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
+              {lang === 'tr'
+                ? 'Bu işlem kitaplıktaki eski kayıtları kalıcı olarak kaldırır. Cihazına indirdiğin kopyalar etkilenmez.'
+                : 'This permanently removes older items from the library. Copies already saved to your device are not affected.'}
+            </p>
+            <div className="mt-5 flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmCleanOld(false)}
+                className="min-h-[46px] flex-1 rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-sm font-semibold text-[var(--ink)]"
+              >
+                {t('Cancel', lang)}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ids = storage.olderThan7DaysIds;
+                  if (onDeleteBatch) {
+                    onDeleteBatch(ids);
+                  } else {
+                    ids.forEach((id) => onDelete(id));
+                  }
+                  setConfirmCleanOld(false);
+                  onShowToast?.(
+                    lang === 'tr'
+                      ? `7 günden eski ${ids.length} dosya temizlendi.`
+                      : `Cleaned ${ids.length} files older than 7 days.`
+                  );
+                }}
+                className="min-h-[46px] flex-1 rounded-2xl border border-[var(--danger-btn,var(--danger))] bg-[var(--danger-btn,var(--danger))] text-sm font-bold text-[var(--danger-ink,#ffffff)] shadow-sm transition-transform active:scale-[0.98]"
+              >
+                {lang === 'tr' ? 'Temizle' : 'Clean'}
               </button>
             </div>
           </div>

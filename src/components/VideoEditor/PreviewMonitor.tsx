@@ -25,6 +25,7 @@ import {
   NleProjectState,
   TimelineTextClip,
   TimelineVideoClip,
+  audioClipTimelineDuration,
   clipTimelineDuration,
   formatSmpteTimecode,
   getClipAudioTrackRow,
@@ -741,7 +742,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                         e.stopPropagation();
                         onGenerateProxy();
                       }}
-                      className="rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-bold text-white shadow-lg transition active:scale-95 disabled:opacity-60"
+                      className="rounded-xl border border-white/25 bg-[var(--accent)] px-3.5 py-2 text-xs font-bold text-white shadow-lg transition active:scale-95 disabled:opacity-60"
                     >
                       {isGeneratingProxy
                         ? isTr
@@ -1452,13 +1453,35 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
 
       {/* Multi-Track Overview Mini-Bar (Clip-Aligned Audio + Text + Video + Watermark) */}
       <div
+        role="slider"
+        tabIndex={0}
+        aria-label={tr('Zaman çizelgesi genel görünüm çubuğu', 'Timeline overview scrubber')}
+        aria-valuemin={0}
+        aria-valuemax={Number(safeTotalDur.toFixed(2))}
+        aria-valuenow={Number(playhead.toFixed(2))}
         onPointerDown={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
           onSeekTimelineTo(ratio * safeTotalDur);
         }}
+        onKeyDown={(e) => {
+          const step = e.shiftKey ? 2 : 0.5;
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            onSeekTimelineTo(Math.max(0, playhead - step));
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            onSeekTimelineTo(Math.min(safeTotalDur, playhead + step));
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            onSeekTimelineTo(0);
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            onSeekTimelineTo(safeTotalDur);
+          }
+        }}
         title={tr('Proje genel görünüm çubuğu — atlamak için dokunun', 'Project overview bar — tap to jump')}
-        className={`relative flex shrink-0 cursor-ew-resize touch-none flex-col justify-center border-t border-white/[0.06] bg-[#0B0B0E] px-2 after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-[''] ${
+        className={`relative flex shrink-0 cursor-ew-resize touch-none flex-col justify-center border-t border-white/[0.06] bg-[#0B0B0E] px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-[''] ${
           isCompactLandscape ? 'h-3 gap-[1px]' : 'h-4 gap-[2px]'
         }`}
       >
@@ -1531,7 +1554,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
               key={a.id}
               style={{
                 left: `${(a.timelineStart / safeTotalDur) * 100}%`,
-                width: `${Math.max(4, (Math.max(0.4, a.sourceEnd - a.sourceStart) / safeTotalDur) * 100)}%`,
+                width: `${Math.max(4, (Math.max(0.4, audioClipTimelineDuration(a)) / safeTotalDur) * 100)}%`,
               }}
               className="absolute inset-y-0 rounded-full bg-[#818CF8]"
             />
@@ -1547,12 +1570,12 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
 
       {/* Minimalist Matte Transport Bar — Safe 360px-412px Fit & Compact Landscape Mode */}
       <div
-        className={`no-scrollbar relative z-30 flex shrink-0 items-center justify-between gap-0.5 overflow-x-auto bg-[#09090B] ${
+        className={`no-scrollbar relative z-30 flex shrink-0 flex-nowrap items-center justify-between gap-0.5 overflow-x-auto bg-[#09090B] sm:overflow-visible ${
           isCompactLandscape
-            ? 'min-h-8 border-y border-white/[0.08] px-1.5 py-0.5'
+            ? 'h-8 border-y border-white/[0.08] px-1.5'
             : isPortraitMode && !isFullscreenPreview && !(isInspectorOpen && !isExpandedWheelMode)
-              ? 'min-h-10 border-t border-white/[0.08] px-1.5 pt-1 pb-0.5 sm:gap-1.5 sm:px-3.5'
-              : 'min-h-11 border-y border-white/[0.08] px-1.5 py-1 sm:min-h-12 sm:gap-1.5 sm:px-3.5'
+              ? 'h-10 border-t border-white/[0.08] px-1.5 pt-0.5 sm:gap-1.5 sm:px-3.5'
+              : 'h-11 border-y border-white/[0.08] px-1.5 sm:h-12 sm:gap-1.5 sm:px-3.5'
         }`}
       >
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
@@ -1859,9 +1882,13 @@ const ChromaKeyCanvasOverlay: React.FC<ChromaKeyCanvasOverlayProps> = ({
   style,
 }) => {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+  const renderFrameRef = React.useRef<(() => void) | null>(null);
 
   React.useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      renderFrameRef.current = null;
+      return;
+    }
     let cancelled = false;
     let rafId = 0;
     const [kr, kg, kb] = parseHexColorRgb(keyColorHex);
@@ -1907,6 +1934,7 @@ const ChromaKeyCanvasOverlay: React.FC<ChromaKeyCanvasOverlayProps> = ({
       }
     };
 
+    renderFrameRef.current = renderFrame;
     renderFrame();
     if (isPlaying) {
       const tick = () => {
@@ -1923,11 +1951,17 @@ const ChromaKeyCanvasOverlay: React.FC<ChromaKeyCanvasOverlayProps> = ({
     vid?.addEventListener('loadeddata', onSeeked);
     return () => {
       cancelled = true;
+      renderFrameRef.current = null;
       if (rafId) cancelAnimationFrame(rafId);
       vid?.removeEventListener('seeked', onSeeked);
       vid?.removeEventListener('loadeddata', onSeeked);
     };
-  }, [enabled, keyColorHex, similarity, isPlaying, playhead, videoElRef]);
+  }, [enabled, keyColorHex, similarity, isPlaying, videoElRef]);
+
+  React.useEffect(() => {
+    if (!enabled || isPlaying) return;
+    renderFrameRef.current?.();
+  }, [enabled, isPlaying, playhead]);
 
   return <canvas ref={canvasRef} style={style} className={className} />;
 };

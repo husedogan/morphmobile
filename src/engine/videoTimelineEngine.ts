@@ -236,6 +236,8 @@ export interface TimelineAudioClip {
   noiseReduction: boolean;
   ducking: boolean;
   blobUrl?: string;
+  /** Original video clip id when created by Detach Audio, enabling 1-tap Reattach */
+  detachedFromVideoClipId?: string;
 }
 
 export interface TimelineTextClip {

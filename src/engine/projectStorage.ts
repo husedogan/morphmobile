@@ -418,17 +418,120 @@ export async function loadNleProjectIdb(projectId: string): Promise<{
 }
 
 export async function duplicateNleProjectIdb(projectId: string): Promise<SavedNleProjectSummary[]> {
-  const loaded = await loadNleProjectIdb(projectId);
-  if (!loaded) return listNleProjectsIdb();
-  const copyId = `proj-${Date.now()}`;
-  const copyState: NleProjectState = {
-    ...loaded.state,
-    projectId: copyId,
-    projectName: `${loaded.state.projectName} (Kopya)`,
-    updatedAt: Date.now(),
-  };
-  const res = await saveNleProjectIdb(copyState, loaded.sourceVideoBlob ?? null);
-  return res.projects;
+  const db = await openNleDatabase();
+  if (!db) {
+    const legacy = loadSavedNleProjects().find((p) => p.projectId === projectId);
+    if (!legacy) return loadSavedNleProjects();
+    const copyId = `proj-${Date.now()}`;
+    const copyState: NleProjectState = {
+      ...legacy.state,
+      projectId: copyId,
+      projectName: `${legacy.state.projectName} (Kopya)`,
+      updatedAt: Date.now(),
+    };
+    const res = await saveNleProjectIdb(copyState, null);
+    return res.projects;
+  }
+
+  try {
+    const rec = await new Promise<StoredProjectRecord | undefined>((resolve) => {
+      const tx = db.transaction(STORE_PROJECTS, 'readonly');
+      const req = tx.objectStore(STORE_PROJECTS).get(projectId);
+      req.onsuccess = () => resolve(req.result as StoredProjectRecord | undefined);
+      req.onerror = () => resolve(undefined);
+    });
+
+    if (!rec) {
+      const legacy = loadSavedNleProjects().find((p) => p.projectId === projectId);
+      if (!legacy) return listNleProjectsIdb();
+      const copyId = `proj-${Date.now()}`;
+      const copyState: NleProjectState = {
+        ...legacy.state,
+        projectId: copyId,
+        projectName: `${legacy.state.projectName} (Kopya)`,
+        updatedAt: Date.now(),
+      };
+      const res = await saveNleProjectIdb(copyState, null);
+      return res.projects;
+    }
+
+    const copyId = `proj-${Date.now()}`;
+    const now = Date.now();
+    const mediaRecordsToWrite: StoredMediaBlobRecord[] = [];
+    const newAudioMediaKeys: Record<string, string> = {};
+    const newVideoMediaKeys: Record<string, string> = {};
+    let newSourceMediaKey: string | undefined;
+
+    const readMediaRecord = (key: string) =>
+      new Promise<StoredMediaBlobRecord | undefined>((resolve) => {
+        const tx = db.transaction(STORE_MEDIA, 'readonly');
+        const req = tx.objectStore(STORE_MEDIA).get(key);
+        req.onsuccess = () => resolve(req.result as StoredMediaBlobRecord | undefined);
+        req.onerror = () => resolve(undefined);
+      });
+
+    if (rec.audioMediaKeys) {
+      for (const [clipId, oldKey] of Object.entries(rec.audioMediaKeys)) {
+        const mRec = await readMediaRecord(oldKey);
+        if (!mRec) continue;
+        const newKey = `${copyId}::audio::${clipId}`;
+        newAudioMediaKeys[clipId] = newKey;
+        mediaRecordsToWrite.push({...mRec, mediaKey: newKey, projectId: copyId, updatedAt: now});
+      }
+    }
+
+    if (rec.videoMediaKeys) {
+      for (const [mediaId, oldKey] of Object.entries(rec.videoMediaKeys)) {
+        const mRec = await readMediaRecord(oldKey);
+        if (!mRec) continue;
+        const newKey = `${copyId}::video::${mediaId}`;
+        newVideoMediaKeys[mediaId] = newKey;
+        mediaRecordsToWrite.push({...mRec, mediaKey: newKey, projectId: copyId, updatedAt: now});
+      }
+    }
+
+    if (rec.sourceMediaKey) {
+      const sRec = await readMediaRecord(rec.sourceMediaKey);
+      if (sRec) {
+        newSourceMediaKey = `${copyId}::source`;
+        mediaRecordsToWrite.push({...sRec, mediaKey: newSourceMediaKey, projectId: copyId, updatedAt: now});
+      }
+    }
+
+    const copyState: NleProjectState = {
+      ...rec.state,
+      projectId: copyId,
+      projectName: `${rec.state.projectName} (Kopya)`,
+      updatedAt: now,
+      audioClips: rec.state.audioClips.map((a) => ({...a, blobUrl: undefined})),
+    };
+
+    const copyRecord: StoredProjectRecord = {
+      ...rec,
+      projectId: copyId,
+      projectName: copyState.projectName,
+      updatedAt: now,
+      state: copyState,
+      audioMediaKeys: newAudioMediaKeys,
+      videoMediaKeys: newVideoMediaKeys,
+      sourceMediaKey: newSourceMediaKey,
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_PROJECTS, STORE_MEDIA], 'readwrite');
+      tx.objectStore(STORE_PROJECTS).put(copyRecord);
+      const mStore = tx.objectStore(STORE_MEDIA);
+      for (const mr of mediaRecordsToWrite) {
+        mStore.put(mr);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+
+  return listNleProjectsIdb();
 }
 
 export async function deleteNleProjectIdb(projectId: string): Promise<SavedNleProjectSummary[]> {

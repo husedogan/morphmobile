@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Capacitor} from '@capacitor/core';
 import {
   AlertTriangle,
@@ -65,22 +65,16 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import {AudioProStudio, AudioStudioTab} from './components/AudioProStudio';
-import {DocumentViewerModal} from './components/DocumentViewerModal';
+import type {AudioStudioTab} from './components/AudioProStudio';
 import {ExperimentalFxLayer} from './components/ExperimentalFxLayer';
-import {FileActionsModal} from './components/FileActionsModal';
-import {ImageProStudioModal, ImageProTab} from './components/ImageProStudioModal';
+import type {ImageProTab} from './components/ImageProStudioModal';
 import {JobOverlay} from './components/JobOverlay';
-import {LibraryScreen} from './components/LibraryScreen';
-import {MorphTerminalModal} from './components/MorphTerminalModal';
 import {OfflineBanner} from './components/PWAInstallButton';
-import {PdfAndArchiveProModal, PdfArchiveTab} from './components/PdfAndArchiveProModal';
-import {PdfCanvasViewer} from './components/PdfCanvasViewer';
-import {QrStudioModal} from './components/QrStudioModal';
+import type {PdfArchiveTab} from './components/PdfAndArchiveProModal';
 import {ErrorView, ResultView} from './components/ResultView';
-import {SettingsCategory, SettingsScreen} from './components/SettingsScreen';
+import type {SettingsCategory} from './components/SettingsScreen';
 import {StudioScreen} from './components/StudioScreen';
-import {ToolFlow, ToolFlowBottomJobBar} from './components/ToolFlow';
+import type {ToolFlowBottomJobBar} from './components/ToolFlow';
 import {UserFeedback} from './engine/toastPolicy';
 import {
   detectPlatformFromUrl,
@@ -107,11 +101,56 @@ import {
   LauncherToolItem,
   resolveLauncherLabelPrefs,
 } from './components/ExperimentalToolLauncher';
-import {MainWheelCustomizeModal} from './components/MainWheelCustomizeModal';
 import {AdminSunsetLockoutOverlay} from './components/AdminSunsetVault'; // [SUNSET]
 import {setGlobalTabTransition} from './components/MorphTabBar';
-import {CustomizeWheelTab, WheelCustomizeModal} from './components/WheelCustomizeModal';
+import type {CustomizeWheelTab} from './components/WheelCustomizeModal';
 import {WheelActionItem, WheelFab, WheelMenu, isLandscapeFixedWheelViewport} from './components/WheelMenu';
+
+const AudioProStudio = lazy(() =>
+  import('./components/AudioProStudio').then((m) => ({default: m.AudioProStudio}))
+);
+const DocumentViewerModal = lazy(() =>
+  import('./components/DocumentViewerModal').then((m) => ({default: m.DocumentViewerModal}))
+);
+const FileActionsModal = lazy(() =>
+  import('./components/FileActionsModal').then((m) => ({default: m.FileActionsModal}))
+);
+const ImageProStudioModal = lazy(() =>
+  import('./components/ImageProStudioModal').then((m) => ({default: m.ImageProStudioModal}))
+);
+const LibraryScreen = lazy(() =>
+  import('./components/LibraryScreen').then((m) => ({default: m.LibraryScreen}))
+);
+const MainWheelCustomizeModal = lazy(() =>
+  import('./components/MainWheelCustomizeModal').then((m) => ({default: m.MainWheelCustomizeModal}))
+);
+const MorphTerminalModal = lazy(() =>
+  import('./components/MorphTerminalModal').then((m) => ({default: m.MorphTerminalModal}))
+);
+const PdfAndArchiveProModal = lazy(() =>
+  import('./components/PdfAndArchiveProModal').then((m) => ({default: m.PdfAndArchiveProModal}))
+);
+const PdfCanvasViewer = lazy(() =>
+  import('./components/PdfCanvasViewer').then((m) => ({default: m.PdfCanvasViewer}))
+);
+const QrStudioModal = lazy(() =>
+  import('./components/QrStudioModal').then((m) => ({default: m.QrStudioModal}))
+);
+const SettingsScreen = lazy(() =>
+  import('./components/SettingsScreen').then((m) => ({default: m.SettingsScreen}))
+);
+const ToolFlow = lazy(() =>
+  import('./components/ToolFlow').then((m) => ({default: m.ToolFlow}))
+);
+const WheelCustomizeModal = lazy(() =>
+  import('./components/WheelCustomizeModal').then((m) => ({default: m.WheelCustomizeModal}))
+);
+
+const LazyScreenFallback = (
+  <div className="flex min-h-[42vh] items-center justify-center">
+    <div className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--accent)] border-t-transparent" />
+  </div>
+);
 import {t} from './data/i18n';
 import {
   ALL_CONVERT_FORMATS_CATALOG,
@@ -3877,6 +3916,7 @@ export default function App() {
           />
         ) : toolMode ? (
           <>
+            <Suspense fallback={LazyScreenFallback}>
             <ToolFlow
             mode={toolMode}
             files={files}
@@ -3977,6 +4017,7 @@ export default function App() {
               setTab('library');
             }}
           />
+            </Suspense>
           {job.status === 'failed' && (
             <div className="fixed inset-0 z-[76] overflow-y-auto bg-[var(--paper)]/96 pt-safe pb-safe px-safe backdrop-blur-sm">
               <ErrorView
@@ -3992,6 +4033,7 @@ export default function App() {
           )}
           </>
         ) : tab === 'library' ? (
+          <Suspense fallback={LazyScreenFallback}>
           <LibraryScreen
             items={library}
             lang={lang}
@@ -4050,7 +4092,9 @@ export default function App() {
             onModalCountChange={setLibraryOverlayCount}
             closeSignal={libraryCloseSignal}
           />
+          </Suspense>
         ) : tab === 'settings' ? (
+          <Suspense fallback={LazyScreenFallback}>
           <SettingsScreen
             prefs={prefs}
             isDark={isDark}
@@ -4077,6 +4121,7 @@ export default function App() {
             onModalCountChange={setSettingsOverlayCount}
             closeSignal={settingsCloseSignal}
           />
+          </Suspense>
         ) : (
           <>
             {/* Item 8: Smart Clipboard Media URL Banner */}
@@ -4122,18 +4167,6 @@ export default function App() {
               exportCount={library.length}
               lang={lang}
               simpleMode={isSimpleMode}
-              serverReady={serverReady}
-              updateInfo={updateInfo}
-              checkingUpdate={checkingUpdate}
-              apkReadyOnDevice={apkReadyOnDevice}
-              activeEngineAction={prefs.lastEngineAction ?? 'update'}
-              activeEngineSegment={prefs.lastEngineSegment ?? null}
-              onChangeEngineAction={(action) =>
-                setPrefs((p) => (p.lastEngineAction === action ? p : {...p, lastEngineAction: action}))
-              }
-              onChangeEngineSegment={(seg) =>
-                setPrefs((p) => (p.lastEngineSegment === seg ? p : {...p, lastEngineSegment: seg}))
-              }
               onAddFiles={addFiles}
               onRemoveFile={removeFile}
               onMoveFile={moveFile}
@@ -4141,9 +4174,6 @@ export default function App() {
               onOpenConvert={() => (isSimpleMode ? openToolMode('convert') : setWheelKind('convert'))}
               onOpenTools={() => (isSimpleMode ? openToolMode('tools') : setWheelKind('tools'))}
               onOpenFileActions={() => (isSimpleMode ? setShowFileActions(true) : setWheelKind('actions'))}
-              onOpenManageTools={() => setShowManageTools(true)}
-              onCheckUpdate={handleCheckUpdate}
-              onApplyUpdate={handleApplyUpdate}
               onOpenLinkDownload={() => openToolMode('web')}
               onOpenLibrary={() => setTab('library')}
               onPreviewFile={(f) => {
@@ -4501,6 +4531,8 @@ export default function App() {
         );
       })()}
 
+      {showMainWheelCustomize && (
+      <Suspense fallback={null}>
       <MainWheelCustomizeModal
         open={showMainWheelCustomize}
         enabled={prefs.showQuickWheel !== false}
@@ -4544,7 +4576,11 @@ export default function App() {
         }}
         onShowToast={showToast}
       />
+      </Suspense>
+      )}
 
+      {customizeModal.open && (
+      <Suspense fallback={null}>
       <WheelCustomizeModal
         open={customizeModal.open}
         initialTab={customizeModal.tab}
@@ -4571,7 +4607,11 @@ export default function App() {
         }}
         onShowToast={showToast}
       />
+      </Suspense>
+      )}
 
+      {showFileActions && (
+      <Suspense fallback={null}>
       <FileActionsModal
         open={showFileActions}
         files={files}
@@ -4588,6 +4628,8 @@ export default function App() {
         onAutoNumberQueue={handleAutoNumberQueue}
         onShowToast={showToast}
       />
+      </Suspense>
+      )}
 
       <JobOverlay
         job={job}
@@ -4751,6 +4793,7 @@ export default function App() {
             className="flex h-full w-full max-w-4xl flex-col overflow-hidden bg-[var(--surface)] shadow-2xl sm:h-[92dvh] sm:rounded-3xl sm:border sm:border-[var(--line)]"
             onClick={(e) => e.stopPropagation()}
           >
+            <Suspense fallback={LazyScreenFallback}>
             <PdfCanvasViewer
               file={previewTarget.file}
               url={sourcePreviewUrl}
@@ -4770,6 +4813,7 @@ export default function App() {
                 );
               }}
             />
+            </Suspense>
           </div>
         </div>
       )}
@@ -4969,6 +5013,8 @@ export default function App() {
       })()}
 
       {/* Pro Studio Modals (Items 9-19) */}
+      {audioStudioModal.open && (
+      <Suspense fallback={null}>
       <AudioProStudio
         open={audioStudioModal.open}
         lang={lang}
@@ -4980,7 +5026,11 @@ export default function App() {
           void handleProExportBlobs([{blob, name: fileName}], toolLabel);
         }}
       />
+      </Suspense>
+      )}
 
+      {imageProModal.open && (
+      <Suspense fallback={null}>
       <ImageProStudioModal
         open={imageProModal.open}
         lang={lang}
@@ -4993,7 +5043,11 @@ export default function App() {
         }}
         onShowToast={showToast}
       />
+      </Suspense>
+      )}
 
+      {pdfArchiveModal.open && (
+      <Suspense fallback={null}>
       <PdfAndArchiveProModal
         open={pdfArchiveModal.open}
         lang={lang}
@@ -5007,7 +5061,11 @@ export default function App() {
         }}
         onShowToast={showToast}
       />
+      </Suspense>
+      )}
 
+      {qrStudioOpen && (
+      <Suspense fallback={null}>
       <QrStudioModal
         open={qrStudioOpen}
         lang={lang}
@@ -5027,7 +5085,11 @@ export default function App() {
         }}
         onShowToast={showToast}
       />
+      </Suspense>
+      )}
 
+      {docViewerModal.open && (
+      <Suspense fallback={null}>
       <DocumentViewerModal
         open={docViewerModal.open}
         file={docViewerModal.file}
@@ -5081,9 +5143,12 @@ export default function App() {
         }}
         onShowToast={showToast}
       />
+      </Suspense>
+      )}
 
       {/* Experimental Termux-Style Morph Terminal */}
-      {prefs.expTerminal && (
+      {prefs.expTerminal && showTerminal && (
+        <Suspense fallback={null}>
         <MorphTerminalModal
           open={showTerminal}
           onClose={() => setShowTerminal(false)}
@@ -5167,6 +5232,7 @@ export default function App() {
             onShowToast: showToast,
           }}
         />
+        </Suspense>
       )}
       {/* [SUNSET] Global 5-fail 30-second lockout overlay */}
       <AdminSunsetLockoutOverlay lang={lang} />

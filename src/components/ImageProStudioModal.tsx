@@ -25,6 +25,7 @@ import {
   renderPaletteCardPng,
 } from '../engine/imageProOps';
 import {ImageDevelopPanel} from './ImageDevelopPanel';
+import {useModalFocusTrap} from '../utils/focusTrap';
 
 export type ImageProTab = 'compare' | 'develop' | 'target_kb' | 'bg_palette' | 'modern';
 
@@ -122,6 +123,8 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
   onShowToast,
 }) => {
   const isTr = lang === 'tr';
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalFocusTrap(dialogRef, open);
   const [tab, setTab] = useState<ImageProTab>(initialTab);
   const [file, setFile] = useState<File | null>(initialFile);
   const [origUrl, setOrigUrl] = useState('');
@@ -359,10 +362,12 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
+      aria-label={isTr ? 'Görsel Stüdyosu' : 'Image Studio'}
       className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 pt-[max(0.75rem,var(--morph-safe-top))] pb-[max(0.75rem,var(--morph-safe-bottom))] pl-[max(0.75rem,var(--morph-safe-left))] pr-[max(0.75rem,var(--morph-safe-right))] sm:pt-[max(1.25rem,var(--morph-safe-top))] sm:pb-[max(1.25rem,var(--morph-safe-bottom))] sm:pl-[max(1.25rem,var(--morph-safe-left))] sm:pr-[max(1.25rem,var(--morph-safe-right))] backdrop-blur-sm"
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -518,6 +523,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                       </label>
                       <input
                         type="range"
+                        aria-label={isTr ? 'Kalite' : 'Quality'}
                         min={15}
                         max={100}
                         value={cmpQuality}
@@ -723,6 +729,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                         </span>
                         <input
                           type="range"
+                          aria-label={isTr ? 'Tolerans' : 'Tolerance'}
                           min={8}
                           max={85}
                           value={bgTol}
@@ -738,6 +745,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                         </span>
                         <input
                           type="range"
+                          aria-label={isTr ? 'Yumuşatma' : 'Feather'}
                           min={2}
                           max={40}
                           value={bgFeather}

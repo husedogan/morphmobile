@@ -1052,7 +1052,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
                 d={clippedWedge}
                 fill="url(#morph-active-slice-grad)"
                 fillOpacity={0.96}
-                stroke="var(--accent)"
+                stroke="url(#morph-active-slice-grad)"
                 strokeWidth="1.4"
                 pointerEvents="none"
               />
@@ -1105,7 +1105,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
                 d={clippedWedge}
                 fill="url(#morph-active-slice-grad)"
                 fillOpacity={0.96}
-                stroke="var(--accent)"
+                stroke="url(#morph-active-slice-grad)"
                 strokeWidth="1.35"
                 pointerEvents="none"
               />
@@ -1231,7 +1231,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
             d={d}
             fill={isActive ? 'url(#morph-active-slice-grad)' : 'var(--surface)'}
             fillOpacity={isActive ? 0.98 : 0.96}
-            stroke={isActive ? 'var(--accent)' : 'var(--line)'}
+            stroke={isActive ? 'url(#morph-active-slice-grad)' : 'var(--line)'}
             strokeOpacity={isActive ? 0.95 : 0.85}
             strokeWidth="1.2"
             strokeLinejoin="round"
@@ -3070,6 +3070,11 @@ export const WheelFab: React.FC<{
   const worldInnerDeg = spinDeg + (effectiveSpinEnabled ? idleInnerDeg : 0);
   const localInnerDeg = worldInnerDeg - baseOuterSpinRot;
 
+  const fireRimColor =
+    charLevel > 0.25
+      ? `rgba(161, 161, 170, ${(0.45 - charLevel * 0.2).toFixed(2)})`
+      : `rgba(${burnTheme.glowRgb1}, ${(0.35 + emberRatio * 0.58).toFixed(2)})`;
+
   const fireStyle: React.CSSProperties | undefined =
     phase === 'idle' && heat > 0.04
       ? {
@@ -3078,13 +3083,14 @@ export const WheelFab: React.FC<{
           )}%, var(--accent)) 0%, color-mix(in srgb, ${burnTheme.charDarkB} ${Math.round(
             charLevel * 94
           )}%, var(--accent-end)) 100%)`,
-          borderColor:
-            charLevel > 0.25
-              ? `rgba(161, 161, 170, ${(0.45 - charLevel * 0.2).toFixed(2)})`
-              : `rgba(${burnTheme.glowRgb1}, ${(0.35 + emberRatio * 0.58).toFixed(2)})`,
+          backgroundOrigin: 'border-box',
+          backgroundClip: 'border-box',
+          backgroundRepeat: 'no-repeat',
+          borderWidth: 0,
+          borderStyle: 'none',
           boxShadow: shapeClipPath
             ? 'none'
-            : `0 0 ${Math.round((14 + emberRatio * 28 + burnLevel * 14) * glowFade)}px rgba(${burnTheme.glowRgb1}, ${(
+            : `inset 0 0 0 1px ${fireRimColor}, 0 0 ${Math.round((14 + emberRatio * 28 + burnLevel * 14) * glowFade)}px rgba(${burnTheme.glowRgb1}, ${(
                 (emberRatio * 0.85 + burnLevel * 0.12) *
                 glowFade
               ).toFixed(2)}), 0 0 ${Math.round((6 + emberRatio * 16 + burnLevel * 10) * glowFade)}px rgba(${burnTheme.glowRgb2}, ${(
@@ -3093,9 +3099,7 @@ export const WheelFab: React.FC<{
                 glowFade
               ).toFixed(2)})`,
         }
-      : shapeClipPath
-        ? {borderWidth: 0, borderStyle: 'none'}
-        : undefined;
+      : {borderWidth: 0, borderStyle: 'none'};
 
   const particleRadiusClass =
     burnTheme.particleShape === 'square'
@@ -3742,11 +3746,15 @@ export const WheelFab: React.FC<{
             }}
             className={
               className ??
-              `morph-accent-btn relative flex ${shapeShellClass} items-center justify-center overflow-hidden ${
-                shapeClipPath ? 'border-0' : 'border border-white/20 shadow-xl'
+              `morph-accent-btn relative flex ${shapeShellClass} items-center justify-center overflow-hidden border-0 ${
+                shapeClipPath
+                  ? ''
+                  : isDragging
+                    ? 'shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22),0_25px_50px_-12px_rgba(0,0,0,0.45)]'
+                    : 'shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22),0_20px_25px_-5px_rgba(0,0,0,0.28),0_8px_10px_-6px_rgba(0,0,0,0.22)]'
               } group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)] group-focus-visible:ring-offset-2 ${
                 effectiveSpinEnabled ? '' : 'transition-transform duration-150'
-              } ${isDragging && !shapeClipPath ? 'shadow-2xl' : ''}`
+              }`
             }
           >
             {shapeClipPath && phase === 'idle' && (

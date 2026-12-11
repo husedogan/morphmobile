@@ -916,6 +916,14 @@ export interface Prefs {
   expVideoMobileGridInHeader?: boolean;
   /** Defaults to true: show compact Master Mute button directly in Video Editor transport bar on mobile */
   expVideoMobileMuteInTransport?: boolean;
+  /** Experimental: Enable testable timeline track & attached-audio layout options */
+  expTimelineAudioLayoutEnabled?: boolean;
+  /** Experimental: Active timeline video/audio track pairing & attached-audio display strategy */
+  expTimelineAudioLayoutMode?: ExpTimelineAudioLayoutMode;
+  /** Experimental: Enable selectable timeline audio waveform styles (5 styles) */
+  expTimelineWaveformStyleEnabled?: boolean;
+  /** Experimental: Active timeline audio waveform rendering style */
+  expTimelineWaveformStyle?: ExpTimelineWaveformStyle;
   /** Optional extra timecode badges in Video Editor experimental bars & wheel top strip (wheel center timecode always stays ON) */
   expVideoExtraTimecodes?: boolean;
   expWheelCenterHoldCustomize?: boolean;
@@ -1139,6 +1147,152 @@ export const EXP_TAB_TRANSITIONS: ReadonlyArray<{
   {id: 'spring', labelTr: 'Yaylı Genişleme', labelEn: 'Spring Expand', tagTr: 'Esnek yavaş açılış', tagEn: 'Elastic spring unfold'},
   {id: 'liquid', labelTr: 'Sıvı Akış', labelEn: 'Liquid Flow', tagTr: 'Elastik kapsül', tagEn: 'Fluid stretch glide'},
   {id: 'soft', labelTr: 'Yumuşak Açılış', labelEn: 'Soft Unfold', tagTr: 'Sakin genişleme', tagEn: 'Calm slow unfold'},
+];
+
+export type ExpTimelineAudioLayoutMode =
+  | 'classic'
+  | 'paired'
+  | 'embedded'
+  | 'paired_ondemand';
+
+export function normalizeExpTimelineAudioLayoutMode(raw: unknown): ExpTimelineAudioLayoutMode {
+  if (
+    raw === 'classic' ||
+    raw === 'paired' ||
+    raw === 'embedded' ||
+    raw === 'paired_ondemand'
+  ) {
+    return raw;
+  }
+  return 'paired';
+}
+
+export const EXP_TIMELINE_AUDIO_LAYOUTS: ReadonlyArray<{
+  id: ExpTimelineAudioLayoutMode;
+  labelTr: string;
+  labelEn: string;
+  shortTr: string;
+  shortEn: string;
+  stackTag: string;
+  descTr: string;
+  descEn: string;
+}> = [
+  {
+    id: 'classic',
+    labelTr: 'Klasik',
+    labelEn: 'Classic',
+    shortTr: 'Klasik',
+    shortEn: 'Classic',
+    stackTag: 'V1·V2 / A1·A2',
+    descTr: 'Videolar üstte, bağlı ve harici sesler altta toplanır.',
+    descEn: 'All video lanes stay on top; audio lanes sit below.',
+  },
+  {
+    id: 'paired',
+    labelTr: 'Eşleşik',
+    labelEn: 'Paired',
+    shortTr: 'Eşleşik',
+    shortEn: 'Paired',
+    stackTag: 'V1→A1 · V2→A2',
+    descTr: 'Her videonun bağlı sesi kendi altında ayrı satırda durur.',
+    descEn: 'Each video track keeps its attached audio row right below it.',
+  },
+  {
+    id: 'embedded',
+    labelTr: 'Yapışık',
+    labelEn: 'Bonded',
+    shortTr: 'Yapışık',
+    shortEn: 'Bonded',
+    stackTag: 'V1+A1 · V2+A2',
+    descTr: 'Bağlı ses ayırana kadar klibin hemen altında yapışık şerit olarak durur.',
+    descEn: 'Attached audio stays bonded flush beneath each clip until detached.',
+  },
+  {
+    id: 'paired_ondemand',
+    labelTr: 'Aç/Kapa',
+    labelEn: 'Toggle',
+    shortTr: 'Aç/Kapa',
+    shortEn: 'Toggle',
+    stackTag: 'V1 [▾A1] · V2 [▾A2]',
+    descTr: 'Yapışık başlar; istediğin satırın A1/A2 kanalını tek dokunuşla altında aç.',
+    descEn: 'Starts bonded; expand or collapse any row’s A1/A2 sub-lane on demand.',
+  },
+];
+
+export type ExpTimelineWaveformStyle =
+  | 'bars'
+  | 'mountain'
+  | 'mirror'
+  | 'pulse'
+  | 'blocks';
+
+export function normalizeExpTimelineWaveformStyle(raw: unknown): ExpTimelineWaveformStyle {
+  if (
+    raw === 'bars' ||
+    raw === 'mountain' ||
+    raw === 'mirror' ||
+    raw === 'pulse' ||
+    raw === 'blocks'
+  ) {
+    return raw;
+  }
+  return 'mountain';
+}
+
+export const EXP_TIMELINE_WAVEFORM_STYLES: ReadonlyArray<{
+  id: ExpTimelineWaveformStyle;
+  labelTr: string;
+  labelEn: string;
+  shortTr: string;
+  shortEn: string;
+  descTr: string;
+  descEn: string;
+}> = [
+  {
+    id: 'bars',
+    labelTr: 'Klasik Çubuk',
+    labelEn: 'Classic Bars',
+    shortTr: 'Çubuk',
+    shortEn: 'Bars',
+    descTr: 'İnce dikey stüdyo çubukları.',
+    descEn: 'Crisp precision vertical studio bars.',
+  },
+  {
+    id: 'mountain',
+    labelTr: 'Stüdyo Tepe',
+    labelEn: 'Studio Mountain',
+    shortTr: 'Tepe',
+    shortEn: 'Mountain',
+    descTr: 'Tabana yaslı sürekli dolgulu dalga.',
+    descEn: 'Bottom-anchored filled continuous wave.',
+  },
+  {
+    id: 'mirror',
+    labelTr: 'Simetrik Ayna',
+    labelEn: 'Mirrored Wave',
+    shortTr: 'Ayna',
+    shortEn: 'Mirror',
+    descTr: 'Orta eksenden yukarı-aşağı açılan dalga.',
+    descEn: 'Symmetrical dual center-axis waveform.',
+  },
+  {
+    id: 'pulse',
+    labelTr: 'İnce Çizgi',
+    labelEn: 'Neon Pulse',
+    shortTr: 'Çizgi',
+    shortEn: 'Pulse',
+    descTr: 'Dolgusuz sade parlak tepe çizgisi.',
+    descEn: 'Minimal glowing peak contour line.',
+  },
+  {
+    id: 'blocks',
+    labelTr: 'LED Blok',
+    labelEn: 'LED Meter',
+    shortTr: 'Blok',
+    shortEn: 'Blocks',
+    descTr: 'Parçalı ekolayzer VU-metre blokları.',
+    descEn: 'Segmented hardware VU-meter blocks.',
+  },
 ];
 
 export interface VideoEditorSizingPrefs {

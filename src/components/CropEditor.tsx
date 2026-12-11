@@ -67,7 +67,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
   });
 
   const dragRef = useRef<{
-    mode: 0 | 1 | 2 | 3 | 4 | 5;
+    mode: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
     startX: number;
     startY: number;
     startRect: CropRect;
@@ -210,13 +210,18 @@ export const CropEditor: React.FC<CropEditorProps> = ({
     const rPx = bounds.left + rect.right * bounds.width;
     const bPx = bounds.top + rect.bottom * bounds.height;
     const hitR = 28; // Generous 28px corner touch radius
+    const edgeHit = 20; // Generous 20px edge bar touch band
 
     const near = (cx: number, cy: number) => Math.hypot(px - cx, py - cy) <= hitR;
-    let mode: 0 | 1 | 2 | 3 | 4 | 5 = 0;
+    let mode: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 = 0;
     if (near(lPx, tPx)) mode = 2;
     else if (near(rPx, tPx)) mode = 3;
     else if (near(rPx, bPx)) mode = 4;
     else if (near(lPx, bPx)) mode = 5;
+    else if (Math.abs(py - tPx) <= edgeHit && px >= lPx - edgeHit && px <= rPx + edgeHit) mode = 6; // top edge
+    else if (Math.abs(px - rPx) <= edgeHit && py >= tPx - edgeHit && py <= bPx + edgeHit) mode = 7; // right edge
+    else if (Math.abs(py - bPx) <= edgeHit && px >= lPx - edgeHit && px <= rPx + edgeHit) mode = 8; // bottom edge
+    else if (Math.abs(px - lPx) <= edgeHit && py >= tPx - edgeHit && py <= bPx + edgeHit) mode = 9; // left edge
     else if (px >= lPx && px <= rPx && py >= tPx && py <= bPx) mode = 1;
 
     if (mode === 0) return;
@@ -259,13 +264,55 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       } else if (drag.mode === 5) {
         r.left = Math.max(0, Math.min(sr.right - minSize, sr.left + dx));
         r.bottom = Math.min(1, Math.max(sr.top + minSize, sr.bottom + dy));
+      } else if (drag.mode === 6) {
+        r.top = Math.max(0, Math.min(sr.bottom - minSize, sr.top + dy));
+      } else if (drag.mode === 7) {
+        r.right = Math.min(1, Math.max(sr.left + minSize, sr.right + dx));
+      } else if (drag.mode === 8) {
+        r.bottom = Math.min(1, Math.max(sr.top + minSize, sr.bottom + dy));
+      } else if (drag.mode === 9) {
+        r.left = Math.max(0, Math.min(sr.right - minSize, sr.left + dx));
       }
       setRect(r);
       return;
     }
 
-    // Exact mathematical aspect-ratio clamping so corners never distort at edges
+    // Exact mathematical aspect-ratio clamping so corners & edges never distort
     const k = imgSize.w / (aspect * imgSize.h);
+    if (drag.mode >= 6) {
+      const cx = (sr.left + sr.right) / 2;
+      const cy = (sr.top + sr.bottom) / 2;
+      if (drag.mode === 6 || drag.mode === 8) {
+        const anchorY = drag.mode === 6 ? sr.bottom : sr.top;
+        const maxHByEdge = drag.mode === 6 ? anchorY : 1 - anchorY;
+        const maxWByCenter = Math.min(cx, 1 - cx) * 2;
+        const maxHAllowed = Math.min(maxHByEdge, maxWByCenter * k);
+        const minHAllowed = Math.min(maxHAllowed, Math.max(minSize, minSize * k));
+        const desiredH = drag.mode === 6 ? anchorY - (sr.top + dy) : sr.bottom + dy - anchorY;
+        const nh = Math.max(minHAllowed, Math.min(maxHAllowed, desiredH));
+        const nw = k > 0 ? nh / k : sr.right - sr.left;
+        r.left = Math.max(0, Math.min(1 - nw, cx - nw / 2));
+        r.right = r.left + nw;
+        if (drag.mode === 6) r.top = anchorY - nh;
+        else r.bottom = anchorY + nh;
+      } else {
+        const anchorX = drag.mode === 9 ? sr.right : sr.left;
+        const maxWByEdge = drag.mode === 9 ? anchorX : 1 - anchorX;
+        const maxHByCenter = Math.min(cy, 1 - cy) * 2;
+        const maxWAllowed = Math.min(maxWByEdge, k > 0 ? maxHByCenter / k : maxWByEdge);
+        const minWAllowed = Math.min(maxWAllowed, Math.max(minSize, k > 0 ? minSize / k : minSize));
+        const desiredW = drag.mode === 9 ? anchorX - (sr.left + dx) : sr.right + dx - anchorX;
+        const nw = Math.max(minWAllowed, Math.min(maxWAllowed, desiredW));
+        const nh = nw * k;
+        r.top = Math.max(0, Math.min(1 - nh, cy - nh / 2));
+        r.bottom = r.top + nh;
+        if (drag.mode === 9) r.left = anchorX - nw;
+        else r.right = anchorX + nw;
+      }
+      setRect(r);
+      return;
+    }
+
     const anchorX = drag.mode === 2 || drag.mode === 5 ? sr.right : sr.left;
     const anchorY = drag.mode === 2 || drag.mode === 3 ? sr.bottom : sr.top;
     const maxW = drag.mode === 2 || drag.mode === 5 ? anchorX : 1 - anchorX;

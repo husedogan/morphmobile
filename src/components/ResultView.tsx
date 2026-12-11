@@ -633,7 +633,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
               <button
                 type="button"
                 onClick={() => onDownloadItem(previewItem.item)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/20"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/20 bg-white/12 text-white hover:bg-white/20"
                 aria-label={singleSaveLabel}
                 title={singleSaveLabel}
               >
@@ -642,7 +642,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
               <button
                 type="button"
                 onClick={closePreview}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/20"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/12 text-white hover:bg-white/20"
                 aria-label={t('Close', lang)}
               >
                 <X className="h-5 w-5" />
@@ -686,7 +686,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
                             mimeType: previewItem.item.mime,
                           })
                         }
-                        className="rounded-xl bg-[var(--accent-btn-start,var(--accent))] px-4 py-2 text-xs font-bold text-[var(--accent-single-ink)] shadow-lg transition active:scale-95"
+                        className="rounded-xl border border-white/25 bg-[var(--accent-btn-start,var(--accent))] px-4 py-2 text-xs font-bold text-[var(--accent-single-ink)] shadow-lg transition active:scale-95"
                       >
                         {lang === 'tr' ? 'Cihaz Oynatıcısında Aç' : 'Open in Device Player'}
                       </button>
@@ -810,7 +810,7 @@ export const ErrorView: React.FC<{
           <button
             type="button"
             onClick={() => setShowDetails((s) => !s)}
-            className="min-h-[36px] text-xs font-semibold text-[var(--muted)] underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]"
+            className="min-h-[36px] rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
           >
             {showDetails ? t('HideDiagnosticLogs', lang) : t('ShowDiagnosticLogs', lang)}
           </button>
@@ -825,7 +825,7 @@ export const ErrorView: React.FC<{
       <button
         type="button"
         onClick={onDismiss}
-        className="morph-accent-btn mt-6 min-h-[48px] w-full max-w-xs rounded-2xl px-8 text-sm font-bold"
+        className="morph-accent-btn mt-6 min-h-[48px] w-full max-w-xs rounded-2xl border border-white/20 px-8 text-sm font-bold"
       >
         {t('Done', lang)}
       </button>

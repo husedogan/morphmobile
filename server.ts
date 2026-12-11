@@ -56,7 +56,7 @@ async function startServer() {
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), payment=()');
+    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(), payment=()');
     next();
   });
 
@@ -2574,17 +2574,27 @@ async function startServer() {
   });
 
   if (!isProd) {
-    const {createServer: createViteServer} = await import('vite');
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: false,
-        ws: false,
-      },
-      appType: 'spa',
+    let viteServer: import('vite').ViteDevServer | null = null;
+    const viteReady = (async () => {
+      const {createServer: createViteServer} = await import('vite');
+      const vite = await createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: false,
+          ws: false,
+        },
+        appType: 'spa',
+      });
+      viteServer = vite;
+      return vite;
+    })();
+    viteReady.catch((err) => {
+      console.error('[server] Vite init error:', err);
     });
+
     app.get('/@vite/client', async (_req, res, next) => {
       try {
+        const vite = viteServer ?? (await viteReady);
         const result = await vite.transformRequest('/@vite/client');
         if (!result) return next();
         const patched = result.code.replace(
@@ -2604,7 +2614,15 @@ async function startServer() {
       }
       next();
     });
-    app.use(vite.middlewares);
+    app.use((req, res, next) => {
+      if (viteServer) {
+        viteServer.middlewares(req, res, next);
+        return;
+      }
+      viteReady
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch(next);
+    });
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(
@@ -2635,4 +2653,7 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('[server] Fatal startup error:', err);
+  process.exit(1);
+});

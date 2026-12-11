@@ -62,7 +62,7 @@ export const StudioDock: React.FC<StudioDockProps> = ({
   return (
     <div className="shrink-0 border-t border-white/[0.08] bg-[#09090B]">
       {showContextStrip && (
-        <div className="no-scrollbar morph-scroll-fade-x flex items-center gap-1 overflow-x-auto border-b border-white/[0.07] bg-[#0E0E11] px-2 py-1">
+        <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-white/[0.07] bg-[#0E0E11] px-2 py-1">
           <span className="max-w-[96px] shrink-0 truncate rounded-md border border-white/[0.08] bg-[#16161B] px-2 py-1.5 text-[10.5px] font-bold text-white/85">
             {selectedContextLabel}
           </span>

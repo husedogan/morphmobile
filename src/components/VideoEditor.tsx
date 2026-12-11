@@ -44,6 +44,9 @@ import {
   ExpLauncherLabelMode,
   ExpLauncherStyle,
   ExpLauncherTextSize,
+  ExpTimelineAudioLayoutMode,
+  ExpTimelineWaveformStyle,
+  normalizeExpTimelineAudioLayoutMode,
   PickedFile,
   VE_SIZING_BOUNDS,
   VideoEditorSizingPrefs,
@@ -148,6 +151,7 @@ import {
   setFilmstripDecodingPaused,
 } from '../engine/filmstripEngine';
 import {
+  clearAudioClipBlobs,
   cloneAudioClipBlob,
   detectAudioSilences,
   extractRealAudioWaveform,
@@ -177,6 +181,7 @@ import {
   evaluateClipTransition,
 } from '../engine/previewEngine';
 import {
+  clearProxyCache,
   evaluateProxyRecommendation,
   generateProxyPreviewUrl,
   getCachedProxyUrl,
@@ -285,6 +290,12 @@ interface VideoEditorProps {
   expVideoExtraTimecodes?: boolean;
   expVideoMobileGridInHeader?: boolean;
   expVideoMobileMuteInTransport?: boolean;
+  expTimelineAudioLayoutEnabled?: boolean;
+  expTimelineAudioLayoutMode?: ExpTimelineAudioLayoutMode;
+  onChangeTimelineAudioLayoutMode?: (mode: ExpTimelineAudioLayoutMode) => void;
+  expTimelineWaveformStyleEnabled?: boolean;
+  expTimelineWaveformStyle?: ExpTimelineWaveformStyle;
+  onChangeTimelineWaveformStyle?: (style: ExpTimelineWaveformStyle) => void;
   expAltLauncher?: boolean;
   expAltLauncherStyle?: ExpLauncherStyle;
   expAltLauncherLabelsEnabled?: boolean;
@@ -568,6 +579,7 @@ const NleSlider: React.FC<NleSliderProps> = ({
       <div className="relative flex min-h-[28px] items-center">
         <input
           type="range"
+          aria-label={label}
           min={min}
           max={max}
           step={step}
@@ -593,6 +605,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   expVideoExtraTimecodes = false,
   expVideoMobileGridInHeader = true,
   expVideoMobileMuteInTransport = true,
+  expTimelineAudioLayoutEnabled = false,
+  expTimelineAudioLayoutMode = 'paired',
+  onChangeTimelineAudioLayoutMode,
+  expTimelineWaveformStyleEnabled = false,
+  expTimelineWaveformStyle = 'mountain',
+  onChangeTimelineWaveformStyle,
   expAltLauncher = false,
   expAltLauncherStyle = 'cascade_sheet',
   expAltLauncherLabelsEnabled,
@@ -783,6 +801,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [duration, setDuration] = useState(0);
   const [videoMeta, setVideoMeta] = useState<{w: number; h: number}>({w: 1280, h: 720});
   const [playhead, setPlayhead] = useState(0);
+  const playheadRef = useRef(0);
+  playheadRef.current = playhead;
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeTab, setActiveTab] = useState<VideoEditorTab>(initialTab);
   const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(initialTab !== 'trim');
@@ -1234,15 +1254,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     setHistoryState(next);
   }, []);
 
-  const pushHistoryEntry = useCallback((entry: NleProjectState) => {
-    setHistoryState((prev) => {
-      const sliced = prev.entries.slice(0, prev.index + 1);
-      const nextEntries = [...sliced.slice(-35), entry];
-      const nextState = {entries: nextEntries, index: nextEntries.length - 1};
-      historyStateRef.current = nextState;
-      return nextState;
-    });
-  }, []);
+  const pushHistoryEntry = useCallback(
+    (entry: NleProjectState, seedPrevIfEmpty?: NleProjectState) => {
+      setHistoryState((prev) => {
+        const baseEntries =
+          prev.entries.length === 0 && seedPrevIfEmpty
+            ? [seedPrevIfEmpty]
+            : prev.entries.slice(0, prev.index + 1);
+        const nextEntries = [...baseEntries.slice(-35), entry];
+        const nextState = {entries: nextEntries, index: nextEntries.length - 1};
+        historyStateRef.current = nextState;
+        return nextState;
+      });
+    },
+    []
+  );
 
   const commitProject = useCallback(
     (updater: NleProjectState | ((prev: NleProjectState) => NleProjectState)) => {
@@ -1251,7 +1277,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const updated = {...next, updatedAt: Date.now()};
       projectRef.current = updated;
       setProject(updated);
-      pushHistoryEntry(updated);
+      pushHistoryEntry(updated, prev);
       setHasUnsavedChanges(true);
     },
     [pushHistoryEntry]
@@ -1358,6 +1384,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   useEffect(() => {
     hasInitializedMetadataRef.current = false;
     clearSecondaryMediaBlobs();
+    clearAudioClipBlobs();
+    clearProxyCache();
     // Launch file is the source again (fresh project or a different file picked).
     projectSourceFileRef.current = null;
     registerMediaAssetBlob(PRIMARY_MEDIA_ID, file.file, file.name);
@@ -1408,12 +1436,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     };
   }, []);
 
-  // Revoke all imported external audio, voiceover & secondary V2-V5 video Blob URLs on editor unmount
+  // Revoke all imported external audio, voiceover, proxy & secondary V2-V5 video Blob URLs on editor unmount
   useEffect(() => {
     return () => {
       audioObjectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       audioObjectUrlsRef.current.clear();
       clearSecondaryMediaBlobs();
+      clearAudioClipBlobs();
+      clearProxyCache();
     };
   }, []);
 
@@ -1981,7 +2011,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const targetRow = getClipAudioTrackRow(targetClip);
       const targetTrackAudioVisible = targetRow === 0 ? trackVisibility.a1 : trackVisibility.a2;
       const nextMuted =
-        project.masterMuted || !targetTrackAudioVisible || targetClip.muted || project.masterVolume === 0;
+        project.masterMuted ||
+        !targetTrackAudioVisible ||
+        targetClip.muted ||
+        Boolean(targetClip.audioDetached) ||
+        project.masterVolume === 0;
       const nextVol = Math.min(
         1,
         Math.max(0, (project.masterVolume / 100) * (targetClip.volume / 100))
@@ -2099,7 +2133,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         const curMid = getClipMediaId(currentClip);
         const firstMid = getClipMediaId(firstClip);
         const firstRate = Math.min(4, Math.max(0.25, firstClip.speed));
-        const firstMuted = project.masterMuted || firstClip.muted || project.masterVolume === 0;
+        const firstRow = getClipAudioTrackRow(firstClip);
+        const firstTrackAudioVisible = firstRow === 0 ? trackVisibility.a1 : trackVisibility.a2;
+        const firstMuted =
+          project.masterMuted ||
+          !firstTrackAudioVisible ||
+          firstClip.muted ||
+          Boolean(firstClip.audioDetached) ||
+          project.masterVolume === 0;
         const firstVol = Math.min(
           1,
           Math.max(0, (project.masterVolume / 100) * (firstClip.volume / 100))
@@ -2216,151 +2257,168 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       lastTs = now;
       const isBoomerangBack =
         project.effectMode === 'boomerang' && boomerangPhaseRef.current === 'backward';
+      const prev = playheadRef.current;
 
-      setPlayhead((prev) => {
-        if (isBoomerangBack) {
-          const next = prev - dt;
-          if (next <= 0.01) {
-            boomerangPhaseRef.current = 'forward';
-            const firstV1 = [...project.videoClips]
-              .filter((c) => !isClipPipOverlay(c) && (trackVisibility.v2 || getClipTrackIndex(c) === 0))
-              .sort((a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(b) - getClipTrackIndex(a))[0];
-            if (v && firstV1 && !firstV1.isFreezeFrame && !firstV1.reversed) {
-              const entrySrc = firstV1.sourceStart;
-              const targetUrl = resolveClipVideoSrc(firstV1);
-              if (targetUrl && v.currentSrc !== targetUrl && v.src !== targetUrl) {
-                pendingSourceSeekRef.current = {time: entrySrc, autoplay: true};
-              } else {
-                try {
-                  v.currentTime = entrySrc;
-                } catch {
-                  // Ignore
-                }
-                void v.play().catch(() => {});
-              }
-            }
-            return firstV1?.timelineStart ?? 0;
-          }
-          const mapped = timelineToSourceTime(project.videoClips, next, 0);
-          if (v && mapped.clip && now - lastSeekTs >= 33) {
-            lastSeekTs = now;
-            if (Math.abs(v.currentTime - mapped.sourceTime) > 0.025) {
-              try {
-                v.currentTime = mapped.sourceTime;
-              } catch {
-                // Ignore
-              }
-            }
-          }
-          return next;
-        }
-
-        const next = prev + dt;
-        const mainSorted = project.videoClips
-          .filter((c) => !isClipPipOverlay(c) && (trackVisibility.v2 || getClipTrackIndex(c) === 0))
-          .sort((a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(b) - getClipTrackIndex(a));
-
-        if (next >= totalTimelineDur - 0.008) {
-          if (project.effectMode === 'boomerang') {
-            boomerangPhaseRef.current = 'backward';
-            return Math.max(0, totalTimelineDur - 0.01);
-          }
-          if (project.effectMode === 'loop' && mainSorted[0]) {
-            const firstClip = mainSorted[0];
-            setSelectedClipId(firstClip.id);
-            if (v && !firstClip.isFreezeFrame && !firstClip.reversed) {
-              const entrySrc = firstClip.sourceStart;
-              pendingSourceSeekRef.current = {time: entrySrc, autoplay: true};
-              const targetUrl = resolveClipVideoSrc(firstClip);
-              if (targetUrl && (v.currentSrc === targetUrl || v.src === targetUrl)) {
-                try {
-                  v.currentTime = entrySrc;
-                } catch {
-                  // Ignore
-                }
-                void v.play().catch(() => {});
-              }
-            }
-            return firstClip.timelineStart;
-          }
-          setIsPlaying(false);
-          const firstClip = mainSorted[0];
-          if (firstClip && v) {
-            const entrySource = firstClip.reversed ? firstClip.sourceEnd : firstClip.sourceStart;
-            const targetUrl = resolveClipVideoSrc(firstClip);
+      if (isBoomerangBack) {
+        const next = prev - dt;
+        if (next <= 0.01) {
+          boomerangPhaseRef.current = 'forward';
+          const firstV1 = [...project.videoClips]
+            .filter((c) => !isClipPipOverlay(c) && (trackVisibility.v2 || getClipTrackIndex(c) === 0))
+            .sort((a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(b) - getClipTrackIndex(a))[0];
+          if (v && firstV1 && !firstV1.isFreezeFrame && !firstV1.reversed) {
+            const entrySrc = firstV1.sourceStart;
+            const targetUrl = resolveClipVideoSrc(firstV1);
             if (targetUrl && v.currentSrc !== targetUrl && v.src !== targetUrl) {
-              pendingSourceSeekRef.current = {time: entrySource, autoplay: false};
+              pendingSourceSeekRef.current = {time: entrySrc, autoplay: true};
             } else {
               try {
-                v.currentTime = entrySource;
+                v.currentTime = entrySrc;
               } catch {
                 // Ignore
               }
+              void v.play().catch(() => {});
             }
           }
-          return firstClip?.timelineStart ?? 0;
+          const targetPos = firstV1?.timelineStart ?? 0;
+          playheadRef.current = targetPos;
+          setPlayhead(targetPos);
+          rafId = window.requestAnimationFrame(tick);
+          return;
         }
-
-        const curMain = findMainVideoClipAtTime(project.videoClips, prev);
-        const nextMain = findMainVideoClipAtTime(project.videoClips, next);
-
-        if (curMain && (curMain.isFreezeFrame || curMain.reversed)) {
-          if (nextMain && nextMain.id !== curMain.id) {
-            setSelectedClipId(nextMain.id);
-            const mappedNext = timelineToSourceTime(project.videoClips, next, 0);
-            if (!nextMain.isFreezeFrame && !nextMain.reversed && v) {
-              pendingSourceSeekRef.current = {time: mappedNext.sourceTime, autoplay: true};
-              if (getClipMediaId(nextMain) === getClipMediaId(curMain)) {
-                try {
-                  v.currentTime = mappedNext.sourceTime;
-                } catch {
-                  // Ignore
-                }
-                void v.play().catch(() => {});
-              }
-            }
-          } else if (curMain.reversed && v && now - lastSeekTs >= 33) {
-            lastSeekTs = now;
-            const mappedRev = timelineToSourceTime(project.videoClips, next, 0);
-            if (Math.abs(v.currentTime - mappedRev.sourceTime) > 0.025) {
-              try {
-                v.currentTime = mappedRev.sourceTime;
-              } catch {
-                // Ignore
-              }
-            }
-          } else if (curMain.isFreezeFrame && v && Math.abs(v.currentTime - curMain.sourceStart) > 0.05) {
-            try {
-              v.currentTime = curMain.sourceStart;
-            } catch {
-              // Ignore
-            }
-          }
-        } else if (isInGap && nextMain) {
-          const mapped = timelineToSourceTime(project.videoClips, next, 0);
-          pendingSourceSeekRef.current = {
-            time: mapped.sourceTime,
-            autoplay: !nextMain.isFreezeFrame && !nextMain.reversed,
-          };
-          const targetUrl = resolveClipVideoSrc(nextMain);
-          if (
-            v &&
-            !nextMain.isFreezeFrame &&
-            !nextMain.reversed &&
-            targetUrl &&
-            (v.currentSrc === targetUrl || v.src === targetUrl)
-          ) {
+        const mapped = timelineToSourceTime(project.videoClips, next, 0);
+        if (v && mapped.clip && now - lastSeekTs >= 33) {
+          lastSeekTs = now;
+          if (Math.abs(v.currentTime - mapped.sourceTime) > 0.025) {
             try {
               v.currentTime = mapped.sourceTime;
             } catch {
               // Ignore
             }
-            void v.play().catch(() => {});
           }
         }
+        playheadRef.current = next;
+        setPlayhead(next);
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
 
-        return next;
-      });
+      const next = prev + dt;
+      const mainSorted = project.videoClips
+        .filter((c) => !isClipPipOverlay(c) && (trackVisibility.v2 || getClipTrackIndex(c) === 0))
+        .sort((a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(b) - getClipTrackIndex(a));
+
+      if (next >= totalTimelineDur - 0.008) {
+        if (project.effectMode === 'boomerang') {
+          boomerangPhaseRef.current = 'backward';
+          const targetPos = Math.max(0, totalTimelineDur - 0.01);
+          playheadRef.current = targetPos;
+          setPlayhead(targetPos);
+          rafId = window.requestAnimationFrame(tick);
+          return;
+        }
+        if (project.effectMode === 'loop' && mainSorted[0]) {
+          const firstClip = mainSorted[0];
+          setSelectedClipId(firstClip.id);
+          if (v && !firstClip.isFreezeFrame && !firstClip.reversed) {
+            const entrySrc = firstClip.sourceStart;
+            pendingSourceSeekRef.current = {time: entrySrc, autoplay: true};
+            const targetUrl = resolveClipVideoSrc(firstClip);
+            if (targetUrl && (v.currentSrc === targetUrl || v.src === targetUrl)) {
+              try {
+                v.currentTime = entrySrc;
+              } catch {
+                // Ignore
+              }
+              void v.play().catch(() => {});
+            }
+          }
+          playheadRef.current = firstClip.timelineStart;
+          setPlayhead(firstClip.timelineStart);
+          rafId = window.requestAnimationFrame(tick);
+          return;
+        }
+        setIsPlaying(false);
+        const firstClip = mainSorted[0];
+        if (firstClip && v) {
+          const entrySource = firstClip.reversed ? firstClip.sourceEnd : firstClip.sourceStart;
+          const targetUrl = resolveClipVideoSrc(firstClip);
+          if (targetUrl && v.currentSrc !== targetUrl && v.src !== targetUrl) {
+            pendingSourceSeekRef.current = {time: entrySource, autoplay: false};
+          } else {
+            try {
+              v.currentTime = entrySource;
+            } catch {
+              // Ignore
+            }
+          }
+        }
+        const resetPos = firstClip?.timelineStart ?? 0;
+        playheadRef.current = resetPos;
+        setPlayhead(resetPos);
+        return;
+      }
+
+      const curMain = findMainVideoClipAtTime(project.videoClips, prev);
+      const nextMain = findMainVideoClipAtTime(project.videoClips, next);
+
+      if (curMain && (curMain.isFreezeFrame || curMain.reversed)) {
+        if (nextMain && nextMain.id !== curMain.id) {
+          setSelectedClipId(nextMain.id);
+          const mappedNext = timelineToSourceTime(project.videoClips, next, 0);
+          if (!nextMain.isFreezeFrame && !nextMain.reversed && v) {
+            pendingSourceSeekRef.current = {time: mappedNext.sourceTime, autoplay: true};
+            if (getClipMediaId(nextMain) === getClipMediaId(curMain)) {
+              try {
+                v.currentTime = mappedNext.sourceTime;
+              } catch {
+                // Ignore
+              }
+              void v.play().catch(() => {});
+            }
+          }
+        } else if (curMain.reversed && v && now - lastSeekTs >= 33) {
+          lastSeekTs = now;
+          const mappedRev = timelineToSourceTime(project.videoClips, next, 0);
+          if (Math.abs(v.currentTime - mappedRev.sourceTime) > 0.025) {
+            try {
+              v.currentTime = mappedRev.sourceTime;
+            } catch {
+              // Ignore
+            }
+          }
+        } else if (curMain.isFreezeFrame && v && Math.abs(v.currentTime - curMain.sourceStart) > 0.05) {
+          try {
+            v.currentTime = curMain.sourceStart;
+          } catch {
+            // Ignore
+          }
+        }
+      } else if (isInGap && nextMain) {
+        const mapped = timelineToSourceTime(project.videoClips, next, 0);
+        pendingSourceSeekRef.current = {
+          time: mapped.sourceTime,
+          autoplay: !nextMain.isFreezeFrame && !nextMain.reversed,
+        };
+        const targetUrl = resolveClipVideoSrc(nextMain);
+        if (
+          v &&
+          !nextMain.isFreezeFrame &&
+          !nextMain.reversed &&
+          targetUrl &&
+          (v.currentSrc === targetUrl || v.src === targetUrl)
+        ) {
+          try {
+            v.currentTime = mapped.sourceTime;
+          } catch {
+            // Ignore
+          }
+          void v.play().catch(() => {});
+        }
+      }
+
+      playheadRef.current = next;
+      setPlayhead(next);
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);
@@ -2452,7 +2510,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       : 1;
     const clipTrackVisible =
       clip && getClipAudioTrackRow(clip) >= 1 ? trackVisibility.a2 : trackVisibility.a1;
-    const effMuted = project.masterMuted || !clipTrackVisible || (clip ? clip.muted : false);
+    const effMuted =
+      project.masterMuted || !clipTrackVisible || (clip ? clip.muted || Boolean(clip.audioDetached) : false);
     const hasActiveVoiceover = project.audioClips.some(
       (a) =>
         a.kind === 'voiceover' &&
@@ -2480,28 +2539,36 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     v.playbackRate = Math.min(4, Math.max(0.25, effSpeed));
     v.muted = effMuted || effVol <= 0.005;
     v.volume = Math.min(1, Math.max(0, effVol));
-    applyLiveAudioDsp(v, project.audioDsp);
-    applyLiveAudioDsp(v2VideoRef.current, project.audioDsp);
-    if (isPlaying) {
-      resumeLiveAudioDspContext();
-    }
   }, [
     project.masterMuted,
     project.masterVolume,
     project.audioDucking,
     project.audioClips,
-    project.audioDsp,
     trackVisibility.a1,
     trackVisibility.a2,
     activeTimelineClip,
     selectedClip,
     playhead,
-    isPlaying,
   ]);
+
+  // Apply Live Web Audio DSP only when DSP settings, clip set, or play state changes (decoupled from 60fps playhead)
+  useEffect(() => {
+    applyLiveAudioDsp(videoRef.current, project.audioDsp);
+    applyLiveAudioDsp(v2VideoRef.current, project.audioDsp);
+    for (const el of externalAudioElsRef.current.values()) {
+      applyLiveAudioDsp(el, project.audioDsp);
+    }
+    if (isPlaying) {
+      resumeLiveAudioDspContext();
+    }
+  }, [project.audioDsp, project.audioClips.length, isPlaying]);
 
   // Synchronize external music & voiceover HTMLAudio elements with live preview playback
   useEffect(() => {
     const map = externalAudioElsRef.current;
+    const hasExternalClips = project.audioClips.some((a) => a.kind !== 'original' && Boolean(a.blobUrl));
+    if (!hasExternalClips && map.size === 0) return;
+
     const activeIds = new Set<string>();
     const hasActiveVoiceover = project.audioClips.some(
       (a) =>
@@ -2521,6 +2588,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         el = new Audio(aClip.blobUrl);
         el.preload = 'auto';
         map.set(aClip.id, el);
+        applyLiveAudioDsp(el, project.audioDsp);
       }
 
       const rate = Math.min(4, Math.max(0.25, aClip.playbackRate ?? 1));
@@ -2552,7 +2620,6 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       el.muted =
         project.masterMuted || !isRowVisible || aClip.muted || vol <= 0.005;
       el.volume = vol;
-      applyLiveAudioDsp(el, project.audioDsp);
 
       if (isPlaying && inRange && !el.muted) {
         if (Math.abs(el.currentTime - targetTime) > 0.28) {
@@ -2585,7 +2652,6 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
   }, [
     project.audioClips,
-    project.audioDsp,
     project.masterMuted,
     project.masterVolume,
     project.audioDucking,
@@ -2715,6 +2781,32 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const canUndo = historyIdx > 0;
   const canRedo = historyIdx >= 0 && historyIdx < history.length - 1;
 
+  const syncSelectionAfterSnapshot = (snap: NleProjectState) => {
+    if (selectedLayerType === 'audio' && selectedAudioId) {
+      const existsInAudio = snap.audioClips.some((a) => a.id === selectedAudioId);
+      const isValidOrig =
+        selectedAudioId.startsWith('orig:') &&
+        snap.videoClips.some(
+          (c) => c.id === selectedAudioId.slice(5) && !c.audioDetached && !c.isFreezeFrame
+        );
+      if (!existsInAudio && !isValidOrig) {
+        const attachedFallback =
+          snap.videoClips.find((c) => c.id === selectedClipId && !c.audioDetached && !c.isFreezeFrame) ||
+          snap.videoClips.find((c) => !c.audioDetached && !c.isFreezeFrame);
+        if (attachedFallback) {
+          setSelectedAudioId(`orig:${attachedFallback.id}`);
+        } else if (snap.audioClips[0]) {
+          setSelectedAudioId(snap.audioClips[0].id);
+        } else {
+          setSelectedLayerType('video');
+        }
+      }
+    }
+    if (selectedClipId && !snap.videoClips.some((c) => c.id === selectedClipId)) {
+      if (snap.videoClips[0]) setSelectedClipId(snap.videoClips[0].id);
+    }
+  };
+
   const handleUndo = () => {
     const cur = historyStateRef.current;
     if (cur.index <= 0) return;
@@ -2727,6 +2819,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     setHistoryState(nextHist);
     setProject(snap);
     setExtraTrackRows(snap.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
+    syncSelectionAfterSnapshot(snap);
     notifyStatus(tr('İşlem geri alındı.', 'Action undone.'));
   };
 
@@ -2742,6 +2835,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     setHistoryState(nextHist);
     setProject(snap);
     setExtraTrackRows(snap.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
+    syncSelectionAfterSnapshot(snap);
     notifyStatus(tr('İşlem ileri alındı.', 'Action redone.'));
   };
 
@@ -2802,6 +2896,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         noiseReduction: inheritNoiseReduction,
         ducking: false,
         blobUrl: srcUrl,
+        detachedFromVideoClipId: vc.id,
       };
       commitProject((prev) => {
         const nextVideoClips = prev.videoClips.map((c) =>
@@ -2846,6 +2941,86 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       notifyStatus,
       tr,
     ]
+  );
+
+  const reattachOriginalAudioClip = useCallback(
+    (targetVideoClipId?: string, detachedAudioId?: string): boolean => {
+      const detachedAud = detachedAudioId
+        ? project.audioClips.find((a) => a.id === detachedAudioId)
+        : targetVideoClipId
+          ? project.audioClips.find(
+              (a) =>
+                a.id.startsWith('aud-detached-') &&
+                a.detachedFromVideoClipId === targetVideoClipId
+            ) ||
+            (() => {
+              const vcMatch = project.videoClips.find((c) => c.id === targetVideoClipId);
+              if (!vcMatch) return undefined;
+              return project.audioClips.find(
+                (a) =>
+                  a.id.startsWith('aud-detached-') &&
+                  Math.abs(a.timelineStart - vcMatch.timelineStart) < 0.25 &&
+                  Math.abs(a.sourceStart - vcMatch.sourceStart) < 0.25
+              );
+            })()
+          : undefined;
+
+      const resolvedVideoId = targetVideoClipId || detachedAud?.detachedFromVideoClipId;
+      let targetVc = resolvedVideoId
+        ? project.videoClips.find((c) => c.id === resolvedVideoId)
+        : undefined;
+
+      if (!targetVc && detachedAud) {
+        const detachedCandidates = project.videoClips.filter((c) => c.audioDetached);
+        targetVc =
+          detachedCandidates.find(
+            (c) =>
+              Math.abs(c.timelineStart - detachedAud.timelineStart) < 0.25 &&
+              Math.abs(c.sourceStart - detachedAud.sourceStart) < 0.25
+          ) ||
+          (detachedCandidates.length === 1 ? detachedCandidates[0] : undefined);
+      }
+
+      if (!targetVc) {
+        notifyStatus(
+          tr(
+            'Bağlanacak video klibi bulunamadı.',
+            'Original video clip not found to reattach.'
+          )
+        );
+        return false;
+      }
+
+      const vcId = targetVc.id;
+      const removeAudId = detachedAud?.id;
+      commitProject((prev) => ({
+        ...prev,
+        videoClips: prev.videoClips.map((c) =>
+          c.id === vcId
+            ? {
+                ...c,
+                audioDetached: false,
+                muted: detachedAud ? detachedAud.muted : false,
+                volume: detachedAud ? detachedAud.volume : c.volume,
+                fadeInSec: detachedAud ? detachedAud.fadeInSec : c.fadeInSec,
+                fadeOutSec: detachedAud ? detachedAud.fadeOutSec : c.fadeOutSec,
+              }
+            : c
+        ),
+        audioClips: removeAudId
+          ? prev.audioClips.filter((a) => a.id !== removeAudId)
+          : prev.audioClips,
+      }));
+
+      setSelectedClipId(vcId);
+      setSelectedAudioId(`orig:${vcId}`);
+      setSelectedLayerType('audio');
+      notifyStatus(
+        tr('Video sesi klibe geri bağlandı.', 'Audio reattached to video clip.')
+      );
+      return true;
+    },
+    [project.videoClips, project.audioClips, commitProject, notifyStatus, tr]
   );
 
   const handleSplitAtPlayhead = () => {
@@ -4097,21 +4272,29 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     );
   };
 
-  const handleExportSrtFile = () => {
-    const ok = downloadSrtFile(project.textClips, file.file.name || 'morph-video');
-    if (ok) {
-      notifyStatus(tr('Altyazılar .SRT olarak indirildi.', 'Exported subtitles as .SRT.'));
-    } else {
-      notifyStatus(tr('Dışa aktarılacak altyazı bulunamadı.', 'No subtitles to export.'));
+  const handleExportSrtFile = async () => {
+    try {
+      const ok = await downloadSrtFile(project.textClips, file.file.name || 'morph-video');
+      if (ok) {
+        notifyStatus(tr('Altyazılar .SRT olarak kaydedildi.', 'Exported subtitles as .SRT.'));
+      } else {
+        notifyStatus(tr('Dışa aktarılacak altyazı bulunamadı.', 'No subtitles to export.'));
+      }
+    } catch {
+      notifyStatus(tr('.SRT altyazı dosyası kaydedilemedi.', 'Failed to export .SRT subtitle file.'));
     }
   };
 
-  const handleExportVttFile = () => {
-    const ok = downloadVttFile(project.textClips, file.file.name || 'morph-video');
-    if (ok) {
-      notifyStatus(tr('Altyazılar .VTT (WebVTT) olarak indirildi.', 'Exported subtitles as .VTT.'));
-    } else {
-      notifyStatus(tr('Dışa aktarılacak altyazı bulunamadı.', 'No subtitles to export.'));
+  const handleExportVttFile = async () => {
+    try {
+      const ok = await downloadVttFile(project.textClips, file.file.name || 'morph-video');
+      if (ok) {
+        notifyStatus(tr('Altyazılar .VTT (WebVTT) olarak kaydedildi.', 'Exported subtitles as .VTT.'));
+      } else {
+        notifyStatus(tr('Dışa aktarılacak altyazı bulunamadı.', 'No subtitles to export.'));
+      }
+    } catch {
+      notifyStatus(tr('.VTT altyazı dosyası kaydedilemedi.', 'Failed to export .VTT subtitle file.'));
     }
   };
 
@@ -4247,36 +4430,102 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   const handleExportPngSequenceZip = async () => {
     const vid = videoRef.current;
-    if (!vid || !Number.isFinite(vid.duration) || vid.duration <= 0) {
+    const srcUrl = vid?.currentSrc || vid?.src || primaryPreviewVideoSrc;
+    if (!vid || !srcUrl || !Number.isFinite(vid.duration) || vid.duration <= 0) {
       notifyStatus(tr('Önce geçerli bir video yükleyin.', 'Load a valid video first.'));
       return;
     }
+    if (isPlaying) {
+      vid.pause();
+      setIsPlaying(false);
+    }
+    const offVid = document.createElement('video');
+    offVid.muted = true;
+    offVid.playsInline = true;
+    offVid.preload = 'auto';
+    offVid.crossOrigin = 'anonymous';
     try {
       notifyStatus(tr('PNG kare dizisi (ZIP) hazırlanıyor…', 'Building PNG frame sequence ZIP…'));
+      offVid.src = srcUrl;
+      await new Promise<void>((resolve, reject) => {
+        if (offVid.readyState >= 1 && Number.isFinite(offVid.duration) && offVid.duration > 0) {
+          resolve();
+          return;
+        }
+        const timer = window.setTimeout(() => resolve(), 3000);
+        offVid.addEventListener(
+          'loadedmetadata',
+          () => {
+            window.clearTimeout(timer);
+            resolve();
+          },
+          {once: true}
+        );
+        offVid.addEventListener(
+          'error',
+          () => {
+            window.clearTimeout(timer);
+            reject(new Error('Failed to load offscreen video'));
+          },
+          {once: true}
+        );
+        offVid.load();
+      });
+
+      const offDur = Number.isFinite(offVid.duration) && offVid.duration > 0 ? offVid.duration : vid.duration;
+      const targetClip = selectedClip || activeTimelineClip || project.videoClips[0] || null;
+      const rangeStart = Math.max(0, Math.min(offDur - 0.05, targetClip ? targetClip.sourceStart : 0));
+      const rangeEnd = Math.min(
+        offDur,
+        Math.max(rangeStart + 0.05, targetClip ? targetClip.sourceEnd : offDur)
+      );
+      const spanDur = Math.max(0.05, rangeEnd - rangeStart);
+
       const {default: JSZip} = await import('jszip');
       const zip = new JSZip();
+      const rawW = offVid.videoWidth || vid.videoWidth || 640;
+      const rawH = offVid.videoHeight || vid.videoHeight || 360;
+      const rotNorm = ((project.rotateDeg % 360) + 360) % 360;
+      const swapAxes = rotNorm === 90 || rotNorm === 270;
+      const outBaseW = swapAxes ? rawH : rawW;
+      const outBaseH = swapAxes ? rawW : rawH;
       const canvas = document.createElement('canvas');
-      canvas.width = Math.min(1280, vid.videoWidth || 640);
-      canvas.height = Math.round(canvas.width * ((vid.videoHeight || 360) / Math.max(1, vid.videoWidth || 640)));
+      canvas.width = Math.min(1280, outBaseW);
+      canvas.height = Math.round(canvas.width * (outBaseH / Math.max(1, outBaseW)));
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
-      const frameCount = Math.min(24, Math.max(6, Math.round(Math.min(12, vid.duration) * 2)));
-      const savedTime = vid.currentTime;
+
+      const activeFilterCss = cssFilter && cssFilter !== 'none' ? cssFilter : 'none';
+      const frameCount = Math.min(24, Math.max(6, Math.round(Math.min(12, spanDur) * 2)));
       for (let i = 0; i < frameCount; i++) {
-        const tSec = Math.min(vid.duration - 0.03, Math.max(0.02, (i / Math.max(1, frameCount - 1)) * vid.duration));
-        vid.currentTime = tSec;
+        const frac = frameCount > 1 ? i / (frameCount - 1) : 0;
+        const tSec = Math.min(
+          Math.max(rangeStart, rangeEnd - 0.03),
+          Math.max(rangeStart, rangeStart + frac * spanDur)
+        );
+        offVid.currentTime = tSec;
         await new Promise<void>((resolve) => {
           const done = () => resolve();
-          vid.addEventListener('seeked', done, {once: true});
-          setTimeout(done, 320);
+          offVid.addEventListener('seeked', done, {once: true});
+          window.setTimeout(done, 420);
         });
-        ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+        ctx.save();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.filter = activeFilterCss;
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        if (project.rotateDeg) {
+          ctx.rotate((project.rotateDeg * Math.PI) / 180);
+        }
+        ctx.scale(project.flipH ? -1 : 1, project.flipV ? -1 : 1);
+        const drawW = swapAxes ? canvas.height : canvas.width;
+        const drawH = swapAxes ? canvas.width : canvas.height;
+        ctx.drawImage(offVid, -drawW / 2, -drawH / 2, drawW, drawH);
+        ctx.restore();
         const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
         if (blob) {
           zip.file(`frame_${String(i + 1).padStart(4, '0')}.png`, blob);
         }
       }
-      vid.currentTime = savedTime;
       const zipBlob = await zip.generateAsync({type: 'blob'});
       const base = (file.file.name || 'morph-video').replace(/\.[^/.]+$/, '');
       const saveRes = await saveOrDownloadBlob(zipBlob, `${base}_frames_png.zip`);
@@ -4287,6 +4536,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       );
     } catch {
       notifyStatus(tr('PNG kare dizisi oluşturulamadı.', 'Failed to export PNG sequence.'));
+    } finally {
+      offVid.pause();
+      offVid.removeAttribute('src');
+      offVid.load();
     }
   };
 
@@ -5749,10 +6002,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         didMutate = true;
 
         if (mode === 'move-video' && targetId) {
-          // Dragging DOWN (+dy) moves V1 -> V2 -> V3... (below V1); dragging UP (-dy) moves back toward V1!
-          // Lane pitch follows the real row height (52px on phones); a stale 38px divisor made a
-          // half-row drag jump a row and a deliberate drag feel unresponsive.
-          const rowPitch = 52;
+          // Adjust vertical drag pitch to match the active experimental timeline layout:
+          // - 'paired': each video track has a full attached audio sub-lane underneath.
+          // - 'embedded' / 'paired_ondemand': each video clip has a flush bonded audio dock below it.
+          const activeLayoutMode: ExpTimelineAudioLayoutMode = expTimelineAudioLayoutEnabled
+            ? normalizeExpTimelineAudioLayoutMode(expTimelineAudioLayoutMode)
+            : 'classic';
+          const rowPitch =
+            activeLayoutMode === 'paired'
+              ? 90
+              : activeLayoutMode === 'embedded' || activeLayoutMode === 'paired_ondemand'
+                ? 74
+                : 52;
           const rowDelta = Math.abs(dy) < rowPitch * 0.5 ? 0 : Math.round(dy / rowPitch);
           const nextTrack = Math.max(0, Math.min(maxPipRowIndex, initRow + rowDelta));
           setActiveDragLaneHint({kind: 'video', row: nextTrack});
@@ -7110,7 +7371,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               <button
                 type="button"
                 onClick={() => setIsInspectorOpen(false)}
-                className="flex min-h-[34px] items-center gap-1 rounded-md bg-white/[0.08] px-3 py-1 text-[11px] font-bold text-[#FB7185] transition-colors hover:bg-white/[0.14]"
+                className="flex min-h-[34px] items-center gap-1 rounded-md border border-[#FB7185]/35 bg-white/[0.08] px-3 py-1 text-[11px] font-bold text-[#FB7185] transition-colors hover:bg-white/[0.14]"
               >
                 <Check className="h-3 w-3" />
                 <span>{tr('Tamam', 'Done')}</span>
@@ -7763,14 +8024,44 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={handleDetachAudio}
-                    className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
-                  >
-                    <Music className="h-3 w-3 text-[var(--accent-end)]" />
-                    <span>{tr('Sesi Ayır', 'Detach')}</span>
-                  </button>
+                  {(() => {
+                    const selectedDetachedAudio =
+                      selectedLayerType === 'audio' && selectedAudioId?.startsWith('aud-detached-')
+                        ? project.audioClips.find((a) => a.id === selectedAudioId)
+                        : undefined;
+                    const canReattachNow = Boolean(
+                      selectedDetachedAudio || selectedClip?.audioDetached
+                    );
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedDetachedAudio) {
+                            reattachOriginalAudioClip(
+                              selectedDetachedAudio.detachedFromVideoClipId,
+                              selectedDetachedAudio.id
+                            );
+                          } else if (selectedClip?.audioDetached) {
+                            reattachOriginalAudioClip(selectedClip.id);
+                          } else {
+                            handleDetachAudio();
+                          }
+                        }}
+                        className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                          canReattachNow
+                            ? 'border-[#34D399]/50 bg-[#10B981]/15 text-[#A7F3D0] hover:bg-[#10B981]/25'
+                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        <Music className="h-3 w-3 text-[var(--accent-end)]" />
+                        <span>
+                          {canReattachNow
+                            ? tr('Sesi Geri Bağla', 'Reattach')
+                            : tr('Sesi Ayır', 'Detach')}
+                        </span>
+                      </button>
+                    );
+                  })()}
 
                   <button
                     type="button"
@@ -10568,6 +10859,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                           </button>
                           <input
                             type="range"
+                            aria-label={label}
                             min={b.min}
                             max={b.max}
                             step={b.step}
@@ -10791,6 +11083,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       isInspectorOpen={isInspectorOpen}
       isExpandedWheelMode={isExpandedWheelMode}
       freeTimelineMode={freeTimelineMode}
+      expTimelineAudioLayoutEnabled={expTimelineAudioLayoutEnabled}
+      expTimelineAudioLayoutMode={expTimelineAudioLayoutMode}
+      onChangeTimelineAudioLayoutMode={onChangeTimelineAudioLayoutMode}
+      expTimelineWaveformStyleEnabled={expTimelineWaveformStyleEnabled}
+      expTimelineWaveformStyle={expTimelineWaveformStyle}
+      onChangeTimelineWaveformStyle={onChangeTimelineWaveformStyle}
       sideHandleTrimMode={sideHandleTrimMode}
       onToggleSideHandleTrimMode={() => {
         setSideHandleTrimMode((prev) => {
@@ -10947,6 +11245,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       onDetachPromptAudio={(clipId) => {
         setDetachPromptClipId(null);
         detachOriginalAudioClip(clipId, false);
+      }}
+      onReattachDetachedAudio={(audioId) => {
+        const aud = project.audioClips.find((a) => a.id === audioId);
+        reattachOriginalAudioClip(aud?.detachedFromVideoClipId, audioId);
       }}
     />
   );
@@ -11464,6 +11766,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               }
             : undefined
         }
+        onReattachAudio={
+          popupVideoClip && popupVideoClip.audioDetached
+            ? () => {
+                reattachOriginalAudioClip(popupVideoClip.id);
+              }
+            : undefined
+        }
         onTogglePipMode={
           popupVideoClip && getClipTrackIndex(popupVideoClip) >= 1
             ? () =>
@@ -11537,6 +11846,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     a.id === popupAudioClip.id ? {...a, muted: !a.muted} : a
                   ),
                 }));
+              }
+            : undefined
+        }
+        onReattachAudio={
+          popupAudioClip && popupAudioClip.id.startsWith('aud-detached-')
+            ? () => {
+                reattachOriginalAudioClip(
+                  popupAudioClip.detachedFromVideoClipId,
+                  popupAudioClip.id
+                );
               }
             : undefined
         }

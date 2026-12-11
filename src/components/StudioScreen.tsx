@@ -3,13 +3,10 @@ import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
-  Check,
-  Cpu,
   Download,
   Eye,
   EyeOff,
   FileText,
-  Film,
   FolderArchive,
   FolderOpen,
   Image as ImageIcon,
@@ -18,7 +15,6 @@ import {
   Pin,
   Plus,
   QrCode,
-  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -27,7 +23,6 @@ import {
 } from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {PickedFile, formatBytes} from '../data/models';
-import {GithubUpdateInfo, isUpdateApkDownloaded} from '../engine/githubUpdater';
 import {fileExtLower, isRichDocumentExt} from '../engine/previewParsers';
 import {QuickToolEntry} from '../engine/workspaceProStore';
 import {FileThumb} from './FileThumb';
@@ -39,14 +34,6 @@ interface StudioScreenProps {
   exportCount: number;
   lang: Lang;
   simpleMode?: boolean;
-  serverReady: boolean;
-  updateInfo?: GithubUpdateInfo | null;
-  checkingUpdate?: boolean;
-  apkReadyOnDevice?: boolean;
-  activeEngineAction?: 'update' | 'manage';
-  activeEngineSegment?: 'ffmpeg' | 'office' | 'link' | null;
-  onChangeEngineAction?: (action: 'update' | 'manage') => void;
-  onChangeEngineSegment?: (seg: 'ffmpeg' | 'office' | 'link' | null) => void;
   onAddFiles: (files: FileList | File[]) => void;
   onRemoveFile: (id: string) => void;
   onMoveFile: (index: number, delta: -1 | 1) => void;
@@ -54,9 +41,6 @@ interface StudioScreenProps {
   onOpenConvert: () => void;
   onOpenTools: () => void;
   onOpenFileActions: () => void;
-  onOpenManageTools: () => void;
-  onCheckUpdate?: () => void;
-  onApplyUpdate?: () => void;
   onOpenLinkDownload: () => void;
   onOpenLibrary: () => void;
   onPreviewFile?: (file: PickedFile) => void;
@@ -77,14 +61,6 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
   exportCount,
   lang,
   simpleMode = false,
-  serverReady,
-  updateInfo = null,
-  checkingUpdate = false,
-  apkReadyOnDevice = false,
-  activeEngineAction = 'update',
-  activeEngineSegment = null,
-  onChangeEngineAction,
-  onChangeEngineSegment,
   onAddFiles,
   onRemoveFile,
   onMoveFile,
@@ -92,9 +68,6 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
   onOpenConvert,
   onOpenTools,
   onOpenFileActions,
-  onOpenManageTools,
-  onCheckUpdate,
-  onApplyUpdate,
   onOpenLinkDownload,
   onOpenLibrary,
   onPreviewFile,
@@ -113,20 +86,6 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const dragDepthRef = useRef(0);
-  const [localAction, setLocalAction] = useState<'update' | 'manage'>(activeEngineAction);
-  const [localSegment, setLocalSegment] = useState<'ffmpeg' | 'office' | 'link' | null>(activeEngineSegment);
-
-  const activeAction = onChangeEngineAction ? activeEngineAction : localAction;
-  const activeEngine = onChangeEngineSegment ? activeEngineSegment : localSegment;
-  const setLatchedAction = (next: 'update' | 'manage') => {
-    setLocalAction(next);
-    onChangeEngineAction?.(next);
-  };
-
-  const setLatchedSegment = (next: 'ffmpeg' | 'office' | 'link' | null) => {
-    setLocalSegment(next);
-    onChangeEngineSegment?.(next);
-  };
 
   const handleDragEnter = (e: React.DragEvent) => {
     e.preventDefault();
@@ -214,7 +173,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                 <button
                   type="button"
                   onClick={onClearFiles}
-                  className="inline-flex min-h-[36px] items-center rounded-xl px-2.5 text-xs font-semibold text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/10 hover:underline"
+                  className="inline-flex min-h-[36px] items-center rounded-xl border border-[var(--danger)]/35 bg-[var(--danger)]/[0.06] px-2.5 text-xs font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)]/60 hover:bg-[var(--danger)]/12"
                 >
                   {t('Clear', lang)}
                 </button>
@@ -231,7 +190,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
               <button
                 type="button"
                 onClick={() => docInputRef.current?.click()}
-                className="morph-accent-btn flex min-h-[54px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 text-sm font-bold shadow-sm transition-transform active:scale-[0.98]"
+                className="morph-accent-btn flex min-h-[54px] flex-1 items-center justify-center gap-2 rounded-2xl border border-white/20 px-5 text-sm font-bold shadow-sm transition-transform active:scale-[0.98]"
               >
                 <Plus className="h-5 w-5 shrink-0" />
                 <span>{files.length === 0 ? t('ChooseFiles', lang) : t('AddFiles', lang)}</span>
@@ -266,7 +225,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                         type="button"
                         onClick={() => onRemoveFile(file.id)}
                         aria-label={t('Remove', lang)}
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--danger)]/50 hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
                       >
                         <X className="h-4 w-4" />
                       </button>
@@ -278,7 +237,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                   <button
                     type="button"
                     onClick={onOpenConvert}
-                    className="morph-accent-btn flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-sm font-bold shadow-sm transition-transform active:scale-[0.98]"
+                    className="morph-accent-btn flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl border border-white/20 px-4 text-sm font-bold shadow-sm transition-transform active:scale-[0.98]"
                   >
                     <ArrowLeftRight className="h-4.5 w-4.5" />
                     <span>{t('Convert', lang)}</span>
@@ -411,8 +370,8 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
         return (
           <div className="mb-4 space-y-2">
             {renderSuites && onOpenProSuite && (
-              <div className="flex items-center gap-1.5">
-                <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pb-0.5">
+              <div className="flex items-start gap-1.5">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                   {visibleSuites.map((suite) => {
                     const Icon = suite.icon;
                     return (
@@ -443,8 +402,8 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
             )}
 
             {renderPinned && onQuickLaunchTool && (
-              <div className="flex items-center gap-1.5">
-                <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+              <div className="flex items-start gap-1.5">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                   <Pin className="h-3 w-3 shrink-0 text-[var(--muted)]" />
                   {[...pinnedTools, ...recentTools.filter((r) => !pinnedTools.some((p) => p.id === r.id))]
                     .slice(0, 7)
@@ -522,7 +481,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
             <button
               type="button"
               onClick={() => docInputRef.current?.click()}
-              className="morph-accent-btn flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 text-sm font-bold shadow-md transition-transform active:scale-[0.98]"
+              className="morph-accent-btn flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl border border-white/20 px-5 text-sm font-bold shadow-md transition-transform active:scale-[0.98]"
             >
               <Plus className="h-4.5 w-4.5 shrink-0" />
               <span>{files.length === 0 ? t('ChooseFiles', lang) : t('AddFiles', lang)}</span>

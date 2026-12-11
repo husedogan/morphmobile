@@ -69,11 +69,17 @@ import {
   DownloadEngineId,
   isDownloadShieldOn,
   EXP_TAB_TRANSITIONS,
+  EXP_TIMELINE_AUDIO_LAYOUTS,
+  EXP_TIMELINE_WAVEFORM_STYLES,
   ExpJobDetailLevel,
   ExpLauncherLabelMode,
   ExpLauncherStyle,
   ExpLauncherTextSize,
   ExpTabTransitionPref,
+  ExpTimelineAudioLayoutMode,
+  ExpTimelineWaveformStyle,
+  normalizeExpTimelineAudioLayoutMode,
+  normalizeExpTimelineWaveformStyle,
   ExportItem,
   Prefs,
   ScreenOrientationPref,
@@ -99,6 +105,8 @@ import {
 } from '../data/models';
 import {previewUiTouchSound} from './ExperimentalFxLayer';
 import {MorphTabBar} from './MorphTabBar';
+import {TimelineAudioLayoutIcon} from './VideoEditor/TimelineAudioLayoutIcon';
+import {TimelineWaveformPreviewIcon} from './VideoEditor/TimelineWaveformSvg';
 import {
   EXP_LAUNCHER_LABEL_MODES,
   EXP_LAUNCHER_STYLES,
@@ -2688,7 +2696,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     >
                       <span
                         style={previewBadgeStyle}
-                        className={`morph-accent-btn relative flex h-10 w-10 items-center justify-center overflow-hidden shadow-sm transition-all ${
+                        className={`morph-accent-btn relative flex h-10 w-10 items-center justify-center overflow-hidden border-0 transition-all ${
+                          previewShapeGeom.clipPath
+                            ? 'shadow-sm'
+                            : 'shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22),0_1px_2px_rgba(0,0,0,0.2)]'
+                        } ${
                           wheelEnabled ? 'opacity-100' : 'opacity-40 grayscale'
                         }`}
                       >
@@ -3595,42 +3607,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <button
                 type="button"
                 role="switch"
-                aria-checked={prefs.expSettingsSearch !== false}
-                data-active={prefs.expSettingsSearch !== false ? 'true' : 'false'}
-                onClick={() =>
-                  onChangePrefs((p) => ({...p, expSettingsSearch: p.expSettingsSearch === false}))
-                }
-                className="morph-setting-row flex min-h-[54px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <span
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                      prefs.expSettingsSearch !== false
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'bg-[var(--surface)] text-[var(--muted)]'
-                    }`}
-                  >
-                    <Search className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="break-normal text-xs font-bold text-[var(--ink)]">
-                      {lang === 'tr' ? 'Ayarlarda Arama' : 'Search in Settings'}
-                    </p>
-                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                      {lang === 'tr'
-                        ? 'Ayarlar üstünde arama kutusu gösterir; tüm sekmelerdeki ayarları isimle bulur.'
-                        : 'Shows a search box at the top of Settings to find any control across all tabs.'}
-                    </p>
-                  </div>
-                </div>
-                <span className="morph-switch shrink-0" data-checked={prefs.expSettingsSearch !== false ? 'true' : 'false'}>
-                  <span className="morph-switch-thumb" />
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="switch"
                 aria-checked={showToolLabels}
                 data-active={showToolLabels ? 'true' : 'false'}
                 onClick={() =>
@@ -3961,48 +3937,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
                 </div>
                 <span className="morph-switch shrink-0" data-checked={autoFallback ? 'true' : 'false'}>
-                  <span className="morph-switch-thumb" />
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={prefs.expDlErrorAdvisor !== false}
-                data-active={prefs.expDlErrorAdvisor !== false ? 'true' : 'false'}
-                onClick={() =>
-                  onChangePrefs((p) => ({
-                    ...p,
-                    expDlErrorAdvisor: p.expDlErrorAdvisor === false,
-                  }))
-                }
-                className="morph-setting-row flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <span
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                      prefs.expDlErrorAdvisor !== false
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'bg-[var(--surface)] text-[var(--muted)]'
-                    }`}
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="break-normal text-xs font-bold text-[var(--ink)]">
-                      {lang === 'tr' ? 'Hata & Yedek Motor Danışmanı' : 'Engine Error Advisor'}
-                    </p>
-                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                      {lang === 'tr'
-                        ? 'İndirme motoru hata verdiğinde nedeni açıklayıp yedek motor önerir.'
-                        : 'Explains errors and suggests fallback engines when a download fails.'}
-                    </p>
-                  </div>
-                </div>
-                <span
-                  className="morph-switch shrink-0"
-                  data-checked={prefs.expDlErrorAdvisor !== false ? 'true' : 'false'}
-                >
                   <span className="morph-switch-thumb" />
                 </span>
               </button>
@@ -4774,7 +4708,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expExportPipAudio === false ||
                 prefs.expExportOverlapNormalVideo === false ||
                 prefs.expAudioLiveDspPreview === false ||
-                prefs.expAudioMultiFormatExport === false) && (
+                prefs.expAudioMultiFormatExport === false ||
+                prefs.expSettingsSearch === false ||
+                prefs.expDlSmartDetect === false ||
+                prefs.expDlErrorAdvisor === false ||
+                prefs.expArmadilloReel === false ||
+                prefs.expArmadilloHideOnFullPreview === false ||
+                prefs.expArmadilloHideOnPlay === false ||
+                prefs.expVideoMobileGridInHeader === false ||
+                prefs.expVideoMobileMuteInTransport === false ||
+                prefs.expTimelineAudioLayoutEnabled ||
+                (prefs.expTimelineAudioLayoutMode && prefs.expTimelineAudioLayoutMode !== 'classic') ||
+                prefs.expTimelineWaveformStyleEnabled ||
+                (prefs.expTimelineWaveformStyle && prefs.expTimelineWaveformStyle !== 'mountain')) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -4807,6 +4753,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expTabTransition: 'instant',
                       expBottomNavSettings: false,
                       expDlQualitySheet: true,
+                      expDlSmartDetect: true,
+                      expDlErrorAdvisor: true,
                       expDlExtraCloudResolvers: true,
                       expDlDebridBridge: false,
                       expProDownloader: false,
@@ -4835,6 +4783,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expExportOverlapNormalVideo: true,
                       expAudioLiveDspPreview: true,
                       expAudioMultiFormatExport: true,
+                      expSettingsSearch: true,
+                      expArmadilloReel: true,
+                      expArmadilloHideOnFullPreview: true,
+                      expArmadilloHideOnPlay: true,
+                      expVideoMobileGridInHeader: true,
+                      expVideoMobileMuteInTransport: true,
+                      expTimelineAudioLayoutEnabled: false,
+                      expTimelineAudioLayoutMode: 'classic',
+                      expTimelineWaveformStyleEnabled: false,
+                      expTimelineWaveformStyle: 'mountain',
                     }));
                     onShowToast?.(
                       lang === 'tr'
@@ -5613,11 +5571,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   }`}
                                 >
                                   <span
-                                    className={`h-4 w-4 shrink-0 rounded-full border border-white/25 shadow-sm ${
+                                    className={`h-4 w-4 shrink-0 rounded-full border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.25),0_1px_2px_rgba(0,0,0,0.2)] ${
                                       selected && burnEnabled ? 'ring-2 ring-[var(--accent)]/55' : ''
                                     }`}
                                     style={{
-                                      background: `linear-gradient(135deg, ${styleItem.accent}, ${styleItem.secondary})`,
+                                      backgroundImage: `linear-gradient(135deg, ${styleItem.accent}, ${styleItem.secondary})`,
+                                      backgroundOrigin: 'border-box',
+                                      backgroundClip: 'border-box',
+                                      backgroundRepeat: 'no-repeat',
                                     }}
                                   />
                                   <span className="min-w-0 flex-1 break-normal text-[11px] font-semibold leading-snug text-[var(--ink)]">
@@ -6001,9 +5962,101 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Restores duplicate range sliders above the segmented buttons for UI Scale and Corner Radius.',
               },
+              {
+                key: 'expSettingsSearch' as const,
+                Icon: Search,
+                defaultOn: true,
+                titleTr: 'Ayarlarda Arama',
+                titleEn: 'Search in Settings',
+                descTr:
+                  'Ayarlar üstünde arama kutusu gösterir; tüm sekmelerdeki ayarları isimle bulur.',
+                descEn:
+                  'Shows a search box at the top of Settings to find any control across all tabs.',
+              },
+              {
+                key: 'expArmadilloReel' as const,
+                Icon: Film,
+                defaultOn: true,
+                titleTr: 'Katlanan Armadillo Sinema Çarkı',
+                titleEn: 'Armadillo Fold Cinema Wheel',
+                descTr:
+                  'Dikey mobil video düzenleyicide 3B katlanan sinema çarkı kullanır; kapatıldığında sabit alt çubuk gelir.',
+                descEn:
+                  'Uses the 3D folding cinema reel in portrait video editor; turn off for a flat bottom dock.',
+              },
+              {
+                key: 'expArmadilloHideOnFullPreview' as const,
+                Icon: EyeOff,
+                defaultOn: true,
+                titleTr: 'Tam Önizlemede Sinema Çarkını Gizle',
+                titleEn: 'Hide Cinema Wheel in Full Preview',
+                descTr:
+                  'Önizlemeyi en alta çekip tam görünüm açtığında köşedeki çark otomatik gizlenir.',
+                descEn:
+                  'Automatically hides the corner wheel when expanding preview all the way down.',
+              },
+              {
+                key: 'expArmadilloHideOnPlay' as const,
+                Icon: Eye,
+                defaultOn: true,
+                titleTr: 'Video Oynatırken Sinema Çarkını Gizle',
+                titleEn: 'Hide Cinema Wheel While Playing',
+                descTr:
+                  'Oynatma sırasında çark gizlenir, duraklattığında anında geri görünür.',
+                descEn:
+                  'Hides the corner wheel during playback and restores it on pause.',
+              },
+              {
+                key: 'expVideoMobileGridInHeader' as const,
+                Icon: Layers,
+                defaultOn: true,
+                titleTr: 'Üst Çubukta 3×3 Izgara & Kıyaslama',
+                titleEn: 'Header 3×3 Grid & Split Compare',
+                descTr:
+                  'Mobil video düzenleyici üst çubuğunda kadraj ızgarası ve önce/sonra kısayollarını gösterir.',
+                descEn:
+                  'Shows 3×3 grid and split before/after shortcuts in the mobile video editor header.',
+              },
+              {
+                key: 'expVideoMobileMuteInTransport' as const,
+                Icon: Volume2,
+                defaultOn: true,
+                titleTr: 'Oynatma Çubuğunda Sessize Al (Mute)',
+                titleEn: 'Transport Bar Master Mute',
+                descTr:
+                  'Mobil oynatma çubuğunda kompakt tek dokunuş ana ses kapatma düğmesi gösterir.',
+                descEn:
+                  'Shows a compact Master Mute toggle directly in the mobile transport bar.',
+              },
+              {
+                key: 'expTimelineAudioLayoutEnabled' as const,
+                Icon: Layers,
+                titleTr: 'Zaman Çizelgesi Ses-Video Düzeni',
+                titleEn: 'Timeline Video-Audio Layout',
+                descTr:
+                  'Bölünen kliplerin bağlı sesleri için Klasik, Eşleşik, Yapışık veya Aç/Kapa düzenlerini Video Düzenleyici Gizli Öğeler (^) menüsüne ekler.',
+                descEn:
+                  'Adds Classic, Paired, Bonded, and Toggle attached-audio layouts into the Video Editor Hidden Tools (^) menu.',
+              },
+              {
+                key: 'expTimelineWaveformStyleEnabled' as const,
+                Icon: Activity,
+                titleTr: 'Zaman Çizelgesi Ses Dalga Formu',
+                titleEn: 'Timeline Audio Waveform Style',
+                descTr:
+                  'Ses şeritleri için 5 farklı yüksek çözünürlüklü dalga formu görünümü seçmeni ve Gizli Öğeler (^) menüsünden canlı değiştirmeni sağlar.',
+                descEn:
+                  'Pick from 5 distinct high-res audio waveform styles for timeline strips and switch them live inside Hidden Tools (^).',
+              },
             ] as const;
-            const activeUiCount = uiExpItems.filter((it) => Boolean(prefs[it.key])).length;
+            const activeUiCount = uiExpItems.filter((it) =>
+              'defaultOn' in it && it.defaultOn ? prefs[it.key] !== false : Boolean(prefs[it.key])
+            ).length;
             const activeSoundProfile: UiSoundProfilePref = prefs.expUiSoundProfile || 'mechanical';
+            const activeTimelineAudioLayout: ExpTimelineAudioLayoutMode =
+              normalizeExpTimelineAudioLayoutMode(prefs.expTimelineAudioLayoutMode);
+            const activeTimelineWaveformStyle: ExpTimelineWaveformStyle =
+              normalizeExpTimelineWaveformStyle(prefs.expTimelineWaveformStyle);
             return (
               <SettingsAccordionCard
                 settingId="experimental-ui"
@@ -6012,8 +6065,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 title={lang === 'tr' ? 'Arayüz Deneyleri' : 'UI Experiments'}
                 subtitle={
                   lang === 'tr'
-                    ? 'Depolama yönetimi, aurora, indirici ve sesler'
-                    : 'Storage management, aurora, downloader & sounds'
+                    ? 'Depolama yönetimi, aurora, sinema çarkı ve sesler'
+                    : 'Storage management, aurora, cinema wheel & sounds'
                 }
                 badge={
                   activeUiCount > 0
@@ -6026,7 +6079,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               >
                 <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
                   {uiExpItems.map((item) => {
-                    const checked = Boolean(prefs[item.key]);
+                    const isDefaultOn = 'defaultOn' in item && item.defaultOn;
+                    const checked = isDefaultOn ? prefs[item.key] !== false : Boolean(prefs[item.key]);
                     const ItemIcon = item.Icon;
                     return (
                       <div
@@ -6047,7 +6101,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           aria-checked={checked}
                           data-active={checked ? 'true' : 'false'}
                           onClick={() => {
-                            const nextVal = !prefs[item.key];
+                            const nextVal = !checked;
                             onChangePrefs((p) => ({
                               ...p,
                               [item.key]: nextVal,
@@ -6136,6 +6190,128 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     >
                                       {lang === 'tr' ? model.tagTr : model.tagEn}
                                     </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {item.key === 'expTimelineAudioLayoutEnabled' && checked && (
+                          <div className="border-t border-[var(--line)]/45 bg-[var(--paper)]/45 px-3.5 py-3">
+                            <div className="mb-2 flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+                                <Layers className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                                {lang === 'tr' ? 'Ses-Video Düzeni' : 'Video-Audio Layout'}
+                              </span>
+                              <span className="text-[10px] font-medium text-[var(--muted)]">
+                                {lang === 'tr' ? 'Gizli Öğeler (^) içinde' : 'Inside Hidden Tools (^)'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {EXP_TIMELINE_AUDIO_LAYOUTS.map((opt) => {
+                                const isSel = activeTimelineAudioLayout === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    aria-pressed={isSel}
+                                    onClick={() => {
+                                      onChangePrefs((p) => ({
+                                        ...p,
+                                        expTimelineAudioLayoutEnabled: true,
+                                        expTimelineAudioLayoutMode: opt.id,
+                                      }));
+                                    }}
+                                    className={`flex min-h-[68px] flex-col items-start justify-between rounded-xl border px-2.5 py-2 text-left transition active:scale-[0.99] ${
+                                      isSel
+                                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
+                                    }`}
+                                  >
+                                    <div className="flex w-full items-center gap-2">
+                                      <span
+                                        className={`flex h-7 w-8 shrink-0 items-center justify-center rounded-lg border ${
+                                          isSel
+                                            ? 'border-[var(--accent)]/45 bg-[var(--surface)]'
+                                            : 'border-[var(--line)] bg-[var(--paper)]/75'
+                                        }`}
+                                      >
+                                        <TimelineAudioLayoutIcon mode={opt.id} className="h-4.5 w-6" />
+                                      </span>
+                                      <div className="min-w-0 flex-1">
+                                        <span className="block truncate break-normal text-[11.5px] font-bold leading-tight">
+                                          {lang === 'tr' ? opt.labelTr : opt.labelEn}
+                                        </span>
+                                        <span className="font-mono-num block truncate text-[9px] font-semibold text-[var(--accent-text)]">
+                                          {opt.stackTag}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <span
+                                      className={`mt-1.5 text-[10px] leading-snug ${
+                                        isSel ? 'text-[var(--ink)]/80' : 'text-[var(--muted)]'
+                                      }`}
+                                    >
+                                      {lang === 'tr' ? opt.descTr : opt.descEn}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {item.key === 'expTimelineWaveformStyleEnabled' && checked && (
+                          <div className="border-t border-[var(--line)]/45 bg-[var(--paper)]/45 px-3.5 py-3">
+                            <div className="mb-2 flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+                                <Activity className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                                {lang === 'tr' ? 'Ses Dalga Formu (5 Model)' : 'Audio Waveform (5 Styles)'}
+                              </span>
+                              <span className="text-[10px] font-medium text-[var(--muted)]">
+                                {lang === 'tr' ? 'Gizli Öğeler (^) içinde' : 'Inside Hidden Tools (^)'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                              {EXP_TIMELINE_WAVEFORM_STYLES.map((opt) => {
+                                const isSel = activeTimelineWaveformStyle === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    aria-pressed={isSel}
+                                    onClick={() => {
+                                      onChangePrefs((p) => ({
+                                        ...p,
+                                        expTimelineWaveformStyleEnabled: true,
+                                        expTimelineWaveformStyle: opt.id,
+                                      }));
+                                    }}
+                                    className={`flex min-h-[76px] flex-col items-start justify-between rounded-xl border px-2.5 py-2 text-left transition active:scale-[0.99] ${
+                                      isSel
+                                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
+                                    }`}
+                                  >
+                                    <div className="flex w-full items-center justify-center rounded-lg border border-emerald-500/25 bg-[#061813] px-1.5 py-1">
+                                      <TimelineWaveformPreviewIcon
+                                        style={opt.id}
+                                        className="h-5 w-full"
+                                      />
+                                    </div>
+                                    <div className="mt-1.5 w-full min-w-0">
+                                      <span className="block truncate break-normal text-[11px] font-bold leading-tight">
+                                        {lang === 'tr' ? opt.labelTr : opt.labelEn}
+                                      </span>
+                                      <span
+                                        className={`mt-0.5 block text-[9.5px] leading-snug ${
+                                          isSel ? 'text-[var(--ink)]/80' : 'text-[var(--muted)]'
+                                        }`}
+                                      >
+                                        {lang === 'tr' ? opt.descTr : opt.descEn}
+                                      </span>
+                                    </div>
                                   </button>
                                 );
                               })}
@@ -7283,6 +7459,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               titleEn: 'Bottom Quality Picker',
                               descTr: 'Çözünürlüğü alt sayfada seç',
                               descEn: 'Pick resolution in bottom sheet',
+                            },
+                            {
+                              key: 'expDlSmartDetect' as const,
+                              Icon: Sparkles,
+                              defaultOn: true,
+                              titleTr: 'Platform Tanıma',
+                              titleEn: 'Platform Detect',
+                              descTr: 'Bağlantının platformunu ve türünü simgeyle otomatik göster',
+                              descEn: 'Automatically detect platform and media type with icon',
+                            },
+                            {
+                              key: 'expDlErrorAdvisor' as const,
+                              Icon: ShieldCheck,
+                              defaultOn: true,
+                              titleTr: 'Hata & Yedek Motor Danışmanı',
+                              titleEn: 'Engine Error Advisor',
+                              descTr: 'İndirme motoru hata verdiğinde nedeni açıklayıp yedek motor öner',
+                              descEn: 'Explains errors and suggests fallback engines on failure',
                             },
                             {
                               key: 'proDlSponsorBlockDefault' as const,

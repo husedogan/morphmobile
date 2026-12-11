@@ -910,7 +910,7 @@ export function applyThemeTokens(
     root.style.setProperty('--ve-tl-bar-h', `${tlBarHPx}px`);
     root.style.setProperty('--ve-tl-inner', `${tlInnerPx}px`);
     // Viewport-safe responsive widths so Varsayılan/Büyük never clip Camera or hide timeline tools behind (+) on 360px-412px phones
-    root.style.setProperty('--ve-tr-btn-w', `min(${tlBtnPx}px, max(24px, calc((100vw - 134px) / 8)))`);
+    root.style.setProperty('--ve-tr-btn-w', `min(${tlBtnPx}px, max(24px, calc((100vw - 152px) / 8)))`);
     root.style.setProperty('--ve-tl-btn-w', `min(${tlBtnPx}px, max(24px, calc((100vw - 66px) / 9.8)))`);
     root.style.setProperty('--ve-tl-inner-w', `min(${tlInnerPx}px, max(20px, calc((100vw - 66px) / 11.5)))`);
     root.style.setProperty('--ve-swatch-size', `${veSizing.colorSwatchSize}px`);

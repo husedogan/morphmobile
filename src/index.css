@@ -295,7 +295,10 @@ input[type="search"]::-webkit-search-decoration {
 }
 
 .morph-accent-btn {
-  background: linear-gradient(135deg, var(--accent-btn-start, var(--accent)) 0%, var(--accent-btn-end, var(--accent-end)) 100%);
+  background-image: linear-gradient(135deg, var(--accent-btn-start, var(--accent)) 0%, var(--accent-btn-end, var(--accent-end)) 100%);
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
   color: var(--accent-ink);
 }
 
@@ -305,31 +308,40 @@ input[type="search"]::-webkit-search-decoration {
 }
 
 .morph-tonal-btn {
-  background: linear-gradient(
+  background-image: linear-gradient(
     135deg,
     color-mix(in srgb, var(--accent) 16%, var(--inset)) 0%,
     color-mix(in srgb, var(--accent-end) 14%, var(--surface)) 100%
   );
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
   border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
   color: var(--ink);
 }
 
 .morph-tonal-btn:hover {
   border-color: var(--accent);
-  background: linear-gradient(
+  background-image: linear-gradient(
     135deg,
     color-mix(in srgb, var(--accent) 22%, var(--inset)) 0%,
     color-mix(in srgb, var(--accent-end) 20%, var(--surface)) 100%
   );
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
 }
 
 .morph-engine-card {
-  background: linear-gradient(
+  background-image: linear-gradient(
     145deg,
     color-mix(in srgb, var(--accent) 6%, var(--surface)) 0%,
     var(--surface) 48%,
     color-mix(in srgb, var(--accent-end) 7%, var(--inset)) 100%
   );
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
 }
 
 @keyframes morph-spin {
@@ -436,13 +448,16 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-webkit-slider-r
   height: 8px;
   border-radius: 9999px;
   border: 1px solid var(--line);
-  background: linear-gradient(
+  background-image: linear-gradient(
     90deg,
     var(--accent) 0%,
     var(--accent-end) var(--slider-pct, 50%),
     color-mix(in srgb, var(--ink) 8%, var(--surface)) var(--slider-pct, 50%),
     color-mix(in srgb, var(--ink) 8%, var(--surface)) 100%
   );
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
 }
 
 .morph-slider::-webkit-slider-thumb,
@@ -453,7 +468,10 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-webkit-slider-t
   height: 20px;
   margin-top: -7px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-image: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
   border: 2px solid var(--slider-thumb-border, #ffffff);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
   cursor: pointer;
@@ -470,13 +488,16 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-track
   height: 8px;
   border-radius: 9999px;
   border: 1px solid var(--line);
-  background: linear-gradient(
+  background-image: linear-gradient(
     90deg,
     var(--accent) 0%,
     var(--accent-end) var(--slider-pct, 50%),
     color-mix(in srgb, var(--ink) 8%, var(--surface)) var(--slider-pct, 50%),
     color-mix(in srgb, var(--ink) 8%, var(--surface)) 100%
   );
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
 }
 
 .morph-slider::-moz-range-thumb,
@@ -484,7 +505,10 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-thumb
   width: 20px;
   height: 20px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-image: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
   border: 2px solid var(--slider-thumb-border, #ffffff);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
   cursor: pointer;
@@ -498,13 +522,16 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-thumb
   height: 88px;
   border-radius: 9999px;
   border: 1px solid var(--line);
-  background: linear-gradient(
+  background-image: linear-gradient(
     0deg,
     var(--accent) 0%,
     var(--accent-end) var(--slider-pct, 50%),
     color-mix(in srgb, var(--ink) 10%, var(--surface)) var(--slider-pct, 50%),
     color-mix(in srgb, var(--ink) 10%, var(--surface)) 100%
   );
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
   outline: none;
   cursor: pointer;
 }
@@ -515,7 +542,10 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-thumb
   width: 15px;
   height: 15px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-image: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
   border: 2px solid var(--slider-thumb-border, #ffffff);
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.36);
   cursor: pointer;
@@ -525,7 +555,10 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-thumb
   width: 15px;
   height: 15px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-image: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
   border: 2px solid var(--slider-thumb-border, #ffffff);
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.36);
   cursor: pointer;
@@ -539,13 +572,16 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-thumb
   height: 6px;
   border-radius: 9999px;
   border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-  background: linear-gradient(
+  background-image: linear-gradient(
     90deg,
     var(--accent) 0%,
     var(--accent-end) var(--nle-pct, 50%),
     color-mix(in srgb, var(--ink) 10%, var(--inset)) var(--nle-pct, 50%),
     color-mix(in srgb, var(--ink) 10%, var(--inset)) 100%
   );
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
   outline: none;
   cursor: pointer;
 }
@@ -565,7 +601,10 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-thumb
   height: 16px;
   margin-top: -6px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-image: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
   border: 2px solid var(--paper);
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent), 0 2px 6px rgba(0, 0, 0, 0.45);
   cursor: pointer;
@@ -587,7 +626,10 @@ input[type='range']:not(.morph-slider-v):not(.morph-nle-range)::-moz-range-thumb
   width: 16px;
   height: 16px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-image: linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%);
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
   border: 2px solid var(--paper);
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent), 0 2px 6px rgba(0, 0, 0, 0.45);
   cursor: pointer;

@@ -83,6 +83,7 @@ interface ClipQuickActionPopupProps {
   onDuplicate: () => void;
   onToggleMute: () => void;
   onDetachAudio?: () => void;
+  onReattachAudio?: () => void;
   onToggleLayer: () => void;
   onTogglePipMode?: () => void;
   onOpenFx: () => void;
@@ -107,6 +108,7 @@ export const ClipQuickActionPopup: React.FC<ClipQuickActionPopupProps> = ({
   onDuplicate,
   onToggleMute,
   onDetachAudio,
+  onReattachAudio,
   onToggleLayer,
   onTogglePipMode,
   onOpenFx,
@@ -247,6 +249,20 @@ export const ClipQuickActionPopup: React.FC<ClipQuickActionPopupProps> = ({
             </button>
           )}
 
+          {onReattachAudio && clip.audioDetached && (
+            <button
+              type="button"
+              onClick={() => {
+                onReattachAudio();
+                onClose();
+              }}
+              className="col-span-2 flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#34D399]/45 bg-[#10B981]/16 px-3 py-2 text-xs font-bold text-[#A7F3D0] hover:bg-[#10B981]/24"
+            >
+              <AudioLines className="h-4 w-4 shrink-0 text-[#34D399]" />
+              <span>{tr('Sesi Klibe Geri Bağla', 'Reattach Audio to Clip')}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -343,6 +359,7 @@ interface MediaLayerQuickPopupProps {
   onDuplicate: () => void;
   onSwitchRow: () => void;
   onToggleMute?: () => void;
+  onReattachAudio?: () => void;
   onOpenInspector: () => void;
   onOpenTransition: () => void;
   onDelete: () => void;
@@ -363,6 +380,7 @@ export const MediaLayerQuickPopup: React.FC<MediaLayerQuickPopupProps> = ({
   onDuplicate,
   onSwitchRow,
   onToggleMute,
+  onReattachAudio,
   onOpenInspector,
   onOpenTransition,
   onDelete,
@@ -510,6 +528,20 @@ export const MediaLayerQuickPopup: React.FC<MediaLayerQuickPopupProps> = ({
             >
               <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#38BDF8]" />
               <span>{tr('Metni Düzenle', 'Edit Text')}</span>
+            </button>
+          )}
+
+          {isAudio && onReattachAudio && (
+            <button
+              type="button"
+              onClick={() => {
+                onReattachAudio();
+                onClose();
+              }}
+              className="col-span-2 flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#34D399]/45 bg-[#10B981]/16 px-3 py-2 text-xs font-bold text-[#A7F3D0] hover:bg-[#10B981]/24"
+            >
+              <AudioLines className="h-4 w-4 shrink-0 text-[#34D399]" />
+              <span>{tr('Sesi Klibe Geri Bağla', 'Reattach Audio to Clip')}</span>
             </button>
           )}
 
@@ -700,6 +732,7 @@ export const TransitionPickerPopup: React.FC<TransitionPickerPopupProps> = ({
               </div>
               <input
                 type="range"
+                aria-label={tr('Geçiş Süresi', 'Duration')}
                 min={0.2}
                 max={2.0}
                 step={0.1}
