@@ -2,17 +2,16 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.63--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.63--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
-[![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
-[![Build Status](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
+[![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
 **Morph** is a fast, local-first mobile & web studio for converting, editing, and organizing videos, audio, images, PDFs, archives, and documents directly on your device without altering original files.
 
 ## Download & Install (Android APK & Web PWA)
 
 ### 1. Android APK (Direct Install)
-- **GitHub Releases:** Download and install the latest signed `Morph-v*.apk` from [`husedogan/morphmobile/releases`](https://github.com/husedogan/morphmobile/releases).
+- **GitHub Releases:** Download and install the latest signed `Morph-v*.apk` from [`husedogan/morph/releases`](https://github.com/husedogan/morph/releases).
 - **In-App Updates:** Open **Settings → System** to check for new versions and download the latest APK directly inside the app.
 
 ### 2. Web & PWA (Vercel — No Install Required & Offline Ready)

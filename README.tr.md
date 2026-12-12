@@ -2,17 +2,16 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.63--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morphmobile/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.63--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
-[![Android APK](https://img.shields.io/github/v/release/husedogan/morphmobile?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morphmobile/releases)
-[![Derleme Durumu](https://img.shields.io/github/actions/workflow/status/husedogan/morphmobile/build-apk.yml?branch=main&label=APK%20Build&style=flat-square)](https://github.com/husedogan/morphmobile/actions)
+[![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
 **Morph**, video, ses, görsel, PDF, arşiv ve belge dosyalarını cihaz içinde hızlı ve güvenli biçimde dönüştüren, düzenleyen ve yöneten çok yönlü mobil & web stüdyo uygulamasıdır. Tüm yerel dosya işlemleri orijinal dosyalara dokunmadan doğrudan cihazında çalışır.
 
 ## İndirme ve Kurulum (Android APK & Web PWA)
 
 ### 1. Android APK (Doğrudan Kurulum)
-- **GitHub Releases:** [`husedogan/morphmobile/releases`](https://github.com/husedogan/morphmobile/releases) sayfasından güncel imzalı `Morph-v*.apk` paketini indirip kurabilirsin.
+- **GitHub Releases:** [`husedogan/morph/releases`](https://github.com/husedogan/morph/releases) sayfasından güncel imzalı `Morph-v*.apk` paketini indirip kurabilirsin.
 - **Uygulama İçi Güncelleme:** **Ayarlar → Sistem** bölümünden yeni sürümleri tek dokunuşla denetleyip güncel APK paketini doğrudan indirebilirsin.
 
 ### 2. Web & PWA (Vercel — Kurulumsuz Tarayıcı & Çevrimdışı Uygulama)

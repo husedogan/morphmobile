@@ -5,7 +5,7 @@ import {ensureStoragePermission, isNativeApp, triggerWebDownload, writeBlobToNat
 
 declare const __MORPH_VERSION__: string;
 
-export const GITHUB_REPO = 'husedogan/morphmobile';
+export const GITHUB_REPO = 'husedogan/morph';
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO}`;
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
 export const PWA_WEB_URL = 'https://morphmobile.vercel.app';
@@ -29,7 +29,7 @@ export interface UpdateDownloadProgress {
 
 export function normalizeMorphRepoUrl(url: string | null | undefined): string {
   if (!url) return GITHUB_RELEASES_URL;
-  return url.replace(/github\.com\/husedogan\/morph(?=\/|$)/gi, `github.com/${GITHUB_REPO}`);
+  return url.replace(/github\.com\/husedogan\/morph(?:mobile)?(?=\/|$)/gi, `github.com/${GITHUB_REPO}`);
 }
 
 export function parseVersionTuple(raw: string): [number, number, number] {

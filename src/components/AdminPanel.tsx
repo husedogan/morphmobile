@@ -3182,7 +3182,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <div className="mt-2 flex flex-wrap gap-1.5">
             <button
               type="button"
-              onClick={() => void runCustomUrlProbe('https://api.github.com/repos/husedogan/morphmobile/releases/latest')}
+              onClick={() => void runCustomUrlProbe('https://api.github.com/repos/husedogan/morph/releases/latest')}
               className="min-h-[36px] rounded-lg px-3 py-1.5 text-[10.5px] font-semibold"
               style={insetStyle}
             >

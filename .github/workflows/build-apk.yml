@@ -226,3 +226,73 @@ jobs:
             release-assets/Morph-${{ steps.meta.outputs.tag }}.apk
             release-assets/checksums.sha256
           overwrite_files: true
+
+      - name: Check Public Showcase Token
+        id: public_repo
+        env:
+          PUBLIC_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+        run: |
+          if [ -n "$PUBLIC_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::PUBLIC_RELEASE_TOKEN is not set; skipping automatic sync & release to husedogan/morph."
+          fi
+
+      - name: Sync public showcase docs to husedogan/morph (no source code)
+        if: steps.public_repo.outputs.enabled == 'true'
+        env:
+          PUBLIC_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+          PUBLIC_REPO: husedogan/morph
+        run: |
+          set -e
+          TMP_PUB="/tmp/morph-public-showcase"
+          rm -rf "$TMP_PUB"
+          git clone "https://x-access-token:${PUBLIC_TOKEN}@github.com/${PUBLIC_REPO}.git" "$TMP_PUB"
+          cd "$TMP_PUB"
+          git config user.name "morph-release-bot"
+          git config user.email "actions@users.noreply.github.com"
+          if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+            git checkout -b main
+          fi
+          cp "${GITHUB_WORKSPACE}/README.md" ./README.md
+          cp "${GITHUB_WORKSPACE}/README.tr.md" ./README.tr.md
+          cp "${GITHUB_WORKSPACE}/CHANGELOG.md" ./CHANGELOG.md
+          if [ -f "${GITHUB_WORKSPACE}/LICENSE" ]; then
+            cp "${GITHUB_WORKSPACE}/LICENSE" ./LICENSE
+          fi
+          mkdir -p assets
+          if [ -f "${GITHUB_WORKSPACE}/public/morph-mark.png" ]; then
+            cp "${GITHUB_WORKSPACE}/public/morph-mark.png" ./assets/morph-mark.png
+          fi
+          git add README.md README.tr.md CHANGELOG.md LICENSE assets/ 2>/dev/null || git add README.md README.tr.md CHANGELOG.md
+          if ! git diff --cached --quiet; then
+            git commit -m "docs(release): sync Morph ${{ steps.meta.outputs.tag }} showcase & changelog"
+            git push origin HEAD:main
+          else
+            echo "Public showcase docs already up to date."
+          fi
+          rm -rf "$TMP_PUB"
+
+      - name: Publish Public GitHub Release (husedogan/morph)
+        if: steps.public_repo.outputs.enabled == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: husedogan/morph
+          token: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Morph ${{ steps.meta.outputs.version }}
+          prerelease: false
+          make_latest: 'true'
+          generate_release_notes: false
+          body: |
+            ### Morph ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.channel }})
+
+            - **Android Kurulum Paketi (APK):** `Morph-${{ steps.meta.outputs.tag }}.apk`
+            - **Canlı Web & PWA (Tarayıcı / iOS / Masaüstü / Android):** [morphmobile.vercel.app](https://morphmobile.vercel.app)
+            - **Doğrulama Özeti:** `checksums.sha256`
+            - **Değişiklik Geçmişi:** [CHANGELOG.md](https://github.com/husedogan/morph/blob/main/CHANGELOG.md)
+          files: |
+            release-assets/Morph-${{ steps.meta.outputs.tag }}.apk
+            release-assets/checksums.sha256
+          overwrite_files: true
