@@ -653,12 +653,28 @@ async function startServer() {
       };
 
       const sanitizeTrimTime = (raw: unknown): string => {
-        const s = typeof raw === 'string' ? raw.trim() : '';
+        const s = typeof raw === 'string' ? raw.trim().replace(/,/g, '.') : '';
         if (!s) return '';
         return /^(?:\d{1,2}:)?\d{1,2}:\d{2}(?:\.\d{1,3})?$|^\d+(?:\.\d{1,3})?$/.test(s) ? s : '';
       };
+      const parseTrimTimeSec = (clean: string): number => {
+        if (!clean) return -1;
+        if (!clean.includes(':')) {
+          const n = Number(clean);
+          return Number.isFinite(n) && n >= 0 ? n : -1;
+        }
+        const parts = clean.split(':').map((p) => Number(p));
+        if (parts.some((n) => !Number.isFinite(n) || n < 0)) return -1;
+        if (parts.length === 2) return parts[0] * 60 + parts[1];
+        if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+        return -1;
+      };
       const reqTrimStart = sanitizeTrimTime(req.body?.trimStart);
       const reqTrimEnd = sanitizeTrimTime(req.body?.trimEnd);
+      const reqTrimStartSec = parseTrimTimeSec(reqTrimStart);
+      const reqTrimEndSec = parseTrimTimeSec(reqTrimEnd);
+      const hasValidServerTrim = reqTrimStartSec >= 0 && reqTrimEndSec > reqTrimStartSec + 0.1;
+      const reqTrimDurSec = hasValidServerTrim ? Number((reqTrimEndSec - reqTrimStartSec).toFixed(3)) : 0;
 
       const tryServerHlsMux = async (
         hlsUrl: string,
@@ -708,6 +724,9 @@ async function startServer() {
           if (ffmpegHeaderLines.length > 0) {
             targetArgs.push('-headers', `${ffmpegHeaderLines.join('\r\n')}\r\n`);
           }
+          if (hasValidServerTrim && reqTrimStartSec > 0) {
+            targetArgs.push('-ss', String(reqTrimStartSec));
+          }
           targetArgs.push(
             '-protocol_whitelist',
             'file,http,https,tcp,tls,crypto,httpproxy',
@@ -724,8 +743,9 @@ async function startServer() {
               pushInputWithHeaders(args, parsedAudio.toString());
               args.push('-map', '0:v:0', '-map', '1:a:0');
             }
-            if (reqTrimStart) args.push('-ss', reqTrimStart);
-            if (reqTrimEnd) args.push('-to', reqTrimEnd);
+            if (hasValidServerTrim && reqTrimDurSec > 0) {
+              args.push('-t', String(reqTrimDurSec));
+            }
 
             if (isAudioOutput) {
               args.push('-vn', '-c:a', 'libmp3lame', '-q:a', '2', '-f', 'mp3', 'pipe:1');
@@ -768,7 +788,10 @@ async function startServer() {
               res.write(chunk);
             });
             child.stderr.on('data', (d: Buffer) => {
-              if (stderrText.length < 1024) stderrText += d.toString('utf8');
+              stderrText += d.toString('utf8');
+              if (stderrText.length > 2048) {
+                stderrText = stderrText.slice(-2048);
+              }
             });
             child.on('error', () => {
               streamAbort.signal.removeEventListener('abort', onAbort);
@@ -791,10 +814,15 @@ async function startServer() {
           return true;
         }
         if (result.sentBytes === 0 && !res.headersSent) {
+          const cleanErr = result.stderr
+            .replace(/https?:\/\/\S+/g, '[akış]')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(-240);
           res.status(422).json({
-            detail: result.stderr.trim()
-              ? `HLS akış birleştirme başarısız: ${result.stderr.trim().slice(0, 260)}`
-              : 'HLS akışı sunucuda birleştirilemedi.',
+            detail: cleanErr
+              ? `Akış işleme başarısız: ${cleanErr}`
+              : 'Akış sunucuda birleştirilemedi.',
           });
         } else if (!res.writableEnded) {
           res.end();
@@ -942,6 +970,11 @@ async function startServer() {
 
       const urlName =
         resolvedPlatform?.suggestedName || path.basename(new URL(upstream.url).pathname) || 'morph-download';
+      if (hasValidServerTrim && mode !== 'thumbnail' && mode !== 'file' && (await hasSystemFfmpeg())) {
+        await upstream.body?.cancel().catch(() => {});
+        await tryServerHlsMux(upstream.url || initialUrlObj.toString(), urlName, undefined, undefined, false);
+        return;
+      }
       const streamed = await streamValidatedMedia(upstream, ct || 'application/octet-stream', urlName, resolvedPlatform?.expectedBytes);
       if (!streamed) {
         res.status(422).json({
@@ -962,6 +995,224 @@ async function startServer() {
               : 'Bağlantı indirilemedi.';
         res.status(502).json({detail: safeDetail});
       }
+    }
+  });
+
+  // Lightweight YouTube metadata & exact duration probe for Web/PWA clip trimming
+  app.post('/api/yt-meta', proxyApiLimiter, express.json({limit: '8kb'}), async (req, res) => {
+    const rawId = typeof req.body?.videoId === 'string' ? req.body.videoId.trim() : '';
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    const videoId = /^[A-Za-z0-9_-]{6,20}$/.test(rawId)
+      ? rawId
+      : (() => {
+          const id = rawUrl ? extractYouTubeId(rawUrl) : null;
+          return id && /^[A-Za-z0-9_-]{6,20}$/.test(id) ? id : '';
+        })();
+    if (!videoId) {
+      res.status(400).json({ok: false, detail: 'Invalid YouTube videoId'});
+      return;
+    }
+    const parseColonDuration = (text: string): number => {
+      const clean = text.trim();
+      if (!/^\d{1,2}(?::\d{1,2}){1,2}$/.test(clean)) return 0;
+      const parts = clean.split(':').map((p) => Number(p));
+      if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
+      if (parts.length === 2) return parts[0] * 60 + parts[1];
+      if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      return 0;
+    };
+    const findVideoRendererDuration = (node: unknown, targetId: string, depth = 0): {durationSec: number; title?: string; author?: string} | null => {
+      if (!node || typeof node !== 'object' || depth > 14) return null;
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          const found = findVideoRendererDuration(item, targetId, depth + 1);
+          if (found) return found;
+        }
+        return null;
+      }
+      const obj = node as Record<string, unknown>;
+      if (obj.videoId === targetId) {
+        const lenObj = obj.lengthText as {simpleText?: string} | undefined;
+        let sec = lenObj?.simpleText ? parseColonDuration(lenObj.simpleText) : 0;
+        if (sec <= 0 && Array.isArray(obj.thumbnailOverlays)) {
+          for (const ov of obj.thumbnailOverlays) {
+            const tr = (ov as Record<string, unknown>)?.thumbnailOverlayTimeStatusRenderer as
+              | {text?: {simpleText?: string}}
+              | undefined;
+            if (tr?.text?.simpleText) {
+              sec = parseColonDuration(tr.text.simpleText);
+              if (sec > 0) break;
+            }
+          }
+        }
+        if (sec > 0) {
+          const titleRuns = (obj.title as {runs?: Array<{text?: string}>; simpleText?: string} | undefined);
+          const title = titleRuns?.simpleText || titleRuns?.runs?.map((r) => r.text || '').join('') || undefined;
+          const ownerRuns = (obj.ownerText as {runs?: Array<{text?: string}>} | undefined);
+          const author = ownerRuns?.runs?.[0]?.text || undefined;
+          return {durationSec: sec, title, author};
+        }
+      }
+      for (const val of Object.values(obj)) {
+        if (val && typeof val === 'object') {
+          const found = findVideoRendererDuration(val, targetId, depth + 1);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 9000);
+    let durationSec = 0;
+    let title: string | undefined;
+    let author: string | undefined;
+    try {
+      // 1) Fast InnerTube ANDROID_VR 1.60.19 player probe (~30KB JSON, exact seconds)
+      try {
+        const vrUa =
+          'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
+        const pRes = await safeFetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+          method: 'POST',
+          signal: ctrl.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': vrUa,
+            'X-YouTube-Client-Name': '28',
+            'X-YouTube-Client-Version': '1.60.19',
+          },
+          body: JSON.stringify({
+            videoId,
+            contentCheckOk: true,
+            racyCheckOk: true,
+            context: {
+              client: {
+                clientName: 'ANDROID_VR',
+                clientVersion: '1.60.19',
+                deviceMake: 'Oculus',
+                deviceModel: 'Quest 3',
+                androidSdkVersion: 32,
+                osName: 'Android',
+                osVersion: '12L',
+                hl: 'en',
+                gl: 'US',
+              },
+            },
+          }),
+        });
+        if (pRes.ok) {
+          const pText = await readTextWithLimit(pRes, 450_000);
+          const pJson = JSON.parse(pText) as {
+            videoDetails?: {lengthSeconds?: string; title?: string; author?: string};
+            microformat?: {playerMicroformatRenderer?: {lengthSeconds?: string}};
+          };
+          const sec =
+            Number(pJson?.videoDetails?.lengthSeconds) ||
+            Number(pJson?.microformat?.playerMicroformatRenderer?.lengthSeconds) ||
+            0;
+          if (sec > 0) {
+            durationSec = sec;
+            title = pJson?.videoDetails?.title || undefined;
+            author = pJson?.videoDetails?.author || undefined;
+          }
+        }
+      } catch {
+        // Proceed to search fallback
+      }
+
+      // 2) InnerTube search by videoId (bypasses playability LOGIN_REQUIRED bot walls on datacenter IPs)
+      if (durationSec <= 0) {
+        try {
+          const sRes = await safeFetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+            method: 'POST',
+            signal: ctrl.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            },
+            body: JSON.stringify({
+              query: videoId,
+              context: {
+                client: {
+                  clientName: 'WEB',
+                  clientVersion: '2.20250301.00.00',
+                  hl: 'en',
+                  gl: 'US',
+                },
+              },
+            }),
+          });
+          if (sRes.ok) {
+            const sText = await readTextWithLimit(sRes, 900_000);
+            const sJson = JSON.parse(sText);
+            const found = findVideoRendererDuration(sJson, videoId);
+            if (found && found.durationSec > 0) {
+              durationSec = found.durationSec;
+              if (!title && found.title) title = found.title;
+              if (!author && found.author) author = found.author;
+            }
+          }
+        } catch {
+          // Proceed to watch HTML fallback
+        }
+      }
+
+      // 3) Watch HTML fallback with SOCS consent cookie and full 2.2 MB limit (for unlisted videos)
+      if (durationSec <= 0) {
+        const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=en`;
+        const ytRes = await safeFetch(watchUrl, {
+          signal: ctrl.signal,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'Accept-Language': 'en-US,en;q=0.9',
+            Accept: 'text/html,application/xhtml+xml',
+            Cookie: 'SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg',
+          },
+        });
+        if (ytRes.ok) {
+          const html = await readTextWithLimit(ytRes, 2_200_000);
+          const lenMatch = html.match(/"lengthSeconds"\s*:\s*"(\d+)"/);
+          if (lenMatch?.[1]) {
+            durationSec = Number(lenMatch[1]) || 0;
+          }
+          if (durationSec <= 0) {
+            const approxMatch = html.match(/"approxDurationMs"\s*:\s*"(\d+)"/);
+            if (approxMatch?.[1]) {
+              durationSec = Math.round(Number(approxMatch[1]) / 1000) || 0;
+            }
+          }
+          if (durationSec <= 0) {
+            const isoMatch = html.match(/itemprop=["']duration["'][^>]+content=["'](PT[^"']+)["']/i);
+            if (isoMatch?.[1]) {
+              const m = isoMatch[1].match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+              if (m) {
+                durationSec = (Number(m[1] || 0) * 3600) + (Number(m[2] || 0) * 60) + Number(m[3] || 0);
+              }
+            }
+          }
+          if (!title) {
+            const titleMatch = html.match(/"title"\s*:\s*"([^"]{1,200})"/);
+            title = titleMatch?.[1]?.replace(/\\u0026/g, '&').replace(/\\"/g, '"') || undefined;
+          }
+          if (!author) {
+            const authorMatch = html.match(/"author"\s*:\s*"([^"]{1,120})"/);
+            author = authorMatch?.[1]?.replace(/\\u0026/g, '&').replace(/\\"/g, '"') || undefined;
+          }
+        }
+      }
+
+      res.status(200).json({
+        ok: durationSec > 0,
+        durationSec: durationSec > 0 ? durationSec : undefined,
+        title,
+        author,
+      });
+    } catch {
+      res.status(200).json({ok: false});
+    } finally {
+      clearTimeout(timer);
     }
   });
 

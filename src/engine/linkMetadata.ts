@@ -1067,10 +1067,15 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
     !isPostLink &&
     /(youtube\.com|youtu\.be|music\.youtube\.com|soundcloud\.com|bandcamp\.com|media\.ccc\.de)/i.test(url);
 
+  const oembedTargetUrl =
+    videoId && (platform === 'YouTube' || platform === 'YouTube Music')
+      ? `https://www.youtube.com/watch?v=${videoId}`
+      : url;
+
   const probeNewPipeSafe = async () => {
     if (!isNativeApp() || !supportsNewPipeProbe || signal?.aborted) return null;
     try {
-      const probePromise = MorphEnginesNative.probeNewPipeFormats({url});
+      const probePromise = MorphEnginesNative.probeNewPipeFormats({url: oembedTargetUrl});
       const timeoutPromise = new Promise<null>((resolve) => {
         const t = setTimeout(() => resolve(null), 9500);
         signal?.addEventListener(
@@ -1090,12 +1095,201 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
     }
   };
 
-  // Run oEmbed/noembed and native NewPipe format probe in parallel on Android so Shorts & Video metadata + duration load fast
+  const extractDurationFromYtHtml = (html: string): number => {
+    const lenMatch = html.match(/"lengthSeconds"\s*:\s*"(\d+)"/);
+    if (lenMatch?.[1]) {
+      const n = Number(lenMatch[1]);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    const approxMatch = html.match(/"approxDurationMs"\s*:\s*"(\d+)"/);
+    if (approxMatch?.[1]) {
+      const n = Math.round(Number(approxMatch[1]) / 1000);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    const isoMatch = html.match(/itemprop=["']duration["'][^>]+content=["'](PT[^"']+)["']/i);
+    if (isoMatch?.[1]) {
+      const m = isoMatch[1].match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+      if (m) {
+        const total = Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
+        if (total > 0) return total;
+      }
+    }
+    return 0;
+  };
+
+  const parseColonDurationText = (text: string): number => {
+    const clean = text.trim();
+    if (!/^\d{1,2}(?::\d{1,2}){1,2}$/.test(clean)) return 0;
+    const parts = clean.split(':').map((p) => Number(p));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+  };
+
+  const findSearchDurationSec = (node: unknown, targetId: string, depth = 0): number => {
+    if (!node || typeof node !== 'object' || depth > 14) return 0;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const sec = findSearchDurationSec(item, targetId, depth + 1);
+        if (sec > 0) return sec;
+      }
+      return 0;
+    }
+    const obj = node as Record<string, unknown>;
+    if (obj.videoId === targetId) {
+      const lenObj = obj.lengthText as {simpleText?: string} | undefined;
+      if (lenObj?.simpleText) {
+        const s = parseColonDurationText(lenObj.simpleText);
+        if (s > 0) return s;
+      }
+      if (Array.isArray(obj.thumbnailOverlays)) {
+        for (const ov of obj.thumbnailOverlays) {
+          const tr = (ov as Record<string, unknown>)?.thumbnailOverlayTimeStatusRenderer as
+            | {text?: {simpleText?: string}}
+            | undefined;
+          if (tr?.text?.simpleText) {
+            const s = parseColonDurationText(tr.text.simpleText);
+            if (s > 0) return s;
+          }
+        }
+      }
+    }
+    for (const val of Object.values(obj)) {
+      if (val && typeof val === 'object') {
+        const sec = findSearchDurationSec(val, targetId, depth + 1);
+        if (sec > 0) return sec;
+      }
+    }
+    return 0;
+  };
+
+  const fetchYouTubeDurationFallback = async (): Promise<number | undefined> => {
+    if (!videoId || (platform !== 'YouTube' && platform !== 'YouTube Music') || signal?.aborted) {
+      return undefined;
+    }
+    try {
+      if (isNativeApp()) {
+        // 1) Fast InnerTube ANDROID_VR 1.60.19 player probe (~30KB JSON)
+        try {
+          const vrUa =
+            'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
+          const pRes = await CapacitorHttp.post({
+            url: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': vrUa,
+              'X-YouTube-Client-Name': '28',
+              'X-YouTube-Client-Version': '1.60.19',
+            },
+            data: {
+              videoId,
+              contentCheckOk: true,
+              racyCheckOk: true,
+              context: {
+                client: {
+                  clientName: 'ANDROID_VR',
+                  clientVersion: '1.60.19',
+                  deviceMake: 'Oculus',
+                  deviceModel: 'Quest 3',
+                  androidSdkVersion: 32,
+                  osName: 'Android',
+                  osVersion: '12L',
+                  hl: 'en',
+                  gl: 'US',
+                },
+              },
+            },
+            connectTimeout: 6_000,
+            readTimeout: 6_000,
+            responseType: 'json',
+          });
+          if (pRes.status >= 200 && pRes.status < 300 && pRes.data && !signal?.aborted) {
+            const pj = typeof pRes.data === 'string' ? JSON.parse(pRes.data) : pRes.data;
+            const sec =
+              Number(pj?.videoDetails?.lengthSeconds) ||
+              Number(pj?.microformat?.playerMicroformatRenderer?.lengthSeconds) ||
+              0;
+            if (Number.isFinite(sec) && sec > 0) return sec;
+          }
+        } catch {
+          // Proceed to InnerTube search fallback
+        }
+
+        // 2) InnerTube search fallback (bypasses playability bot wall)
+        try {
+          const sRes = await CapacitorHttp.post({
+            url: 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            },
+            data: {
+              query: videoId,
+              context: {
+                client: {
+                  clientName: 'WEB',
+                  clientVersion: '2.20250301.00.00',
+                  hl: 'en',
+                  gl: 'US',
+                },
+              },
+            },
+            connectTimeout: 6_000,
+            readTimeout: 6_000,
+            responseType: 'json',
+          });
+          if (sRes.status >= 200 && sRes.status < 300 && sRes.data && !signal?.aborted) {
+            const sj = typeof sRes.data === 'string' ? JSON.parse(sRes.data) : sRes.data;
+            const sec = findSearchDurationSec(sj, videoId);
+            if (sec > 0) return sec;
+          }
+        } catch {
+          // Proceed to watch HTML fallback
+        }
+
+        // 3) Watch HTML fallback with SOCS consent cookie
+        const res = await CapacitorHttp.get({
+          url: `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=en`,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'en-US,en;q=0.9',
+            Cookie: 'SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg',
+          },
+          connectTimeout: 7_000,
+          readTimeout: 8_000,
+          responseType: 'text',
+        });
+        if (res.status >= 200 && res.status < 400 && typeof res.data === 'string' && !signal?.aborted) {
+          const sec = extractDurationFromYtHtml(res.data);
+          if (sec > 0) return sec;
+        }
+      } else {
+        const res = await fetch('/api/yt-meta', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({videoId}),
+          signal,
+        });
+        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+          const data = (await res.json()) as {ok?: boolean; durationSec?: number};
+          if (typeof data.durationSec === 'number' && data.durationSec > 0) {
+            return data.durationSec;
+          }
+        }
+      }
+    } catch {
+      // Ignore fallback failure
+    }
+    return undefined;
+  };
+
+  // Run oEmbed/noembed, native NewPipe format probe, and YouTube duration fallback in parallel
   const nativeProbeTask = probeNewPipeSafe();
-  const oembedTargetUrl =
-    videoId && (platform === 'YouTube' || platform === 'YouTube Music')
-      ? `https://www.youtube.com/watch?v=${videoId}`
-      : url;
+  const ytDurationFallbackTask = fetchYouTubeDurationFallback();
 
   let baseMeta: LinkMediaMeta | null = null;
   // 1) Try official YouTube oEmbed first for YouTube/Shorts (handles /shorts/ reliably via watch?v= normalization)
@@ -1253,12 +1447,14 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
     }
   }
 
-  const nativeProbe = await nativeProbeTask;
+  const [nativeProbe, fallbackYtDuration] = await Promise.all([nativeProbeTask, ytDurationFallbackTask]);
   if (nativeProbe) {
     const durationSec =
       typeof nativeProbe.durationSec === 'number' && nativeProbe.durationSec > 0
         ? nativeProbe.durationSec
-        : undefined;
+        : fallbackYtDuration && fallbackYtDuration > 0
+          ? fallbackYtDuration
+          : baseMeta?.durationSec;
     const videoFormats = Array.isArray(nativeProbe.videoFormats) ? nativeProbe.videoFormats : undefined;
     const audioFormats = Array.isArray(nativeProbe.audioFormats) ? nativeProbe.audioFormats : undefined;
     const resolvedTitle = nativeProbe.title?.trim() || baseMeta?.title || '';
@@ -1279,7 +1475,11 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
     };
   }
 
-  if (baseMeta) return baseMeta;
+  if (baseMeta) {
+    return fallbackYtDuration && !baseMeta.durationSec
+      ? {...baseMeta, durationSec: fallbackYtDuration}
+      : baseMeta;
+  }
 
   if (videoId) {
     return {
@@ -1288,6 +1488,7 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
       author: 'YouTube',
       platform,
       thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      durationSec: fallbackYtDuration,
       videoId,
       metaUnavailable: true,
     };

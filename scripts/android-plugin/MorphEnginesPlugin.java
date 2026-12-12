@@ -590,6 +590,228 @@ public class MorphEnginesPlugin extends Plugin {
         throw new IOException("Native ffmpeg binary not found after init");
     }
 
+    private static double parseTrimSeconds(String raw) {
+        if (raw == null) return -1.0;
+        String clean = raw.trim().replace(',', '.');
+        if (clean.isEmpty()) return -1.0;
+        try {
+            if (!clean.contains(":")) {
+                double v = Double.parseDouble(clean);
+                return (Double.isFinite(v) && v >= 0.0) ? v : -1.0;
+            }
+            String[] parts = clean.split(":");
+            if (parts.length != 2 && parts.length != 3) return -1.0;
+            double total = 0.0;
+            for (String p : parts) {
+                double n = Double.parseDouble(p.trim());
+                if (!Double.isFinite(n) || n < 0.0) return -1.0;
+                total = total * 60.0 + n;
+            }
+            return total;
+        } catch (Throwable ignored) {
+            return -1.0;
+        }
+    }
+
+    private static String formatTrimTimestamp(double sec) {
+        double safe = Math.max(0.0, sec);
+        long whole = (long) Math.floor(safe);
+        double frac = safe - whole;
+        long h = whole / 3600L;
+        long m = (whole % 3600L) / 60L;
+        long s = whole % 60L;
+        if (frac >= 0.05) {
+            int ms = (int) Math.min(999, Math.round(frac * 1000.0));
+            return String.format(Locale.US, "%02d:%02d:%02d.%03d", h, m, s, ms);
+        }
+        return String.format(Locale.US, "%02d:%02d:%02d", h, m, s);
+    }
+
+    private boolean runInternalNativeFfmpeg(
+        Context appCtx,
+        File workDir,
+        List<String> args,
+        AtomicBoolean cancelFlag
+    ) throws InterruptedException {
+        Process proc = null;
+        try {
+            if (cancelFlag != null && cancelFlag.get()) {
+                throw new InterruptedException("Cancelled");
+            }
+            File bin = ensureNativeFfmpegReady(appCtx);
+            List<String> cmd = new ArrayList<>(args.size() + 1);
+            cmd.add(bin.getAbsolutePath());
+            cmd.addAll(args);
+
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            if (workDir != null && workDir.exists()) {
+                pb.directory(workDir);
+            }
+            pb.redirectErrorStream(true);
+
+            Map<String, String> env = pb.environment();
+            StringBuilder ldPath = new StringBuilder();
+            File ffLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/ffmpeg/usr/lib");
+            if (ffLib.exists()) ldPath.append(ffLib.getAbsolutePath());
+            File pyLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/python/usr/lib");
+            if (pyLib.exists()) {
+                if (ldPath.length() > 0) ldPath.append(':');
+                ldPath.append(pyLib.getAbsolutePath());
+            }
+            String nativeLibDir = appCtx.getApplicationInfo() != null ? appCtx.getApplicationInfo().nativeLibraryDir : null;
+            if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
+                if (ldPath.length() > 0) ldPath.append(':');
+                ldPath.append(nativeLibDir);
+            }
+            String existingLd = env.get("LD_LIBRARY_PATH");
+            if (existingLd != null && !existingLd.isEmpty()) {
+                if (ldPath.length() > 0) ldPath.append(':');
+                ldPath.append(existingLd);
+            }
+            if (ldPath.length() > 0) {
+                env.put("LD_LIBRARY_PATH", ldPath.toString());
+            }
+
+            proc = pb.start();
+            final Process startedProc = proc;
+            Thread cancelWatcher = null;
+            if (cancelFlag != null) {
+                cancelWatcher = new Thread(() -> {
+                    while (startedProc.isAlive()) {
+                        if (cancelFlag.get()) {
+                            try {
+                                startedProc.destroyForcibly();
+                            } catch (Throwable ignored) {}
+                            break;
+                        }
+                        try {
+                            Thread.sleep(150);
+                        } catch (InterruptedException ie) {
+                            break;
+                        }
+                    }
+                });
+                cancelWatcher.setDaemon(true);
+                cancelWatcher.start();
+            }
+
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                new java.io.InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8)
+            )) {
+                while (br.readLine() != null) {
+                    if (cancelFlag != null && cancelFlag.get()) {
+                        proc.destroyForcibly();
+                        throw new InterruptedException("Cancelled");
+                    }
+                }
+            }
+            int rc = proc.waitFor();
+            if (cancelWatcher != null) cancelWatcher.interrupt();
+            if (cancelFlag != null && cancelFlag.get()) {
+                throw new InterruptedException("Cancelled");
+            }
+            return rc == 0;
+        } catch (InterruptedException ie) {
+            throw ie;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (proc != null) {
+                try {
+                    proc.destroy();
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private boolean trimLocalMediaWithNativeFfmpeg(
+        Context appCtx,
+        File workDir,
+        File inputFile,
+        File outputFile,
+        double startSec,
+        double durSec,
+        boolean audioOnly,
+        AtomicBoolean cancelFlag
+    ) throws InterruptedException {
+        if (inputFile == null || !inputFile.exists() || durSec <= 0.1) return false;
+        String startArg = String.format(Locale.US, "%.3f", Math.max(0.0, startSec));
+        String durArg = String.format(Locale.US, "%.3f", durSec);
+        String lowerOut = outputFile.getName().toLowerCase(Locale.ROOT);
+        boolean isMp4Like = lowerOut.endsWith(".mp4") || lowerOut.endsWith(".m4a") || lowerOut.endsWith(".mov");
+
+        // Attempt 1: Fast lossless stream copy
+        List<String> copyArgs = new ArrayList<>();
+        copyArgs.add("-y");
+        copyArgs.add("-nostdin");
+        copyArgs.add("-loglevel");
+        copyArgs.add("error");
+        if (startSec > 0.0) {
+            copyArgs.add("-ss");
+            copyArgs.add(startArg);
+        }
+        copyArgs.add("-i");
+        copyArgs.add(inputFile.getAbsolutePath());
+        copyArgs.add("-t");
+        copyArgs.add(durArg);
+        if (audioOnly) copyArgs.add("-vn");
+        copyArgs.add("-c");
+        copyArgs.add("copy");
+        copyArgs.add("-avoid_negative_ts");
+        copyArgs.add("make_zero");
+        if (isMp4Like) {
+            copyArgs.add("-movflags");
+            copyArgs.add("+faststart");
+        }
+        copyArgs.add(outputFile.getAbsolutePath());
+
+        if (outputFile.exists()) outputFile.delete();
+        if (runInternalNativeFfmpeg(appCtx, workDir, copyArgs, cancelFlag)
+            && outputFile.exists() && outputFile.length() > 1024L) {
+            return true;
+        }
+
+        // Attempt 2: Fallback re-encode audio (or transcode audio-only) if stream copy fails
+        List<String> fbArgs = new ArrayList<>();
+        fbArgs.add("-y");
+        fbArgs.add("-nostdin");
+        fbArgs.add("-loglevel");
+        fbArgs.add("error");
+        if (startSec > 0.0) {
+            fbArgs.add("-ss");
+            fbArgs.add(startArg);
+        }
+        fbArgs.add("-i");
+        fbArgs.add(inputFile.getAbsolutePath());
+        fbArgs.add("-t");
+        fbArgs.add(durArg);
+        if (audioOnly) {
+            fbArgs.add("-vn");
+            fbArgs.add("-c:a");
+            fbArgs.add(lowerOut.endsWith(".webm") || lowerOut.endsWith(".opus") ? "libopus" : "aac");
+            fbArgs.add("-b:a");
+            fbArgs.add("192k");
+        } else {
+            fbArgs.add("-c:v");
+            fbArgs.add("copy");
+            fbArgs.add("-c:a");
+            fbArgs.add(lowerOut.endsWith(".webm") ? "libopus" : "aac");
+            fbArgs.add("-b:a");
+            fbArgs.add("192k");
+        }
+        fbArgs.add("-avoid_negative_ts");
+        fbArgs.add("make_zero");
+        if (isMp4Like) {
+            fbArgs.add("-movflags");
+            fbArgs.add("+faststart");
+        }
+        fbArgs.add(outputFile.getAbsolutePath());
+
+        if (outputFile.exists()) outputFile.delete();
+        return runInternalNativeFfmpeg(appCtx, workDir, fbArgs, cancelFlag)
+            && outputFile.exists() && outputFile.length() > 1024L;
+    }
+
     private synchronized void ensureYtDlpReady(Context appCtx) throws Exception {
         if (!ytDlpInitialized) {
             YoutubeDL.getInstance().init(appCtx);
@@ -1244,6 +1466,10 @@ public class MorphEnginesPlugin extends Plugin {
         final String mode = call.getString("mode", "video");
         final String quality = call.getString("quality", "720p");
         final String processId = call.getString("processId", "morph-np-" + System.currentTimeMillis());
+        final String trimStart = call.getString("trimStart", "");
+        final String trimEnd = call.getString("trimEnd", "");
+        final double rawTrimStartSec = parseTrimSeconds(trimStart);
+        final double rawTrimEndSec = parseTrimSeconds(trimEnd);
 
         if (url == null || url.trim().isEmpty()) {
             call.reject("Bağlantı adresi boş.");
@@ -1275,6 +1501,19 @@ public class MorphEnginesPlugin extends Plugin {
                 long streamDurationSec = Math.max(0L, info.getDuration());
                 int requestedHeight = "video".equalsIgnoreCase(mode) ? parseQualityHeight(quality) : 0;
 
+                double effTrimStartSec = rawTrimStartSec >= 0.0 ? rawTrimStartSec : -1.0;
+                double effTrimEndSec = rawTrimEndSec >= 0.0
+                    ? (streamDurationSec > 0L ? Math.min(rawTrimEndSec, (double) streamDurationSec) : rawTrimEndSec)
+                    : -1.0;
+                boolean isFullSpan = effTrimStartSec <= 0.1 && streamDurationSec > 0L && effTrimEndSec >= (streamDurationSec - 0.5);
+                boolean hasTrimRange = !"thumbnail".equalsIgnoreCase(mode)
+                    && !isFullSpan
+                    && effTrimStartSec >= 0.0
+                    && effTrimEndSec > effTrimStartSec + 0.1;
+                double trimDurSec = hasTrimRange ? (effTrimEndSec - effTrimStartSec) : 0.0;
+                String trimStartArg = hasTrimRange ? String.format(Locale.US, "%.3f", effTrimStartSec) : "";
+                String trimDurArg = hasTrimRange ? String.format(Locale.US, "%.3f", trimDurSec) : "";
+
                 File docsMorph = getPublicMorphDir(appCtx);
                 File producedFile;
                 String finalMime;
@@ -1300,12 +1539,61 @@ public class MorphEnginesPlugin extends Plugin {
                     MediaFormat fmt = bestAudio.getFormat();
                     String ext = fmt != null && fmt.getSuffix() != null ? fmt.getSuffix() : "m4a";
                     finalMime = fmt != null && fmt.getMimeType() != null ? fmt.getMimeType() : "audio/mp4";
-                    producedFile = new File(stageDir, safeBase + "." + ext);
-                    downloadStreamRangeChunked(bestAudio.getContent(), producedFile, cancelFlag, (dl, tot) -> {
-                        float pct = tot > 0 ? (12f + (dl * 84f / tot)) : 50f;
-                        emitNewPipeProgress(processId, pct, "Ses indiriliyor…");
-                        updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
-                    });
+                    producedFile = new File(stageDir, safeBase + (hasTrimRange ? "-clip." : ".") + ext);
+
+                    boolean trimmedFastOk = false;
+                    if (hasTrimRange) {
+                        emitNewPipeProgress(processId, 28f, "Ses kesiti indiriliyor…");
+                        updateDownloadServiceProgressSafe(appCtx, notifTitle, 28);
+                        List<String> ffArgs = new ArrayList<>();
+                        ffArgs.add("-y");
+                        ffArgs.add("-nostdin");
+                        ffArgs.add("-loglevel");
+                        ffArgs.add("error");
+                        ffArgs.add("-reconnect");
+                        ffArgs.add("1");
+                        ffArgs.add("-reconnect_streamed");
+                        ffArgs.add("1");
+                        ffArgs.add("-reconnect_delay_max");
+                        ffArgs.add("5");
+                        ffArgs.add("-user_agent");
+                        ffArgs.add(USER_AGENT);
+                        if (effTrimStartSec > 0.0) {
+                            ffArgs.add("-ss");
+                            ffArgs.add(trimStartArg);
+                        }
+                        ffArgs.add("-i");
+                        ffArgs.add(bestAudio.getContent());
+                        ffArgs.add("-t");
+                        ffArgs.add(trimDurArg);
+                        ffArgs.add("-vn");
+                        ffArgs.add("-c");
+                        ffArgs.add("copy");
+                        ffArgs.add("-avoid_negative_ts");
+                        ffArgs.add("make_zero");
+                        if ("m4a".equalsIgnoreCase(ext)) {
+                            ffArgs.add("-movflags");
+                            ffArgs.add("+faststart");
+                        }
+                        ffArgs.add(producedFile.getAbsolutePath());
+                        trimmedFastOk = runInternalNativeFfmpeg(appCtx, stageDir, ffArgs, cancelFlag)
+                            && producedFile.exists() && producedFile.length() > 1024L;
+                    }
+                    if (!trimmedFastOk) {
+                        File rawAudio = hasTrimRange ? new File(stageDir, "raw_audio." + ext) : producedFile;
+                        downloadStreamRangeChunked(bestAudio.getContent(), rawAudio, cancelFlag, (dl, tot) -> {
+                            float pct = tot > 0 ? (12f + (dl * (hasTrimRange ? 72f : 84f) / tot)) : 50f;
+                            emitNewPipeProgress(processId, pct, "Ses indiriliyor…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                        });
+                        if (hasTrimRange) {
+                            emitNewPipeProgress(processId, 86f, "Ses kesiti kırpılıyor…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle, 86);
+                            if (!trimLocalMediaWithNativeFfmpeg(appCtx, stageDir, rawAudio, producedFile, effTrimStartSec, trimDurSec, true, cancelFlag)) {
+                                throw new IOException("Ses kesiti kırpılamadı.");
+                            }
+                        }
+                    }
                 } else {
                     int targetHeight = parseQualityHeight(quality);
                     boolean prefer60 = wantsHighFps(quality);
@@ -1341,41 +1629,159 @@ public class MorphEnginesPlugin extends Plugin {
                          (prefer60 && adaptiveVideo.getHeight() == muxed.getHeight() && adaptiveVideo.getFps() >= 50 && muxed.getFps() < 50));
 
                     if (preferAdaptiveOverMuxed) {
-                        File videoPart = new File(stageDir, useWebmMux ? "video_track.webm" : "video_track.mp4");
-                        File audioPart = new File(stageDir, useWebmMux ? "audio_track.webm" : "audio_track.m4a");
-                        producedFile = new File(stageDir, safeBase + (useWebmMux ? ".webm" : ".mp4"));
+                        String outExt = useWebmMux ? ".webm" : ".mp4";
+                        producedFile = new File(stageDir, safeBase + (hasTrimRange ? "-clip" : "") + outExt);
                         final String resLabel = adaptiveVideo.getHeight() + "p" + (adaptiveVideo.getFps() >= 50 ? "60" : "");
-
-                        downloadStreamRangeChunked(adaptiveVideo.getContent(), videoPart, cancelFlag, (dl, tot) -> {
-                            float pct = tot > 0 ? (10f + (dl * 54f / tot)) : 38f;
-                            emitNewPipeProgress(processId, pct, "Video akışı indiriliyor (" + resLabel + ")…");
-                            updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", Math.round(pct));
-                        });
-
-                        downloadStreamRangeChunked(adaptiveAudio.getContent(), audioPart, cancelFlag, (dl, tot) -> {
-                            float pct = tot > 0 ? (64f + (dl * 16f / tot)) : 74f;
-                            emitNewPipeProgress(processId, pct, "Ses kanalı indiriliyor…");
-                            updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
-                        });
-
-                        emitNewPipeProgress(processId, 80f, useWebmMux ? "WebM birleştiriliyor…" : "MP4 birleştiriliyor…");
-                        updateDownloadServiceProgressSafe(appCtx, notifTitle, 82);
-                        muxMediaVideoAndAudio(videoPart, audioPart, producedFile, cancelFlag, (frac, stage) -> {
-                            float pct = 80f + frac * 19f;
-                            emitNewPipeProgress(processId, pct, stage);
-                            updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
-                        }, useWebmMux);
                         finalMime = useWebmMux ? "video/webm" : "video/mp4";
+
+                        boolean trimmedFastOk = false;
+                        if (hasTrimRange) {
+                            emitNewPipeProgress(processId, 30f, "Video kesiti indiriliyor (" + resLabel + ")…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", 30);
+                            List<String> ffArgs = new ArrayList<>();
+                            ffArgs.add("-y");
+                            ffArgs.add("-nostdin");
+                            ffArgs.add("-loglevel");
+                            ffArgs.add("error");
+                            ffArgs.add("-reconnect");
+                            ffArgs.add("1");
+                            ffArgs.add("-reconnect_streamed");
+                            ffArgs.add("1");
+                            ffArgs.add("-reconnect_delay_max");
+                            ffArgs.add("5");
+                            ffArgs.add("-user_agent");
+                            ffArgs.add(USER_AGENT);
+                            if (effTrimStartSec > 0.0) {
+                                ffArgs.add("-ss");
+                                ffArgs.add(trimStartArg);
+                            }
+                            ffArgs.add("-i");
+                            ffArgs.add(adaptiveVideo.getContent());
+                            ffArgs.add("-reconnect");
+                            ffArgs.add("1");
+                            ffArgs.add("-reconnect_streamed");
+                            ffArgs.add("1");
+                            ffArgs.add("-reconnect_delay_max");
+                            ffArgs.add("5");
+                            ffArgs.add("-user_agent");
+                            ffArgs.add(USER_AGENT);
+                            if (effTrimStartSec > 0.0) {
+                                ffArgs.add("-ss");
+                                ffArgs.add(trimStartArg);
+                            }
+                            ffArgs.add("-i");
+                            ffArgs.add(adaptiveAudio.getContent());
+                            ffArgs.add("-t");
+                            ffArgs.add(trimDurArg);
+                            ffArgs.add("-map");
+                            ffArgs.add("0:v:0");
+                            ffArgs.add("-map");
+                            ffArgs.add("1:a:0");
+                            ffArgs.add("-c");
+                            ffArgs.add("copy");
+                            ffArgs.add("-avoid_negative_ts");
+                            ffArgs.add("make_zero");
+                            ffArgs.add("-shortest");
+                            if (!useWebmMux) {
+                                ffArgs.add("-movflags");
+                                ffArgs.add("+faststart");
+                            }
+                            ffArgs.add(producedFile.getAbsolutePath());
+                            trimmedFastOk = runInternalNativeFfmpeg(appCtx, stageDir, ffArgs, cancelFlag)
+                                && producedFile.exists() && producedFile.length() > 4096L;
+                        }
+
+                        if (!trimmedFastOk) {
+                            File videoPart = new File(stageDir, useWebmMux ? "video_track.webm" : "video_track.mp4");
+                            File audioPart = new File(stageDir, useWebmMux ? "audio_track.webm" : "audio_track.m4a");
+                            File muxTarget = hasTrimRange ? new File(stageDir, "mux_full" + outExt) : producedFile;
+
+                            downloadStreamRangeChunked(adaptiveVideo.getContent(), videoPart, cancelFlag, (dl, tot) -> {
+                                float pct = tot > 0 ? (10f + (dl * 50f / tot)) : 38f;
+                                emitNewPipeProgress(processId, pct, "Video akışı indiriliyor (" + resLabel + ")…");
+                                updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", Math.round(pct));
+                            });
+
+                            downloadStreamRangeChunked(adaptiveAudio.getContent(), audioPart, cancelFlag, (dl, tot) -> {
+                                float pct = tot > 0 ? (60f + (dl * 15f / tot)) : 70f;
+                                emitNewPipeProgress(processId, pct, "Ses kanalı indiriliyor…");
+                                updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                            });
+
+                            emitNewPipeProgress(processId, 76f, useWebmMux ? "WebM birleştiriliyor…" : "MP4 birleştiriliyor…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle, 78);
+                            muxMediaVideoAndAudio(videoPart, audioPart, muxTarget, cancelFlag, (frac, stage) -> {
+                                float pct = 76f + frac * (hasTrimRange ? 12f : 23f);
+                                emitNewPipeProgress(processId, pct, stage);
+                                updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                            }, useWebmMux);
+
+                            if (hasTrimRange) {
+                                emitNewPipeProgress(processId, 90f, "Kesit kırpılıyor…");
+                                updateDownloadServiceProgressSafe(appCtx, notifTitle, 90);
+                                if (!trimLocalMediaWithNativeFfmpeg(appCtx, stageDir, muxTarget, producedFile, effTrimStartSec, trimDurSec, false, cancelFlag)) {
+                                    throw new IOException("Video kesiti kırpılamadı.");
+                                }
+                            }
+                        }
                     } else if (muxed != null) {
                         MediaFormat fmt = muxed.getFormat();
                         String ext = fmt != null && fmt.getSuffix() != null ? fmt.getSuffix() : "mp4";
                         finalMime = fmt != null && fmt.getMimeType() != null ? fmt.getMimeType() : "video/mp4";
-                        producedFile = new File(stageDir, safeBase + "." + ext);
-                        downloadStreamRangeChunked(muxed.getContent(), producedFile, cancelFlag, (dl, tot) -> {
-                            float pct = tot > 0 ? (10f + (dl * 86f / tot)) : 50f;
-                            emitNewPipeProgress(processId, pct, "Video indiriliyor (" + muxed.getHeight() + "p)…");
-                            updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
-                        });
+                        producedFile = new File(stageDir, safeBase + (hasTrimRange ? "-clip." : ".") + ext);
+
+                        boolean trimmedFastOk = false;
+                        if (hasTrimRange) {
+                            emitNewPipeProgress(processId, 30f, "Video kesiti indiriliyor (" + muxed.getHeight() + "p)…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle, 30);
+                            List<String> ffArgs = new ArrayList<>();
+                            ffArgs.add("-y");
+                            ffArgs.add("-nostdin");
+                            ffArgs.add("-loglevel");
+                            ffArgs.add("error");
+                            ffArgs.add("-reconnect");
+                            ffArgs.add("1");
+                            ffArgs.add("-reconnect_streamed");
+                            ffArgs.add("1");
+                            ffArgs.add("-reconnect_delay_max");
+                            ffArgs.add("5");
+                            ffArgs.add("-user_agent");
+                            ffArgs.add(USER_AGENT);
+                            if (effTrimStartSec > 0.0) {
+                                ffArgs.add("-ss");
+                                ffArgs.add(trimStartArg);
+                            }
+                            ffArgs.add("-i");
+                            ffArgs.add(muxed.getContent());
+                            ffArgs.add("-t");
+                            ffArgs.add(trimDurArg);
+                            ffArgs.add("-c");
+                            ffArgs.add("copy");
+                            ffArgs.add("-avoid_negative_ts");
+                            ffArgs.add("make_zero");
+                            if ("mp4".equalsIgnoreCase(ext)) {
+                                ffArgs.add("-movflags");
+                                ffArgs.add("+faststart");
+                            }
+                            ffArgs.add(producedFile.getAbsolutePath());
+                            trimmedFastOk = runInternalNativeFfmpeg(appCtx, stageDir, ffArgs, cancelFlag)
+                                && producedFile.exists() && producedFile.length() > 4096L;
+                        }
+                        if (!trimmedFastOk) {
+                            File rawMuxed = hasTrimRange ? new File(stageDir, "raw_muxed." + ext) : producedFile;
+                            downloadStreamRangeChunked(muxed.getContent(), rawMuxed, cancelFlag, (dl, tot) -> {
+                                float pct = tot > 0 ? (10f + (dl * (hasTrimRange ? 74f : 86f) / tot)) : 50f;
+                                emitNewPipeProgress(processId, pct, "Video indiriliyor (" + muxed.getHeight() + "p)…");
+                                updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                            });
+                            if (hasTrimRange) {
+                                emitNewPipeProgress(processId, 88f, "Kesit kırpılıyor…");
+                                updateDownloadServiceProgressSafe(appCtx, notifTitle, 88);
+                                if (!trimLocalMediaWithNativeFfmpeg(appCtx, stageDir, rawMuxed, producedFile, effTrimStartSec, trimDurSec, false, cancelFlag)) {
+                                    throw new IOException("Video kesiti kırpılamadı.");
+                                }
+                            }
+                        }
                     } else {
                         throw new IOException("NewPipe bu video için uyumlu akış bulamadı.");
                     }
@@ -3461,47 +3867,17 @@ public class MorphEnginesPlugin extends Plugin {
             try {
                 ensureYtDlpReady(appCtx);
 
-                YoutubeDLRequest req = new YoutubeDLRequest(trimmedUrl);
-                req.addOption("--no-playlist");
-                req.addOption("--no-mtime");
-                req.addOption("--windows-filenames");
-                req.addOption("--concurrent-fragments", concurrentFragments);
-                req.addOption("--retries", "10");
-                req.addOption("--fragment-retries", "10");
-                req.addOption("--retry-sleep", "http:exp=1:15");
-                req.addOption("--retry-sleep", "fragment:exp=1:15");
-                if (rateLimited) {
-                    req.addOption("--sleep-requests", "1");
-                }
                 final String effRef = (referer != null && !referer.trim().isEmpty()) ? referer.trim() : "";
-                if (!effRef.isEmpty()) {
-                    req.addOption("--referer", effRef);
-                }
-                String effOrigin = (origin != null && !origin.trim().isEmpty())
+                final String effOrigin = (origin != null && !origin.trim().isEmpty())
                     ? sanitizeHeaderValue(origin, 512)
                     : deriveCrossOriginHeader(trimmedUrl, effRef);
-                if (!effOrigin.isEmpty()) {
-                    req.addOption("--add-header", "Origin:" + effOrigin);
-                }
-                JSObject ytdlpExtraHdr = call.getObject("extraHeaders");
-                if (ytdlpExtraHdr != null) {
-                    Iterator<String> hk = ytdlpExtraHdr.keys();
-                    while (hk.hasNext()) {
-                        String key = hk.next();
-                        String val = ytdlpExtraHdr.getString(key, "");
-                        if (key != null && !key.trim().isEmpty() && val != null && !val.trim().isEmpty()) {
-                            req.addOption("--add-header", sanitizeHeaderValue(key, 128) + ":" + sanitizeHeaderValue(val, 2048));
-                        }
-                    }
-                }
+                final JSObject ytdlpExtraHdr = call.getObject("extraHeaders");
                 try {
                     String ck = (explicitCookie != null && !explicitCookie.trim().isEmpty())
                         ? explicitCookie.trim()
                         : getMergedCookieForUrl(trimmedUrl, effRef);
                     if (ck != null && !ck.isEmpty()) {
-                        if (writeNetscapeCookiesFile(cookieFile, ck, trimmedUrl, effRef)) {
-                            req.addOption("--cookies", cookieFile.getAbsolutePath());
-                        }
+                        writeNetscapeCookiesFile(cookieFile, ck, trimmedUrl, effRef);
                     }
                 } catch (Exception ignored) {
                 }
@@ -3512,96 +3888,204 @@ public class MorphEnginesPlugin extends Plugin {
                 final boolean isInstagramUrl =
                     lowerTrimmedUrl.contains("instagram.com") ||
                     lowerTrimmedUrl.contains("instagr.am");
-                if (isYouTubeUrl) {
-                    req.addOption("--extractor-args", "youtube:player_client=android_vr,android,tv,web");
-                    req.addOption("-S", "lang:orig,+tbr");
-                }
-                if (customUa != null && !customUa.trim().isEmpty()) {
-                    req.addOption("--user-agent", customUa.trim());
-                } else if (!isYouTubeUrl && !isInstagramUrl) {
-                    req.addOption("--user-agent", USER_AGENT);
-                }
-                if (trimStart != null && !trimStart.trim().isEmpty() && trimEnd != null && !trimEnd.trim().isEmpty()) {
-                    String sClean = trimStart.trim().replaceAll("[^0-9:.,]", "");
-                    String eClean = trimEnd.trim().replaceAll("[^0-9:.,]", "");
-                    if (!sClean.isEmpty() && !eClean.isEmpty()) {
-                        req.addOption("--download-sections", "*" + sClean + "-" + eClean);
+                final double ytTrimStartSec = parseTrimSeconds(trimStart);
+                final double ytTrimEndSec = parseTrimSeconds(trimEnd);
+                final boolean hasYtTrimRange =
+                    !"thumbnail".equalsIgnoreCase(mode) &&
+                    !"file".equalsIgnoreCase(mode) &&
+                    ytTrimStartSec >= 0.0 &&
+                    ytTrimEndSec > ytTrimStartSec + 0.1;
+                final double ytTrimDurSec = hasYtTrimRange ? (ytTrimEndSec - ytTrimStartSec) : 0.0;
+                boolean usedYtDlpSectionOption = false;
+
+                final File resolvedFfmpegDir;
+                File ffDirTmp = null;
+                try {
+                    File ffBin = ensureNativeFfmpegReady(appCtx);
+                    if (ffBin != null && ffBin.getParentFile() != null) {
+                        ffDirTmp = ffBin.getParentFile();
                     }
-                }
-                if (sponsorBlock != null && !sponsorBlock.trim().isEmpty()) {
-                    String sbClean = sponsorBlock.trim().replaceAll("[^a-zA-Z0-9_,\\-]", "");
-                    if (!sbClean.isEmpty()) {
-                        req.addOption("--sponsorblock-remove", sbClean);
-                    }
-                }
-                if (subtitles != null && !subtitles.trim().isEmpty() && !"off".equalsIgnoreCase(subtitles.trim())) {
-                    String subLang = "auto".equalsIgnoreCase(subtitles.trim()) ? "tr,en" : subtitles.trim().replaceAll("[^a-zA-Z0-9_,\\-]", "");
-                    req.addOption("--write-subs");
-                    req.addOption("--write-auto-subs");
-                    if (!subLang.isEmpty()) req.addOption("--sub-langs", subLang);
-                    req.addOption("--embed-subs");
-                }
-                if (embedMetadata) {
-                    req.addOption("--embed-metadata");
-                }
-                if (embedChapters) {
-                    req.addOption("--embed-chapters");
-                }
-                req.addOption("-o", new File(stageDir, "%(title).80B.%(ext)s").getAbsolutePath());
+                } catch (Throwable ignored) {}
+                resolvedFfmpegDir = ffDirTmp;
 
                 final int requestedHeight = (!"audio".equalsIgnoreCase(mode) && !"thumbnail".equalsIgnoreCase(mode))
                     ? parseQualityHeight(quality)
                     : 0;
-                if ("audio".equalsIgnoreCase(mode)) {
-                    req.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best");
-                } else if ("thumbnail".equalsIgnoreCase(mode)) {
-                    req.addOption("--write-thumbnail");
-                    req.addOption("--skip-download");
-                } else {
-                    int h = requestedHeight;
-                    boolean allowAv1 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
-                    if (h == 0) {
-                        // Highest available ("best"/"max"/"auto"): prefer adaptive high-res video (paired & muxed natively below)
-                        String fmtSelector = allowAv1
-                            ? "bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[ext=webm]/bestvideo[ext=mp4]/bestvideo/best[ext=mp4]/best"
-                            : "bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[ext=webm][vcodec!^=av01]/best[ext=mp4]/best";
-                        req.addOption("-f", fmtSelector);
-                    } else if (h > 720) {
-                        // 1080p / 1440p / 2160p (4K): request adaptive video track so YouTube isn't capped at 720p progressive
-                        String fmtSelector = allowAv1
-                            ? "bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "][ext=webm]/bestvideo[height<=" + h + "][ext=mp4]/bestvideo[height<=" + h + "]/best[height<=" + h + "][ext=mp4]/best[height<=" + h + "]/best"
-                            : "bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "][ext=webm][vcodec!^=av01]/best[height<=" + h + "][ext=mp4]/best[height<=" + h + "]/best";
-                        req.addOption("-f", fmtSelector);
-                    } else {
-                        req.addOption(
-                            "-f",
-                            "best[height<=" + h + "][vcodec!=none][acodec!=none][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none]/bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/best[height<=" + h + "][ext=mp4]/best[ext=mp4]/best"
+
+                // Helper builder so we can retry without --download-sections if YouTube rejects remote ffmpeg seek
+                final java.util.function.Function<Boolean, YoutubeDLRequest> buildYtReq = (Boolean withSection) -> {
+                    YoutubeDLRequest r = new YoutubeDLRequest(trimmedUrl);
+                    r.addOption("--no-playlist");
+                    r.addOption("--no-mtime");
+                    r.addOption("--windows-filenames");
+                    r.addOption("--concurrent-fragments", concurrentFragments);
+                    r.addOption("--retries", "10");
+                    r.addOption("--fragment-retries", "10");
+                    r.addOption("--retry-sleep", "http:exp=1:15");
+                    r.addOption("--retry-sleep", "fragment:exp=1:15");
+                    if (resolvedFfmpegDir != null) {
+                        r.addOption("--ffmpeg-location", resolvedFfmpegDir.getAbsolutePath());
+                    }
+                    if (rateLimited) {
+                        r.addOption("--sleep-requests", "1");
+                    }
+                    if (!effRef.isEmpty()) {
+                        r.addOption("--referer", effRef);
+                    }
+                    if (!effOrigin.isEmpty()) {
+                        r.addOption("--add-header", "Origin:" + effOrigin);
+                    }
+                    if (ytdlpExtraHdr != null) {
+                        Iterator<String> hk2 = ytdlpExtraHdr.keys();
+                        while (hk2.hasNext()) {
+                            String key = hk2.next();
+                            String val = ytdlpExtraHdr.getString(key, "");
+                            if (key != null && !key.trim().isEmpty() && val != null && !val.trim().isEmpty()) {
+                                r.addOption("--add-header", sanitizeHeaderValue(key, 128) + ":" + sanitizeHeaderValue(val, 2048));
+                            }
+                        }
+                    }
+                    if (cookieFile.exists() && cookieFile.length() > 0L) {
+                        r.addOption("--cookies", cookieFile.getAbsolutePath());
+                    }
+                    if (isYouTubeUrl) {
+                        r.addOption("--extractor-args", "youtube:player_client=android_vr,android,tv,web");
+                        r.addOption("-S", "lang:orig,+tbr");
+                    }
+                    if (customUa != null && !customUa.trim().isEmpty()) {
+                        r.addOption("--user-agent", customUa.trim());
+                    } else if (!isYouTubeUrl && !isInstagramUrl) {
+                        r.addOption("--user-agent", USER_AGENT);
+                    }
+                    if (withSection && hasYtTrimRange) {
+                        r.addOption(
+                            "--download-sections",
+                            "*" + formatTrimTimestamp(ytTrimStartSec) + "-" + formatTrimTimestamp(ytTrimEndSec)
                         );
+                    }
+                    if (sponsorBlock != null && !sponsorBlock.trim().isEmpty()) {
+                        String sbClean = sponsorBlock.trim().replaceAll("[^a-zA-Z0-9_,\\-]", "");
+                        if (!sbClean.isEmpty()) {
+                            r.addOption("--sponsorblock-remove", sbClean);
+                        }
+                    }
+                    if (subtitles != null && !subtitles.trim().isEmpty() && !"off".equalsIgnoreCase(subtitles.trim())) {
+                        String subLang = "auto".equalsIgnoreCase(subtitles.trim()) ? "tr,en" : subtitles.trim().replaceAll("[^a-zA-Z0-9_,\\-]", "");
+                        r.addOption("--write-subs");
+                        r.addOption("--write-auto-subs");
+                        if (!subLang.isEmpty()) r.addOption("--sub-langs", subLang);
+                        r.addOption("--embed-subs");
+                    }
+                    if (embedMetadata) {
+                        r.addOption("--embed-metadata");
+                    }
+                    if (embedChapters) {
+                        r.addOption("--embed-chapters");
+                    }
+                    r.addOption("-o", new File(stageDir, "%(title).80B.%(ext)s").getAbsolutePath());
+
+                    if ("audio".equalsIgnoreCase(mode)) {
+                        r.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best");
+                    } else if ("thumbnail".equalsIgnoreCase(mode)) {
+                        r.addOption("--write-thumbnail");
+                        r.addOption("--skip-download");
+                    } else {
+                        int h = requestedHeight;
+                        boolean allowAv1 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+                        if (withSection && hasYtTrimRange && resolvedFfmpegDir != null) {
+                            // Prefer merged video+audio when yt-dlp trims natively so both tracks stay synced
+                            String hCap = h > 0 ? "[height<=" + h + "]" : "";
+                            String mergedFmt = allowAv1
+                                ? "bestvideo" + hCap + "[ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/bestvideo" + hCap + "+bestaudio/best" + hCap + "[ext=mp4]/best" + hCap + "/best"
+                                : "bestvideo" + hCap + "[ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/best" + hCap + "[ext=mp4]/best" + hCap + "/best";
+                            r.addOption("-f", mergedFmt);
+                            r.addOption("--merge-output-format", "mp4");
+                        } else if (h == 0) {
+                            String fmtSelector = allowAv1
+                                ? "bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[ext=webm]/bestvideo[ext=mp4]/bestvideo/best[ext=mp4]/best"
+                                : "bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[ext=webm][vcodec!^=av01]/best[ext=mp4]/best";
+                            r.addOption("-f", fmtSelector);
+                        } else if (h > 720) {
+                            String fmtSelector = allowAv1
+                                ? "bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "][ext=webm]/bestvideo[height<=" + h + "][ext=mp4]/bestvideo[height<=" + h + "]/best[height<=" + h + "][ext=mp4]/best[height<=" + h + "]/best"
+                                : "bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "][ext=webm][vcodec!^=av01]/best[height<=" + h + "][ext=mp4]/best[height<=" + h + "]/best";
+                            r.addOption("-f", fmtSelector);
+                        } else {
+                            r.addOption(
+                                "-f",
+                                "best[height<=" + h + "][vcodec!=none][acodec!=none][ext=mp4]/best[height<=" + h + "][vcodec!=none][acodec!=none]/bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/best[height<=" + h + "][ext=mp4]/best[ext=mp4]/best"
+                            );
+                        }
+                    }
+                    return r;
+                };
+
+                YoutubeDLResponse response = null;
+                File produced = null;
+                if (hasYtTrimRange) {
+                    usedYtDlpSectionOption = true;
+                    try {
+                        YoutubeDLRequest trimReq = buildYtReq.apply(true);
+                        response = YoutubeDL.getInstance().execute(
+                            trimReq,
+                            processId,
+                            false,
+                            (Float progress, Long etaInSeconds, String line) -> {
+                                JSObject ev = new JSObject();
+                                ev.put("processId", processId);
+                                ev.put("progress", progress != null ? progress : 0f);
+                                ev.put("etaSec", etaInSeconds != null ? etaInSeconds : 0L);
+                                ev.put("line", line != null ? line : "");
+                                notifyListeners("ytdlpProgress", ev);
+                                if (progress != null && progress >= 0f) {
+                                    updateDownloadServiceProgressSafe(appCtx, "yt-dlp kesit indiriliyor", Math.round(progress));
+                                }
+                                return Unit.INSTANCE;
+                            }
+                        );
+                        produced = findLargestOutputFile(stageDir);
+                    } catch (YoutubeDL.CanceledException ce) {
+                        throw ce;
+                    } catch (Exception trimErr) {
+                        if (ytCancelFlag.get()) throw new YoutubeDL.CanceledException();
+                        // Remote --download-sections failed (common on YouTube SABR/android_vr); clean stageDir & retry full + local FFmpeg trim
+                        usedYtDlpSectionOption = false;
+                        produced = null;
+                        File[] stale = stageDir.listFiles();
+                        if (stale != null) {
+                            for (File sf : stale) {
+                                try { sf.delete(); } catch (Throwable ignored) {}
+                            }
+                        }
                     }
                 }
 
-                YoutubeDLResponse response = YoutubeDL.getInstance().execute(
-                    req,
-                    processId,
-                    false,
-                    (Float progress, Long etaInSeconds, String line) -> {
-                        JSObject ev = new JSObject();
-                        ev.put("processId", processId);
-                        ev.put("progress", progress != null ? progress : 0f);
-                        ev.put("etaSec", etaInSeconds != null ? etaInSeconds : 0L);
-                        ev.put("line", line != null ? line : "");
-                        notifyListeners("ytdlpProgress", ev);
-                        if (progress != null && progress >= 0f) {
-                            updateDownloadServiceProgressSafe(appCtx, "yt-dlp indiriliyor", Math.round(progress));
+                if (produced == null || !produced.exists() || produced.length() <= 0) {
+                    usedYtDlpSectionOption = false;
+                    YoutubeDLRequest fullReq = buildYtReq.apply(false);
+                    response = YoutubeDL.getInstance().execute(
+                        fullReq,
+                        processId,
+                        false,
+                        (Float progress, Long etaInSeconds, String line) -> {
+                            JSObject ev = new JSObject();
+                            ev.put("processId", processId);
+                            ev.put("progress", progress != null ? progress : 0f);
+                            ev.put("etaSec", etaInSeconds != null ? etaInSeconds : 0L);
+                            ev.put("line", line != null ? line : "");
+                            notifyListeners("ytdlpProgress", ev);
+                            if (progress != null && progress >= 0f) {
+                                updateDownloadServiceProgressSafe(appCtx, "yt-dlp indiriliyor", Math.round(progress));
+                            }
+                            return Unit.INSTANCE;
                         }
-                        return Unit.INSTANCE;
-                    }
-                );
+                    );
+                    produced = findLargestOutputFile(stageDir);
+                }
 
-                File produced = findLargestOutputFile(stageDir);
                 if (produced == null || !produced.exists() || produced.length() <= 0) {
                     throw new IOException(
-                        "yt-dlp çıktı dosyası oluşturmadı (kod " + response.getExitCode() + ")."
+                        "yt-dlp çıktı dosyası oluşturmadı (kod " + (response != null ? response.getExitCode() : -1) + ")."
                     );
                 }
                 String lowerOutName = produced.getName().toLowerCase(Locale.ROOT);
@@ -3688,13 +4172,35 @@ public class MorphEnginesPlugin extends Plugin {
                                 );
                                 downloadStreamRangeChunked(companionUrl, companionFile, ytCancelFlag, null);
                                 if (companionFile.exists() && companionFile.length() > 0) {
+                                    File effectiveCompanion = companionFile;
+                                    // If primary track was already trimmed via --download-sections, trim companion track to the exact same window before muxing!
+                                    if (usedYtDlpSectionOption && hasYtTrimRange) {
+                                        File trimmedComp = new File(
+                                            stageDir,
+                                            hasV
+                                                ? (isWebmProduced ? "ytdlp_companion_clip.webm" : "ytdlp_companion_clip.m4a")
+                                                : "ytdlp_companion_clip.mp4"
+                                        );
+                                        if (trimLocalMediaWithNativeFfmpeg(
+                                            appCtx,
+                                            stageDir,
+                                            companionFile,
+                                            trimmedComp,
+                                            ytTrimStartSec,
+                                            ytTrimDurSec,
+                                            hasV,
+                                            ytCancelFlag
+                                        )) {
+                                            effectiveCompanion = trimmedComp;
+                                        }
+                                    }
                                     String muxBase = produced.getName().replaceAll("\\.[a-zA-Z0-9]{2,5}$", "");
                                     File muxOut = new File(
                                         stageDir,
                                         muxBase + (isWebmProduced ? "-muxed.webm" : "-muxed.mp4")
                                     );
-                                    File vSrc = hasV ? produced : companionFile;
-                                    File aSrc = hasV ? companionFile : produced;
+                                    File vSrc = hasV ? produced : effectiveCompanion;
+                                    File aSrc = hasV ? effectiveCompanion : produced;
                                     muxMediaVideoAndAudio(vSrc, aSrc, muxOut, ytCancelFlag, null, isWebmProduced);
                                     if (muxOut.exists() && muxOut.length() > 0) {
                                         produced = muxOut;
@@ -3712,6 +4218,30 @@ public class MorphEnginesPlugin extends Plugin {
                             // Keep original produced output if companion stream mux is unavailable
                         }
                     }
+                }
+
+                // If trim was requested and we fell back to full download, trim locally with native FFmpeg now
+                if (hasYtTrimRange && !usedYtDlpSectionOption) {
+                    if (ytCancelFlag.get()) throw new YoutubeDL.CanceledException();
+                    String pName = produced.getName();
+                    int dotIdx = pName.lastIndexOf('.');
+                    String clipOutName = dotIdx > 0
+                        ? pName.substring(0, dotIdx) + "-clip" + pName.substring(dotIdx)
+                        : pName + "-clip.mp4";
+                    File trimmedOut = new File(stageDir, clipOutName);
+                    if (!trimLocalMediaWithNativeFfmpeg(
+                        appCtx,
+                        stageDir,
+                        produced,
+                        trimmedOut,
+                        ytTrimStartSec,
+                        ytTrimDurSec,
+                        "audio".equalsIgnoreCase(mode),
+                        ytCancelFlag
+                    )) {
+                        throw new IOException("Kesit yerel FFmpeg ile kırpılamadı.");
+                    }
+                    produced = trimmedOut;
                 }
 
                 File docsMorph = getPublicMorphDir(appCtx);

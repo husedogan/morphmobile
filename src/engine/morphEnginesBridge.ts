@@ -161,6 +161,8 @@ export interface MorphEnginesPlugin {
     mode: string;
     quality: string;
     processId: string;
+    trimStart?: string;
+    trimEnd?: string;
   }): Promise<NativeNewPipeDownloadResult>;
   cancelNewPipe(options: {processId: string}): Promise<{cancelled: boolean}>;
   downloadWithYtDlp(options: {

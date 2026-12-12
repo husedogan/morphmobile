@@ -1,5 +1,16 @@
 # Sürüm Geçmişi
 
+## [1.3.63] — Beta
+- **YouTube Süre Hesaplama & Kesit Seç İndirme (`server.ts`, `linkMetadata.ts`, `mediaUrlResolver.ts`, `LinkDownloaderPro.tsx`, `linkDownloader.ts`, `MorphEnginesPlugin.java`):**
+  - Web ve Android tarafında YouTube video süresi artık çok aşamalı sorgu (`ANDROID_VR 1.60.19` → InnerTube arama → `watch` HTML) ile bot duvarına takılmadan güvenilir biçimde hesaplanıyor; Kesit Seç paneli toplam süreyi otomatik dolduruyor, kesit uzunluğunu ve tahmini boyutu canlı güncelliyor.
+  - Kesit Seç başlangıç/bitiş kutucukları kısayol girişlerini (`12`, `90`, `130`, `1.30`, `1:5` vb.) canlı `→ 00:00` önizlemesiyle gösterip onayda/odak çıkışında otomatik `00:00` (`sa:dk:sn` saatlik videolarda `00:00:00`) biçimine uyarlıyor ve video süresine sabitliyor.
+  - YouTube kesit indirmelerinde HTTP 403 veren eski istemci sürümü `ANDROID_VR 1.60.19` ile güncellendi, `1080p60` çözünürlük ayrıştırması düzeltildi; sunucu FFmpeg hızlı giriş araması (`-ss` + `-t`) ve Android NewPipe/yt-dlp yerel FFmpeg kesit kırpma yedeği eklendi.
+- **Video Önizleme & Düzenleyici İyileştirmeleri (`ResultView.tsx`, `LibraryScreen.tsx`, `PreviewMonitor.tsx`):**
+  - Sonuç ve Kitaplık video önizleme uyarısı daha anlaşılır teknik dile güncellendi ve çerçeveli **"Sistem Oynatıcısında Aç"** düğmesi eklendi.
+  - Video Düzenleyici en alt kaydırma kilidi tek parça özel simgeyle yenilendi ve durum uyarısı eklendi.
+- **Android APK Derleme Kararlılığı (`.github/workflows/build-apk.yml`, `scripts/prepare-android.mjs`):**
+  - Gradle önbellekleme, Google Maven Central aynaları (US/EU) ve 3 denemeli yeniden deneme döngüsü eklenerek Maven Central HTTP 429 derleme hataları giderildi.
+
 ## [1.3.61] — Beta
 - **İşlevsel Hata Düzeltmeleri (`server.ts`, `VideoEditor.tsx`, `PreviewMonitor.tsx`, `autoCaptionEngine.ts`, `CropEditor.tsx`, `WatermarkPanel.tsx`, `projectStorage.ts`, `LibraryScreen.tsx`, `SettingsScreen.tsx`, `SettingsProTab.tsx`):**
   - Web QR tarayıcısında kamera erişimini engelleyen `Permissions-Policy: camera=()` başlığı `camera=(self)` olarak düzeltildi.

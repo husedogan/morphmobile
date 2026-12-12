@@ -61,7 +61,7 @@ declare const __MORPH_VERSION__: string | undefined;
 const MORPH_AGENT_VERSION =
   typeof __MORPH_VERSION__ === 'string' && __MORPH_VERSION__.trim().length > 0
     ? __MORPH_VERSION__
-    : '1.3.61';
+    : '1.3.63';
 
 export const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
@@ -1231,11 +1231,11 @@ export async function resolvePlatformMedia(
       const clients: Array<{clientId: string; clientVer: string; ua: string; ctx: Record<string, unknown>}> = [
         {
           clientId: '28',
-          clientVer: '1.65.10',
-          ua: 'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+          clientVer: '1.60.19',
+          ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
           ctx: {
             clientName: 'ANDROID_VR',
-            clientVersion: '1.65.10',
+            clientVersion: '1.60.19',
             deviceMake: 'Oculus',
             deviceModel: 'Quest 3',
             androidSdkVersion: 32,
@@ -1352,7 +1352,7 @@ export async function resolvePlatformMedia(
 
             const targetH =
               preferredQuality && preferredQuality !== 'best'
-                ? parseInt(preferredQuality.replace(/\D+/g, ''), 10) || 0
+                ? parseInt(preferredQuality.match(/^(\d{3,4})/)?.[1] || preferredQuality.replace(/\D+/g, ''), 10) || 0
                 : 0;
             const MAX_COMFORT_BYTES = 1_200_000_000;
 

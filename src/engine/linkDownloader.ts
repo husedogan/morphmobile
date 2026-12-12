@@ -1556,6 +1556,8 @@ async function runSingleEngineAttempt(
         mode,
         quality: effectiveQuality,
         processId: procId,
+        trimStart: extraOptions?.trimStart?.trim() || undefined,
+        trimEnd: extraOptions?.trimEnd?.trim() || undefined,
       });
 
       diag.setEffectiveEngine('newpipe', 'v0.27.1');
@@ -3079,15 +3081,28 @@ export async function downloadBuiltInLink(
 
   // Build ordered engine chain (primary engine first, then smart fallbacks if autoFallback is enabled)
   const isIgTarget = isInstagramUrl(normalized);
+  const isYtTarget = Boolean(extractYouTubeId(normalized));
+  const hasTrimRange = Boolean(
+    extraOptions?.trimStart?.trim() &&
+      extraOptions?.trimEnd?.trim() &&
+      mode !== 'thumbnail' &&
+      mode !== 'file'
+  );
   const chain: DownloadEngineId[] =
     isNativeApp() && isIgTarget && autoFallback && selectedEngine === 'builtin'
       ? ['ytdlp_native', 'builtin']
-      : [selectedEngine];
+      : isNativeApp() && hasTrimRange && selectedEngine === 'builtin'
+        ? isYtTarget
+          ? ['newpipe', 'ytdlp_native', 'builtin']
+          : ['ytdlp_native', 'newpipe', 'builtin']
+        : [selectedEngine];
   if (autoFallback) {
     if (isNativeApp()) {
       const candidates: DownloadEngineId[] = isIgTarget
         ? ['ytdlp_native', 'builtin']
-        : ['newpipe', 'builtin', 'ytdlp_native'];
+        : hasTrimRange && isYtTarget
+          ? ['newpipe', 'ytdlp_native', 'builtin']
+          : ['newpipe', 'builtin', 'ytdlp_native'];
       for (const candidate of candidates) {
         if (!chain.includes(candidate)) chain.push(candidate);
       }

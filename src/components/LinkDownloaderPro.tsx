@@ -150,9 +150,83 @@ const SUPPORTED_PREVIEW_PLATFORMS: Array<{id: SmartPlatformId; label: string}> =
 
 function fmtSec(s: number): string {
   const sec = Math.max(0, Math.floor(s));
-  const m = Math.floor(sec / 60);
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
   const r = sec % 60;
+  if (h > 0) {
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function fmtTrimField(s: number, forceHours = false): string {
+  const sec = Math.max(0, Math.floor(s));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const r = sec % 60;
+  if (h > 0 || forceHours) {
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function parseTrimTimeToSec(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  // Support shorthand separators like "1.30", "1,30", "1 30", "1.05.30" in addition to "1:30"
+  let clean = trimmed.replace(/\s+/g, ':');
+  if (!clean.includes(':')) {
+    if (/^\d{1,2}[.,]\d{1,2}[.,]\d{2}$/.test(clean)) {
+      clean = clean.replace(/[.,]/g, ':');
+    } else if (/^\d{1,2}[.,]\d{2}$/.test(clean)) {
+      const [a, b] = clean.split(/[.,]/).map(Number);
+      if (Number.isFinite(a) && Number.isFinite(b) && b < 60) {
+        return a * 60 + b;
+      }
+    }
+  }
+  clean = clean.replace(/,/g, '.');
+  if (!clean.includes(':')) {
+    // Pure integer digits:
+    // 1-2 digits -> seconds (e.g. "12" -> 00:12, "90" -> 01:30)
+    // 3-4 digits -> MMSS when last 2 digits < 60 (e.g. "130" -> 01:30, "1012" -> 10:12), else total seconds
+    // 5-6 digits -> HHMMSS when mm < 60 and ss < 60 (e.g. "10530" -> 01:05:30), else total seconds
+    if (/^\d+$/.test(clean)) {
+      if (clean.length >= 5 && clean.length <= 6) {
+        const ss = Number(clean.slice(-2));
+        const mm = Number(clean.slice(-4, -2));
+        const hh = Number(clean.slice(0, -4));
+        if (mm < 60 && ss < 60) return hh * 3600 + mm * 60 + ss;
+      } else if (clean.length >= 3 && clean.length <= 4) {
+        const ss = Number(clean.slice(-2));
+        const mm = Number(clean.slice(0, -2));
+        if (ss < 60) return mm * 60 + ss;
+      }
+      const n = Number(clean);
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    }
+    if (!/^\d+(?:\.\d{1,3})?$/.test(clean)) return null;
+    const n = Number(clean);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+  const parts = clean.split(':').filter((p) => p.length > 0);
+  if (parts.length !== 2 && parts.length !== 3) return null;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  if (parts.length === 2) {
+    return nums[0] * 60 + nums[1];
+  }
+  return nums[0] * 3600 + nums[1] * 60 + nums[2];
+}
+
+function formatTrimOptionSec(sec: number): string {
+  const safe = Math.max(0, sec);
+  const frac = safe - Math.floor(safe);
+  const base = fmtSec(safe);
+  if (frac >= 0.05) {
+    return `${base}.${String(Math.round(frac * 1000)).padStart(3, '0').replace(/0+$/, '')}`;
+  }
+  return base;
 }
 
 const SmartPlatformIcon: React.FC<{platformId: SmartPlatformId; className?: string}> = ({
@@ -454,6 +528,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [trimEnabled, setTrimEnabled] = useState(false);
   const [trimStart, setTrimStart] = useState('00:00');
   const [trimEnd, setTrimEnd] = useState('01:00');
+  const trimUserEditedRef = useRef(false);
 
   // SponsorBlock
   const [sbEnabled, setSbEnabled] = useState<boolean>(() => Boolean(prefs?.proDlSponsorBlockDefault));
@@ -682,6 +757,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   useEffect(() => {
     setMeta(null);
     setSbSegments([]);
+    trimUserEditedRef.current = false;
     if (prefs?.proDlLivePreview === false) {
       setMetaLoading(false);
       return;
@@ -698,6 +774,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         const fetched = await fetchLinkMediaMeta(trimmed, ctrl.signal);
         if (!ctrl.signal.aborted) {
           setMeta(fetched);
+          if (fetched?.durationSec && fetched.durationSec > 0 && !trimUserEditedRef.current) {
+            setTrimStart('00:00');
+            setTrimEnd(fmtSec(fetched.durationSec));
+          }
           if (fetched?.videoId) {
             const segs = await fetchSponsorBlockSegments(fetched.videoId, sbCats, ctrl.signal);
             if (!ctrl.signal.aborted) setSbSegments(segs);
@@ -747,24 +827,94 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   );
 
   const hasExactSize = Boolean(meta?.directBytes && meta.directBytes > 0);
+
+  const trimAnalysis = useMemo(() => {
+    const startSec = parseTrimTimeToSec(trimStart);
+    const endSec = parseTrimTimeToSec(trimEnd);
+    const totalSec = meta?.durationSec && meta.durationSec > 0 ? meta.durationSec : 0;
+    const clampedEndSec =
+      endSec !== null && totalSec > 0 ? Math.min(endSec, totalSec) : endSec;
+    const valid =
+      startSec !== null &&
+      clampedEndSec !== null &&
+      clampedEndSec > startSec + 0.1;
+    const clipDurationSec = valid ? clampedEndSec! - startSec! : 0;
+    const clampedToTotal = Boolean(totalSec > 0 && endSec !== null && endSec > totalSec);
+    const forceHours = totalSec >= 3600;
+    const normalizedStart =
+      startSec !== null
+        ? fmtTrimField(totalSec > 0 ? Math.min(startSec, Math.max(0, totalSec - 1)) : startSec, forceHours)
+        : null;
+    const normalizedEnd =
+      clampedEndSec !== null
+        ? fmtTrimField(clampedEndSec, forceHours)
+        : null;
+    return {
+      startSec,
+      endSec,
+      clampedEndSec,
+      totalSec,
+      valid,
+      clipDurationSec,
+      clampedToTotal,
+      forceHours,
+      normalizedStart,
+      normalizedEnd,
+    };
+  }, [trimStart, trimEnd, meta?.durationSec]);
+
+  const commitTrimField = (field: 'start' | 'end') => {
+    const raw = field === 'start' ? trimStart : trimEnd;
+    const parsed = parseTrimTimeToSec(raw);
+    const totalSec = trimAnalysis.totalSec;
+    const forceHours = trimAnalysis.forceHours;
+    if (parsed === null) {
+      if (field === 'start') {
+        setTrimStart(fmtTrimField(0, forceHours));
+      } else {
+        setTrimEnd(totalSec > 0 ? fmtTrimField(totalSec, forceHours) : fmtTrimField(60, forceHours));
+      }
+      return;
+    }
+    if (field === 'start') {
+      const clamped = totalSec > 0 ? Math.min(parsed, Math.max(0, totalSec - 1)) : parsed;
+      setTrimStart(fmtTrimField(clamped, forceHours));
+    } else {
+      const clamped = totalSec > 0 ? Math.min(parsed, totalSec) : parsed;
+      setTrimEnd(fmtTrimField(clamped, forceHours));
+    }
+  };
+
   const hasDurationEstimate =
     !hasExactSize &&
     Boolean(
       (selectedQualityInfo?.estimatedBytes && selectedQualityInfo.estimatedBytes > 0) ||
-        (meta?.durationSec && meta.durationSec > 0)
+        (meta?.durationSec && meta.durationSec > 0) ||
+        (showTrimTool && trimEnabled && trimAnalysis.valid)
     );
 
   const estimatedBytes = useMemo(() => {
     if (meta?.directBytes && meta.directBytes > 0) return meta.directBytes;
     if (format === 'thumbnail') return 180 * 1024;
+    const activeTrimClipSec =
+      showTrimTool && trimEnabled && trimAnalysis.valid ? trimAnalysis.clipDurationSec : 0;
     if (selectedQualityInfo?.estimatedBytes && selectedQualityInfo.estimatedBytes > 0) {
+      if (activeTrimClipSec > 0 && meta?.durationSec && meta.durationSec > 0) {
+        return Math.max(
+          32 * 1024,
+          Math.round(selectedQualityInfo.estimatedBytes * Math.min(1, activeTrimClipSec / meta.durationSec))
+        );
+      }
       return selectedQualityInfo.estimatedBytes;
+    }
+    if (activeTrimClipSec > 0) {
+      return estimateSizeByQuality(quality, activeTrimClipSec);
     }
     if (meta?.durationSec && meta.durationSec > 0) {
       return estimateSizeByQuality(quality, meta.durationSec);
     }
     return 0;
-  }, [meta, format, quality, selectedQualityInfo]);
+  }, [meta, format, quality, selectedQualityInfo, showTrimTool, trimEnabled, trimAnalysis]);
 
   const predictedCategory = useMemo(() => {
     if (prefs?.proDlAutoCategorize === false) return null;
@@ -813,9 +963,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       quality: q,
       engine: overrideEngine ?? activeEngine,
     };
-    if (showTrimTool && trimEnabled && trimStart.trim() && trimEnd.trim()) {
-      opts.trimStart = trimStart.trim();
-      opts.trimEnd = trimEnd.trim();
+    if (showTrimTool && trimEnabled && trimAnalysis.valid && trimAnalysis.startSec !== null && trimAnalysis.clampedEndSec !== null) {
+      opts.trimStart = formatTrimOptionSec(trimAnalysis.startSec);
+      opts.trimEnd = formatTrimOptionSec(trimAnalysis.clampedEndSec);
     }
     if (showSponsorBlock && sbEnabled && sbCats.length > 0) {
       opts.sponsorBlock = sbCats.join(',');
@@ -837,6 +987,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     if (!inputValidation.valid) return;
     const clean = (inputValidation.normalizedUrl || smartAnalysis?.normalizedUrl || url).trim();
     if (!clean) return;
+    if (showTrimTool && trimEnabled) {
+      commitTrimField('start');
+      commitTrimField('end');
+    }
     onClearLinkError?.();
     const fmt = overrideFormat ?? format;
     const q = overrideQuality ?? quality;
@@ -2982,34 +3136,135 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     {effectiveFocusedTool === 'trim' && (
                       <div className="mt-2.5">
                         {trimEnabled ? (
-                          <div className="grid grid-cols-2 gap-2">
-                            <div>
-                              <label className="text-[11px] font-semibold text-[var(--muted)]">
-                                {isTr ? 'Başlangıç (dk:sn)' : 'Start (mm:ss)'}
-                              </label>
-                              <input
-                                type="text"
-                                value={trimStart}
-                                onChange={(e) => setTrimStart(e.target.value)}
-                                placeholder="00:15"
-                                className="font-mono-num mt-1 min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                              />
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-[11px]">
+                              <span className="break-normal text-[var(--muted)]">
+                                {isTr ? 'Video süresi:' : 'Video length:'}{' '}
+                                <strong className="font-mono-num text-[var(--ink)]">
+                                  {trimAnalysis.totalSec > 0
+                                    ? fmtSec(trimAnalysis.totalSec)
+                                    : metaLoading
+                                      ? isTr
+                                        ? 'Hesaplanıyor…'
+                                        : 'Calculating…'
+                                      : '—'}
+                                </strong>
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {trimAnalysis.valid ? (
+                                  <span className="font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
+                                    {isTr ? 'Kesit:' : 'Clip:'} {fmtSec(trimAnalysis.clipDurationSec)}
+                                  </span>
+                                ) : (
+                                  <span className="break-normal font-semibold text-rose-500">
+                                    {isTr ? 'Bitiş, başlangıçtan büyük olmalı' : 'End must be after start'}
+                                  </span>
+                                )}
+                                {trimAnalysis.totalSec > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      trimUserEditedRef.current = false;
+                                      setTrimStart(fmtTrimField(0, trimAnalysis.forceHours));
+                                      setTrimEnd(fmtTrimField(trimAnalysis.totalSec, trimAnalysis.forceHours));
+                                    }}
+                                    className="min-h-[30px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                                  >
+                                    {isTr ? 'Tamamı' : 'Full'}
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                            <div>
-                              <label className="text-[11px] font-semibold text-[var(--muted)]">
-                                {isTr ? 'Bitiş (dk:sn)' : 'End (mm:ss)'}
-                              </label>
-                              <input
-                                type="text"
-                                value={trimEnd}
-                                onChange={(e) => setTrimEnd(e.target.value)}
-                                placeholder="01:45"
-                                className="font-mono-num mt-1 min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                              />
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="text-[11px] font-semibold text-[var(--muted)]">
+                                  {trimAnalysis.forceHours
+                                    ? isTr
+                                      ? 'Başlangıç (sa:dk:sn)'
+                                      : 'Start (hh:mm:ss)'
+                                    : isTr
+                                      ? 'Başlangıç (dk:sn)'
+                                      : 'Start (mm:ss)'}
+                                </label>
+                                <div className="relative mt-1">
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={trimStart}
+                                    onChange={(e) => {
+                                      trimUserEditedRef.current = true;
+                                      setTrimStart(e.target.value.replace(/[^\d:.,\s]/g, '').slice(0, 10));
+                                    }}
+                                    onBlur={() => commitTrimField('start')}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        commitTrimField('start');
+                                        e.currentTarget.blur();
+                                      }
+                                    }}
+                                    placeholder={trimAnalysis.forceHours ? '00:00:00' : '00:00'}
+                                    className="font-mono-num min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 pr-16 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                                  />
+                                  {trimAnalysis.normalizedStart && trimStart.trim() !== trimAnalysis.normalizedStart && (
+                                    <span className="font-mono-num pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10px] font-semibold text-[var(--muted)]">
+                                      → {trimAnalysis.normalizedStart}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <div>
+                                <label className="text-[11px] font-semibold text-[var(--muted)]">
+                                  {trimAnalysis.forceHours
+                                    ? isTr
+                                      ? 'Bitiş (sa:dk:sn)'
+                                      : 'End (hh:mm:ss)'
+                                    : isTr
+                                      ? 'Bitiş (dk:sn)'
+                                      : 'End (mm:ss)'}
+                                </label>
+                                <div className="relative mt-1">
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={trimEnd}
+                                    onChange={(e) => {
+                                      trimUserEditedRef.current = true;
+                                      setTrimEnd(e.target.value.replace(/[^\d:.,\s]/g, '').slice(0, 10));
+                                    }}
+                                    onBlur={() => commitTrimField('end')}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        commitTrimField('end');
+                                        e.currentTarget.blur();
+                                      }
+                                    }}
+                                    placeholder={
+                                      trimAnalysis.totalSec > 0
+                                        ? fmtTrimField(trimAnalysis.totalSec, trimAnalysis.forceHours)
+                                        : '01:00'
+                                    }
+                                    className="font-mono-num min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 pr-16 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                                  />
+                                  {trimAnalysis.normalizedEnd && trimEnd.trim() !== trimAnalysis.normalizedEnd && (
+                                    <span className="font-mono-num pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10px] font-semibold text-[var(--muted)]">
+                                      → {trimAnalysis.normalizedEnd}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
                             </div>
+                            {trimAnalysis.clampedToTotal && (
+                              <p className="break-normal text-[10.5px] font-medium text-amber-600 dark:text-amber-400">
+                                {isTr
+                                  ? `Bitiş süresi video uzunluğunu (${fmtSec(trimAnalysis.totalSec)}) aşıyor; otomatik olarak sona sabitlenecek.`
+                                  : `End time exceeds video length (${fmtSec(trimAnalysis.totalSec)}); it will automatically clamp to the end.`}
+                              </p>
+                            )}
                           </div>
                         ) : (
-                          <p className="text-[11px] text-[var(--muted)]">
+                          <p className="break-normal text-[11px] text-[var(--muted)]">
                             {isTr
                               ? 'Sadece belirli saniye aralığını indirmek için Kesit Seç düğmesine tekrar dokun.'
                               : 'Tap Trim Range again to download only a specific time slice.'}
@@ -4142,17 +4397,21 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       : 'Video quality & size'}
                 </h3>
                 <p className="text-xs text-[var(--muted)]">
-                  {meta?.durationSec && meta.durationSec > 0
+                  {showTrimTool && trimEnabled && trimAnalysis.valid
                     ? isTr
-                      ? `Kaynak süre ${Math.floor(meta.durationSec / 60)}:${String(Math.floor(meta.durationSec % 60)).padStart(2, '0')} · Çözünürlük ve tahmini boyut`
-                      : `Duration ${Math.floor(meta.durationSec / 60)}:${String(Math.floor(meta.durationSec % 60)).padStart(2, '0')} · Resolution & estimated size`
-                    : metaLoading
+                      ? `Kesit süresi ${fmtSec(trimAnalysis.clipDurationSec)}${meta?.durationSec ? ` / ${fmtSec(meta.durationSec)}` : ''} · Çözünürlük ve tahmini boyut`
+                      : `Clip ${fmtSec(trimAnalysis.clipDurationSec)}${meta?.durationSec ? ` / ${fmtSec(meta.durationSec)}` : ''} · Resolution & estimated size`
+                    : meta?.durationSec && meta.durationSec > 0
                       ? isTr
-                        ? 'Kaynak akışları taranıyor…'
-                        : 'Probing available streams…'
-                      : isTr
-                        ? 'Çözünürlük ve tahmini dosya boyutunu seç'
-                        : 'Pick target quality and estimated file size'}
+                        ? `Kaynak süre ${fmtSec(meta.durationSec)} · Çözünürlük ve tahmini boyut`
+                        : `Duration ${fmtSec(meta.durationSec)} · Resolution & estimated size`
+                      : metaLoading
+                        ? isTr
+                          ? 'Kaynak akışları taranıyor…'
+                          : 'Probing available streams…'
+                        : isTr
+                          ? 'Çözünürlük ve tahmini dosya boyutunu seç'
+                          : 'Pick target quality and estimated file size'}
                 </p>
               </div>
               <button
@@ -4168,12 +4427,18 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             <div className="max-h-[60vh] divide-y divide-[var(--line)]/60 overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
               {qualityChoices.map((q) => {
                 const active = quality === q.id;
+                const activeClipSec =
+                  showTrimTool && trimEnabled && trimAnalysis.valid ? trimAnalysis.clipDurationSec : 0;
                 const est =
                   q.estimatedBytes && q.estimatedBytes > 0
-                    ? q.estimatedBytes
-                    : meta?.durationSec && meta.durationSec > 0
-                      ? estimateSizeByQuality(q.id, meta.durationSec)
-                      : 0;
+                    ? activeClipSec > 0 && meta?.durationSec && meta.durationSec > 0
+                      ? Math.max(32 * 1024, Math.round(q.estimatedBytes * Math.min(1, activeClipSec / meta.durationSec)))
+                      : q.estimatedBytes
+                    : activeClipSec > 0
+                      ? estimateSizeByQuality(q.id, activeClipSec)
+                      : meta?.durationSec && meta.durationSec > 0
+                        ? estimateSizeByQuality(q.id, meta.durationSec)
+                        : 0;
                 return (
                   <button
                     key={q.id}

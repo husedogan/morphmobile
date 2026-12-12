@@ -1870,10 +1870,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 />
                 {previewVideoError && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-xl bg-black/85 p-5 text-center backdrop-blur-sm">
-                    <p className="max-w-xs text-xs font-semibold leading-relaxed text-white/90">
+                    <p className="max-w-xs break-normal text-xs font-semibold leading-relaxed text-white/90">
                       {lang === 'tr'
-                        ? 'Bu büyük veya yüksek bit hızlı video yerleşik oynatıcıda çözülemedi.'
-                        : 'This large or high-bitrate video could not be decoded in the built-in player.'}
+                        ? 'Büyük boyutlu veya yüksek çözünürlüklü medya dosyaları uygulama içinde oynatılamaz; sistem medya oynatıcısı ile açılmalıdır.'
+                        : 'Large or high-resolution media files cannot be played inside the app; open with the system media player.'}
                     </p>
                     {isNativeApp() && previewItem.item.nativeUri && (
                       <button
@@ -1884,9 +1884,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                             mimeType: previewItem.item.mime,
                           })
                         }
-                        className="rounded-xl bg-[var(--accent-btn-start,var(--accent))] px-4 py-2 text-xs font-bold text-[var(--accent-single-ink)] shadow-lg transition active:scale-95"
+                        className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-white/25 bg-[var(--accent-btn-start,var(--accent))] px-4 py-2 text-xs font-bold text-[var(--accent-single-ink)] shadow-lg transition active:scale-95"
                       >
-                        {lang === 'tr' ? 'Cihaz Oynatıcısında Aç' : 'Open in Device Player'}
+                        {lang === 'tr' ? 'Sistem Oynatıcısında Aç' : 'Open in System Player'}
                       </button>
                     )}
                   </div>
