@@ -261,11 +261,15 @@ jobs:
           if [ -f "${GITHUB_WORKSPACE}/LICENSE" ]; then
             cp "${GITHUB_WORKSPACE}/LICENSE" ./LICENSE
           fi
-          mkdir -p assets
+          mkdir -p assets public
           if [ -f "${GITHUB_WORKSPACE}/public/morph-mark.png" ]; then
             cp "${GITHUB_WORKSPACE}/public/morph-mark.png" ./assets/morph-mark.png
           fi
-          git add README.md README.tr.md CHANGELOG.md LICENSE assets/ 2>/dev/null || git add README.md README.tr.md CHANGELOG.md
+          if [ -f "${GITHUB_WORKSPACE}/public/morph-icon-1024.png" ]; then
+            cp "${GITHUB_WORKSPACE}/public/morph-icon-1024.png" ./public/morph-icon-1024.png
+            cp "${GITHUB_WORKSPACE}/public/morph-icon-1024.png" ./assets/morph-icon-1024.png
+          fi
+          git add README.md README.tr.md CHANGELOG.md LICENSE assets/ public/morph-icon-1024.png 2>/dev/null || git add README.md README.tr.md CHANGELOG.md
           if ! git diff --cached --quiet; then
             git commit -m "docs(release): sync Morph ${{ steps.meta.outputs.tag }} showcase & changelog"
             git push origin HEAD:main
