@@ -225,11 +225,28 @@ if (fs.existsSync(rootGradlePath)) {
     rootGradleChanged = true;
   }
   if (!rootGradle.includes('jitpack.io')) {
-    rootGradle = rootGradle.replace(
-      /allprojects\s*\{\s*repositories\s*\{([\s\S]*?)\}/,
-      (match, inner) => `allprojects {\n    repositories {${inner}        maven { url 'https://jitpack.io' }\n    }`
-    );
-    rootGradleChanged = true;
+    const repoMatch = /allprojects\s*\{\s*repositories\s*\{/.exec(rootGradle);
+    if (repoMatch) {
+      const openBraceIdx = repoMatch.index + repoMatch[0].length - 1;
+      let depth = 0;
+      let closeBraceIdx = -1;
+      for (let i = openBraceIdx; i < rootGradle.length; i++) {
+        if (rootGradle[i] === '{') depth++;
+        else if (rootGradle[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            closeBraceIdx = i;
+            break;
+          }
+        }
+      }
+      if (closeBraceIdx !== -1) {
+        const before = rootGradle.slice(0, closeBraceIdx).replace(/[ \t]*$/, '');
+        const trailingNewline = before.endsWith('\n') ? '' : '\n';
+        rootGradle = `${before}${trailingNewline}        maven { url 'https://jitpack.io' }\n    ${rootGradle.slice(closeBraceIdx)}`;
+        rootGradleChanged = true;
+      }
+    }
   }
   if (rootGradleChanged) {
     fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
