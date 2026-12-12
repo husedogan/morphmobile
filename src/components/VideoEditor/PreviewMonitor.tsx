@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Diamond,
-  Lock,
   Maximize2,
   Minimize2,
   Move,
@@ -14,7 +13,6 @@ import {
   Redo2,
   RotateCcw,
   Undo2,
-  Unlock,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -39,6 +37,75 @@ import {StudioTooltipBtn} from './StudioTooltipBtn';
 
 const TRANSPARENT_POSTER =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+/** Unified single-piece Downward Floor Lock icon (solid padlock body with crisp downward arrow + integrated floor barrier) */
+const FloorStopLockIcon: React.FC<{unlocked?: boolean; className?: string}> = ({
+  unlocked = false,
+  className = 'h-[18px] w-[18px]',
+}) =>
+  unlocked ? (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+      {/* Open shackle */}
+      <path
+        d="M8.5 8.4V5.9a3.5 3.5 0 0 1 6.6-1.5"
+        stroke="#34D399"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      {/* Solid lock body */}
+      <rect x="5.2" y="8" width="13.6" height="9.4" rx="2.6" fill="#34D399" />
+      {/* High-contrast downward arrow stamped inside */}
+      <path
+        d="M12 10.1V15.1M9.5 12.9L12 15.3L14.5 12.9"
+        stroke="#052118"
+        strokeWidth="2.15"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* Split open floor rails + downward pass-through chevron */}
+      <path
+        d="M4 20.8H8M16 20.8H20"
+        stroke="#34D399"
+        strokeOpacity="0.6"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      <path
+        d="M10.1 19.6L12 21.6L13.9 19.6"
+        stroke="#A7F3D0"
+        strokeWidth="2.05"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+      {/* Closed shackle */}
+      <path
+        d="M8.5 8.4V6a3.5 3.5 0 0 1 7 0v2.4"
+        stroke="#FB7185"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      {/* Solid lock body */}
+      <rect x="5.2" y="8" width="13.6" height="9.6" rx="2.6" fill="#FB7185" />
+      {/* High-contrast downward arrow stamped inside */}
+      <path
+        d="M12 10.2V15.3M9.5 13L12 15.5L14.5 13"
+        stroke="#1B0A10"
+        strokeWidth="2.15"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* Solid bottom floor barrier blocking downward drag */}
+      <path
+        d="M4 21H20"
+        stroke="#FB7185"
+        strokeWidth="2.25"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
 
 // Text overlays used to be styled with fixed Tailwind sizes (text-sm = 14px) on an unscaled
 // overlay layer. On a phone the stage is only ~396px wide, so 14px is ~3.5% of the frame while the
@@ -276,9 +343,42 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   // 500ms (50 salise) press-and-hold state for unlocking the downward floor lock
   const [isHoldingFloorLock, setIsHoldingFloorLock] = React.useState(false);
   const [holdCancelBumpTick, setHoldCancelBumpTick] = React.useState(0);
+  const [floorLockHint, setFloorLockHint] = React.useState<{
+    text: string;
+    tone: 'warn' | 'open' | 'info';
+  } | null>(null);
+  const floorHintTimerRef = React.useRef<number | null>(null);
+  const prevFloorBumpTickRef = React.useRef<number>(floorLockBumpTick);
   const floorHoldCleanupRef = React.useRef<(() => void) | null>(null);
   const prevFoldProgressRef = React.useRef<number>(armadilloFoldProgress);
   const [isUnfoldingArmadillo, setIsUnfoldingArmadillo] = React.useState(false);
+
+  const triggerFloorLockHint = React.useCallback(
+    (text: string, tone: 'warn' | 'open' | 'info', durationMs = 2600) => {
+      if (floorHintTimerRef.current !== null) {
+        window.clearTimeout(floorHintTimerRef.current);
+      }
+      setFloorLockHint({text, tone});
+      floorHintTimerRef.current = window.setTimeout(() => {
+        floorHintTimerRef.current = null;
+        setFloorLockHint(null);
+      }, durationMs);
+    },
+    []
+  );
+
+  React.useEffect(() => {
+    if (floorLockBumpTick > prevFloorBumpTickRef.current && !floorLockUnlocked) {
+      triggerFloorLockHint(
+        isTr
+          ? 'Alt sınır kilitli · Tam aşağı çekmek için kilide 0,5 sn basılı tut'
+          : 'Bottom floor locked · Hold lock 0.5s to drag all the way down',
+        'warn',
+        2800
+      );
+    }
+    prevFloorBumpTickRef.current = floorLockBumpTick;
+  }, [floorLockBumpTick, floorLockUnlocked, isTr, triggerFloorLockHint]);
 
   React.useEffect(() => {
     const prev = prevFoldProgressRef.current;
@@ -294,6 +394,10 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     return () => {
       floorHoldCleanupRef.current?.();
       floorHoldCleanupRef.current = null;
+      if (floorHintTimerRef.current !== null) {
+        window.clearTimeout(floorHintTimerRef.current);
+        floorHintTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -305,6 +409,11 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     if (floorLockUnlocked) {
       e.preventDefault();
       onLockPreviewFloor?.();
+      triggerFloorLockHint(
+        isTr ? 'Alt sınır tekrar kilitlendi' : 'Bottom floor locked again',
+        'info',
+        1800
+      );
       return;
     }
 
@@ -342,6 +451,13 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
       if (!unlockedThisHold) {
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 22) {
           setHoldCancelBumpTick((t) => t + 1);
+          triggerFloorLockHint(
+            isTr
+              ? 'Alt sınır kilitli · Tam aşağı çekmek için 0,5 sn basılı tut'
+              : 'Bottom floor locked · Press & hold 0.5s to drag down',
+            'warn',
+            2600
+          );
           cleanup();
         }
       } else if (!handedOffToDrag && ev.clientY - startY > 4) {
@@ -355,6 +471,13 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
       if (ev.pointerId !== pointerId) return;
       if (!unlockedThisHold) {
         setHoldCancelBumpTick((t) => t + 1);
+        triggerFloorLockHint(
+          isTr
+            ? 'Alt sınır kilitli · Tam aşağı çekmek için 0,5 sn basılı tut'
+            : 'Bottom floor locked · Press & hold 0.5s to drag down',
+          'warn',
+          2600
+        );
       }
       cleanup();
     };
@@ -364,6 +487,13 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
       unlockedThisHold = true;
       setIsHoldingFloorLock(false);
       onUnlockPreviewFloor?.();
+      triggerFloorLockHint(
+        isTr
+          ? 'Alt sınır açıldı · Önizlemeyi en alta çekebilirsin'
+          : 'Floor unlocked · Drag preview all the way down',
+        'open',
+        2100
+      );
     }, 500);
 
     window.addEventListener('pointermove', onMove);
@@ -1807,12 +1937,12 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                       ? tr('Aşağı kaydırma açık', 'Downward drag unlocked')
                       : tr('Kilidi açmak için 0.5 saniye basılı tut', 'Hold 0.5s to unlock downward drag')
                   }
-                  className={`relative z-10 ml-0.5 inline-flex h-[26px] min-w-[28px] shrink-0 touch-none items-center justify-center gap-1 overflow-hidden rounded-md border px-2 text-[10px] font-extrabold leading-none transition-colors ${
+                  className={`relative z-10 ml-0.5 inline-flex h-[28px] min-w-[32px] shrink-0 touch-none items-center justify-center gap-1 overflow-hidden rounded-lg border px-2 text-[10px] font-extrabold leading-none transition-colors ${
                     floorLockUnlocked
                       ? 'border-[#34D399]/65 bg-[#10B981]/24 text-[#6EE7B7] shadow-[0_0_10px_rgba(16,185,129,0.35)]'
                       : isHoldingFloorLock
                         ? 'scale-[1.04] border-[#34D399]/75 bg-[#10B981]/14 text-white shadow-[0_0_10px_rgba(16,185,129,0.28)]'
-                        : `border-white/22 bg-white/[0.08] text-white/85 hover:border-[#FB7185]/60 hover:bg-[#F43F5E]/20 hover:text-white ${
+                        : `border-[#FB7185]/35 bg-[#191116]/95 text-white/90 hover:border-[#FB7185]/65 hover:bg-[#F43F5E]/20 hover:text-white ${
                             floorLockBumpTick > 0 || holdCancelBumpTick > 0 ? 'morph-floor-lock-bump' : ''
                           }`
                   }`}
@@ -1831,13 +1961,32 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   )}
                   {floorLockUnlocked ? (
                     <>
-                      <Unlock className="relative z-10 h-3 w-3 shrink-0" />
+                      <FloorStopLockIcon unlocked className="relative z-10 h-[18px] w-[18px] shrink-0" />
                       <span className="relative z-10">{tr('Açık', 'Open')}</span>
                     </>
                   ) : (
-                    <Lock className="relative z-10 h-3 w-3 shrink-0" />
+                    <FloorStopLockIcon className="relative z-10 h-[18px] w-[18px] shrink-0" />
                   )}
                 </button>
+              )}
+              {floorLockHint && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`pointer-events-none absolute bottom-[calc(100%+6px)] left-1/2 z-50 flex w-max max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[10.5px] font-bold leading-snug shadow-[0_10px_28px_rgba(0,0,0,0.75)] backdrop-blur-md ${
+                    floorLockHint.tone === 'open'
+                      ? 'border-[#34D399]/55 bg-[#0A201A]/95 text-[#A7F3D0]'
+                      : floorLockHint.tone === 'warn'
+                        ? 'border-[#FB7185]/55 bg-[#200E15]/95 text-[#FFE4E6]'
+                        : 'border-white/20 bg-[#141418]/95 text-white/90'
+                  }`}
+                >
+                  <FloorStopLockIcon
+                    unlocked={floorLockHint.tone === 'open'}
+                    className="h-4 w-4 shrink-0"
+                  />
+                  <span className="break-normal text-center">{floorLockHint.text}</span>
+                </div>
               )}
             </div>
           );
