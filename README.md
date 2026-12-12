@@ -1,8 +1,12 @@
+<p align="center">
+  <img src="public/morph-icon-1024.png" width="144" height="144" alt="Morph" />
+</p>
+
 # Morph
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.63--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.65--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -42,10 +46,10 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.61` (Beta)
+## What's New in `v1.3.65` (Beta)
 
-- **Comprehensive QA Stabilization (Video Editor, Crop, Captions, Storage & Server):** Fixed `Permissions-Policy` camera blocking on web QR scanner, eliminated React updater side effects in Video Editor playback loop, switched SRT/VTT export to native Capacitor/Web bridge, rebuilt PNG sequence export offscreen with active clip trim/filter/rotation, enabled CropEditor edge-bar dragging, added watermark logo auto-downscaling, removed IDB duplicate blob leaks, synced detached audio mute and playback-rate overview bars, and cleaned audio/proxy caches on file swap & unmount.
-- **Settings Isolation, Safety Dialogs, Accessibility & Bundle Split:** Moved leaked experimental toggles strictly into the Experimental tab, added confirmation dialogs for destructive Library/Download/Project deletions, added consistent borders and wrap-safe toolbars, added keyboard support, focus traps, and `aria-label`s across sliders/dialogs/timeline clips, optimized reference scenes (~2 MB → 87 KB), and lazy-split heavy screens/modals.
+- **Video Editor Watermark WYSIWYG & Direct On-Canvas Controls:** Matched watermark preview sizing 1:1 with exported canvas proportions (preserving logo aspect ratio and tiled 3×3 coordinates), fixed z-index layering for reliable touch capture, added edge-safe dragging, a direct corner resize handle, two-finger pinch-to-scale, and `20%–250%` fine scaling with quick `−10% / 100% / +10%` and center buttons.
+- **Standalone Large-Video Popup, Admin Home Copy Controls & Cleaner Update Copy:** Redesigned the large-video preview fallback into a clean centered notification popup with a theme-matched top-right close button, added admin-only toggles in **Admin Panel → Theme & Appearance** to show/hide home screen text lines under Workspace, refined update buttons to **"Download App / Install App"**, and added a crisp `1024×1024` app icon (`public/morph-icon-1024.png`).
 
 ## Development Commands
 

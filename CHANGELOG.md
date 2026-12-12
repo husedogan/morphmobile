@@ -1,5 +1,17 @@
 # Sürüm Geçmişi
 
+## [1.3.65] — Beta
+- **Video Düzenleyici Filigran Konumlandırma & Boyutlandırma (`PreviewMonitor.tsx`, `VideoEditor.tsx`, `WatermarkPanel.tsx`):**
+  - Önizleme filigran boyutları (görsel en-boy oranı, metin puntosu, kutu dolgusu ve 3×3 döşeme koordinatları) dışa aktarım tuvali (`buildWatermarkPngDataUrl`) ile birebir (`stageShortEdge`) eşitlendi.
+  - Geçersiz `z-15`/`z-16` katman sınıfları düzeltildi, `setPointerCapture` ve dinamik kenar sınırı eklendi; doğrudan tuval üzerinde sağ alt köşe boyutlandırma tutamacı, iki parmakla büyütme/küçültme, `%20–%250` hassas ölçek kaydırıcısı, `−10% / 100% / +10%` ve **Ortala** düğmeleri eklendi.
+- **Büyük Video Önizleme Popup Tasarımı (`ResultView.tsx`, `LibraryScreen.tsx`):**
+  - Büyük/yüksek çözünürlüklü video önizleme uyarısındaki üst başlık çubuğu ve alt Paylaş/Kapat düğmeleri kaldırıldı; kartın sağ üst köşesine temaya uyumlu çerçeveli kapatma (`X`) düğmesi eklenerek bağımsız bildirim penceresine dönüştürüldü.
+- **Yönetici Paneli Giriş Ekranı Yazı Kontrolü (`AdminPanel.tsx`, `StudioScreen.tsx`, `models.ts`, `libraryDb.ts`, `App.tsx`):**
+  - **Yönetici Paneli → Tema & Görünüm** altına yalnızca yöneticiye özel **Giriş Ekranı Yazıları** kartı eklendi; *Çalışma Alanı* etiketi, ana başlık ve 1–2 satırlık alt açıklama bağımsız olarak veya tek dokunuşla açılıp kapatılabiliyor.
+- **Güncelleme Düğmeleri & Yüksek Çözünürlüklü Uygulama Simgesi (`i18n.ts`, `SettingsScreen.tsx`, `public/morph-icon-1024.png`, `README.md`, `README.tr.md`):**
+  - Ayarlar → Sistem → Güncellemeler bölümündeki *"APK İndir"* / *"İndirilen APK'yı Kur"* etiketleri **"Uygulamayı İndir"** / **"Uygulamayı Kur"** olarak sadeleştirildi.
+  - GitHub profili ve repo sayfası için `1024×1024` çözünürlükte `public/morph-icon-1024.png` oluşturuldu ve `README.md` / `README.tr.md` üst bölümüne yerleştirildi.
+
 ## [1.3.63] — Beta
 - **YouTube Süre Hesaplama & Kesit Seç İndirme (`server.ts`, `linkMetadata.ts`, `mediaUrlResolver.ts`, `LinkDownloaderPro.tsx`, `linkDownloader.ts`, `MorphEnginesPlugin.java`):**
   - Web ve Android tarafında YouTube video süresi artık çok aşamalı sorgu (`ANDROID_VR 1.60.19` → InnerTube arama → `watch` HTML) ile bot duvarına takılmadan güvenilir biçimde hesaplanıyor; Kesit Seç paneli toplam süreyi otomatik dolduruyor, kesit uzunluğunu ve tahmini boyutu canlı güncelliyor.

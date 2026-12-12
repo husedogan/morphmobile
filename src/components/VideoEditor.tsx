@@ -6487,20 +6487,36 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     e.stopPropagation();
     const stage = previewStageRef.current;
     if (!stage) return;
+    const targetEl = e.currentTarget as HTMLElement | null;
+    const pointerId = e.pointerId;
+    try {
+      targetEl?.setPointerCapture?.(pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported
+    }
     const rect = stage.getBoundingClientRect();
+    const boxRect = targetEl?.getBoundingClientRect();
+    const halfWFrac = boxRect ? Math.min(0.42, (boxRect.width * 0.5) / Math.max(1, rect.width)) : 0.05;
+    const halfHFrac = boxRect ? Math.min(0.42, (boxRect.height * 0.5) / Math.max(1, rect.height)) : 0.05;
+    const minX = Math.max(0.03, halfWFrac);
+    const maxX = Math.min(0.97, 1 - halfWFrac);
+    const minY = Math.max(0.03, halfHFrac);
+    const maxY = Math.min(0.97, 1 - halfHFrac);
+
     const startX = e.clientX;
     const startY = e.clientY;
-    const curWm = project.watermark ?? DEFAULT_WATERMARK;
+    const curWm = projectRef.current.watermark ?? DEFAULT_WATERMARK;
     const initX = curWm.posX;
     const initY = curWm.posY;
 
     let didMove = false;
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       didMove = true;
       const dx = (ev.clientX - startX) / Math.max(1, rect.width);
       const dy = (ev.clientY - startY) / Math.max(1, rect.height);
-      let nextX = Math.max(0.05, Math.min(0.95, initX + dx));
-      let nextY = Math.max(0.05, Math.min(0.95, initY + dy));
+      let nextX = Math.max(minX, Math.min(maxX, initX + dx));
+      let nextY = Math.max(minY, Math.min(maxY, initY + dy));
       const snapX = Math.abs(nextX - 0.5) < 0.025;
       const snapY = Math.abs(nextY - 0.5) < 0.025;
       if (snapX) nextX = 0.5;
@@ -6521,7 +6537,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       });
     };
 
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      try {
+        targetEl?.releasePointerCapture?.(pointerId);
+      } catch {
+        // Ignore
+      }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -6532,6 +6554,81 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
   };
+
+  const startWatermarkScale = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const stage = previewStageRef.current;
+    if (!stage) return;
+    const targetEl = e.currentTarget as HTMLElement | null;
+    const pointerId = e.pointerId;
+    try {
+      targetEl?.setPointerCapture?.(pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported
+    }
+    const rect = stage.getBoundingClientRect();
+    const curWm = projectRef.current.watermark ?? DEFAULT_WATERMARK;
+    const centerX = rect.left + curWm.posX * rect.width;
+    const centerY = rect.top + curWm.posY * rect.height;
+    const startDist = Math.max(18, Math.hypot(e.clientX - centerX, e.clientY - centerY));
+    const initScale = Math.min(2.5, Math.max(0.2, curWm.scale || 1));
+
+    let didScale = false;
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      didScale = true;
+      const curDist = Math.max(8, Math.hypot(ev.clientX - centerX, ev.clientY - centerY));
+      const rawScale = initScale * (curDist / startDist);
+      const nextScale = Number(Math.min(2.5, Math.max(0.2, rawScale)).toFixed(2));
+      setProject((prev) => {
+        const updated = {
+          ...prev,
+          watermark: {
+            ...(prev.watermark ?? DEFAULT_WATERMARK),
+            scale: nextScale,
+          },
+        };
+        projectRef.current = updated;
+        return updated;
+      });
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      try {
+        targetEl?.releasePointerCapture?.(pointerId);
+      } catch {
+        // Ignore
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (didScale) commitDragSnapshot();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const handleWatermarkScaleChange = useCallback(
+    (nextScale: number, commit = false) => {
+      const clamped = Number(Math.min(2.5, Math.max(0.2, nextScale)).toFixed(2));
+      setProject((prev) => {
+        const updated = {
+          ...prev,
+          watermark: {
+            ...(prev.watermark ?? DEFAULT_WATERMARK),
+            scale: clamped,
+          },
+        };
+        projectRef.current = updated;
+        return updated;
+      });
+      if (commit) commitDragSnapshot();
+    },
+    [commitDragSnapshot]
+  );
 
   // Interactive On-Screen Crop Box Drag (corners + edges + move, touch-friendly with pointer capture)
   const startCropDrag = (
@@ -6993,7 +7090,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
 
     const shortEdge = Math.min(cw, ch);
-    const wmScale = Math.min(2.4, Math.max(0.35, wm.scale || 1));
+    const wmScale = Math.min(2.5, Math.max(0.2, wm.scale || 1));
     const drawSingleStamp = (cx: number, cy: number, scaleMult: number) => {
       ctx.save();
       ctx.translate(cx, cy);
@@ -7001,7 +7098,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       ctx.globalAlpha = Math.min(1, Math.max(0.05, wm.opacity / 100));
 
       if (wm.mode === 'image' && loadedImg) {
-        const targetW = Math.max(28, shortEdge * 0.22 * wmScale * scaleMult);
+        const targetW = Math.max(24, shortEdge * 0.22 * wmScale * scaleMult);
         const aspect = loadedImg.naturalWidth / Math.max(1, loadedImg.naturalHeight);
         const targetH = targetW / Math.max(0.15, aspect);
         if (wm.shadowEnabled) {
@@ -7011,11 +7108,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         }
         ctx.drawImage(loadedImg, -targetW / 2, -targetH / 2, targetW, targetH);
       } else {
-        const fontPx = Math.max(14, Math.round(shortEdge * 0.048 * wmScale * scaleMult));
+        const fontPx = Math.max(12, Math.round(shortEdge * 0.048 * wmScale * scaleMult));
         ctx.font = `800 ${fontPx}px ${wm.fontFamily || 'Plus Jakarta Sans, system-ui, sans-serif'}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const label = wm.text.trim();
+        const label = wm.text.trim() || '@morph';
         const textW = ctx.measureText(label).width;
 
         if (wm.bgEnabled) {
@@ -10984,7 +11081,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       showSafeArea={showSafeArea}
       showMobileMuteBtn={expVideoMobileMuteInTransport}
       isCropTabActive={activeTab === 'transform' && (!isPortraitMode || isInspectorOpen)}
-      isWatermarkTabActive={activeTab === 'watermark' && (!isPortraitMode || isInspectorOpen)}
+      isWatermarkTabActive={activeTab === 'watermark'}
       freePositionMode={freePositionMode}
       snapCenterGuides={snapCenterGuides}
       trackVisibility={trackVisibility}
@@ -11044,6 +11141,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       onStartCropDrag={startCropDrag}
       onStartPipDrag={startPipDrag}
       onStartWatermarkDrag={startWatermarkDrag}
+      onStartWatermarkScale={startWatermarkScale}
+      onChangeWatermarkScale={handleWatermarkScaleChange}
       onChangeSplitComparePct={setSplitComparePct}
       onStartPreviewResize={startPreviewResize}
       onCyclePreviewHeight={cyclePreviewHeight}

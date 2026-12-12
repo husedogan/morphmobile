@@ -893,6 +893,10 @@ export interface Prefs {
   devCustomCss?: string;
   /** Admin-Panel (070420) only: unlocks Tier 3 Technical job telemetry (hidden from normal user Settings) */
   devJobTechnicalMode?: boolean;
+  /** Admin-Panel only: hide Workspace kicker / hero title / hero subtitle lines on home screen */
+  devHideStudioWorkspaceLabel?: boolean;
+  devHideStudioHeroTitle?: boolean;
+  devHideStudioHeroSubtitle?: boolean;
   // Experimental / reversible UI flags
   expSpinningGear?: boolean;
   expWheelBurnEffect?: boolean;

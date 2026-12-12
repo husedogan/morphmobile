@@ -2249,6 +2249,116 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           </section>
 
+          {/* HOME SCREEN HERO TEXT VISIBILITY (ADMIN-ONLY) */}
+          {(() => {
+            const showLabel = !prefs.devHideStudioWorkspaceLabel;
+            const showTitle = !prefs.devHideStudioHeroTitle;
+            const showSub = !prefs.devHideStudioHeroSubtitle;
+            const allHidden = !showLabel && !showTitle && !showSub;
+            const rows: Array<{
+              key: 'devHideStudioWorkspaceLabel' | 'devHideStudioHeroTitle' | 'devHideStudioHeroSubtitle';
+              title: string;
+              desc: string;
+              visible: boolean;
+            }> = [
+              {
+                key: 'devHideStudioWorkspaceLabel',
+                title: tr('Çalışma Alanı etiketi', 'Workspace label'),
+                desc: tr('Üstteki küçük "ÇALIŞMA ALANI" satırı', 'Small "WORKSPACE" kicker line at top'),
+                visible: showLabel,
+              },
+              {
+                key: 'devHideStudioHeroTitle',
+                title: tr('Ana başlık satırı', 'Main hero headline'),
+                desc: tr('Çalışma Alanı altındaki ana başlık yazısı', 'Main headline directly below Workspace'),
+                visible: showTitle,
+              },
+              {
+                key: 'devHideStudioHeroSubtitle',
+                title: tr('Alt açıklama satırları', 'Subtitle description lines'),
+                desc: tr('Başlığın altındaki 1–2 satırlık açıklama metni', 'The 1–2 line editorial subtitle below the headline'),
+                visible: showSub,
+              },
+            ];
+            return (
+              <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Type className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+                    <span className="text-xs font-bold whitespace-nowrap">
+                      {tr('Giriş Ekranı Yazıları', 'Home Screen Text')}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangePrefs((prev) => ({
+                        ...prev,
+                        devHideStudioWorkspaceLabel: !allHidden,
+                        devHideStudioHeroTitle: !allHidden,
+                        devHideStudioHeroSubtitle: !allHidden,
+                      }))
+                    }
+                    className="flex min-h-[38px] items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition active:scale-95"
+                    style={{
+                      backgroundColor: activeTheme.accentSoft,
+                      border: `1px solid ${activeTheme.border}`,
+                      color: activeTheme.accentText,
+                    }}
+                  >
+                    <Eye className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {allHidden ? tr('Tümünü Göster', 'Show All') : tr('Tümünü Gizle', 'Hide All')}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="mt-3 space-y-2">
+                  {rows.map((row) => (
+                    <button
+                      key={row.key}
+                      type="button"
+                      role="switch"
+                      aria-checked={row.visible}
+                      onClick={() =>
+                        onChangePrefs((prev) => ({
+                          ...prev,
+                          [row.key]: row.visible,
+                        }))
+                      }
+                      className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition active:scale-[0.99]"
+                      style={{
+                        backgroundColor: row.visible ? activeTheme.accentSoft : activeTheme.inset,
+                        border: `1px solid ${row.visible ? activeTheme.accent : activeTheme.border}`,
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <p className="break-normal text-xs font-bold leading-snug" style={{color: activeTheme.ink}}>
+                          {row.title}
+                        </p>
+                        <p className="mt-0.5 break-normal text-[11px] leading-snug" style={{color: activeTheme.muted}}>
+                          {row.desc}
+                        </p>
+                      </div>
+                      <span
+                        className="flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors"
+                        style={{
+                          backgroundColor: row.visible ? activeTheme.accent : activeTheme.border,
+                        }}
+                      >
+                        <span
+                          className={`h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+                            row.visible ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            );
+          })()}
+
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">

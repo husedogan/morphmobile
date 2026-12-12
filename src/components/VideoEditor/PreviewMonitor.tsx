@@ -222,6 +222,8 @@ interface PreviewMonitorProps {
   ) => void;
   onStartPipDrag: (e: React.PointerEvent, clipId: string) => void;
   onStartWatermarkDrag: (e: React.PointerEvent) => void;
+  onStartWatermarkScale?: (e: React.PointerEvent) => void;
+  onChangeWatermarkScale?: (scale: number, commit?: boolean) => void;
   onChangeSplitComparePct: (pct: number) => void;
   onStartPreviewResize: (e: React.PointerEvent) => void;
   onCyclePreviewHeight: () => void;
@@ -318,6 +320,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   onStartCropDrag,
   onStartPipDrag,
   onStartWatermarkDrag,
+  onStartWatermarkScale,
+  onChangeWatermarkScale,
   onChangeSplitComparePct,
   onStartPreviewResize,
   onCyclePreviewHeight,
@@ -602,40 +606,54 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
+  const wmPinchRef = React.useRef<{startDist: number; initScale: number; moved: boolean} | null>(null);
+
   const renderWatermarkMarkContent = (forTile = false) => {
+    const effectiveShortEdge = stageShortEdge > 20 ? stageShortEdge : 280;
+    const wmScale = Math.min(2.5, Math.max(0.2, watermark.scale || 1));
+    const scaleMult = forTile ? 0.72 : 1;
+
     if (watermark.mode === 'image') {
-      const src = watermark.imageDataUrl || '/morph-mark.png';
-      const basePx = forTile ? 28 : 44;
-      const sz = Math.round(basePx * watermark.scale);
+      const src =
+        watermark.imagePreset === 'morph'
+          ? '/morph-mark.png'
+          : watermark.imageDataUrl || '/morph-mark.png';
+      const targetW = Math.max(16, Math.round(effectiveShortEdge * 0.22 * wmScale * scaleMult));
       return (
         <img
           src={src}
           alt="Watermark"
           draggable={false}
           style={{
-            width: `${sz}px`,
-            height: `${sz}px`,
+            width: `${targetW}px`,
+            height: 'auto',
+            maxWidth: 'none',
+            maxHeight: 'none',
             filter: watermark.shadowEnabled ? 'drop-shadow(0 2px 6px rgba(0,0,0,0.7))' : 'none',
           }}
-          className="pointer-events-none object-contain"
+          className="pointer-events-none block select-none"
         />
       );
     }
 
     const label = watermark.text.trim() || '@morph';
-    const fontPx = Math.max(10, Math.round((forTile ? 13 : 16) * watermark.scale));
+    const fontPx = Math.max(10, Math.round(effectiveShortEdge * 0.048 * wmScale * scaleMult));
+    const padX = Math.round(fontPx * 0.65);
+    const padY = Math.round(fontPx * 0.36);
+    const radiusPx = Math.round(fontPx * 0.35);
     return (
       <span
         style={{
           color: watermark.textColor,
           fontFamily: watermark.fontFamily,
           fontSize: `${fontPx}px`,
+          lineHeight: 1.2,
+          padding: watermark.bgEnabled ? `${padY}px ${padX}px` : undefined,
+          borderRadius: watermark.bgEnabled ? `${radiusPx}px` : undefined,
           backgroundColor: watermark.bgEnabled ? watermark.bgColor : 'transparent',
           textShadow: watermark.shadowEnabled ? '0 2px 6px rgba(0,0,0,0.85)' : 'none',
         }}
-        className={`pointer-events-none whitespace-nowrap font-extrabold tracking-tight ${
-          watermark.bgEnabled ? 'rounded-md px-2 py-0.5' : ''
-        }`}
+        className="pointer-events-none block select-none whitespace-nowrap font-extrabold tracking-tight"
       >
         {label}
       </span>
@@ -1314,47 +1332,114 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             </div>
           )}
 
-          {/* Live Watermark Overlay (Single Draggable OR Tiled Diagonal Grid!) */}
+          {/* Live Watermark Overlay (Single Draggable + Resizable OR Tiled Diagonal Grid!) */}
           {isWatermarkVisibleNow && (
             watermark.tiled ? (
               <div
                 style={{opacity: Math.max(0.1, Math.min(1, watermark.opacity / 100))}}
-                className="pointer-events-none absolute inset-0 z-15 grid grid-cols-3 grid-rows-3 place-items-center overflow-hidden p-4"
+                className="pointer-events-none absolute inset-0 z-[24] overflow-hidden"
               >
-                {Array.from({length: 9}).map((_, idx) => (
-                  <div
-                    key={idx}
-                    style={{transform: `rotate(${watermark.rotation}deg)`}}
-                    className="flex items-center justify-center"
-                  >
-                    {renderWatermarkMarkContent(true)}
-                  </div>
-                ))}
+                {[20, 50, 80].map((py) =>
+                  [20, 50, 80].map((px) => (
+                    <div
+                      key={`${px}-${py}`}
+                      style={{
+                        left: `${px}%`,
+                        top: `${py}%`,
+                        transform: `translate(-50%, -50%) rotate(${watermark.rotation}deg)`,
+                      }}
+                      className="absolute flex items-center justify-center"
+                    >
+                      {renderWatermarkMarkContent(true)}
+                    </div>
+                  ))
+                )}
               </div>
             ) : (
               <div
-                onPointerDown={onStartWatermarkDrag}
+                onPointerDown={(e) => {
+                  if (wmPinchRef.current) return;
+                  onStartWatermarkDrag(e);
+                }}
+                onTouchStart={(e) => {
+                  if (e.touches.length === 2 && onChangeWatermarkScale) {
+                    const t0 = e.touches[0];
+                    const t1 = e.touches[1];
+                    const dist = Math.max(16, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+                    wmPinchRef.current = {
+                      startDist: dist,
+                      initScale: Math.min(2.5, Math.max(0.2, watermark.scale || 1)),
+                      moved: false,
+                    };
+                  }
+                }}
+                onTouchMove={(e) => {
+                  if (e.touches.length === 2 && wmPinchRef.current && onChangeWatermarkScale) {
+                    e.stopPropagation();
+                    const t0 = e.touches[0];
+                    const t1 = e.touches[1];
+                    const dist = Math.max(8, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+                    wmPinchRef.current.moved = true;
+                    onChangeWatermarkScale(wmPinchRef.current.initScale * (dist / wmPinchRef.current.startDist), false);
+                  }
+                }}
+                onTouchEnd={(e) => {
+                  if (wmPinchRef.current && e.touches.length < 2) {
+                    const didMove = wmPinchRef.current.moved;
+                    wmPinchRef.current = null;
+                    if (didMove && onChangeWatermarkScale) {
+                      onChangeWatermarkScale(watermark.scale, true);
+                    }
+                  }
+                }}
                 title={tr('Filigranı taşımak için sürükleyin', 'Drag to reposition watermark')}
                 style={{
                   left: `${watermark.posX * 100}%`,
                   top: `${watermark.posY * 100}%`,
-                  opacity: Math.max(0.1, Math.min(1, watermark.opacity / 100)),
                   transform: `translate(-50%, -50%) rotate(${watermark.rotation}deg)`,
                 }}
-                className={`absolute z-15 flex cursor-move touch-none items-center justify-center rounded-md p-1 transition-shadow ${
+                className={`absolute ${isWatermarkTabActive ? 'z-[28]' : 'z-[25]'} flex cursor-move select-none touch-none items-center justify-center rounded-md transition-shadow ${
                   isWatermarkTabActive
-                    ? 'ring-1 ring-[#FB923C] ring-offset-1 ring-offset-black/40'
-                    : 'hover:ring-1 hover:ring-white/40'
+                    ? 'ring-1.5 ring-[#FB923C] ring-offset-2 ring-offset-black/45'
+                    : 'hover:ring-1 hover:ring-white/45'
                 }`}
               >
-                {renderWatermarkMarkContent(false)}
+                <div
+                  style={{opacity: Math.max(0.1, Math.min(1, watermark.opacity / 100))}}
+                  className="pointer-events-none flex items-center justify-center"
+                >
+                  {renderWatermarkMarkContent(false)}
+                </div>
+                {isWatermarkTabActive && onStartWatermarkScale && (
+                  <>
+                    <span
+                      style={{transform: `rotate(${-watermark.rotation}deg)`}}
+                      className="font-mono-num pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md border border-[#FB923C]/50 bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-[#FDBA74] shadow-sm"
+                    >
+                      {Math.round(watermark.scale * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={tr('Filigranı köşeden büyüt veya küçült', 'Drag corner to resize watermark')}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        onStartWatermarkScale(e);
+                      }}
+                      className="absolute -bottom-4 -right-4 flex h-9 w-9 cursor-nwse-resize touch-none items-center justify-center rounded-full"
+                    >
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-[#FB923C] shadow-[0_2px_8px_rgba(0,0,0,0.75)]">
+                        <span className="h-1.5 w-1.5 rounded-xs bg-white" />
+                      </span>
+                    </button>
+                  </>
+                )}
               </div>
             )
           )}
 
           {/* Synchronized Text & SRT Overlays (Supports BOTH Preset Alignment AND Free 2D Drag!) */}
           {trackVisibility.t1 && activeTextOverlays.length > 0 && !compareOriginal && (
-            <div className="pointer-events-none absolute inset-0 z-16">
+            <div className="pointer-events-none absolute inset-0 z-[26]">
               {activeTextOverlays.map((tItem) => {
                 const hasCustom =
                   typeof tItem.customPosX === 'number' && typeof tItem.customPosY === 'number';

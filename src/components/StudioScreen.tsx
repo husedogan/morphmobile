@@ -52,6 +52,9 @@ interface StudioScreenProps {
   suitesOrder?: ProSuiteId[];
   hiddenSuites?: string[];
   showPinnedStrip?: boolean;
+  showWorkspaceLabel?: boolean;
+  showHeroTitle?: boolean;
+  showHeroSubtitle?: boolean;
   onHideSuitesBar?: () => void;
   onHidePinnedStrip?: () => void;
 }
@@ -79,6 +82,9 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
   suitesOrder = DEFAULT_PRO_SUITES_ORDER,
   hiddenSuites = [],
   showPinnedStrip = true,
+  showWorkspaceLabel = true,
+  showHeroTitle = true,
+  showHeroSubtitle = true,
   onHideSuitesBar,
   onHidePinnedStrip,
 }) => {
@@ -316,29 +322,37 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
       />
 
       {/* Editorial Hero */}
-      <div className="mb-4 [@media(orientation:landscape)_and_(max-height:639px)]:pr-20 [@media(orientation:landscape)_and_(max-width:1023px)]:pr-20">
-        <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--accent-text)]">
-          {t('Workspace', lang)}
-        </p>
-        <h1 className="mt-0.5 text-balance text-xl font-extrabold tracking-tight text-[var(--ink)] sm:text-2xl">
-          {files.length === 0 ? t('HeroTitleEmpty', lang) : t('HeroTitleReady', lang)}
-        </h1>
-        <p className="mt-1 text-xs leading-snug text-[var(--muted)] sm:text-[13px]">
-          {(() => {
-            const raw = t('HeroSubtitle', lang);
-            const parts = raw.split(/;\s*|\s*—\s*/);
-            if (parts.length === 2) {
-              return (
-                <>
-                  <span className="block sm:inline">{parts[0]}; </span>
-                  <span className="block sm:inline">{parts[1]}</span>
-                </>
-              );
-            }
-            return raw;
-          })()}
-        </p>
-      </div>
+      {(showWorkspaceLabel || showHeroTitle || showHeroSubtitle) && (
+        <div className="mb-4 [@media(orientation:landscape)_and_(max-height:639px)]:pr-20 [@media(orientation:landscape)_and_(max-width:1023px)]:pr-20">
+          {showWorkspaceLabel && (
+            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--accent-text)]">
+              {t('Workspace', lang)}
+            </p>
+          )}
+          {showHeroTitle && (
+            <h1 className={`${showWorkspaceLabel ? 'mt-0.5' : ''} text-balance text-xl font-extrabold tracking-tight text-[var(--ink)] sm:text-2xl`}>
+              {files.length === 0 ? t('HeroTitleEmpty', lang) : t('HeroTitleReady', lang)}
+            </h1>
+          )}
+          {showHeroSubtitle && (
+            <p className={`${showWorkspaceLabel || showHeroTitle ? 'mt-1' : ''} text-xs leading-snug text-[var(--muted)] sm:text-[13px]`}>
+              {(() => {
+                const raw = t('HeroSubtitle', lang);
+                const parts = raw.split(/;\s*|\s*—\s*/);
+                if (parts.length === 2) {
+                  return (
+                    <>
+                      <span className="block sm:inline">{parts[0]}; </span>
+                      <span className="block sm:inline">{parts[1]}</span>
+                    </>
+                  );
+                }
+                return raw;
+              })()}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Pinned & Recent Tools + Pro Suites Strip (Item 24) */}
       {(() => {

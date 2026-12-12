@@ -4187,6 +4187,9 @@ export default function App() {
               suitesOrder={prefs.proSuitesOrder}
               hiddenSuites={prefs.proHiddenSuites}
               showPinnedStrip={!isSimpleMode && Boolean(prefs.proShowPinnedRecentStrip)}
+              showWorkspaceLabel={!prefs.devHideStudioWorkspaceLabel}
+              showHeroTitle={!prefs.devHideStudioHeroTitle}
+              showHeroSubtitle={!prefs.devHideStudioHeroSubtitle}
               onHideSuitesBar={() => {
                 setPrefs((p) => ({...p, proShowStudioSuitesBar: false}));
                 showToast(

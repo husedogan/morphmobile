@@ -323,7 +323,7 @@ const DICT: Record<string, {tr: string; en: string}> = {
   CheckingUpdates: {tr: 'Kontrol ediliyor', en: 'Checking'},
   DownloadUpdate: {tr: 'Güncelleme İndir', en: 'Download Update'},
   InstallUpdate: {tr: 'Güncellemeyi Kur', en: 'Install Update'},
-  InstallDownloadedApk: {tr: 'İndirilen APK’yı Kur', en: 'Install Downloaded APK'},
+  InstallDownloadedApk: {tr: 'Uygulamayı Kur', en: 'Install App'},
   DownloadingUpdate: {tr: 'Yeni güncelleme indiriliyor.', en: 'Downloading new update.'},
   UpdateAvailable: {tr: 'Yeni güncelleme hazır', en: 'Update available'},
   UpToDate: {tr: 'En güncel sürüme sahipsiniz', en: 'You have the latest version'},
@@ -332,7 +332,7 @@ const DICT: Record<string, {tr: string; en: string}> = {
   ReleaseStable: {tr: 'Kararlı', en: 'Stable'},
   ReleasePreview: {tr: 'Beta', en: 'Beta'},
   OpenGithubRepo: {tr: 'GitHub Deposu', en: 'GitHub Repo'},
-  DownloadApk: {tr: 'APK İndir', en: 'Download APK'},
+  DownloadApk: {tr: 'Uygulamayı İndir', en: 'Download App'},
   SavedToDocuments: {tr: 'Belgeler/Morph klasörüne kaydedildi', en: 'Saved to Documents/Morph'},
 
   // App Permissions & Clipboard

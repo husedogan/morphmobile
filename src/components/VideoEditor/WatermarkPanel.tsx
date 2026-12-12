@@ -485,7 +485,7 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
                 />
               </div>
 
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-bold text-[var(--muted)]">{tr('Boyut / Ölçek', 'Scale / Size')}</span>
                   <span className="font-mono-num font-bold text-[#FB923C]">
@@ -494,15 +494,44 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
                 </div>
                 <input
                   type="range"
-                  min={35}
-                  max={220}
-                  step={5}
-                  value={Math.round(watermark.scale * 100)}
+                  min={20}
+                  max={250}
+                  step={1}
+                  value={Math.min(250, Math.max(20, Math.round(watermark.scale * 100)))}
                   aria-label={tr('Filigran boyutu', 'Watermark scale')}
                   onChange={(e) => onChange({scale: Number((Number(e.target.value) / 100).toFixed(2))})}
-                  style={{'--nle-pct': `${((Math.round(watermark.scale * 100) - 35) / 185) * 100}%`} as React.CSSProperties}
+                  style={{
+                    '--nle-pct': `${((Math.min(250, Math.max(20, Math.round(watermark.scale * 100))) - 20) / 230) * 100}%`,
+                  } as React.CSSProperties}
                   className="morph-nle-range"
                 />
+                <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({scale: Number(Math.max(0.2, watermark.scale - 0.1).toFixed(2))})
+                    }
+                    className="font-mono-num flex min-h-[38px] items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[11px] font-bold text-[var(--ink)] transition hover:border-[#FB923C]/60 active:scale-95"
+                  >
+                    −10%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChange({scale: 1})}
+                    className="font-mono-num flex min-h-[38px] items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[11px] font-bold text-[var(--muted)] transition hover:border-[#FB923C]/60 hover:text-[var(--ink)] active:scale-95"
+                  >
+                    100%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({scale: Number(Math.min(2.5, watermark.scale + 0.1).toFixed(2))})
+                    }
+                    className="font-mono-num flex min-h-[38px] items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[11px] font-bold text-[var(--ink)] transition hover:border-[#FB923C]/60 active:scale-95"
+                  >
+                    +10%
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-1">
@@ -522,6 +551,28 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
                   className="morph-nle-range"
                 />
               </div>
+
+              {!watermark.tiled && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-[11px]">
+                  <span className="font-mono-num font-semibold text-[var(--muted)]">
+                    X {Math.round(watermark.posX * 100)}% · Y {Math.round(watermark.posY * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        positionPreset: 'center',
+                        posX: 0.5,
+                        posY: 0.5,
+                        rotation: 0,
+                      })
+                    }
+                    className="min-h-[34px] rounded-md border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)] transition hover:border-[#FB923C]/60 active:scale-95"
+                  >
+                    {tr('Ortala', 'Center')}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 

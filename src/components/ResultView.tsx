@@ -609,49 +609,61 @@ export const ResultView: React.FC<ResultViewProps> = ({
         </div>
       )}
 
-      {previewItem && previewKind !== 'pdf' && (
+      {previewItem && previewKind !== 'pdf' && (() => {
+        const isVideoFallbackPopup = previewKind === 'video' && previewVideoError;
+        return (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={previewItem.item.name}
-          className="fixed inset-0 z-[80] flex flex-col bg-black/92 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[calc(var(--morph-safe-top)+0.75rem)] pb-[calc(var(--morph-safe-bottom)+1rem)] backdrop-blur-md"
+          className={`fixed inset-0 z-[80] flex flex-col pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[calc(var(--morph-safe-top)+0.75rem)] pb-[calc(var(--morph-safe-bottom)+1rem)] ${
+            isVideoFallbackPopup
+              ? 'items-center justify-center bg-black/72 backdrop-blur-sm'
+              : 'bg-black/92 backdrop-blur-md'
+          }`}
           onClick={closePreview}
         >
-          <div className="flex shrink-0 items-center justify-between gap-3 pb-3 text-white" onClick={(e) => e.stopPropagation()}>
-            <div className="min-w-0">
-              <LongPressTruncatedText
-                text={previewItem.item.name}
-                lang={lang}
-                as="p"
-                className="truncate text-sm font-semibold"
-              />
-              <p className="font-mono-num text-[11px] text-white/55">
-                {formatBytes(previewItem.item.size)}
-              </p>
+          {!isVideoFallbackPopup && (
+            <div className="flex shrink-0 items-center justify-between gap-3 pb-3 text-white" onClick={(e) => e.stopPropagation()}>
+              <div className="min-w-0">
+                <LongPressTruncatedText
+                  text={previewItem.item.name}
+                  lang={lang}
+                  as="p"
+                  className="truncate text-sm font-semibold"
+                />
+                <p className="font-mono-num text-[11px] text-white/55">
+                  {formatBytes(previewItem.item.size)}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onDownloadItem(previewItem.item)}
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-white transition hover:bg-white/18 active:scale-95"
+                  aria-label={singleSaveLabel}
+                  title={singleSaveLabel}
+                >
+                  {nativeApp ? <FolderDown className="h-4.5 w-4.5" /> : <Download className="h-4.5 w-4.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={closePreview}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-white transition hover:bg-white/18 active:scale-95"
+                  aria-label={t('Close', lang)}
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onDownloadItem(previewItem.item)}
-                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-white transition hover:bg-white/18 active:scale-95"
-                aria-label={singleSaveLabel}
-                title={singleSaveLabel}
-              >
-                {nativeApp ? <FolderDown className="h-4.5 w-4.5" /> : <Download className="h-4.5 w-4.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={closePreview}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-white transition hover:bg-white/18 active:scale-95"
-                aria-label={t('Close', lang)}
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-          </div>
+          )}
           <div
-            className="flex min-h-0 flex-1 items-center justify-center overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            className={
+              isVideoFallbackPopup
+                ? 'flex w-full items-center justify-center'
+                : 'flex min-h-0 flex-1 items-center justify-center overflow-hidden'
+            }
+            onClick={isVideoFallbackPopup ? undefined : (e) => e.stopPropagation()}
           >
             {previewKind === 'image' ? (
               <img
@@ -661,8 +673,19 @@ export const ResultView: React.FC<ResultViewProps> = ({
               />
             ) : previewKind === 'video' ? (
               previewVideoError ? (
-                <div className="w-full max-w-sm rounded-3xl border border-white/12 bg-[#141418] p-6 text-white shadow-2xl">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.06] text-white/85">
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="relative w-full max-w-sm rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 text-[var(--ink)] shadow-2xl"
+                >
+                  <button
+                    type="button"
+                    onClick={closePreview}
+                    aria-label={t('Close', lang)}
+                    className="absolute top-4 right-4 flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent-text,var(--accent))] transition hover:bg-[var(--accent)]/20 active:scale-95"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]">
                     <Film className="h-6 w-6" />
                   </div>
                   <div className="mt-4 text-center">
@@ -670,71 +693,42 @@ export const ResultView: React.FC<ResultViewProps> = ({
                       text={previewItem.item.name}
                       lang={lang}
                       as="p"
-                      className="line-clamp-2 break-words text-sm font-semibold leading-snug text-white"
+                      className="line-clamp-2 break-words text-sm font-semibold leading-snug text-[var(--ink)]"
                     />
-                    <p className="font-mono-num mt-1.5 text-xs text-white/55">
+                    <p className="font-mono-num mt-1.5 text-xs text-[var(--muted)]">
                       {(previewItem.item.name.split('.').pop() || 'MP4').toUpperCase()} · {formatBytes(previewItem.item.size)}
                     </p>
                   </div>
-                  <div className="my-5 h-px w-full bg-white/10" />
-                  <p className="text-balance break-normal text-center text-xs leading-relaxed text-white/75">
+                  <div className="my-5 h-px w-full bg-[var(--line)]" />
+                  <p className="text-balance break-normal text-center text-xs leading-relaxed text-[var(--muted)]">
                     {lang === 'tr'
                       ? 'Büyük boyutlu veya yüksek çözünürlüklü medya dosyaları uygulama içinde oynatılamaz; sistem medya oynatıcısı ile açılmalıdır.'
                       : 'Large or high-resolution media files cannot be played inside the app; open with the system media player.'}
                   </p>
-                  <div className="mt-5 flex flex-col gap-2.5">
+                  <div className="mt-5">
                     {isNativeApp() && previewItem.item.nativeUri ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void MorphEnginesNative.openDownloadedFile({
-                              uriOrPath: previewItem.item.nativeUri!,
-                              mimeType: previewItem.item.mime,
-                            })
-                          }
-                          className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-white/20 bg-[var(--accent-btn-start,var(--accent))] px-4 py-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-single-ink)] transition active:scale-[0.98]"
-                        >
-                          <ExternalLink className="h-4 w-4 shrink-0" />
-                          <span>{lang === 'tr' ? 'Sistem Oynatıcısında Aç' : 'Open in System Player'}</span>
-                        </button>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onShareItem(previewItem.item)}
-                            className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-xs font-semibold whitespace-nowrap text-white/85 transition hover:bg-white/12 active:scale-[0.98]"
-                          >
-                            <Share2 className="h-3.5 w-3.5 shrink-0" />
-                            <span>{t('Share', lang)}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={closePreview}
-                            className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-xs font-semibold whitespace-nowrap text-white/85 transition hover:bg-white/12 active:scale-[0.98]"
-                          >
-                            <X className="h-3.5 w-3.5 shrink-0" />
-                            <span>{t('Close', lang)}</span>
-                          </button>
-                        </div>
-                      </>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void MorphEnginesNative.openDownloadedFile({
+                            uriOrPath: previewItem.item.nativeUri!,
+                            mimeType: previewItem.item.mime,
+                          })
+                        }
+                        className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-white/20 bg-[var(--accent-btn-start,var(--accent))] px-4 py-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-single-ink)] transition active:scale-[0.98]"
+                      >
+                        <ExternalLink className="h-4 w-4 shrink-0" />
+                        <span>{lang === 'tr' ? 'Sistem Oynatıcısında Aç' : 'Open in System Player'}</span>
+                      </button>
                     ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onDownloadItem(previewItem.item)}
-                          className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-white/20 bg-[var(--accent-btn-start,var(--accent))] px-4 py-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-single-ink)] transition active:scale-[0.98]"
-                        >
-                          <Download className="h-4 w-4 shrink-0" />
-                          <span>{lang === 'tr' ? 'Dosyayı İndir' : 'Download File'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={closePreview}
-                          className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-xs font-semibold whitespace-nowrap text-white/85 transition hover:bg-white/12 active:scale-[0.98]"
-                        >
-                          <span>{t('Close', lang)}</span>
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        onClick={() => onDownloadItem(previewItem.item)}
+                        className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-white/20 bg-[var(--accent-btn-start,var(--accent))] px-4 py-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-single-ink)] transition active:scale-[0.98]"
+                      >
+                        <Download className="h-4 w-4 shrink-0" />
+                        <span>{lang === 'tr' ? 'Dosyayı İndir' : 'Download File'}</span>
+                      </button>
                     )}
                   </div>
                 </div>
@@ -770,7 +764,8 @@ export const ResultView: React.FC<ResultViewProps> = ({
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

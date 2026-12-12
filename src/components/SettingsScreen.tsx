@@ -2193,10 +2193,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             tab: 'system',
             tabLabelTr: 'Sistem',
             tabLabelEn: 'System',
-            titleTr: 'Sürüm, Güncelleme & APK İndirme',
-            titleEn: 'Version, Updates & APK Download',
-            keywordsTr: 'sistem sürüm güncelleme apk github depo hakkında',
-            keywordsEn: 'system version update apk github repository about',
+            titleTr: 'Sürüm, Güncelleme & Uygulama İndirme',
+            titleEn: 'Version, Updates & App Download',
+            keywordsTr: 'sistem sürüm güncelleme uygulama indir kur apk github depo hakkında',
+            keywordsEn: 'system version update download install app apk github repository about',
           },
           {
             id: 'system-backup',
@@ -7818,8 +7818,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <p className="rounded-xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-3 py-2 text-xs leading-relaxed text-[var(--ink)]">
                   {updateInfo.errorType === 'rate_limit'
                     ? lang === 'tr'
-                      ? `GitHub API günlük istek sınırı aşıldı${updateInfo.retryAfterSec ? ` (~${Math.ceil(updateInfo.retryAfterSec / 60)} dk sonra yenilenir)` : ''}. Güncel APK paketini doğrudan GitHub Sürümler sayfasından indirebilirsin.`
-                      : `GitHub API rate limit exceeded${updateInfo.retryAfterSec ? ` (resets in ~${Math.ceil(updateInfo.retryAfterSec / 60)} min)` : ''}. Download the latest APK directly from GitHub Releases.`
+                      ? `GitHub API günlük istek sınırı aşıldı${updateInfo.retryAfterSec ? ` (~${Math.ceil(updateInfo.retryAfterSec / 60)} dk sonra yenilenir)` : ''}. Güncel uygulama paketini doğrudan GitHub Sürümler sayfasından indirebilirsin.`
+                      : `GitHub API rate limit exceeded${updateInfo.retryAfterSec ? ` (resets in ~${Math.ceil(updateInfo.retryAfterSec / 60)} min)` : ''}. Download the latest release directly from GitHub Releases.`
                     : updateInfo.error}
                 </p>
               )}
