@@ -516,7 +516,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const trayWidth = 256;
+    const trayWidth = 224;
     const left = Math.max(8, Math.min(vw - trayWidth - 8, rect.left + rect.width / 2 - trayWidth / 2));
     const maxBottom = Math.max(12, vh - getSafeTopHeaderPx() - 160);
     const bottom = Math.min(maxBottom, Math.max(12, vh - rect.top + 8));
@@ -1851,15 +1851,15 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               position: 'fixed',
               bottom: `${trayAnchor.bottom}px`,
               left: `${trayAnchor.left}px`,
-              width: '256px',
-              maxHeight: `max(140px, calc(100dvh - var(--morph-safe-top, 0px) - 64px - ${trayAnchor.bottom}px))`,
+              width: '224px',
+              maxHeight: `max(140px, calc(100dvh - var(--morph-safe-top, 0px) - 56px - ${trayAnchor.bottom}px))`,
               zIndex: 9998,
             }}
-            className="morph-nle-scroll overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#16161B]/96 p-2.5 text-white shadow-[0_14px_42px_rgba(0,0,0,0.78)] backdrop-blur-xl"
+            className="morph-nle-scroll overflow-y-auto rounded-xl border border-white/[0.12] bg-[#16161B]/96 p-2 text-white shadow-[0_14px_42px_rgba(0,0,0,0.78)] backdrop-blur-xl"
           >
             {/* Tray Header */}
-            <div className="mb-2 flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2">
-              <span className="text-[11px] font-extrabold tracking-tight text-white/90">
+            <div className="mb-1.5 flex items-center justify-between gap-1.5 border-b border-white/[0.08] pb-1.5">
+              <span className="text-[10px] font-extrabold tracking-tight text-white/90">
                 {trayEditMode
                   ? tr('Araç Çubuğunu Düzenle', 'Customize Toolbar')
                   : tr('Gizli Öğeler', 'Hidden Tools')}
@@ -1872,18 +1872,18 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       onClick={() => setPinnedTools(DEFAULT_PINNED_TOOLBAR_TOOLS)}
                       title={tr('Varsayılana Sıfırla', 'Reset Default')}
                       aria-label={tr('Varsayılana Sıfırla', 'Reset Default')}
-                      className="flex h-8 w-8 items-center justify-center rounded-md border border-white/[0.1] bg-white/[0.04] text-white/65 hover:text-white"
+                      className="flex h-6 w-6 items-center justify-center rounded border border-white/[0.1] bg-white/[0.04] text-white/65 hover:text-white"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
+                      <RotateCcw className="h-3 w-3" />
                     </button>
                     <button
                       type="button"
                       onClick={() => setTrayEditMode(false)}
                       title={tr('Bitti', 'Done')}
                       aria-label={tr('Bitti', 'Done')}
-                      className="flex h-8 w-8 items-center justify-center rounded-md border border-[#38BDF8]/50 bg-[#38BDF8]/18 text-[#38BDF8] hover:bg-[#38BDF8]/25"
+                      className="flex h-6 w-6 items-center justify-center rounded border border-[#38BDF8]/50 bg-[#38BDF8]/18 text-[#38BDF8] hover:bg-[#38BDF8]/25"
                     >
-                      <Check className="h-3.5 w-3.5" />
+                      <Check className="h-3 w-3" />
                     </button>
                   </>
                 ) : (
@@ -1892,9 +1892,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     onClick={() => setTrayEditMode(true)}
                     title={tr('Araç Çubuğunu Düzenle', 'Customize Toolbar')}
                     aria-label={tr('Araç Çubuğunu Düzenle', 'Customize Toolbar')}
-                    className="flex h-8 w-8 items-center justify-center rounded-md border border-white/[0.1] bg-white/[0.05] text-white/75 transition-colors hover:border-[#38BDF8]/45 hover:text-[#38BDF8]"
+                    className="flex h-6 w-6 items-center justify-center rounded border border-white/[0.1] bg-white/[0.05] text-white/75 transition-colors hover:border-[#38BDF8]/45 hover:text-[#38BDF8]"
                   >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <SlidersHorizontal className="h-3 w-3" />
                   </button>
                 )}
               </div>
@@ -1902,7 +1902,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
             {!trayEditMode ? (
               hiddenTools.length > 0 ? (
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-3 gap-1">
                   {hiddenTools.map((id) => {
                     const meta = toolMetaMap[id];
                     const Icon = meta.icon;
@@ -1915,7 +1915,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           e.stopPropagation();
                           meta.onRun(e);
                         }}
-                        className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-center transition-all disabled:opacity-30 ${
+                        className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1.5 text-center transition-all disabled:opacity-30 ${
                           meta.active
                             ? id === 'free_timeline'
                               ? 'border-[#38BDF8]/55 bg-[#38BDF8]/18 text-[#38BDF8]'
@@ -1923,8 +1923,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             : 'border-white/[0.06] bg-white/[0.03] text-white/80 hover:border-white/[0.16] hover:bg-white/[0.08]'
                         }`}
                       >
-                        <Icon className={`h-4 w-4 ${meta.active ? '' : meta.accentClass}`} />
-                        <span className="w-full truncate text-[9.5px] font-bold leading-tight">
+                        <Icon className={`h-3 w-3 ${meta.active ? '' : meta.accentClass}`} />
+                        <span className="w-full truncate text-[8.5px] font-bold leading-tight">
                           {tr(meta.shortTr, meta.shortEn)}
                         </span>
                       </button>
@@ -2041,16 +2041,16 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
             {/* Experimental Video-Audio Track Layout Switcher (Inside Gizli Öğeler — zero extra bars on timeline) */}
             {expTimelineAudioLayoutEnabled && !trayEditMode && (
-              <div className="mt-2.5 border-t border-white/[0.08] pt-2">
-                <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-white/65">
+              <div className="mt-1.5 border-t border-white/[0.08] pt-1.5">
+                <div className="mb-1 flex items-center justify-between gap-1.5 px-0.5">
+                  <span className="text-[9px] font-extrabold uppercase tracking-wider text-white/65">
                     {tr('Ses-Video Düzeni', 'Audio-Video Layout')}
                   </span>
-                  <span className="font-mono-num text-[9px] font-bold text-[#7DD3FC]">
+                  <span className="font-mono-num text-[8.5px] font-bold text-[#7DD3FC]">
                     {EXP_TIMELINE_AUDIO_LAYOUTS.find((o) => o.id === activeAudioLayoutMode)?.stackTag}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-3 gap-1">
                   {EXP_TIMELINE_AUDIO_LAYOUTS.map((opt) => {
                     const isSel = activeAudioLayoutMode === opt.id;
                     return (
@@ -2063,14 +2063,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           e.stopPropagation();
                           onChangeTimelineAudioLayoutMode?.(opt.id);
                         }}
-                        className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-center transition-all active:scale-[0.98] ${
+                        className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 text-center transition-all active:scale-[0.98] ${
                           isSel
-                            ? 'border-[#F43F5E]/60 bg-[#F43F5E]/16 text-white shadow-[0_0_10px_rgba(244,63,94,0.2)]'
+                            ? 'border-[#F43F5E]/60 bg-[#F43F5E]/16 text-white shadow-[0_0_8px_rgba(244,63,94,0.2)]'
                             : 'border-white/[0.07] bg-white/[0.03] text-white/75 hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white'
                         }`}
                       >
-                        <TimelineAudioLayoutIcon mode={opt.id} className="h-4.5 w-6 shrink-0" />
-                        <span className="w-full truncate break-normal text-[10px] font-bold leading-tight">
+                        <TimelineAudioLayoutIcon mode={opt.id} className="h-3.5 w-5 shrink-0" />
+                        <span className="w-full truncate break-normal text-[8.5px] font-bold leading-tight">
                           {isTr ? opt.shortTr : opt.shortEn}
                         </span>
                       </button>
@@ -2090,9 +2090,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       for (const ti of allTracks) next[ti] = !allOpen;
                       setExpandedAttachedRows(next);
                     }}
-                    className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#34D399]/35 bg-[#10B981]/12 px-2 py-1.5 text-[10px] font-bold text-[#6EE7B7] transition-colors hover:bg-[#10B981]/22 active:scale-[0.98]"
+                    className="mt-1 flex w-full items-center justify-center gap-1 rounded-lg border border-[#34D399]/35 bg-[#10B981]/12 px-1.5 py-1 text-[9px] font-bold text-[#6EE7B7] transition-colors hover:bg-[#10B981]/22 active:scale-[0.98]"
                   >
-                    <AudioLines className="h-3 w-3 shrink-0" />
+                    <AudioLines className="h-2.5 w-2.5 shrink-0" />
                     <span>
                       {[0, ...pipRowIndices]
                         .filter((ti) => (attachedOrigByVideoTrack[ti]?.length ?? 0) > 0)
@@ -2107,12 +2107,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
             {/* Experimental 6 Audio Waveform Styles Switcher (Inside Gizli Öğeler) */}
             {expTimelineWaveformStyleEnabled && !trayEditMode && (
-              <div className="mt-2.5 border-t border-white/[0.08] pt-2">
-                <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-white/65">
+              <div className="mt-1.5 border-t border-white/[0.08] pt-1.5">
+                <div className="mb-1 flex items-center justify-between gap-1.5 px-0.5">
+                  <span className="text-[9px] font-extrabold uppercase tracking-wider text-white/65">
                     {tr('Ses Dalga Formu', 'Audio Waveform')}
                   </span>
-                  <span className="text-[9px] font-bold text-[#6EE7B7]">
+                  <span className="text-[8.5px] font-bold text-[#6EE7B7]">
                     {
                       EXP_TIMELINE_WAVEFORM_STYLES.find((o) => o.id === activeWaveformStyle)?.[
                         isTr ? 'shortTr' : 'shortEn'
@@ -2120,7 +2120,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     }
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-3 gap-1">
                   {EXP_TIMELINE_WAVEFORM_STYLES.map((opt) => {
                     const isSel = activeWaveformStyle === opt.id;
                     return (
@@ -2133,18 +2133,18 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           e.stopPropagation();
                           onChangeTimelineWaveformStyle?.(opt.id);
                         }}
-                        className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-center transition-all active:scale-[0.97] ${
+                        className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 text-center transition-all active:scale-[0.97] ${
                           isSel
-                            ? 'border-[#34D399]/70 bg-[#10B981]/18 text-white shadow-[0_0_10px_rgba(52,211,153,0.2)]'
+                            ? 'border-[#34D399]/70 bg-[#10B981]/18 text-white shadow-[0_0_8px_rgba(52,211,153,0.2)]'
                             : 'border-white/[0.07] bg-white/[0.03] text-white/75 hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white'
                         }`}
                       >
                         <TimelineWaveformPreviewIcon
                           style={opt.id}
                           color={isSel ? '#6EE7B7' : '#34D399'}
-                          className="h-3.5 w-full"
+                          className="h-3 w-full"
                         />
-                        <span className="w-full truncate break-normal text-[9.5px] font-bold leading-tight">
+                        <span className="w-full truncate break-normal text-[8.5px] font-bold leading-tight">
                           {isTr ? opt.shortTr : opt.shortEn}
                         </span>
                       </button>
@@ -2155,36 +2155,31 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             )}
 
             {/* Quick-Add Strip Visibility Toggle (+ Video / + PiP / + Ses / + Metin / Filigran) */}
-            <div className="mt-2.5 border-t border-white/[0.08] pt-2">
+            <div className="mt-1.5 border-t border-white/[0.08] pt-1.5">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   setShowQuickAddBar((prev) => !prev);
                 }}
-                className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 text-left transition-colors hover:border-white/[0.15] hover:bg-white/[0.06]"
+                className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2 py-1 text-left transition-colors hover:border-white/[0.15] hover:bg-white/[0.06]"
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-white/90">
-                    <Plus className="h-3 w-3 shrink-0 text-[#38BDF8]" />
-                    <span className="truncate">{tr('Alt Ekleme Çubuğu', 'Bottom Quick-Add Bar')}</span>
-                  </div>
-                  <p className="truncate text-[10px] font-medium text-white/65">
-                    {tr('+ Video, + PiP, + Ses, + Metin', '+ Video, + PiP, + Audio, + Text')}
-                  </p>
+                <div className="flex min-w-0 items-center gap-1 text-[9.5px] font-bold text-white/90">
+                  <Plus className="h-2.5 w-2.5 shrink-0 text-[#38BDF8]" />
+                  <span className="truncate">{tr('Alt Ekleme Çubuğu', 'Bottom Quick-Add Bar')}</span>
                 </div>
                 <span
                   aria-hidden="true"
-                  className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full border transition-colors ${
+                  className={`relative inline-flex h-3.5 w-7 shrink-0 items-center rounded-full border transition-colors ${
                     showQuickAddBar
                       ? 'border-[#38BDF8]/60 bg-[#38BDF8]/30'
                       : 'border-white/[0.12] bg-white/[0.08]'
                   }`}
                 >
                   <span
-                    className={`h-3 w-3 rounded-full transition-transform ${
+                    className={`h-2.5 w-2.5 rounded-full transition-transform ${
                       showQuickAddBar
-                        ? 'translate-x-[15px] bg-[#38BDF8] shadow-[0_0_6px_#38BDF8]'
+                        ? 'translate-x-[13px] bg-[#38BDF8] shadow-[0_0_6px_#38BDF8]'
                         : 'translate-x-[2px] bg-white/55'
                     }`}
                   />
