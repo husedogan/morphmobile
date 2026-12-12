@@ -212,17 +212,28 @@ if (fs.existsSync(manifestPath)) {
   );
 }
 
-// 2. Patch root android/build.gradle to add JitPack repository (required for NewPipeExtractor)
+// 2. Patch root android/build.gradle to add Google Maven Central mirrors (prevents HTTP 429 rate limits) & JitPack (required for NewPipeExtractor)
 const rootGradlePath = path.join(androidDir, 'build.gradle');
 if (fs.existsSync(rootGradlePath)) {
   let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
+  let rootGradleChanged = false;
+  if (!rootGradle.includes('maven-central.storage-download.googleapis.com')) {
+    rootGradle = rootGradle.replace(
+      /mavenCentral\(\)/g,
+      `maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }\n        maven { url 'https://maven-central-eu.storage-download.googleapis.com/maven2' }\n        mavenCentral()`
+    );
+    rootGradleChanged = true;
+  }
   if (!rootGradle.includes('jitpack.io')) {
     rootGradle = rootGradle.replace(
       /allprojects\s*\{\s*repositories\s*\{([\s\S]*?)\}/,
       (match, inner) => `allprojects {\n    repositories {${inner}        maven { url 'https://jitpack.io' }\n    }`
     );
+    rootGradleChanged = true;
+  }
+  if (rootGradleChanged) {
     fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
-    console.log('Added JitPack repository to android/build.gradle');
+    console.log('Configured Google Maven Central mirrors and JitPack in android/build.gradle');
   }
 }
 

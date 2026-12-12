@@ -51,6 +51,42 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('package.json', 'scripts/prepare-android.mjs') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Configure Gradle Maven Central mirrors
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/maven-mirrors.gradle
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  google()
+                  maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
+                  maven { url "https://maven-central-eu.storage-download.googleapis.com/maven2" }
+              }
+          }
+
+          gradle.beforeProject { project ->
+              project.buildscript.repositories {
+                  google()
+                  maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
+                  maven { url "https://maven-central-eu.storage-download.googleapis.com/maven2" }
+              }
+              project.repositories {
+                  google()
+                  maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
+                  maven { url "https://maven-central-eu.storage-download.googleapis.com/maven2" }
+              }
+          }
+          EOF
+
       - name: Setup Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -140,7 +176,20 @@ jobs:
           fi
           keytool -list -keystore app/morph-release.p12 -storepass "$MORPH_KEYSTORE_PASSWORD" -storetype PKCS12 >/dev/null
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          for attempt in 1 2 3; do
+            echo "Gradle assembleRelease attempt $attempt/3..."
+            if [ "$attempt" -eq 1 ]; then
+              ./gradlew assembleRelease --no-daemon && break
+            else
+              ./gradlew assembleRelease --no-daemon --max-workers=2 && break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "ERROR: Gradle build failed after 3 attempts." >&2
+              exit 1
+            fi
+            echo "Transient Gradle error (e.g. Maven rate limit); retrying in 15s..."
+            sleep 15
+          done
 
       - name: Package release assets
         run: |
