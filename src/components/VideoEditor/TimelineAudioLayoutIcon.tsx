@@ -10,8 +10,7 @@ interface TimelineAudioLayoutIconProps {
  * Custom bespoke schematic SVG icons depicting each Video/Audio timeline track arrangement:
  * - classic: V1 + V2 grouped on top, A1 + A2 grouped below
  * - paired: V1->A1 and V2->A2 interleaved with side link markers
- * - embedded ("Yapışık"): Video clips with flush audio dock fused directly underneath (zero gap)
- * - paired_ondemand ("Aç/Kapa"): Compact video clip with disclosure toggle revealing expandable audio lane
+ * - embedded ("Bitişik"): Video clips with flush audio dock fused directly underneath + expandable sub-lane toggle
  */
 export const TimelineAudioLayoutIcon: React.FC<TimelineAudioLayoutIconProps> = ({
   mode,
@@ -57,51 +56,7 @@ export const TimelineAudioLayoutIcon: React.FC<TimelineAudioLayoutIconProps> = (
     );
   }
 
-  if (mode === 'embedded') {
-    return (
-      <svg
-        viewBox="0 0 28 22"
-        fill="none"
-        aria-hidden="true"
-        className={className}
-      >
-        {/* Bonded Clip 1: V1 top + flush glued A1 bottom dock (0px gap) */}
-        <path
-          d="M2 3.6C2 2.716 2.716 2 3.6 2H20.4C21.284 2 22 2.716 22 3.6V7.2H2V3.6Z"
-          fill="#FB7185"
-        />
-        <path
-          d="M2 7.2H22V9.1C22 9.873 21.373 10.5 20.6 10.5H3.4C2.627 10.5 2 9.873 2 9.1V7.2Z"
-          fill="#10B981"
-        />
-        <path
-          d="M5 8.85H7.2M9.2 8.85H13.6M15.6 8.85H19"
-          stroke="#ECFDF5"
-          strokeWidth="1.15"
-          strokeLinecap="round"
-          strokeOpacity="0.9"
-        />
-        {/* Bonded Clip 2: V2 top + flush glued A2 bottom dock (0px gap) */}
-        <path
-          d="M6 13.4C6 12.516 6.716 11.8 7.6 11.8H24.4C25.284 11.8 26 12.516 26 13.4V17H6V13.4Z"
-          fill="#C084FC"
-        />
-        <path
-          d="M6 17H26V18.9C26 19.673 25.373 20.3 24.6 20.3H7.4C6.627 20.3 6 19.673 6 18.9V17Z"
-          fill="#38BDF8"
-        />
-        <path
-          d="M9 18.65H12.2M14.2 18.65H18.4M20.4 18.65H23"
-          stroke="#F0F9FF"
-          strokeWidth="1.15"
-          strokeLinecap="round"
-          strokeOpacity="0.9"
-        />
-      </svg>
-    );
-  }
-
-  // paired_ondemand ("Aç/Kapa")
+  // embedded ("Bitişik" — flush bonded dock directly beneath clip + expand chevron)
   return (
     <svg
       viewBox="0 0 28 22"
@@ -109,42 +64,44 @@ export const TimelineAudioLayoutIcon: React.FC<TimelineAudioLayoutIconProps> = (
       aria-hidden="true"
       className={className}
     >
-      {/* Expanded V1 + disclosure chevron + dashed/opened A1 drawer */}
-      <rect x="2" y="2" width="20" height="4.4" rx="1.4" fill="#FB7185" />
+      {/* Bonded Clip 1: V1 top + flush glued A1 bottom dock (0px gap) */}
       <path
-        d="M23.5 3.4L25 5L26.5 3.4"
+        d="M2 3.6C2 2.716 2.716 2 3.6 2H20.4C21.284 2 22 2.716 22 3.6V7.2H2V3.6Z"
+        fill="#FB7185"
+      />
+      <path
+        d="M2 7.2H22V9.1C22 9.873 21.373 10.5 20.6 10.5H3.4C2.627 10.5 2 9.873 2 9.1V7.2Z"
+        fill="#10B981"
+      />
+      <path
+        d="M5 8.85H7.2M9.2 8.85H13.6M15.6 8.85H19"
+        stroke="#ECFDF5"
+        strokeWidth="1.15"
+        strokeLinecap="round"
+        strokeOpacity="0.9"
+      />
+      <path
+        d="M23.8 5.4L25.2 6.8L26.6 5.4"
         stroke="#6EE7B7"
-        strokeWidth="1.5"
+        strokeWidth="1.35"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <rect
-        x="4"
-        y="7.6"
-        width="18"
-        height="3.6"
-        rx="1.2"
-        fill="#34D399"
-        fillOpacity="0.28"
-        stroke="#34D399"
-        strokeWidth="1.15"
-        strokeDasharray="2.4 1.6"
-      />
-      {/* Collapsed V2 with slim bonded lip + closed chevron */}
+      {/* Bonded Clip 2: V2 top + flush glued A2 bottom dock (0px gap) */}
       <path
-        d="M5 14.4C5 13.627 5.627 13 6.4 13H21.6C22.373 13 23 13.627 23 14.4V17.6H5V14.4Z"
+        d="M5 13.4C5 12.516 5.716 11.8 6.6 11.8H22.4C23.284 11.8 24 12.516 24 13.4V17H5V13.4Z"
         fill="#C084FC"
       />
       <path
-        d="M5 17.6H23V18.9C23 19.563 22.463 20.1 21.8 20.1H6.2C5.537 20.1 5 19.563 5 18.9V17.6Z"
+        d="M5 17H24V18.9C24 19.673 23.373 20.3 22.6 20.3H6.4C5.627 20.3 5 19.673 5 18.9V17Z"
         fill="#38BDF8"
       />
       <path
-        d="M24.2 15.1L25.8 16.5L24.2 17.9"
-        stroke="#7DD3FC"
-        strokeWidth="1.45"
+        d="M8 18.65H11.2M13.2 18.65H17.4M19.4 18.65H21.2"
+        stroke="#F0F9FF"
+        strokeWidth="1.15"
         strokeLinecap="round"
-        strokeLinejoin="round"
+        strokeOpacity="0.9"
       />
     </svg>
   );

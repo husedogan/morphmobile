@@ -26,13 +26,28 @@ function resamplePeaks(bars: number[], sampleCount: number): number[] {
   return out;
 }
 
+function buildSmoothPath(points: Array<{x: number; y: number}>): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+  let d = `M ${points[0].x} ${points[0].y}`;
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const midX = Number(((points[i].x + points[i + 1].x) / 2).toFixed(2));
+    const midY = Number(((points[i].y + points[i + 1].y) / 2).toFixed(2));
+    d += ` Q ${points[i].x} ${points[i].y} ${midX} ${midY}`;
+  }
+  const last = points[points.length - 1];
+  d += ` L ${last.x} ${last.y}`;
+  return d;
+}
+
 /**
- * High-resolution peak-resampled SVG audio waveform renderer supporting 5 distinct styles:
+ * High-resolution peak-resampled SVG audio waveform renderer supporting 6 distinct styles:
  * - bars: Precision vertical studio bars
  * - mountain: Bottom-anchored filled studio mountain + crisp contour line
  * - mirror: Symmetrical center-axis dual waveform
  * - pulse: Minimal glowing oscillogram peak line
  * - blocks: Segmented LED / VU-meter stacked micro-blocks
+ * - ribbon: Silky dual-layer smooth Bezier acoustic ribbon with harmonic center wave
  */
 export const TimelineWaveformSvg: React.FC<TimelineWaveformSvgProps> = ({
   bars,
@@ -52,9 +67,9 @@ export const TimelineWaveformSvg: React.FC<TimelineWaveformSvgProps> = ({
       <svg viewBox="0 0 200 24" preserveAspectRatio="none" aria-hidden="true" className={className}>
         <line
           x1="0"
-          y1={style === 'mirror' ? 12 : 21.5}
+          y1={style === 'mirror' || style === 'ribbon' ? 12 : 21.5}
           x2="200"
-          y2={style === 'mirror' ? 12 : 21.5}
+          y2={style === 'mirror' || style === 'ribbon' ? 12 : 21.5}
           stroke={strokeColor}
           strokeOpacity="0.28"
           strokeWidth="1"
@@ -229,6 +244,92 @@ export const TimelineWaveformSvg: React.FC<TimelineWaveformSvgProps> = ({
             );
           });
         })}
+      </svg>
+    );
+  }
+
+  if (style === 'ribbon') {
+    const sampleCount = Math.min(40, Math.max(14, Math.round(widthPx / 6.2)));
+    const rawPeaks = resamplePeaks(bars, sampleCount);
+    const smoothed = rawPeaks.map((p, i) => {
+      const prev = rawPeaks[Math.max(0, i - 1)];
+      const next = rawPeaks[Math.min(rawPeaks.length - 1, i + 1)];
+      return prev * 0.22 + p * 0.56 + next * 0.22;
+    });
+    const stepX = sampleCount > 1 ? 200 / (sampleCount - 1) : 200;
+    const upperPts: Array<{x: number; y: number}> = [];
+    const lowerPts: Array<{x: number; y: number}> = [];
+    const harmonicPts: Array<{x: number; y: number}> = [];
+    for (let i = 0; i < smoothed.length; i += 1) {
+      const amp = smoothed[i];
+      const lifted = amp < 0.03 ? 0 : Math.pow(amp, 0.72);
+      const x = Number((i * stepX).toFixed(2));
+      const upAmp = lifted === 0 ? 0.7 : 1.2 + lifted * 8.4;
+      const dnAmp = lifted === 0 ? 0.7 : 1.0 + lifted * 6.8;
+      upperPts.push({x, y: Number((12 - upAmp).toFixed(2))});
+      lowerPts.push({x, y: Number((12 + dnAmp).toFixed(2))});
+      const phase = Math.sin(i * 1.18) * (lifted === 0 ? 0.3 : 1.2 + lifted * 7.6);
+      harmonicPts.push({x, y: Number((12 + phase).toFixed(2))});
+    }
+    const upperPath = buildSmoothPath(upperPts);
+    const lowerPath = buildSmoothPath(lowerPts);
+    const lowerReversed = [...lowerPts].reverse();
+    let closedRibbon = upperPath;
+    if (lowerReversed.length > 1) {
+      closedRibbon += ` L ${lowerReversed[0].x} ${lowerReversed[0].y}`;
+      for (let i = 1; i < lowerReversed.length - 1; i += 1) {
+        const midX = Number(((lowerReversed[i].x + lowerReversed[i + 1].x) / 2).toFixed(2));
+        const midY = Number(((lowerReversed[i].y + lowerReversed[i + 1].y) / 2).toFixed(2));
+        closedRibbon += ` Q ${lowerReversed[i].x} ${lowerReversed[i].y} ${midX} ${midY}`;
+      }
+      const lastBot = lowerReversed[lowerReversed.length - 1];
+      closedRibbon += ` L ${lastBot.x} ${lastBot.y} Z`;
+    }
+    const harmonicPath = buildSmoothPath(harmonicPts);
+    return (
+      <svg viewBox="0 0 200 24" preserveAspectRatio="none" aria-hidden="true" className={className}>
+        <line
+          x1="0"
+          y1="12"
+          x2="200"
+          y2="12"
+          stroke={strokeColor}
+          strokeOpacity="0.16"
+          strokeWidth="1"
+          vectorEffect="non-scaling-stroke"
+        />
+        <path
+          d={closedRibbon}
+          fill={strokeColor}
+          fillOpacity={muted ? 0.14 : selected ? 0.28 : 0.2}
+        />
+        <path
+          d={upperPath}
+          fill="none"
+          stroke={strokeColor}
+          strokeOpacity={muted ? 0.42 : selected ? 0.72 : 0.56}
+          strokeWidth="1"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+        <path
+          d={lowerPath}
+          fill="none"
+          stroke={strokeColor}
+          strokeOpacity={muted ? 0.34 : selected ? 0.58 : 0.44}
+          strokeWidth="0.9"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+        <path
+          d={harmonicPath}
+          fill="none"
+          stroke={strokeColor}
+          strokeOpacity={muted ? 0.6 : selected ? 0.98 : 0.88}
+          strokeWidth="1.35"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
       </svg>
     );
   }

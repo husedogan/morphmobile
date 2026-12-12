@@ -6004,14 +6004,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         if (mode === 'move-video' && targetId) {
           // Adjust vertical drag pitch to match the active experimental timeline layout:
           // - 'paired': each video track has a full attached audio sub-lane underneath.
-          // - 'embedded' / 'paired_ondemand': each video clip has a flush bonded audio dock below it.
+          // - 'embedded': each video clip has a flush bonded audio dock below it (expandable on demand).
           const activeLayoutMode: ExpTimelineAudioLayoutMode = expTimelineAudioLayoutEnabled
             ? normalizeExpTimelineAudioLayoutMode(expTimelineAudioLayoutMode)
             : 'classic';
           const rowPitch =
             activeLayoutMode === 'paired'
               ? 90
-              : activeLayoutMode === 'embedded' || activeLayoutMode === 'paired_ondemand'
+              : activeLayoutMode === 'embedded'
                 ? 74
                 : 52;
           const rowDelta = Math.abs(dy) < rowPitch * 0.5 ? 0 : Math.round(dy / rowPitch);

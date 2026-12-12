@@ -683,19 +683,16 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     attachedOrigByVideoTrack[vIdx].push(clip);
   }
   const isAttachedHandledByVideoLanes =
-    activeAudioLayoutMode === 'paired' ||
-    activeAudioLayoutMode === 'embedded' ||
-    activeAudioLayoutMode === 'paired_ondemand';
+    activeAudioLayoutMode === 'paired' || activeAudioLayoutMode === 'embedded';
   const isVideoTrackAudioEmbedded = (trackIdx: number): boolean => {
-    if (activeAudioLayoutMode === 'embedded') return true;
-    if (activeAudioLayoutMode === 'paired_ondemand') return !expandedAttachedRows[trackIdx];
+    if (activeAudioLayoutMode === 'embedded') return !expandedAttachedRows[trackIdx];
     return false;
   };
   const hasPairedAudioSubLane = (trackIdx: number): boolean => {
     const count = attachedOrigByVideoTrack[trackIdx]?.length ?? 0;
     if (count === 0) return false;
     if (activeAudioLayoutMode === 'paired') return true;
-    if (activeAudioLayoutMode === 'paired_ondemand') return Boolean(expandedAttachedRows[trackIdx]);
+    if (activeAudioLayoutMode === 'embedded') return Boolean(expandedAttachedRows[trackIdx]);
     return false;
   };
   const bondedAudioPx = isCompactLandscape ? 16 : 22;
@@ -1302,7 +1299,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     return clips.map((aItem, idx) => {
       const aDur = audioClipTimelineDuration(aItem);
       const leftPct = (aItem.timelineStart / safeCanvasDur) * 100;
-      const widthPct = Math.max(5.5, (aDur / safeCanvasDur) * 100);
+      const widthPct = Math.max(
+        (12 / Math.max(1, trackWidthPx)) * 100,
+        (aDur / safeCanvasDur) * 100
+      );
       const isSelected = selectedLayerType === 'audio' && selectedAudioId === aItem.id;
       const isVoice = aItem.kind === 'voiceover';
       const isDetachedVideoAudio = aItem.id.startsWith('aud-detached-');
@@ -1317,11 +1317,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
       const themeClasses = isSelected
         ? isDetachedVideoAudio
-          ? 'z-20 cursor-grab touch-none bg-[#12382D] text-[#A7F3D0] ring-2 ring-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing'
-          : 'z-20 cursor-grab touch-none bg-[#2D2A5E] text-white ring-2 ring-[#818CF8] shadow-[0_0_12px_rgba(129,140,248,0.35)] active:cursor-grabbing'
+          ? 'z-20 cursor-grab touch-none bg-[#12382D] text-[#A7F3D0] ring-2 ring-inset ring-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing'
+          : 'z-20 cursor-grab touch-none bg-[#2D2A5E] text-white ring-2 ring-inset ring-[#818CF8] shadow-[0_0_12px_rgba(129,140,248,0.35)] active:cursor-grabbing'
         : isDetachedVideoAudio
-          ? 'z-10 cursor-grab bg-[#0E2922] text-[#A7F3D0] ring-1 ring-[#34D399]/40 hover:ring-[#34D399]'
-          : 'z-10 cursor-grab bg-[#1E1C3F] text-[#C7D2FE] ring-1 ring-[#818CF8]/40 hover:ring-[#818CF8]';
+          ? 'z-10 cursor-grab bg-[#0E2922] text-[#A7F3D0] ring-1 ring-inset ring-[#34D399]/40 hover:ring-[#34D399]'
+          : 'z-10 cursor-grab bg-[#1E1C3F] text-[#C7D2FE] ring-1 ring-inset ring-[#818CF8]/40 hover:ring-[#818CF8]';
 
       const handleColor = isSelected
         ? isDetachedVideoAudio
@@ -2050,7 +2050,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     {EXP_TIMELINE_AUDIO_LAYOUTS.find((o) => o.id === activeAudioLayoutMode)?.stackTag}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
                   {EXP_TIMELINE_AUDIO_LAYOUTS.map((opt) => {
                     const isSel = activeAudioLayoutMode === opt.id;
                     return (
@@ -2063,21 +2063,21 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           e.stopPropagation();
                           onChangeTimelineAudioLayoutMode?.(opt.id);
                         }}
-                        className={`flex items-center gap-2 rounded-xl border px-2 py-2 text-left transition-all active:scale-[0.98] ${
+                        className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-center transition-all active:scale-[0.98] ${
                           isSel
                             ? 'border-[#F43F5E]/60 bg-[#F43F5E]/16 text-white shadow-[0_0_10px_rgba(244,63,94,0.2)]'
                             : 'border-white/[0.07] bg-white/[0.03] text-white/75 hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white'
                         }`}
                       >
                         <TimelineAudioLayoutIcon mode={opt.id} className="h-4.5 w-6 shrink-0" />
-                        <span className="truncate break-normal text-[10.5px] font-bold leading-tight">
+                        <span className="w-full truncate break-normal text-[10px] font-bold leading-tight">
                           {isTr ? opt.shortTr : opt.shortEn}
                         </span>
                       </button>
                     );
                   })}
                 </div>
-                {activeAudioLayoutMode === 'paired_ondemand' && attachedOrigClips.length > 0 && (
+                {activeAudioLayoutMode === 'embedded' && attachedOrigClips.length > 0 && (
                   <button
                     type="button"
                     onClick={(e) => {
@@ -2105,7 +2105,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               </div>
             )}
 
-            {/* Experimental 5 Audio Waveform Styles Switcher (Inside Gizli Öğeler) */}
+            {/* Experimental 6 Audio Waveform Styles Switcher (Inside Gizli Öğeler) */}
             {expTimelineWaveformStyleEnabled && !trayEditMode && (
               <div className="mt-2.5 border-t border-white/[0.08] pt-2">
                 <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
@@ -2499,27 +2499,27 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             }
           }}
           title={tr(
-            `Yapışık V${trackIdx + 1} Sesi · Seçmek için dokun, tekrar dokunarak ses ayarlarını aç`,
-            `Bonded V${trackIdx + 1} Audio · Tap to select, tap again for audio actions`
+            `Bitişik V${trackIdx + 1} Sesi · Seçmek için dokun, tekrar dokunarak ses ayarlarını aç`,
+            `Docked V${trackIdx + 1} Audio · Tap to select, tap again for audio actions`
           )}
-          aria-label={`${tr(`Yapışık V${trackIdx + 1} Sesi`, `Bonded V${trackIdx + 1} Audio`)}: ${clip.label}`}
+          aria-label={`${tr(`Bitişik V${trackIdx + 1} Sesi`, `Docked V${trackIdx + 1} Audio`)}: ${clip.label}`}
           aria-pressed={isAudSel}
-          className={`relative flex h-full w-full cursor-pointer items-center justify-between overflow-hidden rounded-b-md border border-t-0 shadow-[inset_0_2px_5px_rgba(0,0,0,0.5)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+          className={`relative flex h-full w-full cursor-pointer items-center justify-between overflow-hidden rounded-b-md shadow-[inset_0_2px_5px_rgba(0,0,0,0.5)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
             isAudMuted
               ? isAudSel
-                ? 'border-rose-400/80 bg-[#260D16] ring-1 ring-inset ring-rose-400 shadow-[0_0_10px_rgba(251,113,133,0.28)]'
-                : 'border-rose-400/30 bg-[#17090E] hover:border-rose-400/55'
+                ? 'bg-[#260D16] ring-[1.5px] ring-inset ring-rose-400 shadow-[0_0_10px_rgba(251,113,133,0.28)]'
+                : 'bg-[#17090E] ring-1 ring-inset ring-rose-400/35 hover:ring-rose-400/60'
               : isV2Plus
                 ? isAudSel
-                  ? 'border-[#38BDF8] bg-[#0D2A40] ring-1 ring-inset ring-[#38BDF8] shadow-[0_0_10px_rgba(56,189,248,0.3)]'
+                  ? 'bg-[#0D2A40] ring-[1.5px] ring-inset ring-[#38BDF8] shadow-[0_0_10px_rgba(56,189,248,0.3)]'
                   : isParentVideoSelected
-                    ? 'border-[#38BDF8]/55 bg-[#091C2B] hover:border-[#38BDF8]/80'
-                    : 'border-[#38BDF8]/32 bg-[#071522] hover:border-[#38BDF8]/60'
+                    ? 'bg-[#091C2B] ring-1 ring-inset ring-[#38BDF8]/60 hover:ring-[#38BDF8]/85'
+                    : 'bg-[#071522] ring-1 ring-inset ring-[#38BDF8]/35 hover:ring-[#38BDF8]/65'
                 : isAudSel
-                  ? 'border-[#34D399] bg-[#0B3025] ring-1 ring-inset ring-[#34D399] shadow-[0_0_10px_rgba(52,211,153,0.3)]'
+                  ? 'bg-[#0B3025] ring-[1.5px] ring-inset ring-[#34D399] shadow-[0_0_10px_rgba(52,211,153,0.3)]'
                   : isParentVideoSelected
-                    ? 'border-[#34D399]/55 bg-[#071F19] hover:border-[#34D399]/80'
-                    : 'border-[#34D399]/32 bg-[#061713] hover:border-[#34D399]/60'
+                    ? 'bg-[#071F19] ring-1 ring-inset ring-[#34D399]/60 hover:ring-[#34D399]/85'
+                    : 'bg-[#061713] ring-1 ring-inset ring-[#34D399]/35 hover:ring-[#34D399]/65'
           }`}
         >
           {/* Subtle Top Magnetic Seam Highlight */}
@@ -2638,7 +2638,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     clips.map((clip) => {
       const dur = clipTimelineDuration(clip);
       const leftPct = (clip.timelineStart / safeCanvasDur) * 100;
-      const widthPct = Math.max(5.5, (dur / safeCanvasDur) * 100);
+      const widthPct = Math.max(
+        (12 / Math.max(1, trackWidthPx)) * 100,
+        (dur / safeCanvasDur) * 100
+      );
       const clampedWidthPct = Math.min(100 - Math.max(0, leftPct), widthPct);
       const renderedAttachedWidthPx = (clampedWidthPct / 100) * Math.max(1, trackWidthPx);
       const origVirtualId = `orig:${clip.id}`;
@@ -2676,11 +2679,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
             isA2PlusRow
               ? isSelected
-                ? 'z-20 cursor-grab touch-none border-l-[3px] border-l-[#38BDF8] bg-[#123047] ring-2 ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.35)] active:cursor-grabbing'
-                : 'z-10 cursor-grab border-l-[3px] border-l-[#38BDF8]/80 bg-[#0E2030] ring-1 ring-[#38BDF8]/40 hover:ring-[#38BDF8]/75'
+                ? 'z-20 cursor-grab touch-none bg-[#123047] ring-2 ring-inset ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.35)] active:cursor-grabbing'
+                : 'z-10 cursor-grab bg-[#0E2030] ring-1 ring-inset ring-[#38BDF8]/45 hover:ring-[#38BDF8]/80'
               : isSelected
-                ? 'z-20 cursor-grab touch-none bg-[#10362B] ring-2 ring-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing'
-                : 'z-10 cursor-grab bg-[#0F241F] ring-1 ring-[#34D399]/35 hover:ring-[#34D399]/70'
+                ? 'z-20 cursor-grab touch-none bg-[#10362B] ring-2 ring-inset ring-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing'
+                : 'z-10 cursor-grab bg-[#0F241F] ring-1 ring-inset ring-[#34D399]/40 hover:ring-[#34D399]/75'
           }`}
         >
           {/* Waveform SVG (supports all 5 selectable waveform styles) */}
@@ -2753,7 +2756,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     if (!promptClip) return null;
     const dur = clipTimelineDuration(promptClip);
     const startPct = Math.max(0, (promptClip.timelineStart / safeCanvasDur) * 100);
-    const widthPct = Math.max(5.5, (dur / safeCanvasDur) * 100);
+    const widthPct = Math.max(
+      (12 / Math.max(1, trackWidthPx)) * 100,
+      (dur / safeCanvasDur) * 100
+    );
     const endPct = Math.min(100, startPct + widthPct);
     const anchorPct = Math.min(94, Math.max(6, (startPct + endPct) / 2));
     return (
@@ -2786,12 +2792,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     return (
       <div
         key={`paired-audio-${trackIdx}`}
-        className={`relative -mt-0.5 rounded-lg border-l-2 transition-all ${
+        className={`relative -mt-0.5 rounded-lg transition-all ${
           isCompactLandscape ? 'h-6.5' : 'h-8.5'
         } ${
           isV2Plus
-            ? 'border-l-[#38BDF8]/70 bg-[#0B1723]/88'
-            : 'border-l-[#34D399]/70 bg-[#0A1714]/88'
+            ? 'bg-[#0B1723]/88 shadow-[inset_2px_0_0_rgba(56,189,248,0.7)]'
+            : 'bg-[#0A1714]/88 shadow-[inset_2px_0_0_rgba(52,211,153,0.7)]'
         } ${laneVisible && !project.masterMuted ? 'opacity-100' : 'opacity-40'}`}
       >
         <span
@@ -3254,10 +3260,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         hasBondedAudio ? 'rounded-t-md' : 'rounded-md'
                       } ${
                         isSelected
-                          ? 'ring-[1.5px] ring-[#F43F5E]'
+                          ? 'ring-[1.5px] ring-inset ring-[#F43F5E]'
                           : isSecondarySource
-                            ? 'ring-1 ring-[#34D399]/50 hover:ring-[#34D399]'
-                            : 'ring-1 ring-white/[0.14] hover:ring-white/35'
+                            ? 'ring-1 ring-inset ring-[#34D399]/50 hover:ring-[#34D399]'
+                            : 'ring-1 ring-inset ring-white/[0.14] hover:ring-white/35'
                       }`}
                     >
                       {renderVideoFilmstripCells(
@@ -3453,7 +3459,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 </React.Fragment>
               );
             })}
-            {activeAudioLayoutMode === 'paired_ondemand' &&
+            {activeAudioLayoutMode === 'embedded' &&
               (attachedOrigByVideoTrack[0]?.length ?? 0) > 0 && (
                 <div
                   style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
@@ -3635,11 +3641,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           } ${isPip ? 'bg-[#2B1B46]' : 'bg-[#17171E]'} ${
                             isPip
                               ? isSelected
-                                ? 'ring-2 ring-[#C084FC] shadow-[0_0_12px_rgba(192,132,252,0.4)]'
-                                : 'ring-1 ring-[#A855F7]/50 hover:ring-[#C084FC]'
+                                ? 'ring-2 ring-inset ring-[#C084FC] shadow-[0_0_12px_rgba(192,132,252,0.4)]'
+                                : 'ring-1 ring-inset ring-[#A855F7]/50 hover:ring-[#C084FC]'
                               : isSelected
-                                ? 'ring-2 ring-[#FB7185] shadow-[0_0_12px_rgba(244,63,94,0.35)]'
-                                : 'ring-1 ring-white/25 hover:ring-[#FB7185]/70'
+                                ? 'ring-2 ring-inset ring-[#FB7185] shadow-[0_0_12px_rgba(244,63,94,0.35)]'
+                                : 'ring-1 ring-inset ring-white/25 hover:ring-[#FB7185]/70'
                           }`}
                         >
                           {renderVideoFilmstripCells(
@@ -3820,7 +3826,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     </React.Fragment>
                   );
                 })}
-                {activeAudioLayoutMode === 'paired_ondemand' &&
+                {activeAudioLayoutMode === 'embedded' &&
                   (attachedOrigByVideoTrack[pipTrackIdx]?.length ?? 0) > 0 && (
                     <div
                       style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
@@ -3984,12 +3990,18 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         : 'h-9'
                   } ${
                     isA1DropTarget
-                      ? 'bg-[#34D399]/16 ring-1 ring-[#34D399]'
+                      ? 'bg-[#34D399]/16 ring-1 ring-inset ring-[#34D399]'
                       : isAttachedHandledByVideoLanes
-                        ? 'border border-dashed border-white/[0.08] bg-[#0D101B]/65'
+                        ? 'bg-[#0D101B]/65'
                         : 'bg-[#0C1614]/85'
                   } ${trackVisibility.a1 && !project.masterMuted ? 'opacity-100' : 'opacity-40'}`}
                 >
+                  {isAttachedHandledByVideoLanes && !isA1DropTarget && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 rounded-lg border border-dashed border-white/[0.08]"
+                    />
+                  )}
                   <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#6EE7B7]/70">
                     {isAttachedHandledByVideoLanes ? 'M1' : 'A1'}
                   </span>

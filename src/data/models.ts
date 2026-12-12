@@ -1149,20 +1149,14 @@ export const EXP_TAB_TRANSITIONS: ReadonlyArray<{
   {id: 'soft', labelTr: 'Yumuşak Açılış', labelEn: 'Soft Unfold', tagTr: 'Sakin genişleme', tagEn: 'Calm slow unfold'},
 ];
 
-export type ExpTimelineAudioLayoutMode =
-  | 'classic'
-  | 'paired'
-  | 'embedded'
-  | 'paired_ondemand';
+export type ExpTimelineAudioLayoutMode = 'classic' | 'paired' | 'embedded';
 
 export function normalizeExpTimelineAudioLayoutMode(raw: unknown): ExpTimelineAudioLayoutMode {
-  if (
-    raw === 'classic' ||
-    raw === 'paired' ||
-    raw === 'embedded' ||
-    raw === 'paired_ondemand'
-  ) {
+  if (raw === 'classic' || raw === 'paired' || raw === 'embedded') {
     return raw;
+  }
+  if (raw === 'paired_ondemand') {
+    return 'embedded';
   }
   return 'paired';
 }
@@ -1184,8 +1178,8 @@ export const EXP_TIMELINE_AUDIO_LAYOUTS: ReadonlyArray<{
     shortTr: 'Klasik',
     shortEn: 'Classic',
     stackTag: 'V1·V2 / A1·A2',
-    descTr: 'Videolar üstte, bağlı ve harici sesler altta toplanır.',
-    descEn: 'All video lanes stay on top; audio lanes sit below.',
+    descTr: 'Videolar üstte, sesler altta toplanır.',
+    descEn: 'Video lanes stay on top; audio sits below.',
   },
   {
     id: 'paired',
@@ -1194,28 +1188,18 @@ export const EXP_TIMELINE_AUDIO_LAYOUTS: ReadonlyArray<{
     shortTr: 'Eşleşik',
     shortEn: 'Paired',
     stackTag: 'V1→A1 · V2→A2',
-    descTr: 'Her videonun bağlı sesi kendi altında ayrı satırda durur.',
-    descEn: 'Each video track keeps its attached audio row right below it.',
+    descTr: 'Her videonun bağlı sesi altında ayrı satırda durur.',
+    descEn: 'Each video track keeps its audio row right below.',
   },
   {
     id: 'embedded',
-    labelTr: 'Yapışık',
-    labelEn: 'Bonded',
-    shortTr: 'Yapışık',
-    shortEn: 'Bonded',
+    labelTr: 'Bitişik',
+    labelEn: 'Docked',
+    shortTr: 'Bitişik',
+    shortEn: 'Docked',
     stackTag: 'V1+A1 · V2+A2',
-    descTr: 'Bağlı ses ayırana kadar klibin hemen altında yapışık şerit olarak durur.',
-    descEn: 'Attached audio stays bonded flush beneath each clip until detached.',
-  },
-  {
-    id: 'paired_ondemand',
-    labelTr: 'Aç/Kapa',
-    labelEn: 'Toggle',
-    shortTr: 'Aç/Kapa',
-    shortEn: 'Toggle',
-    stackTag: 'V1 [▾A1] · V2 [▾A2]',
-    descTr: 'Yapışık başlar; istediğin satırın A1/A2 kanalını tek dokunuşla altında aç.',
-    descEn: 'Starts bonded; expand or collapse any row’s A1/A2 sub-lane on demand.',
+    descTr: 'Ses klibe bitişik durur; istenirse tek dokunuşla açılıp kapanır.',
+    descEn: 'Audio docks flush beneath each clip and expands on demand.',
   },
 ];
 
@@ -1224,7 +1208,8 @@ export type ExpTimelineWaveformStyle =
   | 'mountain'
   | 'mirror'
   | 'pulse'
-  | 'blocks';
+  | 'blocks'
+  | 'ribbon';
 
 export function normalizeExpTimelineWaveformStyle(raw: unknown): ExpTimelineWaveformStyle {
   if (
@@ -1232,7 +1217,8 @@ export function normalizeExpTimelineWaveformStyle(raw: unknown): ExpTimelineWave
     raw === 'mountain' ||
     raw === 'mirror' ||
     raw === 'pulse' ||
-    raw === 'blocks'
+    raw === 'blocks' ||
+    raw === 'ribbon'
   ) {
     return raw;
   }
@@ -1292,6 +1278,15 @@ export const EXP_TIMELINE_WAVEFORM_STYLES: ReadonlyArray<{
     shortEn: 'Blocks',
     descTr: 'Parçalı ekolayzer VU-metre blokları.',
     descEn: 'Segmented hardware VU-meter blocks.',
+  },
+  {
+    id: 'ribbon',
+    labelTr: 'Akışkan Dalga',
+    labelEn: 'Smooth Ribbon',
+    shortTr: 'Akış',
+    shortEn: 'Flow',
+    descTr: 'Yumuşak kavisli çift katmanlı organik ses dalgası.',
+    descEn: 'Silky dual-layer smooth Bezier acoustic ribbon.',
   },
 ];
 

@@ -6034,9 +6034,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 titleTr: 'Zaman Çizelgesi Ses-Video Düzeni',
                 titleEn: 'Timeline Video-Audio Layout',
                 descTr:
-                  'Bölünen kliplerin bağlı sesleri için Klasik, Eşleşik, Yapışık veya Aç/Kapa düzenlerini Video Düzenleyici Gizli Öğeler (^) menüsüne ekler.',
+                  'Bölünen kliplerin bağlı sesleri için Klasik, Eşleşik veya Bitişik düzenlerini Video Düzenleyici Gizli Öğeler (^) menüsüne ekler.',
                 descEn:
-                  'Adds Classic, Paired, Bonded, and Toggle attached-audio layouts into the Video Editor Hidden Tools (^) menu.',
+                  'Adds Classic, Paired, and Docked attached-audio layouts into the Video Editor Hidden Tools (^) menu.',
               },
               {
                 key: 'expTimelineWaveformStyleEnabled' as const,
@@ -6044,9 +6044,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 titleTr: 'Zaman Çizelgesi Ses Dalga Formu',
                 titleEn: 'Timeline Audio Waveform Style',
                 descTr:
-                  'Ses şeritleri için 5 farklı yüksek çözünürlüklü dalga formu görünümü seçmeni ve Gizli Öğeler (^) menüsünden canlı değiştirmeni sağlar.',
+                  'Ses şeritleri için 6 farklı yüksek çözünürlüklü dalga formu görünümü seçmeni ve Gizli Öğeler (^) menüsünden canlı değiştirmeni sağlar.',
                 descEn:
-                  'Pick from 5 distinct high-res audio waveform styles for timeline strips and switch them live inside Hidden Tools (^).',
+                  'Pick from 6 distinct high-res audio waveform styles for timeline strips and switch them live inside Hidden Tools (^).',
               },
             ] as const;
             const activeUiCount = uiExpItems.filter((it) =>
@@ -6208,7 +6208,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 {lang === 'tr' ? 'Gizli Öğeler (^) içinde' : 'Inside Hidden Tools (^)'}
                               </span>
                             </div>
-                            <div className="grid grid-cols-2 gap-1.5">
+                            <div className="grid grid-cols-3 gap-1.5">
                               {EXP_TIMELINE_AUDIO_LAYOUTS.map((opt) => {
                                 const isSel = activeTimelineAudioLayout === opt.id;
                                 return (
@@ -6223,38 +6223,33 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                         expTimelineAudioLayoutMode: opt.id,
                                       }));
                                     }}
-                                    className={`flex min-h-[68px] flex-col items-start justify-between rounded-xl border px-2.5 py-2 text-left transition active:scale-[0.99] ${
+                                    className={`flex min-h-[78px] flex-col items-center justify-between rounded-xl border px-2 py-2 text-center transition active:scale-[0.99] ${
                                       isSel
                                         ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
                                     }`}
                                   >
-                                    <div className="flex w-full items-center gap-2">
-                                      <span
-                                        className={`flex h-7 w-8 shrink-0 items-center justify-center rounded-lg border ${
-                                          isSel
-                                            ? 'border-[var(--accent)]/45 bg-[var(--surface)]'
-                                            : 'border-[var(--line)] bg-[var(--paper)]/75'
-                                        }`}
-                                      >
-                                        <TimelineAudioLayoutIcon mode={opt.id} className="h-4.5 w-6" />
-                                      </span>
-                                      <div className="min-w-0 flex-1">
-                                        <span className="block truncate break-normal text-[11.5px] font-bold leading-tight">
-                                          {lang === 'tr' ? opt.labelTr : opt.labelEn}
-                                        </span>
-                                        <span className="font-mono-num block truncate text-[9px] font-semibold text-[var(--accent-text)]">
-                                          {opt.stackTag}
-                                        </span>
-                                      </div>
-                                    </div>
                                     <span
-                                      className={`mt-1.5 text-[10px] leading-snug ${
-                                        isSel ? 'text-[var(--ink)]/80' : 'text-[var(--muted)]'
+                                      className={`flex h-7 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                                        isSel
+                                          ? 'border-[var(--accent)]/45 bg-[var(--surface)]'
+                                          : 'border-[var(--line)] bg-[var(--paper)]/75'
                                       }`}
                                     >
-                                      {lang === 'tr' ? opt.descTr : opt.descEn}
+                                      <TimelineAudioLayoutIcon mode={opt.id} className="h-4.5 w-6" />
                                     </span>
+                                    <div className="mt-1.5 w-full min-w-0">
+                                      <span className="block truncate break-normal text-[11px] font-bold leading-tight">
+                                        {lang === 'tr' ? opt.labelTr : opt.labelEn}
+                                      </span>
+                                      <span
+                                        className={`mt-0.5 block text-[9.5px] leading-snug ${
+                                          isSel ? 'text-[var(--ink)]/80' : 'text-[var(--muted)]'
+                                        }`}
+                                      >
+                                        {lang === 'tr' ? opt.descTr : opt.descEn}
+                                      </span>
+                                    </div>
                                   </button>
                                 );
                               })}
@@ -6267,7 +6262,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             <div className="mb-2 flex items-center justify-between gap-2">
                               <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
                                 <Activity className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                                {lang === 'tr' ? 'Ses Dalga Formu (5 Model)' : 'Audio Waveform (5 Styles)'}
+                                {lang === 'tr' ? 'Ses Dalga Formu (6 Model)' : 'Audio Waveform (6 Styles)'}
                               </span>
                               <span className="text-[10px] font-medium text-[var(--muted)]">
                                 {lang === 'tr' ? 'Gizli Öğeler (^) içinde' : 'Inside Hidden Tools (^)'}
