@@ -6,7 +6,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.65--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.67--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,10 +46,10 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.65` (Beta) Yenilikleri
+## `v1.3.67` (Beta) Yenilikleri
 
-- **Video Düzenleyici Filigran Birebir Konumlandırma & Boyutlandırma:** Filigran önizleme boyutları dışa aktarım tuvaliyle birebir (`1:1`) eşitlendi (logo en-boy oranı ve döşemeli 3×3 koordinatları dahil), dokunma katmanı (`z-index`) ve `pointerCapture` düzeltildi; sahne içinde kenardan taşmayan sürükleme, sağ alt köşe boyutlandırma tutamacı, iki parmakla yakınlaştırma/büyütme, `%20–%250` hassas ölçek, `−10% / 100% / +10%` ve **Ortala** düğmeleri eklendi.
-- **Bağımsız Büyük Video Bildirim Penceresi, Yönetici Giriş Yazısı Kontrolü & Uygulama Simgesi:** Büyük/yüksek çözünürlüklü video önizleme uyarısı üst başlık ve alt gereksiz düğmeler kaldırılarak sağ üstte temaya uyumlu kapatma düğmeli sade bir popup kartına dönüştürüldü; **Yönetici Paneli → Tema & Görünüm** altına giriş ekranındaki *Çalışma Alanı* yazıları için bağımsız aç/kapat anahtarları eklendi, güncelleme düğmeleri **"Uygulamayı İndir / Uygulamayı Kur"** olarak yenilendi ve GitHub için `1024×1024` yüksek çözünürlüklü Morph simgesi (`public/morph-icon-1024.png`) eklendi.
+- **Uygulama İçi Native APK Güncelleyici Düzeltmesi (`husedogan/morph`):** `MorphEnginesPlugin.java` içindeki `downloadAndInstallApk` metodunun public `husedogan/morph` adresini gizli `husedogan/morphmobile` reposuna çevirerek HTTP 404 üretip tarayıcıyı açması düzeltildi; Android artık güncellemeleri doğrudan `husedogan/morph/releases` üzerinden uygulama içi canlı `%` ilerlemeyle indirip yerel kurulum ekranını açıyor (hata durumunda da tarayıcıya atmıyor).
+- **Public Vitrin Logo Senkronu:** `build-apk.yml` içine `public/morph-icon-1024.png` kopyalaması eklenerek `husedogan/morph` README başlığındaki logonun kırık görünmesi giderildi.
 
 ## Geliştirme Komutları
 

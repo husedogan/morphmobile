@@ -6,7 +6,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.65--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.67--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,10 +46,10 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.65` (Beta)
+## What's New in `v1.3.67` (Beta)
 
-- **Video Editor Watermark WYSIWYG & Direct On-Canvas Controls:** Matched watermark preview sizing 1:1 with exported canvas proportions (preserving logo aspect ratio and tiled 3×3 coordinates), fixed z-index layering for reliable touch capture, added edge-safe dragging, a direct corner resize handle, two-finger pinch-to-scale, and `20%–250%` fine scaling with quick `−10% / 100% / +10%` and center buttons.
-- **Standalone Large-Video Popup, Admin Home Copy Controls & Cleaner Update Copy:** Redesigned the large-video preview fallback into a clean centered notification popup with a theme-matched top-right close button, added admin-only toggles in **Admin Panel → Theme & Appearance** to show/hide home screen text lines under Workspace, refined update buttons to **"Download App / Install App"**, and added a crisp `1024×1024` app icon (`public/morph-icon-1024.png`).
+- **Native In-App APK Updater Fix (`husedogan/morph`):** Fixed `MorphEnginesPlugin.java` `downloadAndInstallApk` rewriting public `husedogan/morph` APK URLs back to the private `husedogan/morphmobile` repo (which caused HTTP 404 and kicked users out to the external browser); Android now downloads with live in-app `%` progress directly from `husedogan/morph/releases` and launches the native installer cleanly without opening the browser.
+- **Public Showcase Icon Sync:** Added `public/morph-icon-1024.png` to the automatic `husedogan/morph` showcase sync in `build-apk.yml` so the README logo renders cleanly on the public repository.
 
 ## Development Commands
 

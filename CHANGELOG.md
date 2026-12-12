@@ -1,5 +1,12 @@
 # Sürüm Geçmişi
 
+## [1.3.67] — Beta
+- **Uygulama İçi Native APK Güncelleyici (`MorphEnginesPlugin.java`, `githubUpdater.ts`):**
+  - `MorphEnginesPlugin.java` `downloadAndInstallApk` içindeki ters URL yönlendirmesi (`husedogan/morph/` → `husedogan/morphmobile/`) düzeltilip `husedogan/morphmobile/` → `husedogan/morph/` yapıldı; böylece Private repodan HTTP 404 alıp harici tarayıcıya düşme hatası tamamen giderildi.
+  - Native Android güncelleme indirme hatasında `<a href>` ile tarayıcıya atlama kaldırıldı; uygulama içi hata mesajı ve tekrar deneme akışı eklendi.
+- **Public Vitrin Logo Senkronu (`.github/workflows/build-apk.yml`):**
+  - `Sync public showcase docs to husedogan/morph` adımına `public/morph-icon-1024.png` kopyalaması eklendi.
+
 ## [1.3.65] — Beta
 - **Video Düzenleyici Filigran Konumlandırma & Boyutlandırma (`PreviewMonitor.tsx`, `VideoEditor.tsx`, `WatermarkPanel.tsx`):**
   - Önizleme filigran boyutları (görsel en-boy oranı, metin puntosu, kutu dolgusu ve 3×3 döşeme koordinatları) dışa aktarım tuvali (`buildWatermarkPngDataUrl`) ile birebir (`stageShortEdge`) eşitlendi.

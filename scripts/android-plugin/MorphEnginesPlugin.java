@@ -4563,8 +4563,8 @@ public class MorphEnginesPlugin extends Plugin {
             return;
         }
         final String targetUrl = rawUrl.trim().replace(
-            "github.com/husedogan/morph/",
-            "github.com/husedogan/morphmobile/"
+            "github.com/husedogan/morphmobile/",
+            "github.com/husedogan/morph/"
         );
         try {
             URI parsedApkUri = URI.create(targetUrl);

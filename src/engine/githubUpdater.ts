@@ -13,7 +13,7 @@ export const PWA_WEB_URL = 'https://morphmobile.vercel.app';
 export const APP_VERSION: string =
   typeof __MORPH_VERSION__ === 'string' && __MORPH_VERSION__.trim().length > 0
     ? __MORPH_VERSION__
-    : '1.3.65';
+    : '1.3.67';
 
 export type VersionChannel = 'stable' | 'preview';
 
@@ -619,8 +619,8 @@ export async function downloadMorphApkInApp(
             ? `${res.fileName || fileName} indirildi, kurulum ekranı açılıyor.`
             : `${res.fileName || fileName} indirildi. Kurmak için "Güncellemeyi Kur" butonuna dokun.`,
       };
-    } catch {
-      // Fallback for older native builds: ALWAYS check persisted URI & Documents/Morph BEFORE re-downloading!
+    } catch (nativeErr) {
+      // Fallback for older native builds: ALWAYS check persisted URI & Documents/Morph BEFORE failing!
       let reusableUri = hintUri || '';
       let reusableSize = memNative?.size || storedMeta?.size || expectedSize || 15_000_000;
       if (!reusableUri) {
@@ -660,6 +660,25 @@ export async function downloadMorphApkInApp(
           message: `${fileName} cihazda hazır, tekrar indirilmeden kurulum paylaşımı açılıyor.`,
         };
       }
+      const errMsg =
+        nativeErr instanceof Error && nativeErr.message
+          ? nativeErr.message
+          : 'Uygulama paketi indirilemedi.';
+      onProgress?.({
+        active: false,
+        percent: 0,
+        downloadedBytes: 0,
+        totalBytes: expectedSize,
+        fileName,
+        phase: 'error',
+        message: errMsg,
+      });
+      return {
+        ok: false,
+        fileName,
+        installerLaunched: false,
+        message: `Güncelleme indirilemedi (${errMsg}). Bağlantını kontrol edip tekrar dene.`,
+      };
     } finally {
       if (handle) {
         await handle.remove().catch(() => {});
