@@ -19,6 +19,7 @@ import {
   Copy,
   Cpu,
   Download,
+  ExternalLink,
   Eye,
   FileArchive,
   FileText,
@@ -1833,15 +1834,20 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={previewItem.item.name}
-          className="fixed inset-0 z-[80] flex flex-col bg-black/85 px-4 px-safe pt-[calc(var(--morph-safe-top)+0.75rem)] pb-[calc(var(--morph-safe-bottom)+1rem)] backdrop-blur-sm"
+          className="fixed inset-0 z-[80] flex flex-col bg-black/92 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[calc(var(--morph-safe-top)+0.75rem)] pb-[calc(var(--morph-safe-bottom)+1rem)] backdrop-blur-md"
           onClick={closePreview}
         >
-          <div className="flex shrink-0 items-center justify-between pb-3 text-white" onClick={(e) => e.stopPropagation()}>
-            <span className="truncate text-sm font-semibold">{previewItem.item.name}</span>
+          <div className="flex shrink-0 items-center justify-between gap-3 pb-3 text-white" onClick={(e) => e.stopPropagation()}>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold">{previewItem.item.name}</p>
+              <p className="font-mono-num text-[11px] text-white/55">
+                {formatBytes(previewItem.item.size)}
+              </p>
+            </div>
             <button
               type="button"
               onClick={closePreview}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/20"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-white transition hover:bg-white/18 active:scale-95"
               aria-label={t('Close', lang)}
             >
               <X className="h-5 w-5" />
@@ -1858,7 +1864,82 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 className="max-h-full max-w-full rounded-xl object-contain"
               />
             ) : previewKind === 'video' ? (
-              <div className="relative flex max-h-full max-w-full items-center justify-center">
+              previewVideoError ? (
+                <div className="w-full max-w-sm rounded-3xl border border-white/12 bg-[#141418] p-6 text-white shadow-2xl">
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.06] text-white/85">
+                    <Film className="h-6 w-6" />
+                  </div>
+                  <div className="mt-4 text-center">
+                    <p className="line-clamp-2 break-words text-sm font-semibold leading-snug text-white">
+                      {previewItem.item.name}
+                    </p>
+                    <p className="font-mono-num mt-1.5 text-xs text-white/55">
+                      {(previewItem.item.name.split('.').pop() || 'MP4').toUpperCase()} · {formatBytes(previewItem.item.size)}
+                    </p>
+                  </div>
+                  <div className="my-5 h-px w-full bg-white/10" />
+                  <p className="text-balance break-normal text-center text-xs leading-relaxed text-white/75">
+                    {lang === 'tr'
+                      ? 'Büyük boyutlu veya yüksek çözünürlüklü medya dosyaları uygulama içinde oynatılamaz; sistem medya oynatıcısı ile açılmalıdır.'
+                      : 'Large or high-resolution media files cannot be played inside the app; open with the system media player.'}
+                  </p>
+                  <div className="mt-5 flex flex-col gap-2.5">
+                    {isNativeApp() && previewItem.item.nativeUri ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void MorphEnginesNative.openDownloadedFile({
+                              uriOrPath: previewItem.item.nativeUri!,
+                              mimeType: previewItem.item.mime,
+                            })
+                          }
+                          className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-white/20 bg-[var(--accent-btn-start,var(--accent))] px-4 py-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-single-ink)] transition active:scale-[0.98]"
+                        >
+                          <ExternalLink className="h-4 w-4 shrink-0" />
+                          <span>{lang === 'tr' ? 'Sistem Oynatıcısında Aç' : 'Open in System Player'}</span>
+                        </button>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onShare(previewItem.item)}
+                            className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-xs font-semibold whitespace-nowrap text-white/85 transition hover:bg-white/12 active:scale-[0.98]"
+                          >
+                            <Share2 className="h-3.5 w-3.5 shrink-0" />
+                            <span>{t('Share', lang)}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={closePreview}
+                            className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-xs font-semibold whitespace-nowrap text-white/85 transition hover:bg-white/12 active:scale-[0.98]"
+                          >
+                            <X className="h-3.5 w-3.5 shrink-0" />
+                            <span>{t('Close', lang)}</span>
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onDownload(previewItem.item)}
+                          className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-white/20 bg-[var(--accent-btn-start,var(--accent))] px-4 py-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-single-ink)] transition active:scale-[0.98]"
+                        >
+                          <Download className="h-4 w-4 shrink-0" />
+                          <span>{lang === 'tr' ? 'Dosyayı İndir' : 'Download File'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={closePreview}
+                          className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-xs font-semibold whitespace-nowrap text-white/85 transition hover:bg-white/12 active:scale-[0.98]"
+                        >
+                          <span>{t('Close', lang)}</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ) : (
                 <video
                   src={previewItem.url}
                   controls
@@ -1868,30 +1949,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   onError={() => setPreviewVideoError(true)}
                   className="max-h-full max-w-full rounded-xl bg-black"
                 />
-                {previewVideoError && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-xl bg-black/85 p-5 text-center backdrop-blur-sm">
-                    <p className="max-w-xs break-normal text-xs font-semibold leading-relaxed text-white/90">
-                      {lang === 'tr'
-                        ? 'Büyük boyutlu veya yüksek çözünürlüklü medya dosyaları uygulama içinde oynatılamaz; sistem medya oynatıcısı ile açılmalıdır.'
-                        : 'Large or high-resolution media files cannot be played inside the app; open with the system media player.'}
-                    </p>
-                    {isNativeApp() && previewItem.item.nativeUri && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void MorphEnginesNative.openDownloadedFile({
-                            uriOrPath: previewItem.item.nativeUri!,
-                            mimeType: previewItem.item.mime,
-                          })
-                        }
-                        className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-white/25 bg-[var(--accent-btn-start,var(--accent))] px-4 py-2 text-xs font-bold text-[var(--accent-single-ink)] shadow-lg transition active:scale-95"
-                      >
-                        {lang === 'tr' ? 'Sistem Oynatıcısında Aç' : 'Open in System Player'}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+              )
             ) : (
               <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-3xl border border-white/15 bg-[#141418] p-6 text-white shadow-2xl">
                 <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent)]/20 text-[var(--accent)]">
