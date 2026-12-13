@@ -188,6 +188,44 @@ export type VideoSpeedRampPreset =
   | 'ramp_up'
   | 'ramp_down';
 
+export type ClipAnimInPreset =
+  | 'none'
+  | 'fade_in'
+  | 'zoom_in'
+  | 'zoom_out'
+  | 'slide_left'
+  | 'slide_right'
+  | 'slide_up'
+  | 'slide_down'
+  | 'spin_in'
+  | 'shake_in'
+  | 'flash_in'
+  | 'blur_in'
+  | 'glitch_in';
+
+export type ClipAnimOutPreset =
+  | 'none'
+  | 'fade_out'
+  | 'zoom_in_out'
+  | 'zoom_out_out'
+  | 'slide_left_out'
+  | 'slide_right_out'
+  | 'slide_up_out'
+  | 'slide_down_out'
+  | 'spin_out'
+  | 'blur_out'
+  | 'flash_out';
+
+export type ClipAnimComboPreset =
+  | 'none'
+  | 'pendulum'
+  | 'bounce'
+  | 'zoom_bounce'
+  | 'pulse_beat'
+  | 'wobble'
+  | 'spin_pop'
+  | 'cinematic_drift';
+
 export interface TimelineVideoClip {
   id: string;
   label: string;
@@ -214,6 +252,12 @@ export interface TimelineVideoClip {
   opacity: number;
   transitionIn: ClipTransitionType;
   transitionDurationSec: number;
+  animIn?: ClipAnimInPreset;
+  animInDurationSec?: number;
+  animOut?: ClipAnimOutPreset;
+  animOutDurationSec?: number;
+  animCombo?: ClipAnimComboPreset;
+  animComboIntensity?: number; // 20..100
   keyframes: ClipKeyframe[];
 }
 
@@ -309,7 +353,13 @@ export type VideoVisualFxPreset =
   | 'fisheye'
   | 'crt'
   | 'duotone'
-  | 'mirror';
+  | 'mirror'
+  | 'hdr_4k'
+  | 'strobe_flash'
+  | 'light_leak'
+  | 'radial_blur'
+  | 'gothic_dark'
+  | 'vintage_film';
 
 export interface VisualEffectsSettings {
   stabilization: boolean;

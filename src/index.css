@@ -1121,6 +1121,18 @@ html.reduce-motion *::after {
   animation: morph-fx-vhs-drift 1.2s linear infinite;
 }
 
+@keyframes morph-fx-strobe {
+  0%, 100% { opacity: 0.04; }
+  12% { opacity: 0.72; }
+  24% { opacity: 0.06; }
+  52% { opacity: 0.58; }
+  64% { opacity: 0.04; }
+}
+
+.morph-fx-anim-strobe {
+  animation: morph-fx-strobe 0.52s steps(2, end) infinite;
+}
+
 /* Experimental Tool Launcher: Smooth ping-pong slide marquee & frosted cloud label bubbles */
 @keyframes morph-launcher-marquee {
   0%, 16% {

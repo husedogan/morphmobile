@@ -32,7 +32,7 @@ import {
 } from '../../engine/videoTimelineEngine';
 import {applyLiveAudioDsp} from '../../engine/liveAudioDsp';
 import {InterpolatedKeyframeState} from '../../engine/keyframeEngine';
-import {EvaluatedTransitionStyle} from '../../engine/previewEngine';
+import {EvaluatedClipAnimStyle, EvaluatedTransitionStyle} from '../../engine/previewEngine';
 import {StudioTooltipBtn} from './StudioTooltipBtn';
 
 const TRANSPARENT_POSTER =
@@ -190,6 +190,7 @@ interface PreviewMonitorProps {
   videoMeta?: {w: number; h: number};
   interpolatedKeyframe: InterpolatedKeyframeState;
   evaluatedTransition: EvaluatedTransitionStyle;
+  evaluatedClipAnim?: EvaluatedClipAnimStyle;
   cssFilter: string;
   previewTransform: string;
   transitionUnderlayCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
@@ -291,6 +292,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   videoMeta,
   interpolatedKeyframe,
   evaluatedTransition,
+  evaluatedClipAnim,
   cssFilter,
   previewTransform,
   transitionUnderlayCanvasRef,
@@ -546,6 +548,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             : 100) /
           100) *
         evaluatedTransition.opacityMultiplier *
+        (evaluatedClipAnim?.opacityMultiplier ?? 1) *
         activeFadeMultiplier;
 
   const isNaturalAspectRatio = project.aspectRatio === 'orig' || project.aspectRatio === 'free';
@@ -1142,6 +1145,96 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   'linear-gradient(135deg, rgba(244,63,94,0.85) 0%, rgba(168,85,247,0.45) 50%, rgba(56,189,248,0.85) 100%)',
               }}
               className="pointer-events-none absolute inset-0 z-12 mix-blend-color"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'hdr_4k' && (
+            <div
+              style={{
+                opacity: 0.24 * fxStrength,
+                background:
+                  'radial-gradient(circle at 50% 40%, rgba(255,255,255,0.22), transparent 68%)',
+                boxShadow: 'inset 0 0 28px rgba(56,189,248,0.22)',
+              }}
+              className="pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'strobe_flash' && (
+            <div
+              style={{
+                background:
+                  'radial-gradient(circle at 50% 45%, rgba(255,255,255,0.85), rgba(250,204,21,0.35) 55%, rgba(255,255,255,0.22) 100%)',
+              }}
+              className="morph-fx-anim-strobe pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'light_leak' && (
+            <div
+              style={{
+                opacity: 0.62 * fxStrength,
+                background:
+                  'linear-gradient(122deg, rgba(251,146,60,0.78) 0%, rgba(244,63,94,0.42) 34%, transparent 65%, rgba(250,204,21,0.28) 100%)',
+              }}
+              className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'radial_blur' && (
+            <div
+              style={{
+                opacity: 0.85 * fxStrength,
+                backdropFilter: `blur(${(3.5 * fxStrength).toFixed(1)}px)`,
+                WebkitBackdropFilter: `blur(${(3.5 * fxStrength).toFixed(1)}px)`,
+                maskImage: 'radial-gradient(circle at center, transparent 42%, black 88%)',
+                WebkitMaskImage: 'radial-gradient(circle at center, transparent 42%, black 88%)',
+              }}
+              className="pointer-events-none absolute inset-0 z-12"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'gothic_dark' && (
+            <div
+              style={{
+                opacity: 0.78 * fxStrength,
+                background:
+                  'radial-gradient(circle at 50% 46%, rgba(15,23,42,0.14) 24%, rgba(2,6,23,0.9) 100%)',
+              }}
+              className="pointer-events-none absolute inset-0 z-12"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'vintage_film' && (
+            <>
+              <div
+                style={{
+                  opacity: 0.34 * fxStrength,
+                  backgroundImage:
+                    'radial-gradient(rgba(255,236,196,0.3) 1px, transparent 0), radial-gradient(rgba(0,0,0,0.42) 1px, transparent 0)',
+                  backgroundSize: '4px 4px',
+                  backgroundPosition: '0 0, 2px 2px',
+                }}
+                className="pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
+              />
+              <div
+                style={{
+                  opacity: 0.48 * fxStrength,
+                  background:
+                    'radial-gradient(circle at center, rgba(245,158,11,0.12) 45%, rgba(24,12,4,0.82) 100%)',
+                }}
+                className="pointer-events-none absolute inset-0 z-12"
+              />
+            </>
+          )}
+
+          {/* Live Glitch-In Clip Animation RGB Split Accent */}
+          {!isInGap && !compareOriginal && (evaluatedClipAnim?.glitchSplitPx ?? 0) > 0.4 && (
+            <div
+              style={{
+                boxShadow: `inset ${(evaluatedClipAnim!.glitchSplitPx).toFixed(1)}px 0 0 rgba(244,63,94,0.72), inset ${(-evaluatedClipAnim!.glitchSplitPx).toFixed(1)}px 0 0 rgba(56,189,248,0.72)`,
+              }}
+              className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
             />
           )}
 

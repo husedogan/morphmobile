@@ -6,7 +6,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.71--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.73--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,10 +46,11 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.71` (Beta) Yenilikleri
+## `v1.3.73` (Beta) Yenilikleri
 
-- **Video Düzenleyici Kesintisiz Alt Çubuk & Alt Çizgi Kaldırma:** Video Düzenleyici açıkken Android alt gezinme/hareket çizgisi (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`) gizlenip çıkışta geri açılır; alt araç düğmeleri daha alçak ve dengeli konuma (`52 px`) indirildi ve üstteki yatay ayırıcı çizgi kaldırılarak `#08080A` koyu tuvalle bütünleştirildi.
-- **Tek Satır Güncelleme İndirme Göstergesi:** Uygulama içi APK indirme kartındaki `break-all` kırılması kaldırıldı; dosya adı tek satır `truncate`, sürüm etiketi ve yüzde (`%`) alanları `whitespace-nowrap font-mono-num` ile korunarak tek hanelerin alt satıra düşmesi engellendi.
+- **Klip Animasyonları (`İç / Dış / Karma`) & 18 Kategorili Video Efekti:** Seçili klipler için gerçek zamanlı 60fps önizleme ve gerçek FFmpeg dışa aktarım destekli **İç** (12), **Dış** (10) ve **Karma** (7) animasyonları (süre/yoğunluk ayarı + tek dokunuş Önizle) ile 6 yeni video efekti (**4K HDR**, **Flaş Strobe**, **Işık Sızıntısı**, **Radyal Odak**, **Gotik Koyu**, **Eski Görüntü**) ve 6 kategori filtresi (`Tümü / Trend / Işık / Retro / Arıza / Sinema`) eklendi.
+- **İnce Tutulabilir Klip Kenar Tutamaçları & Sorunsuz Zaman Çizelgesi Kaydırma:** Klip kenarlarındaki kalın büyüteç blokları kaldırılıp yalnızca seçili klipte beliren ince beyaz/turuncu dikey tutamaçlara geçildi; mobilde yatay/dikey kaydırma kliplere takılmadan doğal akarken `240 ms` basılı tutma klip taşımayı başlatır ve kaydırma sonrası yanlış seçim engellenir.
+- **İsteğe Bağlı Android Alt Sistem Çubuğu Gizleme Ayarı:** Video Düzenleyici'de Android alt sistem gezinme çubuğu varsayılan olarak görünür hale geri getirildi; gizlemek isteyenler için **Ayarlar → Stüdyo → Video Düzenleyici → Alt Sistem Çubuğunu Gizle** anahtarı eklendi (çizgisiz alt araç çubuğu korundu).
 
 ## Geliştirme Komutları
 

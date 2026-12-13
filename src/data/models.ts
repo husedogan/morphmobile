@@ -840,6 +840,8 @@ export interface Prefs {
   quickEnginePicker?: boolean;
   wheelConfig?: WheelConfigPrefs;
   videoEditorSizing?: Partial<VideoEditorSizingPrefs>;
+  /** Hide Android system bottom navigation bar while Video Editor is open (default false: stays visible) */
+  videoEditorHideNavBar?: boolean;
   /** Personal toggle (default true): enables 8s Developer card H♥S cloud easter egg */
   devCloudEasterEggEnabled?: boolean;
   /** Shell fill style: linear, radial, conic, or solid */

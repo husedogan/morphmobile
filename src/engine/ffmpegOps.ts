@@ -1364,6 +1364,45 @@ async function runLocalFfmpegToolInternal(
                 `eq=contrast=${(1 + 0.28 * k).toFixed(2)}`
               );
               break;
+            case 'hdr_4k':
+              f.push(
+                `unsharp=5:5:${(0.85 * k).toFixed(2)}:5:5:0.0`,
+                `eq=contrast=${(1 + 0.24 * k).toFixed(2)}:saturation=${(1 + 0.34 * k).toFixed(2)}:brightness=${(0.04 * k).toFixed(2)}`
+              );
+              break;
+            case 'strobe_flash':
+              f.push(
+                `eq=contrast=${(1 + 0.16 * k).toFixed(2)}:brightness='if(lt(mod(t,0.52),0.09),${(0.38 * k).toFixed(2)},0)':eval=frame`
+              );
+              break;
+            case 'light_leak':
+              f.push(
+                `eq=brightness=${(0.06 * k).toFixed(2)}:saturation=${(1 + 0.24 * k).toFixed(2)}`,
+                `colorbalance=rs=${(0.28 * k).toFixed(2)}:gs=${(0.08 * k).toFixed(2)}:bs=${(-0.14 * k).toFixed(2)}:rh=${(0.32 * k).toFixed(2)}:gh=${(0.1 * k).toFixed(2)}`
+              );
+              break;
+            case 'radial_blur':
+              f.push(
+                `eq=contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.14 * k).toFixed(2)}`,
+                `vignette=PI/${(3.2 - 0.8 * k).toFixed(2)}`,
+                `unsharp=5:5:${(0.55 * k).toFixed(2)}:3:3:0`
+              );
+              break;
+            case 'gothic_dark':
+              f.push(
+                `eq=brightness=${(-0.14 * k).toFixed(2)}:contrast=${(1 + 0.36 * k).toFixed(2)}:saturation=${Math.max(0.2, 1 - 0.52 * k).toFixed(2)}`,
+                `colorbalance=bs=${(0.14 * k).toFixed(2)}:rs=${(-0.08 * k).toFixed(2)}`,
+                `vignette=PI/${(2.6 - 0.5 * k).toFixed(2)}`
+              );
+              break;
+            case 'vintage_film':
+              f.push(
+                `colorbalance=rs=${(0.24 * k).toFixed(2)}:gs=${(0.12 * k).toFixed(2)}:bs=${(-0.22 * k).toFixed(2)}:rm=${(0.14 * k).toFixed(2)}:bm=${(-0.16 * k).toFixed(2)}`,
+                `eq=contrast=${(1 + 0.18 * k).toFixed(2)}:brightness=${(-0.04 * k).toFixed(2)}:saturation=${Math.max(0.35, 1 - 0.38 * k).toFixed(2)}`,
+                `noise=alls=${Math.round(7 + 12 * k)}:allf=t`,
+                'vignette=PI/3.0'
+              );
+              break;
             default:
               break;
           }
@@ -1372,6 +1411,233 @@ async function runLocalFfmpegToolInternal(
           f.push(`colorkey=${chromaKeyColor}:${chromaKeySim.toFixed(2)}:0.1`);
         }
         return f;
+      };
+
+      interface ClipAnimExportSpec {
+        animIn?: string;
+        animInDurationSec?: number;
+        animOut?: string;
+        animOutDurationSec?: number;
+        animCombo?: string;
+        animComboIntensity?: number;
+      }
+
+      const appendClipAnimationPasses = (
+        graphLines: string[],
+        inPad: string,
+        anim: ClipAnimExportSpec | undefined,
+        effDur: number
+      ): string => {
+        if (!anim) return inPad;
+        const aIn = anim.animIn && anim.animIn !== 'none' ? anim.animIn : 'none';
+        const aOut = anim.animOut && anim.animOut !== 'none' ? anim.animOut : 'none';
+        const aCombo = anim.animCombo && anim.animCombo !== 'none' ? anim.animCombo : 'none';
+        if (aIn === 'none' && aOut === 'none' && aCombo === 'none') return inPad;
+
+        let pad = inPad;
+        let stepIdx = 0;
+        const nextPad = (tag: string) => `canim_${tag}_${++stepIdx}`;
+        const safeDur = Math.max(0.2, effDur);
+
+        // 1. IN Animation
+        if (aIn !== 'none') {
+          const dIn = Number(Math.max(0.15, Math.min(safeDur * 0.85, anim.animInDurationSec || 0.6)).toFixed(2));
+          if (aIn === 'fade_in') {
+            const outP = nextPad('in');
+            graphLines.push(`[${pad}]fade=t=in:st=0:d=${dIn}[${outP}]`);
+            pad = outP;
+          } else if (aIn === 'zoom_in') {
+            const bgP = nextPad('inbg');
+            const fgP = nextPad('infg');
+            const outP = nextPad('in');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*(0.58+0.42*min(1,t/${dIn}))/2)*2)':h='max(16,trunc(${outH}*(0.58+0.42*min(1,t/${dIn}))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.55).toFixed(2)}[${outP}]`);
+            pad = outP;
+          } else if (aIn === 'zoom_out') {
+            const outP = nextPad('in');
+            graphLines.push(
+              `[${pad}]scale=w='trunc(${outW}*(1.0+0.52*max(0,1-t/${dIn}))/2)*2':h='trunc(${outH}*(1.0+0.52*max(0,1-t/${dIn}))/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,fade=t=in:st=0:d=${(dIn * 0.45).toFixed(2)}[${outP}]`
+            );
+            pad = outP;
+          } else if (aIn === 'slide_left' || aIn === 'slide_right' || aIn === 'slide_up' || aIn === 'slide_down') {
+            const bgP = nextPad('inbg');
+            const outP = nextPad('in');
+            const xExpr =
+              aIn === 'slide_left'
+                ? `if(lt(t,${dIn}),${outW}*(1-t/${dIn})*(1-t/${dIn}),0)`
+                : aIn === 'slide_right'
+                  ? `if(lt(t,${dIn}),-${outW}*(1-t/${dIn})*(1-t/${dIn}),0)`
+                  : '0';
+            const yExpr =
+              aIn === 'slide_up'
+                ? `if(lt(t,${dIn}),${outH}*(1-t/${dIn})*(1-t/${dIn}),0)`
+                : aIn === 'slide_down'
+                  ? `if(lt(t,${dIn}),-${outH}*(1-t/${dIn})*(1-t/${dIn}),0)`
+                  : '0';
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(`[${bgP}][${pad}]overlay=x='${xExpr}':y='${yExpr}':shortest=1[${outP}]`);
+            pad = outP;
+          } else if (aIn === 'spin_in') {
+            const outP = nextPad('in');
+            graphLines.push(
+              `[${pad}]rotate='if(lt(t,${dIn}),-2.44*(1-t/${dIn})*(1-t/${dIn}),0)':fillcolor=black,fade=t=in:st=0:d=${(dIn * 0.55).toFixed(2)}[${outP}]`
+            );
+            pad = outP;
+          } else if (aIn === 'shake_in') {
+            const outP = nextPad('in');
+            const sw = makeEven(Math.round(outW * 1.12));
+            const sh = makeEven(Math.round(outH * 1.12));
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},crop=${outW}:${outH}:'(iw-ow)/2+if(lt(t,${dIn}),sin(t*36)*${Math.round(outW * 0.045)}*(1-t/${dIn}),0)':'(ih-oh)/2+if(lt(t,${dIn}),cos(t*28)*${Math.round(outH * 0.035)}*(1-t/${dIn}),0)'[${outP}]`
+            );
+            pad = outP;
+          } else if (aIn === 'flash_in') {
+            const outP = nextPad('in');
+            graphLines.push(
+              `[${pad}]eq=brightness='if(lt(t,${dIn}),0.72*(1-t/${dIn})*(1-t/${dIn}),0)':eval=frame[${outP}]`
+            );
+            pad = outP;
+          } else if (aIn === 'blur_in') {
+            const outP = nextPad('in');
+            const midT = (dIn * 0.55).toFixed(2);
+            graphLines.push(
+              `[${pad}]gblur=sigma=8:enable='lt(t,${midT})',gblur=sigma=3:enable='between(t,${midT},${dIn})',fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+            );
+            pad = outP;
+          } else if (aIn === 'glitch_in') {
+            const outP = nextPad('in');
+            graphLines.push(
+              `[${pad}]rgbashift=rh=9:bh=-9:enable='lt(t,${dIn})',eq=contrast=1.24:enable='lt(t,${dIn})',fade=t=in:st=0:d=${(dIn * 0.38).toFixed(2)}[${outP}]`
+            );
+            pad = outP;
+          }
+        }
+
+        // 2. COMBO Animation
+        if (aCombo !== 'none') {
+          const k = Math.max(0.2, Math.min(1, (anim.animComboIntensity ?? 75) / 100));
+          const outP = nextPad('cmb');
+          if (aCombo === 'pendulum') {
+            const sw = makeEven(Math.round(outW * (1.08 + 0.04 * k)));
+            const sh = makeEven(Math.round(outH * (1.08 + 0.04 * k)));
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},rotate='sin(t*6.6)*${(0.15 * k).toFixed(3)}':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'bounce') {
+            const sw = makeEven(Math.round(outW * (1.08 + 0.05 * k)));
+            const sh = makeEven(Math.round(outH * (1.08 + 0.05 * k)));
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},crop=${outW}:${outH}:(iw-ow)/2:'(ih-oh)/2+abs(sin(t*8.1))*${Math.round(outH * 0.035 * k)}'[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'zoom_bounce') {
+            graphLines.push(
+              `[${pad}]scale=w='trunc(${outW}*(1.0+${(0.16 * k).toFixed(3)}*pow(abs(sin(t*6.9)),3))/2)*2':h='trunc(${outH}*(1.0+${(0.16 * k).toFixed(3)}*pow(abs(sin(t*6.9)),3))/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'pulse_beat') {
+            graphLines.push(
+              `[${pad}]scale=w='trunc(${outW}*(1.0+${(0.13 * k).toFixed(3)}*pow(max(0,sin(t*9.4)),4))/2)*2':h='trunc(${outH}*(1.0+${(0.13 * k).toFixed(3)}*pow(max(0,sin(t*9.4)),4))/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,eq=brightness='${(0.18 * k).toFixed(3)}*pow(max(0,sin(t*9.4)),4)':eval=frame[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'wobble') {
+            const sw = makeEven(Math.round(outW * (1.12 + 0.04 * k)));
+            const sh = makeEven(Math.round(outH * (1.12 + 0.04 * k)));
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},rotate='sin(t*5.3)*${(0.06 * k).toFixed(3)}':fillcolor=black,crop=${outW}:${outH}:'(iw-ow)/2+sin(t*7.5)*${Math.round(outW * 0.024 * k)}':'(ih-oh)/2+cos(t*6.0)*${Math.round(outH * 0.02 * k)}'[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'spin_pop') {
+            const dStr = safeDur.toFixed(2);
+            graphLines.push(
+              `[${pad}]scale=w='trunc(${outW}*(1.0+${(0.14 * k).toFixed(3)}*sin(min(1,t/${dStr})*PI))/2)*2':h='trunc(${outH}*(1.0+${(0.14 * k).toFixed(3)}*sin(min(1,t/${dStr})*PI))/2)*2':eval=frame,rotate='sin(min(1,t/${dStr})*2*PI)*${(0.18 * k).toFixed(3)}':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'cinematic_drift') {
+            const dStr = safeDur.toFixed(2);
+            graphLines.push(
+              `[${pad}]scale=w='trunc(${outW}*(1.04+${(0.16 * k).toFixed(3)}*min(1,t/${dStr}))/2)*2':h='trunc(${outH}*(1.04+${(0.16 * k).toFixed(3)}*min(1,t/${dStr}))/2)*2':eval=frame,crop=${outW}:${outH}:'(iw-ow)*min(1,t/${dStr})':(ih-oh)/2[${outP}]`
+            );
+            pad = outP;
+          }
+        }
+
+        // 3. OUT Animation
+        if (aOut !== 'none' && safeDur > 0.25) {
+          const dOut = Number(Math.max(0.15, Math.min(safeDur * 0.85, anim.animOutDurationSec || 0.6)).toFixed(2));
+          const outSt = Number(Math.max(0, safeDur - dOut).toFixed(2));
+          if (aOut === 'fade_out') {
+            const outP = nextPad('out');
+            graphLines.push(`[${pad}]fade=t=out:st=${outSt}:d=${dOut}[${outP}]`);
+            pad = outP;
+          } else if (aOut === 'zoom_in_out') {
+            const outP = nextPad('out');
+            graphLines.push(
+              `[${pad}]scale=w='trunc(${outW}*(1.0+0.52*max(0,(t-${outSt})/${dOut}))/2)*2':h='trunc(${outH}*(1.0+0.52*max(0,(t-${outSt})/${dOut}))/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
+          } else if (aOut === 'zoom_out_out') {
+            const bgP = nextPad('outbg');
+            const fgP = nextPad('outfg');
+            const outP = nextPad('out');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*max(0.35,1.0-0.62*max(0,(t-${outSt})/${dOut}))/2)*2)':h='max(16,trunc(${outH}*max(0.35,1.0-0.62*max(0,(t-${outSt})/${dOut}))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`);
+            pad = outP;
+          } else if (
+            aOut === 'slide_left_out' ||
+            aOut === 'slide_right_out' ||
+            aOut === 'slide_up_out' ||
+            aOut === 'slide_down_out'
+          ) {
+            const bgP = nextPad('outbg');
+            const outP = nextPad('out');
+            const xExpr =
+              aOut === 'slide_left_out'
+                ? `if(gt(t,${outSt}),-${outW}*((t-${outSt})/${dOut})*((t-${outSt})/${dOut}),0)`
+                : aOut === 'slide_right_out'
+                  ? `if(gt(t,${outSt}),${outW}*((t-${outSt})/${dOut})*((t-${outSt})/${dOut}),0)`
+                  : '0';
+            const yExpr =
+              aOut === 'slide_up_out'
+                ? `if(gt(t,${outSt}),-${outH}*((t-${outSt})/${dOut})*((t-${outSt})/${dOut}),0)`
+                : aOut === 'slide_down_out'
+                  ? `if(gt(t,${outSt}),${outH}*((t-${outSt})/${dOut})*((t-${outSt})/${dOut}),0)`
+                  : '0';
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(`[${bgP}][${pad}]overlay=x='${xExpr}':y='${yExpr}':shortest=1[${outP}]`);
+            pad = outP;
+          } else if (aOut === 'spin_out') {
+            const outP = nextPad('out');
+            graphLines.push(
+              `[${pad}]rotate='if(gt(t,${outSt}),2.44*((t-${outSt})/${dOut})*((t-${outSt})/${dOut}),0)':fillcolor=black,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
+          } else if (aOut === 'blur_out') {
+            const outP = nextPad('out');
+            const midT = (outSt + dOut * 0.5).toFixed(2);
+            graphLines.push(
+              `[${pad}]gblur=sigma=3:enable='between(t,${outSt},${midT})',gblur=sigma=8:enable='gt(t,${midT})',fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
+          } else if (aOut === 'flash_out') {
+            const outP = nextPad('out');
+            const fadeSt = (outSt + dOut * 0.45).toFixed(2);
+            const fadeD = (dOut * 0.55).toFixed(2);
+            graphLines.push(
+              `[${pad}]eq=brightness='if(gt(t,${outSt}),0.78*((t-${outSt})/${dOut})*((t-${outSt})/${dOut}),0)':eval=frame,fade=t=out:st=${fadeSt}:d=${fadeD}[${outP}]`
+            );
+            pad = outP;
+          }
+        }
+
+        return pad;
       };
 
       // Build complete video filter graph outputting labeled [vout]
@@ -1386,7 +1652,8 @@ async function runLocalFfmpegToolInternal(
         clipKeyframes?: ParsedClipKeyframe[],
         forceFps?: number,
         skipChromaKey = false,
-        clipSpeedRamp: VideoSpeedRampPreset = 'none'
+        clipSpeedRamp: VideoSpeedRampPreset = 'none',
+        clipAnim?: ClipAnimExportSpec
       ): {complex: string; outPad: string} => {
         const effSpeed = clipSpeedOverride ?? speed;
         const effFadeIn = clipFadeInOverride ?? videoFadeSec;
@@ -1608,7 +1875,37 @@ async function runLocalFfmpegToolInternal(
           }
           post.push('scale=trunc(iw/2)*2:trunc(ih/2)*2');
 
-          if (mode === 'boomerang') {
+          const hasClipAnim = Boolean(
+            clipAnim &&
+              ((clipAnim.animIn && clipAnim.animIn !== 'none') ||
+                (clipAnim.animOut && clipAnim.animOut !== 'none') ||
+                (clipAnim.animCombo && clipAnim.animCombo !== 'none'))
+          );
+
+          if (hasClipAnim) {
+            lines.push(`[${curPad}]${post.join(',')}[vpreanim]`);
+            const animatedPad = appendClipAnimationPasses(lines, 'vpreanim', clipAnim, effDur);
+            if (mode === 'boomerang') {
+              lines.push(`[${animatedPad}]split[bf][br]`);
+              lines.push('[br]reverse[brv]');
+              if (forGif) {
+                lines.push(
+                  '[bf][brv]concat=n=2:v=1:a=0,split[ga][gb];[ga]palettegen[gp];[gb][gp]paletteuse[vout]'
+                );
+              } else {
+                lines.push('[bf][brv]concat=n=2:v=1:a=0[vout]');
+              }
+              curPad = 'vout';
+            } else if (forGif) {
+              lines.push(
+                `[${animatedPad}]split[ga][gb];[ga]palettegen[gp];[gb][gp]paletteuse[vout]`
+              );
+              curPad = 'vout';
+            } else {
+              lines.push(`[${animatedPad}]scale=trunc(iw/2)*2:trunc(ih/2)*2[vout]`);
+              curPad = 'vout';
+            }
+          } else if (mode === 'boomerang') {
             lines.push(`[${curPad}]${post.join(',')},split[bf][br]`);
             lines.push('[br]reverse[brv]');
             if (forGif) {
@@ -2394,6 +2691,12 @@ async function runLocalFfmpegToolInternal(
         fadeOutSec: number;
         transitionIn: string;
         transitionDurationSec: number;
+        animIn?: string;
+        animInDurationSec?: number;
+        animOut?: string;
+        animOutDurationSec?: number;
+        animCombo?: string;
+        animComboIntensity?: number;
         keyframes: ParsedClipKeyframe[];
       }
 
@@ -2478,6 +2781,18 @@ async function runLocalFfmpegToolInternal(
                   fadeOutSec: Math.max(0, Number(c.fadeOutSec) || 0),
                   transitionIn: String(c.transitionIn || 'none'),
                   transitionDurationSec: Math.max(0, Number(c.transitionDurationSec) || 0.4),
+                  animIn: typeof c.animIn === 'string' ? c.animIn : 'none',
+                  animInDurationSec: Number.isFinite(Number(c.animInDurationSec))
+                    ? Number(c.animInDurationSec)
+                    : 0.6,
+                  animOut: typeof c.animOut === 'string' ? c.animOut : 'none',
+                  animOutDurationSec: Number.isFinite(Number(c.animOutDurationSec))
+                    ? Number(c.animOutDurationSec)
+                    : 0.6,
+                  animCombo: typeof c.animCombo === 'string' ? c.animCombo : 'none',
+                  animComboIntensity: Number.isFinite(Number(c.animComboIntensity))
+                    ? Number(c.animComboIntensity)
+                    : 75,
                   keyframes,
                 };
               })
@@ -2804,7 +3119,15 @@ async function runLocalFfmpegToolInternal(
               seg.keyframes,
               effFps,
               hasV2Overlays,
-              seg.isFreezeFrame ? 'none' : seg.speedRamp
+              seg.isFreezeFrame ? 'none' : seg.speedRamp,
+              {
+                animIn: seg.animIn,
+                animInDurationSec: seg.animInDurationSec,
+                animOut: seg.animOut,
+                animOutDurationSec: seg.animOutDurationSec,
+                animCombo: seg.animCombo,
+                animComboIntensity: seg.animComboIntensity,
+              }
             );
             const complex = seg.isFreezeFrame
               ? `${baseComplex};[${baseOutPad}]trim=duration=0.1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${segTimelineDur.toFixed(3)},trim=duration=${segTimelineDur.toFixed(3)},fps=${effFps}[vfrz]`
@@ -3158,7 +3481,18 @@ async function runLocalFfmpegToolInternal(
               primaryClipMeta?.keyframes,
               undefined,
               false,
-              singleClipSpeedRamp
+              singleClipSpeedRamp,
+              {
+                animIn: primaryClipMeta?.animIn ?? options.animIn,
+                animInDurationSec:
+                  primaryClipMeta?.animInDurationSec ?? Number(options.animInDurationSec || 0.6),
+                animOut: primaryClipMeta?.animOut ?? options.animOut,
+                animOutDurationSec:
+                  primaryClipMeta?.animOutDurationSec ?? Number(options.animOutDurationSec || 0.6),
+                animCombo: primaryClipMeta?.animCombo ?? options.animCombo,
+                animComboIntensity:
+                  primaryClipMeta?.animComboIntensity ?? Number(options.animComboIntensity || 75),
+              }
             );
             const segAf = keepAudio
               ? buildAudioChain(
@@ -3222,7 +3556,18 @@ async function runLocalFfmpegToolInternal(
               primaryClipMeta?.keyframes,
               undefined,
               false,
-              singleClipSpeedRamp
+              singleClipSpeedRamp,
+              {
+                animIn: primaryClipMeta?.animIn ?? options.animIn,
+                animInDurationSec:
+                  primaryClipMeta?.animInDurationSec ?? Number(options.animInDurationSec || 0.6),
+                animOut: primaryClipMeta?.animOut ?? options.animOut,
+                animOutDurationSec:
+                  primaryClipMeta?.animOutDurationSec ?? Number(options.animOutDurationSec || 0.6),
+                animCombo: primaryClipMeta?.animCombo ?? options.animCombo,
+                animComboIntensity:
+                  primaryClipMeta?.animComboIntensity ?? Number(options.animComboIntensity || 75),
+              }
             );
             const afList = keepAudio
               ? buildAudioChain(

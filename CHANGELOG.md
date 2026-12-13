@@ -1,5 +1,15 @@
 # Sürüm Geçmişi
 
+## [1.3.73] — Beta
+- **Video Düzenleyici Klip Animasyonları (`İç / Dış / Karma`) & 18 Kategorili Video Efekti (`ClipAnimationFxPanel.tsx`, `previewEngine.ts`, `PreviewMonitor.tsx`, `videoTimelineEngine.ts`, `ffmpegOps.ts`, `VideoEditor.tsx`):**
+  - `Hız/FX` sekmesi **Animasyon · Efektler · Hız & Akış** alt sekmelerine ayrıldı; tüm hız, ramp, ters çevirme, bumerang, döngü, kare dondurma, anahtar kare ve chroma key kontrolleri korunurken klip bazlı **İç** (12 model), **Dış** (10 model) ve **Karma** (7 model) animasyonları süre/yoğunluk kaydırıcıları ve tek dokunuş **Önizle** düğmesiyle eklendi.
+  - Video Efektleri galerisine **4K HDR**, **Flaş Strobe**, **Işık Sızıntısı**, **Radyal Odak**, **Gotik Koyu** ve **Eski Görüntü** olmak üzere 6 yeni efekt ve 6 kategori filtresi (`Tümü / Trend / Işık / Retro / Arıza / Sinema`) eklendi; hem canlı 60fps önizlemede hem tek/çoklu klip FFmpeg dışa aktarımında birebir çalışır.
+- **İnce Tutulabilir Klip Kenar Tutamaçları & Kaydırma Çakışması Düzeltmesi (`MultiTrackTimeline.tsx`, `VideoEditor.tsx`):**
+  - Klip kenarlarındaki kalın pembe büyüteç blokları kaldırılıp yalnızca seçili klipte görünen ince beyaz dikey tutamaç çubuklarına (Kenar Kırp açıkken turuncu) geçildi; metin, ses ve filigran kenar tutamaçları da aynı sade tasarıma uyarlandı.
+  - Dokunmatik cihazlarda klip gövdelerindeki `touch-none` engeli kaldırılarak yatay/dikey zaman çizelgesi kaydırması serbest bırakıldı; klip taşıma `240 ms` basılı tutma ile başlatılır ve `scrollPanGuardRef` kaydırma bitiminde yanlış klip seçilmesini engeller.
+- **İsteğe Bağlı Android Alt Sistem Çubuğu Gizleme Ayarı (`SettingsProTab.tsx`, `models.ts`, `AdminPanel.tsx`, `ToolFlow.tsx`, `VideoEditor.tsx`):**
+  - Video Düzenleyici açıldığında Android alt sistem gezinme çubuğu artık varsayılan olarak görünür kalır (`videoEditorHideNavBar: false`); tam ekran gizlemek isteyenler için **Ayarlar → Stüdyo → Video Düzenleyici → Alt Sistem Çubuğunu Gizle** anahtarı eklendi ve çizgisiz alt araç çubuğu korundu.
+
 ## [1.3.71] — Beta
 - **Video Düzenleyici Alt Araç Çubuğu & Tam Ekran Alt Çizgi Düzeltmesi (`VideoEditor.tsx`, `ArmadilloReelDock.tsx`, `StudioDock.tsx`, `scripts/prepare-android.mjs`):**
   - Video Düzenleyici açıkken Android alt gezinme/hareket çubuğu (`SystemBarType.NavigationBar`) `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` kipiyle otomatik gizlenip çıkışta geri yükleniyor; böylece alttaki gri çizgi ve gereksiz alt boşluk kalktı.

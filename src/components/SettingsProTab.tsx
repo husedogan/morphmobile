@@ -1370,6 +1370,43 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               })}
             </div>
           </div>
+
+          {/* Immersive Bottom Navigation Bar Toggle (Default OFF: system bar visible) */}
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-3">
+            <div className="min-w-0 flex-1">
+              <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                {isTr ? 'Alt Sistem Çubuğunu Gizle' : 'Hide Bottom System Bar'}
+              </p>
+              <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
+                {isTr
+                  ? 'Video düzenleyici açıkken Android alt gezinme çizgisini gizler; kapalıyken varsayılan olarak görünür kalır.'
+                  : 'Hides the Android bottom gesture bar while Video Editor is open; stays visible by default when off.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(prefs.videoEditorHideNavBar)}
+              aria-label={isTr ? 'Alt Sistem Çubuğunu Gizle' : 'Hide Bottom System Bar'}
+              onClick={() =>
+                onChangePrefs((prev) => ({
+                  ...prev,
+                  videoEditorHideNavBar: !prev.videoEditorHideNavBar,
+                }))
+              }
+              className={`relative flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
+                prefs.videoEditorHideNavBar
+                  ? 'border-[var(--accent)] bg-[var(--accent)]'
+                  : 'border-[var(--line)] bg-[var(--surface)]'
+              }`}
+            >
+              <span
+                className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                  prefs.videoEditorHideNavBar ? 'translate-x-[22px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </button>
+          </div>
         </div>
       </SettingsAccordionCard>
 

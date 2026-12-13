@@ -330,6 +330,7 @@ function validateImportedPrefsPatch(raw: unknown): Partial<Prefs> | null {
     'expArmadilloReel',
     'expArmadilloHideOnFullPreview',
     'expArmadilloHideOnPlay',
+    'videoEditorHideNavBar',
     'expVideoMobileGridInHeader',
     'expVideoMobileMuteInTransport',
     'expTimelineAudioLayoutEnabled',

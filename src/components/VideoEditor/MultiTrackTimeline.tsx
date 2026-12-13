@@ -786,6 +786,16 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   );
   const [, setFilmstripRevision] = useState<number>(0);
   const [scrubPopupPos, setScrubPopupPos] = useState<{x: number; y: number} | null>(null);
+  const scrollPanGuardRef = useRef({
+    downX: 0,
+    downY: 0,
+    startScrollLeft: 0,
+    startScrollTop: 0,
+    moved: false,
+    lastPanEndMs: 0,
+  });
+  const isRecentScrollPan = () =>
+    scrollPanGuardRef.current.moved || Date.now() - scrollPanGuardRef.current.lastPanEndMs < 260;
 
   const beginPlayheadScrubWithPopup = (e: React.PointerEvent) => {
     setScrubPopupPos({x: e.clientX, y: e.clientY});
@@ -1185,6 +1195,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 onPointerDown={(e) => onStartTimelineDrag(e, 'move-text', tItem.id)}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (isRecentScrollPan()) return;
                   onSelectTextClip(tItem.id, false);
                 }}
                 onKeyDown={(e) => {
@@ -1199,26 +1210,31 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
                 }}
                 className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md text-left text-[10px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                  freeTimelineMode ? 'touch-none' : 'touch-pan-x touch-pan-y'
+                } ${
                   isSelected
-                    ? 'z-20 cursor-grab touch-none bg-[#38BDF8] text-[#07131C] shadow-[0_0_12px_rgba(56,189,248,0.4)] ring-2 ring-white/85 active:cursor-grabbing'
-                    : 'z-10 cursor-grab bg-[#112A3A] text-[#BAE6FD] ring-1 ring-[#38BDF8]/40 hover:bg-[#17384D]'
+                    ? 'z-20 cursor-grab bg-[#38BDF8] text-[#07131C] shadow-[0_0_12px_rgba(56,189,248,0.4)] ring-[1.5px] ring-inset ring-white active:cursor-grabbing'
+                    : 'z-10 cursor-grab bg-[#112A3A] text-[#BAE6FD] ring-1 ring-inset ring-[#38BDF8]/40 hover:bg-[#17384D]'
                 }`}
               >
-                {/* Left Trim Handle */}
-                <div
-                  onPointerDown={(e) => onStartTimelineDrag(e, 'trim-text-left', tItem.id)}
-                  className={`absolute inset-y-0 left-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-2 after:inset-y-0 after:content-[''] ${
-                    isSelected ? 'bg-white text-[#07131C]' : 'bg-black/30 text-[#BAE6FD]'
-                  }`}
-                >
-                  <ChevronLeft className="h-2.5 w-2.5 stroke-[3]" />
-                </div>
+                {/* Left Slim CapCut Edge Handle (Selected Only) */}
+                {isSelected && (
+                  <div
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onStartTimelineDrag(e, 'trim-text-left', tItem.id);
+                    }}
+                    className="absolute inset-y-0 left-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center rounded-l-md bg-[#F8FAFC] after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-['']"
+                  >
+                    <span className="h-3.5 w-[2px] rounded-full bg-[#09090B]/80" />
+                  </div>
+                )}
 
                 {/* Inner-Left Type Badge Icon + Text Content */}
                 <div
-                  className={`pointer-events-none flex min-w-0 flex-1 items-center gap-1 overflow-hidden pl-5 ${
-                    isSelected && widthPct >= 20 ? 'pr-10' : 'pr-5'
-                  }`}
+                  className={`pointer-events-none flex min-w-0 flex-1 items-center gap-1 overflow-hidden ${
+                    isSelected ? 'pl-3.5' : 'pl-1.5'
+                  } ${isSelected && widthPct >= 20 ? 'pr-9' : isSelected ? 'pr-3.5' : 'pr-1.5'}`}
                 >
                   <span
                     className={`flex h-4 w-4 shrink-0 items-center justify-center rounded ${
@@ -1246,21 +1262,24 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     }}
                     title={tr('Metin İşlemleri', 'Text Actions')}
                     aria-label={tr('Metin İşlemleri', 'Text Actions')}
-                    className="absolute right-4.5 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-[#07131C]/80 text-[#38BDF8] hover:bg-[#07131C] after:absolute after:-inset-2 after:content-['']"
+                    className="absolute right-3.5 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-[#07131C]/80 text-[#38BDF8] hover:bg-[#07131C] after:absolute after:-inset-2 after:content-['']"
                   >
                     <MoreHorizontal className="h-2.5 w-2.5" />
                   </button>
                 )}
 
-                {/* Right Trim Handle */}
-                <div
-                  onPointerDown={(e) => onStartTimelineDrag(e, 'trim-text-right', tItem.id)}
-                  className={`absolute inset-y-0 right-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center after:absolute after:-inset-x-2 after:inset-y-0 after:content-[''] ${
-                    isSelected ? 'bg-white text-[#07131C]' : 'bg-black/30 text-[#BAE6FD]'
-                  }`}
-                >
-                  <ChevronRight className="h-2.5 w-2.5 stroke-[3]" />
-                </div>
+                {/* Right Slim CapCut Edge Handle (Selected Only) */}
+                {isSelected && (
+                  <div
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onStartTimelineDrag(e, 'trim-text-right', tItem.id);
+                    }}
+                    className="absolute inset-y-0 right-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center rounded-r-md bg-[#F8FAFC] after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-['']"
+                  >
+                    <span className="h-3.5 w-[2px] rounded-full bg-[#09090B]/80" />
+                  </div>
+                )}
               </div>
 
               {/* Cut-Seam Transition Button between touching text clips or when transition is active */}
@@ -1315,19 +1334,18 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         (aItem.transitionIn && aItem.transitionIn !== 'none') || aItem.fadeInSec > 0.05
       );
 
+      const touchModeClass = freeTimelineMode ? 'touch-none' : 'touch-pan-x touch-pan-y';
       const themeClasses = isSelected
         ? isDetachedVideoAudio
-          ? 'z-20 cursor-grab touch-none bg-[#12382D] text-[#A7F3D0] ring-2 ring-inset ring-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing'
-          : 'z-20 cursor-grab touch-none bg-[#2D2A5E] text-white ring-2 ring-inset ring-[#818CF8] shadow-[0_0_12px_rgba(129,140,248,0.35)] active:cursor-grabbing'
+          ? `z-20 cursor-grab ${touchModeClass} bg-[#12382D] text-[#A7F3D0] ring-[1.5px] ring-inset ring-white/95 shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing`
+          : `z-20 cursor-grab ${touchModeClass} bg-[#2D2A5E] text-white ring-[1.5px] ring-inset ring-white/95 shadow-[0_0_12px_rgba(129,140,248,0.35)] active:cursor-grabbing`
         : isDetachedVideoAudio
-          ? 'z-10 cursor-grab bg-[#0E2922] text-[#A7F3D0] ring-1 ring-inset ring-[#34D399]/40 hover:ring-[#34D399]'
-          : 'z-10 cursor-grab bg-[#1E1C3F] text-[#C7D2FE] ring-1 ring-inset ring-[#818CF8]/40 hover:ring-[#818CF8]';
+          ? `z-10 cursor-grab ${touchModeClass} bg-[#0E2922] text-[#A7F3D0] ring-1 ring-inset ring-[#34D399]/40 hover:ring-[#34D399]`
+          : `z-10 cursor-grab ${touchModeClass} bg-[#1E1C3F] text-[#C7D2FE] ring-1 ring-inset ring-[#818CF8]/40 hover:ring-[#818CF8]`;
 
-      const handleColor = isSelected
-        ? isDetachedVideoAudio
-          ? 'bg-[#34D399] text-black'
-          : 'bg-[#818CF8] text-black'
-        : 'bg-black/35 text-white/75';
+      const handleColor = sideHandleTrimMode
+        ? 'bg-[#FB923C]'
+        : 'bg-[#F8FAFC]';
 
       const waveSlice = isDetachedVideoAudio
         ? getClipWaveformSlice(aItem.sourceStart, aItem.sourceEnd)
@@ -1337,9 +1355,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       const rightEndPct = Math.min(100, clampedLeftPct + clampedWidthPct);
       const renderedAudioWidthPx = (clampedWidthPct / 100) * Math.max(1, trackWidthPx);
       const isNarrowAudio = renderedAudioWidthPx < 104;
-      const showAudioTrimHandles =
-        renderedAudioWidthPx >= 48 && (isSelected || renderedAudioWidthPx >= 72);
-      const audioHandleWidthPx = isNarrowAudio ? 6 : 14;
+      const showAudioTrimHandles = isSelected && renderedAudioWidthPx >= 28;
+      const audioHandleWidthPx = Math.min(10, Math.max(6, Math.round(renderedAudioWidthPx / 4)));
       const showReattachBtn = Boolean(
         isDetachedVideoAudio && isSelected && onReattachDetachedAudio
       );
@@ -1355,6 +1372,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             onPointerDown={(e) => onStartTimelineDrag(e, 'move-audio', aItem.id)}
             onClick={(e) => {
               e.stopPropagation();
+              if (isRecentScrollPan()) return;
               onSelectAudioClip(aItem.id);
             }}
             onKeyDown={(e) => {
@@ -1383,7 +1401,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               />
             )}
 
-            {/* Left Trim Handle — narrow-clip guard keeps card body draggable */}
+            {/* Left Slim CapCut Edge Handle (Selected Only) */}
             {showAudioTrimHandles && (
               <div
                 onPointerDown={(e) => {
@@ -1391,16 +1409,16 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   onStartTimelineDrag(e, 'trim-audio-left', aItem.id);
                 }}
                 style={{width: `${audioHandleWidthPx}px`}}
-                className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${isNarrowAudio ? 'after:inset-x-0' : 'after:-inset-x-2'} ${handleColor}`}
+                className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center rounded-l-md after:absolute after:inset-y-0 after:content-[''] ${isNarrowAudio ? 'after:inset-x-0' : 'after:-inset-x-1.5'} ${handleColor}`}
               >
-                <ChevronLeft className="h-2.5 w-2.5 stroke-[3]" />
+                <span className="h-3.5 w-[2px] rounded-full bg-[#09090B]/80" />
               </div>
             )}
 
             {/* Inner-Left Audio Icon + Label */}
             <div
-              className={`pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1 overflow-hidden ${isNarrowAudio ? 'pl-3' : 'pl-5'} ${
-                isSelected && widthPct >= 20 ? 'pr-10' : isNarrowAudio ? 'pr-3' : 'pr-5'
+              className={`pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1 overflow-hidden ${showAudioTrimHandles ? 'pl-3.5' : 'pl-2'} ${
+                isSelected && widthPct >= 20 ? 'pr-9' : showAudioTrimHandles ? 'pr-3.5' : 'pr-2'
               }`}
             >
               <span
@@ -1439,13 +1457,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 }}
                 title={tr('Ses İşlemleri', 'Audio Actions')}
                 aria-label={tr('Ses İşlemleri', 'Audio Actions')}
-                className="absolute right-4.5 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/75 text-[#34D399] hover:bg-black after:absolute after:-inset-2 after:content-['']"
+                className="absolute right-3.5 top-1/2 z-25 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-black/75 text-[#34D399] hover:bg-black after:absolute after:-inset-2 after:content-['']"
               >
                 <MoreHorizontal className="h-2.5 w-2.5" />
               </button>
             )}
 
-            {/* Right Trim Handle — narrow-clip guard keeps card body draggable */}
+            {/* Right Slim CapCut Edge Handle (Selected Only) */}
             {showAudioTrimHandles && (
               <div
                 onPointerDown={(e) => {
@@ -1453,9 +1471,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                   onStartTimelineDrag(e, 'trim-audio-right', aItem.id);
                 }}
                 style={{width: `${audioHandleWidthPx}px`}}
-                className={`absolute inset-y-0 right-0 z-20 flex cursor-ew-resize touch-none items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${isNarrowAudio ? 'after:inset-x-0' : 'after:-inset-x-2'} ${handleColor}`}
+                className={`absolute inset-y-0 right-0 z-20 flex cursor-ew-resize touch-none items-center justify-center rounded-r-md after:absolute after:inset-y-0 after:content-[''] ${isNarrowAudio ? 'after:inset-x-0' : 'after:-inset-x-1.5'} ${handleColor}`}
               >
-                <ChevronRight className="h-2.5 w-2.5 stroke-[3]" />
+                <span className="h-3.5 w-[2px] rounded-full bg-[#09090B]/80" />
               </div>
             )}
           </div>
@@ -2479,6 +2497,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
+            if (isRecentScrollPan()) return;
             if (isAudSel) {
               onOpenItemPopup('audio', origVirtualId);
             } else {
@@ -2658,6 +2677,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           onPointerDown={(e) => onStartTimelineDrag(e, 'move-audio', origVirtualId)}
           onClick={(e) => {
             e.stopPropagation();
+            if (isRecentScrollPan()) return;
             onSelectAudioClip(origVirtualId);
           }}
           onKeyDown={(e) => {
@@ -2672,12 +2692,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             width: `${clampedWidthPct}%`,
           }}
           className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+            freeTimelineMode ? 'touch-none' : 'touch-pan-x touch-pan-y'
+          } ${
             isA2PlusRow
               ? isSelected
-                ? 'z-20 cursor-grab touch-none bg-[#123047] ring-2 ring-inset ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.35)] active:cursor-grabbing'
+                ? 'z-20 cursor-grab bg-[#123047] ring-2 ring-inset ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.35)] active:cursor-grabbing'
                 : 'z-10 cursor-grab bg-[#0E2030] ring-1 ring-inset ring-[#38BDF8]/45 hover:ring-[#38BDF8]/80'
               : isSelected
-                ? 'z-20 cursor-grab touch-none bg-[#10362B] ring-2 ring-inset ring-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing'
+                ? 'z-20 cursor-grab bg-[#10362B] ring-2 ring-inset ring-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing'
                 : 'z-10 cursor-grab bg-[#0F241F] ring-1 ring-inset ring-[#34D399]/40 hover:ring-[#34D399]/75'
           }`}
         >
@@ -3086,6 +3108,46 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
+        onPointerDownCapture={(e) => {
+          const el = timelineScrollRef.current;
+          scrollPanGuardRef.current.downX = e.clientX;
+          scrollPanGuardRef.current.downY = e.clientY;
+          scrollPanGuardRef.current.startScrollLeft = el?.scrollLeft ?? 0;
+          scrollPanGuardRef.current.startScrollTop = el?.scrollTop ?? 0;
+          scrollPanGuardRef.current.moved = false;
+        }}
+        onPointerMoveCapture={(e) => {
+          const g = scrollPanGuardRef.current;
+          const el = timelineScrollRef.current;
+          if (
+            Math.hypot(e.clientX - g.downX, e.clientY - g.downY) > 8 ||
+            (el &&
+              (Math.abs(el.scrollLeft - g.startScrollLeft) > 4 ||
+                Math.abs(el.scrollTop - g.startScrollTop) > 4))
+          ) {
+            g.moved = true;
+            g.lastPanEndMs = Date.now();
+          }
+        }}
+        onPointerUpCapture={() => {
+          const g = scrollPanGuardRef.current;
+          if (g.moved) {
+            g.lastPanEndMs = Date.now();
+            window.setTimeout(() => {
+              scrollPanGuardRef.current.moved = false;
+            }, 0);
+          }
+        }}
+        onPointerCancelCapture={() => {
+          const g = scrollPanGuardRef.current;
+          if (g.moved) {
+            g.lastPanEndMs = Date.now();
+            g.moved = false;
+          }
+        }}
+        onScroll={() => {
+          scrollPanGuardRef.current.lastPanEndMs = Date.now();
+        }}
         className={`no-scrollbar relative min-h-0 flex-1 overflow-auto bg-[#09090B] ${
           isCompactLandscape && landscapeTimelineState === 'collapsed'
             ? 'hidden'
@@ -3224,6 +3286,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     onPointerDown={(e) => onStartTimelineDrag(e, 'move-video', clip.id)}
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (isRecentScrollPan()) return;
                       onSelectClip(clip.id);
                     }}
                     onKeyDown={(e) => {
@@ -3241,21 +3304,25 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         : `${v1LaneHeightPx}px`,
                     }}
                     className={`absolute top-0 flex flex-col focus-visible:outline-none ${
+                      freeTimelineMode ? 'touch-none' : 'touch-pan-x touch-pan-y'
+                    } ${
                       isBondedAudSel
                         ? 'z-25 cursor-grab'
                         : isSelected
-                          ? 'z-20 cursor-grab touch-none active:cursor-grabbing'
+                          ? 'z-20 cursor-grab active:cursor-grabbing'
                           : 'z-10 cursor-grab'
                     }`}
                   >
-                    {/* Top Video Frame Section (Clean self-contained ring & handles — zero step onto audio dock) */}
+                    {/* Top Video Frame Section (Clean CapCut-style white/amber frame & slim grabbable edge bars on selected clip only) */}
                     <div
                       style={{height: `${v1LaneHeightPx}px`}}
                       className={`relative w-full shrink-0 overflow-hidden bg-[#0C0C0E] ${
                         hasBondedAudio ? 'rounded-t-md' : 'rounded-md'
                       } ${
                         isSelected
-                          ? 'ring-[1.5px] ring-inset ring-[#F43F5E]'
+                          ? sideHandleTrimMode
+                            ? 'ring-[2px] ring-inset ring-[#FB923C]'
+                            : 'ring-[2px] ring-inset ring-[#F8FAFC]'
                           : isSecondarySource
                             ? 'ring-1 ring-inset ring-[#34D399]/50 hover:ring-[#34D399]'
                             : 'ring-1 ring-inset ring-white/[0.14] hover:ring-white/35'
@@ -3271,7 +3338,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       )}
 
                       {/* Inner-Left Video Badge Icon + Clip Name + Duration */}
-                      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-1 overflow-hidden bg-gradient-to-b from-black/82 via-black/35 to-transparent py-0.5 pl-5.5 pr-5.5 text-[9px] font-bold text-white/95">
+                      <div
+                        className={`pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-1 overflow-hidden bg-gradient-to-b from-black/82 via-black/35 to-transparent py-0.5 text-[9px] font-bold text-white/95 ${
+                          isSelected ? 'pl-4 pr-4' : 'pl-2 pr-2'
+                        }`}
+                      >
                         <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
                           <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded bg-[#F43F5E]/25 text-[#FB7185]">
                             <Film className="h-2.5 w-2.5" />
@@ -3288,6 +3359,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           )}
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
+                          {Boolean(
+                            (clip.animIn && clip.animIn !== 'none') ||
+                              (clip.animOut && clip.animOut !== 'none') ||
+                              (clip.animCombo && clip.animCombo !== 'none')
+                          ) && (
+                            <Sparkles className="h-2.5 w-2.5 text-[#38BDF8] drop-shadow-[0_0_4px_rgba(56,189,248,0.8)]" />
+                          )}
                           {clip.speed !== 1 && (
                             <span className="font-mono-num text-[#FB7185]">{clip.speed}×</span>
                           )}
@@ -3306,7 +3384,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           }}
                           title={tr('Klip İşlemleri', 'Clip Actions')}
                           aria-label={tr('Klip İşlemleri', 'Clip Actions')}
-                          className="absolute bottom-1 right-6 z-25 flex h-4 w-5 items-center justify-center rounded bg-black/80 text-[#FB7185] ring-1 ring-[#F43F5E]/55 hover:bg-black after:absolute after:-inset-2 after:content-['']"
+                          className="absolute bottom-1 right-4 z-25 flex h-4 w-5 items-center justify-center rounded bg-black/80 text-[#FB7185] ring-1 ring-[#F43F5E]/55 hover:bg-black after:absolute after:-inset-2 after:content-['']"
                         >
                           <MoreHorizontal className="h-3 w-3" />
                         </button>
@@ -3314,7 +3392,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
                       {/* Keyframe Diamond Markers (◆) */}
                       {clip.keyframes.length > 0 && (
-                        <div className="pointer-events-none absolute inset-x-5 bottom-1 z-20 h-2.5">
+                        <div className="pointer-events-none absolute inset-x-4 bottom-1 z-20 h-2.5">
                           {clip.keyframes.map((kf) => {
                             const kfPct = Math.min(
                               96,
@@ -3331,65 +3409,63 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         </div>
                       )}
 
-                      {/* Wide Tactile Left Side Handle */}
-                      <div
-                        onPointerDown={(e) => onStartTimelineDrag(e, 'trim-left', clip.id)}
-                        title={
-                          sideHandleTrimMode
-                            ? tr('Sol kenarı kırp', 'Trim left edge')
-                            : tr(
-                                'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
-                                'Drag to zoom timeline (Cut → Edge Trim to trim)'
-                              )
-                        }
-                        style={{
-                          width: `min(20px, max(4px, ${renderedWidthPx / 2}px))`,
-                          minWidth: 0,
-                        }}
-                        className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden transition-colors after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-2'} ${
-                          isSelected
-                            ? sideHandleTrimMode
-                              ? 'bg-[#FB923C] text-black'
-                              : 'bg-[#F43F5E] text-white'
-                            : 'bg-white/15 text-white/75 hover:bg-white/30'
-                        }`}
-                      >
-                        {sideHandleTrimMode ? (
-                          <ChevronLeft className="h-3.5 w-3.5 shrink-0 stroke-[3]" />
-                        ) : (
-                          <ZoomIn className="h-3 w-3 shrink-0 opacity-90" />
-                        )}
-                      </div>
+                      {/* CapCut-Style Slim Left Grabbable Edge Bar (Selected Clip Only) */}
+                      {isSelected && (
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            onStartTimelineDrag(e, 'trim-left', clip.id);
+                          }}
+                          title={
+                            sideHandleTrimMode
+                              ? tr('Sol kenarı kırp', 'Trim left edge')
+                              : tr(
+                                  'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
+                                  'Drag to zoom timeline (Cut → Edge Trim to trim)'
+                                )
+                          }
+                          style={{
+                            width: `min(11px, max(6px, ${renderedWidthPx / 4}px))`,
+                            minWidth: 0,
+                          }}
+                          className={`absolute inset-y-0 left-0 z-25 flex cursor-ew-resize touch-none items-center justify-center transition-colors after:absolute after:inset-y-0 after:content-[''] ${
+                            renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-1.5'
+                          } ${hasBondedAudio ? 'rounded-tl-md' : 'rounded-l-md'} ${
+                            sideHandleTrimMode ? 'bg-[#FB923C]' : 'bg-[#F8FAFC]'
+                          }`}
+                        >
+                          <span className="h-4 w-[2px] rounded-full bg-[#09090B]/80" />
+                        </div>
+                      )}
 
-                      {/* Wide Tactile Right Side Handle */}
-                      <div
-                        onPointerDown={(e) => onStartTimelineDrag(e, 'trim-right', clip.id)}
-                        title={
-                          sideHandleTrimMode
-                            ? tr('Sağ kenarı kırp', 'Trim right edge')
-                            : tr(
-                                'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
-                                'Drag to zoom timeline (Cut → Edge Trim to trim)'
-                              )
-                        }
-                        style={{
-                          width: `min(20px, max(4px, ${renderedWidthPx / 2}px))`,
-                          minWidth: 0,
-                        }}
-                        className={`absolute inset-y-0 right-0 z-30 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden transition-colors after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-2'} ${
-                          isSelected
-                            ? sideHandleTrimMode
-                              ? 'bg-[#FB923C] text-black'
-                              : 'bg-[#F43F5E] text-white'
-                            : 'bg-white/15 text-white/75 hover:bg-white/30'
-                        }`}
-                      >
-                        {sideHandleTrimMode ? (
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0 stroke-[3]" />
-                        ) : (
-                          <ZoomIn className="h-3 w-3 shrink-0 opacity-90" />
-                        )}
-                      </div>
+                      {/* CapCut-Style Slim Right Grabbable Edge Bar (Selected Clip Only) */}
+                      {isSelected && (
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            onStartTimelineDrag(e, 'trim-right', clip.id);
+                          }}
+                          title={
+                            sideHandleTrimMode
+                              ? tr('Sağ kenarı kırp', 'Trim right edge')
+                              : tr(
+                                  'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
+                                  'Drag to zoom timeline (Cut → Edge Trim to trim)'
+                                )
+                          }
+                          style={{
+                            width: `min(11px, max(6px, ${renderedWidthPx / 4}px))`,
+                            minWidth: 0,
+                          }}
+                          className={`absolute inset-y-0 right-0 z-30 flex cursor-ew-resize touch-none items-center justify-center transition-colors after:absolute after:inset-y-0 after:content-[''] ${
+                            renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-1.5'
+                          } ${hasBondedAudio ? 'rounded-tr-md' : 'rounded-r-md'} ${
+                            sideHandleTrimMode ? 'bg-[#FB923C]' : 'bg-[#F8FAFC]'
+                          }`}
+                        >
+                          <span className="h-4 w-[2px] rounded-full bg-[#09090B]/80" />
+                        </div>
+                      )}
                     </div>
 
                     {/* Flush Bonded Audio Dock directly underneath the video frame (zero overlap) */}
@@ -3605,6 +3681,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         onPointerDown={(e) => onStartTimelineDrag(e, 'move-video', clip.id)}
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (isRecentScrollPan()) return;
                           onSelectClip(clip.id);
                         }}
                         onKeyDown={(e) => {
@@ -3622,10 +3699,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                             : `${pipLaneHeightPx}px`,
                         }}
                         className={`absolute top-0 flex flex-col focus-visible:outline-none ${
+                          freeTimelineMode ? 'touch-none' : 'touch-pan-x touch-pan-y'
+                        } ${
                           isBondedAudSel
                             ? 'z-25 cursor-grab'
                             : isSelected
-                              ? 'z-20 cursor-grab touch-none active:cursor-grabbing'
+                              ? 'z-20 cursor-grab active:cursor-grabbing'
                               : 'z-10 cursor-grab'
                         }`}
                       >
@@ -3634,12 +3713,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           className={`relative w-full shrink-0 overflow-hidden ${
                             hasBondedAudio ? 'rounded-t-md' : 'rounded-md'
                           } ${isPip ? 'bg-[#2B1B46]' : 'bg-[#17171E]'} ${
-                            isPip
-                              ? isSelected
-                                ? 'ring-2 ring-inset ring-[#C084FC] shadow-[0_0_12px_rgba(192,132,252,0.4)]'
-                                : 'ring-1 ring-inset ring-[#A855F7]/50 hover:ring-[#C084FC]'
-                              : isSelected
-                                ? 'ring-2 ring-inset ring-[#FB7185] shadow-[0_0_12px_rgba(244,63,94,0.35)]'
+                            isSelected
+                              ? sideHandleTrimMode
+                                ? 'ring-[2px] ring-inset ring-[#FB923C]'
+                                : isPip
+                                  ? 'ring-[2px] ring-inset ring-[#E9D5FF] shadow-[0_0_12px_rgba(192,132,252,0.4)]'
+                                  : 'ring-[2px] ring-inset ring-[#F8FAFC]'
+                              : isPip
+                                ? 'ring-1 ring-inset ring-[#A855F7]/50 hover:ring-[#C084FC]'
                                 : 'ring-1 ring-inset ring-white/25 hover:ring-[#FB7185]/70'
                           }`}
                         >
@@ -3653,8 +3734,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                               (getClipMediaId(clip) === PRIMARY_MEDIA_ID ? thumbnails[0] : undefined)
                           )}
                           <div
-                            className={`pointer-events-none absolute inset-0 flex items-center gap-1 overflow-hidden pl-5 text-[9px] font-bold ${
-                              isSelected && widthPct >= 20 ? 'pr-10' : 'pr-5'
+                            className={`pointer-events-none absolute inset-0 flex items-center gap-1 overflow-hidden text-[9px] font-bold ${
+                              isSelected ? 'pl-4' : 'pl-2'
+                            } ${
+                              isSelected && widthPct >= 20 ? 'pr-9' : isSelected ? 'pr-4' : 'pr-2'
                             } ${
                               isPip
                                 ? 'bg-gradient-to-r from-[#3B0764]/85 via-[#3B0764]/40 to-transparent text-purple-100'
@@ -3675,6 +3758,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                               )}
                             </span>
                             <span className="truncate">{clip.label}</span>
+                            {Boolean(
+                              (clip.animIn && clip.animIn !== 'none') ||
+                                (clip.animOut && clip.animOut !== 'none') ||
+                                (clip.animCombo && clip.animCombo !== 'none')
+                            ) && (
+                              <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#38BDF8]" />
+                            )}
                             {widthPct >= 24 && (
                               <span
                                 className={`font-mono-num ml-auto shrink-0 text-[8px] ${
@@ -3695,65 +3785,67 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                               }}
                               title={tr('Klip İşlemleri', 'Clip Actions')}
                               aria-label={tr('Klip İşlemleri', 'Clip Actions')}
-                              className="absolute right-5 top-1/2 z-30 flex h-4.5 w-4.5 -translate-y-1/2 items-center justify-center rounded bg-black/75 text-white ring-1 ring-white/25 hover:bg-[#F43F5E] after:absolute after:-inset-2 after:content-['']"
+                              className="absolute right-4 top-1/2 z-30 flex h-4.5 w-4.5 -translate-y-1/2 items-center justify-center rounded bg-black/75 text-white ring-1 ring-white/25 hover:bg-[#F43F5E] after:absolute after:-inset-2 after:content-['']"
                             >
                               <MoreHorizontal className="h-3 w-3" />
                             </button>
                           )}
-                          <div
-                            onPointerDown={(e) => onStartTimelineDrag(e, 'trim-left', clip.id)}
-                            title={
-                              sideHandleTrimMode
-                                ? tr('Sol kenarı kırp', 'Trim left edge')
-                                : tr(
-                                    'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
-                                    'Drag to zoom timeline (Cut → Edge Trim to trim)'
-                                  )
-                            }
-                            style={{width: `min(18px, max(4px, ${renderedWidthPx / 2}px))`}}
-                            className={`absolute inset-y-0 left-0 z-20 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-2'} ${
-                              isPip
-                                ? isSelected
-                                  ? 'bg-[#C084FC] text-black'
-                                  : 'bg-[#A855F7]/45 text-white'
-                                : isSelected
-                                  ? 'bg-[#FB7185] text-black'
-                                  : 'bg-white/20 text-white'
-                            }`}
-                          >
-                            {sideHandleTrimMode ? (
-                              <ChevronLeft className="h-3 w-3 shrink-0 stroke-[3]" />
-                            ) : (
-                              <ZoomIn className="h-2.5 w-2.5 shrink-0 opacity-90" />
-                            )}
-                          </div>
-                          <div
-                            onPointerDown={(e) => onStartTimelineDrag(e, 'trim-right', clip.id)}
-                            title={
-                              sideHandleTrimMode
-                                ? tr('Sağ kenarı kırp', 'Trim right edge')
-                                : tr(
-                                    'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
-                                    'Drag to zoom timeline (Cut → Edge Trim to trim)'
-                                  )
-                            }
-                            style={{width: `min(18px, max(4px, ${renderedWidthPx / 2}px))`}}
-                            className={`absolute inset-y-0 right-0 z-30 flex cursor-ew-resize touch-none items-center justify-center overflow-hidden after:absolute after:inset-y-0 after:content-[''] ${renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-2'} ${
-                              isPip
-                                ? isSelected
-                                  ? 'bg-[#C084FC] text-black'
-                                  : 'bg-[#A855F7]/45 text-white'
-                                : isSelected
-                                  ? 'bg-[#FB7185] text-black'
-                                  : 'bg-white/20 text-white'
-                            }`}
-                          >
-                            {sideHandleTrimMode ? (
-                              <ChevronRight className="h-3 w-3 shrink-0 stroke-[3]" />
-                            ) : (
-                              <ZoomIn className="h-2.5 w-2.5 shrink-0 opacity-90" />
-                            )}
-                          </div>
+                          {isSelected && (
+                            <div
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                onStartTimelineDrag(e, 'trim-left', clip.id);
+                              }}
+                              title={
+                                sideHandleTrimMode
+                                  ? tr('Sol kenarı kırp', 'Trim left edge')
+                                  : tr(
+                                      'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
+                                      'Drag to zoom timeline (Cut → Edge Trim to trim)'
+                                    )
+                              }
+                              style={{width: `min(11px, max(6px, ${renderedWidthPx / 4}px))`}}
+                              className={`absolute inset-y-0 left-0 z-25 flex cursor-ew-resize touch-none items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${
+                                renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-1.5'
+                              } ${hasBondedAudio ? 'rounded-tl-md' : 'rounded-l-md'} ${
+                                sideHandleTrimMode
+                                  ? 'bg-[#FB923C]'
+                                  : isPip
+                                    ? 'bg-[#E9D5FF]'
+                                    : 'bg-[#F8FAFC]'
+                              }`}
+                            >
+                              <span className="h-3.5 w-[2px] rounded-full bg-[#09090B]/80" />
+                            </div>
+                          )}
+                          {isSelected && (
+                            <div
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                onStartTimelineDrag(e, 'trim-right', clip.id);
+                              }}
+                              title={
+                                sideHandleTrimMode
+                                  ? tr('Sağ kenarı kırp', 'Trim right edge')
+                                  : tr(
+                                      'Zaman çizelgesini yakınlaştır (Kırpma için Kes → Kenar Kırp)',
+                                      'Drag to zoom timeline (Cut → Edge Trim to trim)'
+                                    )
+                              }
+                              style={{width: `min(11px, max(6px, ${renderedWidthPx / 4}px))`}}
+                              className={`absolute inset-y-0 right-0 z-30 flex cursor-ew-resize touch-none items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${
+                                renderedWidthPx < 44 ? 'after:inset-x-0' : 'after:-inset-x-1.5'
+                              } ${hasBondedAudio ? 'rounded-tr-md' : 'rounded-r-md'} ${
+                                sideHandleTrimMode
+                                  ? 'bg-[#FB923C]'
+                                  : isPip
+                                    ? 'bg-[#E9D5FF]'
+                                    : 'bg-[#F8FAFC]'
+                              }`}
+                            >
+                              <span className="h-3.5 w-[2px] rounded-full bg-[#09090B]/80" />
+                            </div>
+                          )}
                         </div>
 
                         {/* Flush Bonded Audio Dock directly underneath V2..V5 video frame */}
@@ -3910,6 +4002,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     onPointerDown={(e) => onStartTimelineDrag(e, 'move-watermark')}
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (isRecentScrollPan()) return;
                       onSelectWatermark();
                     }}
                     onKeyDown={(e) => {
@@ -3924,18 +4017,29 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                       width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
                     }}
                     className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md text-[10px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                      freeTimelineMode ? 'touch-none' : 'touch-pan-x touch-pan-y'
+                    } ${
                       isSelected
-                        ? 'z-20 cursor-grab touch-none bg-[#F97316]/35 text-[#FFEDD5] ring-2 ring-[#FB923C] active:cursor-grabbing'
-                        : 'cursor-grab bg-[#F97316]/22 text-[#FED7AA] ring-1 ring-[#F97316]/45 hover:bg-[#F97316]/32'
+                        ? 'z-20 cursor-grab bg-[#F97316]/35 text-[#FFEDD5] ring-[1.5px] ring-inset ring-white/95 active:cursor-grabbing'
+                        : 'cursor-grab bg-[#F97316]/22 text-[#FED7AA] ring-1 ring-inset ring-[#F97316]/45 hover:bg-[#F97316]/32'
                     }`}
                   >
+                    {isSelected && (
+                      <div
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          onStartTimelineDrag(e, 'trim-watermark-left');
+                        }}
+                        className="absolute inset-y-0 left-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center rounded-l-md bg-[#F8FAFC] after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-['']"
+                      >
+                        <span className="h-3.5 w-[2px] rounded-full bg-[#09090B]/80" />
+                      </div>
+                    )}
                     <div
-                      onPointerDown={(e) => onStartTimelineDrag(e, 'trim-watermark-left')}
-                      className="absolute inset-y-0 left-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center bg-[#FB923C]/55 text-white hover:bg-[#F97316] after:absolute after:-inset-x-2 after:inset-y-0 after:content-['']"
+                      className={`pointer-events-none flex min-w-0 flex-1 items-center gap-1 ${
+                        isSelected ? 'pl-3.5 pr-3.5' : 'pl-2 pr-2'
+                      }`}
                     >
-                      <ChevronLeft className="h-2.5 w-2.5 stroke-[3]" />
-                    </div>
-                    <div className="pointer-events-none flex min-w-0 flex-1 items-center gap-1 pl-5 pr-5">
                       <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-[#F97316]/25 text-[#FB923C]">
                         <Stamp className="h-2.5 w-2.5" />
                       </span>
@@ -3945,12 +4049,17 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           : watermark.text || '@morph'}
                       </span>
                     </div>
-                    <div
-                      onPointerDown={(e) => onStartTimelineDrag(e, 'trim-watermark-right')}
-                      className="absolute inset-y-0 right-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center bg-[#FB923C]/55 text-white hover:bg-[#F97316] after:absolute after:-inset-x-2 after:inset-y-0 after:content-['']"
-                    >
-                      <ChevronRight className="h-2.5 w-2.5 stroke-[3]" />
-                    </div>
+                    {isSelected && (
+                      <div
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          onStartTimelineDrag(e, 'trim-watermark-right');
+                        }}
+                        className="absolute inset-y-0 right-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center rounded-r-md bg-[#F8FAFC] after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-['']"
+                      >
+                        <span className="h-3.5 w-[2px] rounded-full bg-[#09090B]/80" />
+                      </div>
+                    )}
                   </div>
                 );
               })()}

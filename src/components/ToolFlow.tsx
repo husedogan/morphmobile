@@ -1120,6 +1120,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           expAltLauncherShowDesc={prefs?.expAltLauncherShowDesc !== false}
           expAltLauncherTextSize={prefs?.expAltLauncherTextSize ?? 'md'}
           videoEditorSizing={prefs?.videoEditorSizing}
+          hideSystemNavBar={Boolean(prefs?.videoEditorHideNavBar)}
           onChangeVideoEditorSizing={
             onChangePrefs
               ? (patch) =>
