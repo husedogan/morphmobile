@@ -1,11 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.3.69] — Beta
+- **Uygulama Geneli Harf Altı (Descender) Kırpılma Düzeltmesi (`StudioDock.tsx`, `ArmadilloReelDock.tsx`, `MultiTrackTimeline.tsx`, `StudioHeader.tsx`, `PreviewMonitor.tsx`, `WheelMenu.tsx`, `MorphTabBar.tsx`, `ExperimentalToolLauncher.tsx`, `JobOverlay.tsx`, `ToolFlow.tsx`, `SettingsScreen.tsx`, `WheelCustomizeModal.tsx`, `MainWheelCustomizeModal.tsx`):**
+  - Video Düzenleyici alt çubuğu (`Klip`, `Filigran`) ve döner sinema tekerleğinde `p, g, y, ç, ş, ğ` harflerinin alt kısmını kesen `truncate + leading-none` birleşimleri `leading-[1.3] py-[1px]` ile düzeltildi.
+  - Hızlı Çark dilim etiketleri, sekme çubuğu (`MorphTabBar`), zaman çizelgesi araç tepsisi, proje başlığı, işlem kartları (`JobOverlay`), kademeli başlatıcı (`ExperimentalToolLauncher`) ve kompakt araç kartlarındaki benzer sıkışık satır yükseklikleri uygulama genelinde temizlendi.
+
 ## [1.3.67] — Beta
-- **Uygulama İçi Native APK Güncelleyici (`MorphEnginesPlugin.java`, `githubUpdater.ts`):**
-  - `MorphEnginesPlugin.java` `downloadAndInstallApk` içindeki ters URL yönlendirmesi (`husedogan/morph/` → `husedogan/morphmobile/`) düzeltilip `husedogan/morphmobile/` → `husedogan/morph/` yapıldı; böylece Private repodan HTTP 404 alıp harici tarayıcıya düşme hatası tamamen giderildi.
-  - Native Android güncelleme indirme hatasında `<a href>` ile tarayıcıya atlama kaldırıldı; uygulama içi hata mesajı ve tekrar deneme akışı eklendi.
-- **Public Vitrin Logo Senkronu (`.github/workflows/build-apk.yml`):**
-  - `Sync public showcase docs to husedogan/morph` adımına `public/morph-icon-1024.png` kopyalaması eklendi.
+- **Uygulama İçi Güncelleyici & Public Release Koruması (`MorphEnginesPlugin.java`, `githubUpdater.ts`, `build-apk.yml`):**
+  - `MorphEnginesPlugin.java` içinde `downloadAndInstallApk` bağlantıları `github.com/husedogan/morphmobile/` yerine public `github.com/husedogan/morph/` reposuna yönlendirildi.
+  - `githubUpdater.ts` içine `isValidApkBlob` (`≥ 1 MB` + `PK\x03\x04` ZIP/APK başlığı) doğrulaması, `/api/download-stream` için `text/html` / `application/json` reddi ve native Android'de harici tarayıcıya düşmeden uygulama içi `phase: 'error'` dönüşü eklendi.
 
 ## [1.3.65] — Beta
 - **Video Düzenleyici Filigran Konumlandırma & Boyutlandırma (`PreviewMonitor.tsx`, `VideoEditor.tsx`, `WatermarkPanel.tsx`):**

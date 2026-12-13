@@ -6,7 +6,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.67--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.69--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,10 +46,10 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.67` (Beta) Yenilikleri
+## `v1.3.69` (Beta) Yenilikleri
 
-- **Uygulama İçi Native APK Güncelleyici Düzeltmesi (`husedogan/morph`):** `MorphEnginesPlugin.java` içindeki `downloadAndInstallApk` metodunun public `husedogan/morph` adresini gizli `husedogan/morphmobile` reposuna çevirerek HTTP 404 üretip tarayıcıyı açması düzeltildi; Android artık güncellemeleri doğrudan `husedogan/morph/releases` üzerinden uygulama içi canlı `%` ilerlemeyle indirip yerel kurulum ekranını açıyor (hata durumunda da tarayıcıya atmıyor).
-- **Public Vitrin Logo Senkronu:** `build-apk.yml` içine `public/morph-icon-1024.png` kopyalaması eklenerek `husedogan/morph` README başlığındaki logonun kırık görünmesi giderildi.
+- **Uygulama Geneli Harf Altı Kırpılma Düzeltmesi (Video Düzenleyici, Hızlı Çark, Sekmeler & İşlem Kartları):** Video Düzenleyici alt çubuğundaki **Klip** ve **Filigran** başta olmak üzere `p, g, y, ç, ş, ğ` harflerinin alt uzantılarını kesen `leading-none` / sıkı `truncate` sınıfları `StudioDock`, `ArmadilloReelDock`, `MultiTrackTimeline`, `StudioHeader`, `PreviewMonitor`, `WheelMenu`, `MorphTabBar`, `ExperimentalToolLauncher`, `JobOverlay`, `ToolFlow`, `SettingsScreen` ve Çark özelleştirme modallarında giderildi.
+- **Uygulama İçi Güncelleyici Güvenliği (`v1.3.67` Koruması):** `MorphEnginesPlugin.java` içinde `husedogan/morphmobile` → public `husedogan/morph` yönlendirmesi, `githubUpdater.ts` içinde `isValidApkBlob` (`≥ 1 MB` + `PK\x03\x04` doğrulaması), HTML/JSON akış reddi ve Android'de tarayıcıya düşmeden uygulama içi `phase: 'error'` hata bildirimi korundu.
 
 ## Geliştirme Komutları
 

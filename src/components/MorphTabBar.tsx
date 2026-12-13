@@ -274,7 +274,7 @@ export function MorphTabBar<T extends string = string>({
                 transition: alwaysShowLabels ? 'none' : timing.labelTransition,
               }}
             >
-              <span className="min-w-0 overflow-hidden whitespace-nowrap break-normal [word-break:normal] [overflow-wrap:normal] [hyphens:none]">
+              <span className="min-w-0 overflow-hidden py-[1px] leading-snug whitespace-nowrap break-normal [word-break:normal] [overflow-wrap:normal] [hyphens:none]">
                 {item.label}
               </span>
             </span>

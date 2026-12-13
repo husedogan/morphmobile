@@ -1924,7 +1924,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         }`}
                       >
                         <Icon className={`h-3 w-3 ${meta.active ? '' : meta.accentClass}`} />
-                        <span className="w-full truncate text-[8.5px] font-bold leading-tight">
+                        <span className="w-full truncate py-[1px] text-[8.5px] font-bold leading-[1.3]">
                           {tr(meta.shortTr, meta.shortEn)}
                         </span>
                       </button>
@@ -2070,7 +2070,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                         }`}
                       >
                         <TimelineAudioLayoutIcon mode={opt.id} className="h-3.5 w-5 shrink-0" />
-                        <span className="w-full truncate break-normal text-[8.5px] font-bold leading-tight">
+                        <span className="w-full truncate break-normal py-[1px] text-[8.5px] font-bold leading-[1.3]">
                           {isTr ? opt.shortTr : opt.shortEn}
                         </span>
                       </button>
@@ -2144,7 +2144,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                           color={isSel ? '#6EE7B7' : '#34D399'}
                           className="h-3 w-full"
                         />
-                        <span className="w-full truncate break-normal text-[8.5px] font-bold leading-tight">
+                        <span className="w-full truncate break-normal py-[1px] text-[8.5px] font-bold leading-[1.3]">
                           {isTr ? opt.shortTr : opt.shortEn}
                         </span>
                       </button>

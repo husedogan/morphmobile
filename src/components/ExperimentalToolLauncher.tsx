@@ -314,7 +314,7 @@ export const LauncherLabel: React.FC<LauncherLabelProps> = ({
             : undefined
         }
       >
-        <span className={`whitespace-normal break-normal leading-[1.18] ${clampClass}`}>
+        <span className={`whitespace-normal break-normal py-[1px] leading-snug ${clampClass}`}>
           {text}
         </span>
       </span>
@@ -324,7 +324,7 @@ export const LauncherLabel: React.FC<LauncherLabelProps> = ({
   if (mode === 'compact') {
     return (
       <span
-        className={`block truncate whitespace-nowrap leading-tight ${align === 'center' ? 'text-center' : 'text-left'} ${className}`}
+        className={`block truncate whitespace-nowrap py-[1px] leading-snug ${align === 'center' ? 'text-center' : 'text-left'} ${className}`}
       >
         {text}
       </span>
@@ -334,7 +334,7 @@ export const LauncherLabel: React.FC<LauncherLabelProps> = ({
   // Default: 'wrap' — clean word-boundary wrapping (never breaks words mid-syllable) with proper line-clamp
   return (
     <span
-      className={`${clampClass ? clampClass : 'block'} whitespace-normal break-normal leading-[1.2] ${align === 'center' ? 'text-center' : 'text-left'} ${className}`}
+      className={`${clampClass ? clampClass : 'block'} whitespace-normal break-normal py-[1px] leading-snug ${align === 'center' ? 'text-center' : 'text-left'} ${className}`}
     >
       {text}
     </span>

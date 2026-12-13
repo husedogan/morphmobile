@@ -145,10 +145,10 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
         </StudioTooltipBtn>
 
         <div className="min-w-0 flex-1 overflow-hidden">
-          <h1 className="truncate text-[12.5px] font-bold leading-tight tracking-tight text-white sm:text-[13px]">
+          <h1 className="truncate py-[1px] text-[12.5px] font-bold leading-snug tracking-tight text-white sm:text-[13px]">
             {projectName}
           </h1>
-          <div className="font-mono-num flex items-center gap-1 overflow-hidden text-[10.5px] font-medium leading-tight text-white/65">
+          <div className="font-mono-num flex items-center gap-1 overflow-hidden text-[10.5px] font-medium leading-snug text-white/65">
             <span className="truncate">
               {resTag}
               <span className="hidden min-[340px]:inline"> · {fps} FPS</span>

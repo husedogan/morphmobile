@@ -851,11 +851,11 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
         : 'h-[17px] w-[17px]';
     const labelTextClass = geo.dualRing
       ? isInnerRing
-        ? 'text-[7.5px] sm:text-[8px] leading-[1.08] tracking-tight'
-        : 'text-[8.5px] sm:text-[9px] leading-[1.12] tracking-tight'
+        ? 'text-[7.5px] sm:text-[8px] leading-[1.24] tracking-tight py-[0.5px]'
+        : 'text-[8.5px] sm:text-[9px] leading-[1.26] tracking-tight py-[0.5px]'
       : rCount >= 7
-        ? 'text-[8.5px] leading-[1.12] tracking-tighter py-[0.5px]'
-        : 'text-[10px] leading-[1.16] py-[1px]';
+        ? 'text-[8.5px] leading-[1.26] tracking-tighter py-[1px]'
+        : 'text-[10px] leading-[1.28] py-[1px]';
 
     const ringBackdrop: React.ReactNode[] = [];
 

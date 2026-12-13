@@ -2022,7 +2022,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                       ? tr('Aşağı kaydırma açık', 'Downward drag unlocked')
                       : tr('Kilidi açmak için 0.5 saniye basılı tut', 'Hold 0.5s to unlock downward drag')
                   }
-                  className={`relative z-10 ml-0.5 inline-flex h-[28px] min-w-[32px] shrink-0 touch-none items-center justify-center gap-1 overflow-hidden rounded-lg border px-2 text-[10px] font-extrabold leading-none transition-colors ${
+                  className={`relative z-10 ml-0.5 inline-flex h-[28px] min-w-[32px] shrink-0 touch-none items-center justify-center gap-1 overflow-hidden rounded-lg border px-2 text-[10px] font-extrabold leading-snug transition-colors ${
                     floorLockUnlocked
                       ? 'border-[#34D399]/65 bg-[#10B981]/24 text-[#6EE7B7] shadow-[0_0_10px_rgba(16,185,129,0.35)]'
                       : isHoldingFloorLock

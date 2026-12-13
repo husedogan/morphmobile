@@ -1229,7 +1229,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   text={fileName}
                   lang={lang}
                   as="h3"
-                  className="mt-0.5 truncate text-base font-extrabold leading-tight"
+                  className="mt-0.5 truncate py-[1px] text-base font-extrabold leading-snug"
                 />
                 <p className="mt-1 truncate text-xs text-[var(--muted)]">
                   {sizeLabel ? `${sizeLabel} · ${subText}` : subText}
@@ -1286,7 +1286,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               <AlertTriangle className="h-4 w-4" />
             </span>
             <div className="min-w-0 flex-1 text-left">
-              <span className="block truncate text-[11px] font-extrabold leading-tight text-[var(--ink)]">
+              <span className="block truncate py-[1px] text-[11px] font-extrabold leading-snug text-[var(--ink)]">
                 {lang === 'tr' ? 'İndirme Başarısız' : 'Download Failed'}
               </span>
               <span className="mt-0.5 block truncate text-[9.5px] font-semibold text-amber-700 dark:text-amber-300">
@@ -1335,7 +1335,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   text={linkFailedNotice.title}
                   lang={lang}
                   as="h3"
-                  className="mt-0.5 truncate text-base font-extrabold leading-tight"
+                  className="mt-0.5 truncate py-[1px] text-base font-extrabold leading-snug"
                 />
                 <p className="mt-1.5 line-clamp-3 break-words text-xs leading-relaxed text-[var(--muted)]">
                   {linkFailedNotice.message}
@@ -1387,7 +1387,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             <Square className="h-3.5 w-3.5" />
           </span>
           <div className="min-w-0 flex-1 text-left">
-            <span className="block truncate text-[11px] font-extrabold leading-tight text-[var(--ink)]">
+            <span className="block truncate py-[1px] text-[11px] font-extrabold leading-snug text-[var(--ink)]">
               {lang === 'tr' ? 'İptal Edildi' : 'Cancelled'}
             </span>
             <span className="block truncate text-[9.5px] font-medium text-[var(--muted)]">
@@ -1615,10 +1615,10 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
         {/* Center action, subtitle & honest bar */}
         <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-center text-left">
-          <span className="truncate text-[11px] font-extrabold leading-tight tracking-tight text-[var(--ink)]">
+          <span className="truncate py-[1px] text-[11px] font-extrabold leading-snug tracking-tight text-[var(--ink)]">
             {capsuleAction}
           </span>
-          <span className="font-mono-num mt-[1px] truncate text-[9.5px] font-semibold leading-tight text-[var(--muted)]">
+          <span className="font-mono-num mt-[1px] truncate py-[1px] text-[9.5px] font-semibold leading-snug text-[var(--muted)]">
             {capsuleSubtitle}
           </span>
           <div className="mt-1 h-[3.5px] w-full overflow-hidden rounded-full bg-[var(--line)]/55">
@@ -1876,7 +1876,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               text={primaryTitle}
               lang={lang}
               as="h3"
-              className="mt-0.5 truncate text-base font-extrabold leading-tight"
+              className="mt-0.5 truncate py-[1px] text-base font-extrabold leading-snug"
             />
             {effectiveDetailLevel === 'standard' ? (
               <p className="mt-1 truncate text-xs leading-snug text-[var(--muted)]">

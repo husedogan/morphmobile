@@ -664,7 +664,7 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
                 />
                 <span
                   style={{opacity: labelOpacity}}
-                  className="max-w-full truncate text-[9px] font-semibold leading-none tracking-tight"
+                  className="max-w-full truncate py-[1px] text-[9px] font-semibold leading-[1.3] tracking-tight"
                 >
                   {isTr ? tab.labelTr : tab.labelEn}
                 </span>
@@ -976,7 +976,7 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
                     style={{
                       color: isHover ? '#0A0A0D' : isCurrent ? slice.accent : 'rgba(255,255,255,0.88)',
                     }}
-                    className="py-[1px] text-[11px] font-extrabold leading-[1.2] tracking-tight"
+                    className="py-[1px] text-[11px] font-extrabold leading-[1.3] tracking-tight"
                   >
                     {isTr ? slice.labelTr : slice.labelEn}
                   </span>

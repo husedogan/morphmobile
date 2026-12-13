@@ -156,7 +156,7 @@ export const StudioDock: React.FC<StudioDockProps> = ({
               {!isCompactLandscape && (
                 <span
                   style={{fontSize: 'var(--ve-dock-font, 10px)'}}
-                  className="max-w-full truncate font-semibold leading-none tracking-tight"
+                  className="max-w-full truncate py-[1px] font-semibold leading-[1.3] tracking-tight"
                 >
                   {tab.label}
                 </span>

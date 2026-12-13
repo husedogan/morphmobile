@@ -3128,7 +3128,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 >
                                   {renderWheelMenuStylePreviewSvg(styleItem.id)}
                                 </svg>
-                                <span className="whitespace-nowrap break-normal text-[11px] font-semibold leading-none [hyphens:none]">
+                                <span className="whitespace-nowrap break-normal py-[1px] text-[11px] font-semibold leading-snug [hyphens:none]">
                                   {styleTitle}
                                 </span>
                               </button>
@@ -6239,7 +6239,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                       <TimelineAudioLayoutIcon mode={opt.id} className="h-4.5 w-6" />
                                     </span>
                                     <div className="mt-1.5 w-full min-w-0">
-                                      <span className="block truncate break-normal text-[11px] font-bold leading-tight">
+                                      <span className="block truncate break-normal py-[1px] text-[11px] font-bold leading-snug">
                                         {lang === 'tr' ? opt.labelTr : opt.labelEn}
                                       </span>
                                       <span
@@ -6296,7 +6296,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                       />
                                     </div>
                                     <div className="mt-1.5 w-full min-w-0">
-                                      <span className="block truncate break-normal text-[11px] font-bold leading-tight">
+                                      <span className="block truncate break-normal py-[1px] text-[11px] font-bold leading-snug">
                                         {lang === 'tr' ? opt.labelTr : opt.labelEn}
                                       </span>
                                       <span

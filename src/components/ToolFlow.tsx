@@ -1488,7 +1488,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent)]/12 text-[var(--accent)]">
                                 <Icon className="h-5 w-5" />
                               </div>
-                              <span className="line-clamp-2 text-[11px] font-bold leading-tight text-[var(--ink)]">
+                              <span className="line-clamp-2 pb-[1px] text-[11px] font-bold leading-snug text-[var(--ink)]">
                                 {t(tool.titleKey, lang)}
                               </span>
                             </button>
@@ -1551,7 +1551,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent)]/12 text-[var(--accent)]">
                                 <ToolIcon className="h-5 w-5" />
                               </div>
-                              <span className="line-clamp-2 text-[11px] font-bold leading-tight text-[var(--ink)]">
+                              <span className="line-clamp-2 pb-[1px] text-[11px] font-bold leading-snug text-[var(--ink)]">
                                 {compactTitle}
                               </span>
                             </button>

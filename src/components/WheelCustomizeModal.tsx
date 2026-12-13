@@ -431,7 +431,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                         >
                           {renderWheelMenuStylePreviewSvg(styleItem.id)}
                         </svg>
-                        <span className="whitespace-nowrap break-normal text-[11px] font-semibold leading-none [hyphens:none]">
+                        <span className="whitespace-nowrap break-normal py-[1px] text-[11px] font-semibold leading-snug [hyphens:none]">
                           {styleTitle}
                         </span>
                       </button>
