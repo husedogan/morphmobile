@@ -381,19 +381,37 @@ async function saveWebApkBlobToCache(fileName: string, blob: Blob): Promise<void
   }
 }
 
+const MIN_VALID_APK_BYTES = 1_000_000;
+
+async function isValidApkBlob(blob: Blob | null | undefined): Promise<boolean> {
+  if (!blob || blob.size < MIN_VALID_APK_BYTES) return false;
+  try {
+    const header = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+    return header.length === 4 && header[0] === 0x50 && header[1] === 0x4b && header[2] === 0x03 && header[3] === 0x04;
+  } catch {
+    return false;
+  }
+}
+
 async function loadWebApkBlobFromCache(fileName: string): Promise<Blob | null> {
   const mem = downloadedApkBlobs.get(fileName);
-  if (mem && mem.size > 0) return mem;
+  if (mem) {
+    if (await isValidApkBlob(mem)) return mem;
+    downloadedApkBlobs.delete(fileName);
+  }
   if (typeof caches === 'undefined') return null;
   try {
     const cache = await caches.open(WEB_APK_CACHE_NAME);
-    const res = await cache.match(`/__morph_cache__/morph-apk/${encodeURIComponent(fileName)}`);
+    const cacheUrl = `/__morph_cache__/morph-apk/${encodeURIComponent(fileName)}`;
+    const res = await cache.match(cacheUrl);
     if (!res) return null;
     const blob = await res.blob();
-    if (blob && blob.size > 0) {
+    if (await isValidApkBlob(blob)) {
       downloadedApkBlobs.set(fileName, blob);
       return blob;
     }
+    await cache.delete(cacheUrl).catch(() => {});
+    clearStoredApkMeta(fileName);
     return null;
   } catch {
     return null;
@@ -699,7 +717,9 @@ export async function downloadMorphApkInApp(
   try {
     const streamUrl = `/api/download-stream?url=${encodeURIComponent(apkUrl)}&mode=auto`;
     const res = await fetch(streamUrl);
-    if (res.ok && res.body) {
+    const respCt = (res.headers.get('content-type') || '').toLowerCase();
+    const isHtmlOrJson = respCt.includes('text/html') || respCt.includes('application/json') || respCt.includes('text/plain');
+    if (res.ok && res.body && !isHtmlOrJson) {
       const total =
         Number(res.headers.get('content-length') || res.headers.get('x-morph-expected-bytes') || 0) ||
         expectedSize;
@@ -733,6 +753,10 @@ export async function downloadMorphApkInApp(
       const blob = new Blob(chunks as BlobPart[], {
         type: 'application/vnd.android.package-archive',
       });
+
+      if (!(await isValidApkBlob(blob))) {
+        throw new Error('Invalid APK payload from stream endpoint');
+      }
 
       if (isNativeApp()) {
         onProgress?.({
