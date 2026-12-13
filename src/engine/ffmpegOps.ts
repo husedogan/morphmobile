@@ -10,6 +10,7 @@ import {
   VideoSpeedRampPreset,
   applyResolutionCap,
   getSpeedRampProfile,
+  resolveOutputDimensions,
 } from './videoTimelineEngine';
 
 let ffmpegInstance: FFmpeg | null = null;
@@ -1082,38 +1083,23 @@ async function runLocalFfmpegToolInternal(
       // Uses the shared geometry helper so preview and export can never drift apart.
       const rawW = info.width > 0 ? info.width : Number(options.videoW) || 1280;
       const rawH = info.height > 0 ? info.height : Number(options.videoH) || 720;
-      const rotated90 = rotateMode === '90' || rotateMode === '270';
-      const rotW = rotated90 ? rawH : rawW;
-      const rotH = rotated90 ? rawW : rawH;
       const targetRatio = ASPECT_RATIO_VALUES[cropAspect] ?? null;
 
-      let outW = hasCustomCropBox ? Math.round(rotW * cropW) : rotW;
-      let outH = hasCustomCropBox ? Math.round(rotH * cropH) : rotH;
-      if (targetRatio) {
-        if (fitMode === 'crop') {
-          // Match resolveOutputDimensions: trim the wider axis to targetRatio without upscaling.
-          const srcRatio = outW / Math.max(1, outH);
-          if (srcRatio > targetRatio) {
-            outW = Math.round(outH * targetRatio);
-          } else if (srcRatio < targetRatio) {
-            outH = Math.round(outW / targetRatio);
-          }
-        } else {
-          const shortSide = Math.min(rotW, rotH);
-          if (targetRatio < 1) {
-            outW = shortSide;
-            outH = Math.round(shortSide / targetRatio);
-          } else if (targetRatio > 1) {
-            outH = shortSide;
-            outW = Math.round(shortSide * targetRatio);
-          } else {
-            outW = shortSide;
-            outH = shortSide;
-          }
-        }
-      }
-      outW = makeEven(outW);
-      outH = makeEven(outH);
+      // Single source of truth: the same helper the preview uses for
+      // targetDimensions. The previous pad/blur branch derived the canvas
+      // from the UNCROPPED short side, so cropBox + aspect preset produced
+      // different export dimensions than preview (and stretched the
+      // text/mask/watermark PNGs, which are built at preview dimensions).
+      const resolvedDims = resolveOutputDimensions({
+        sourceWidth: rawW,
+        sourceHeight: rawH,
+        rotateDeg: Number(rotateMode) || 0,
+        cropBox: hasCustomCropBox ? {x: cropX, y: cropY, w: cropW, h: cropH} : null,
+        aspectRatio: cropAspect as Parameters<typeof resolveOutputDimensions>[0]['aspectRatio'],
+        maxShortEdge: 0,
+      });
+      let outW = resolvedDims.w;
+      let outH = resolvedDims.h;
 
       const resCap = EXPORT_RESOLUTION_SHORT_EDGE[resolution] ?? 0;
       if (resCap > 0) {
@@ -1207,11 +1193,13 @@ async function runLocalFfmpegToolInternal(
         posX: number;
         posY: number;
         rotation: number;
+        easing?: string;
       }
 
       const buildPiecewiseLerpExpr = (
         kfs: ParsedClipKeyframe[],
-        getter: (k: ParsedClipKeyframe) => number
+        getter: (k: ParsedClipKeyframe) => number,
+        timeVar = 't'
       ): string => {
         if (kfs.length === 0) return '0';
         if (kfs.length === 1) return getter(kfs[0]).toFixed(4);
@@ -1223,13 +1211,52 @@ async function runLocalFfmpegToolInternal(
           const va = getter(a);
           const vb = getter(b);
           const dt = Math.max(0.01, b.timeOffsetSec - a.timeOffsetSec);
+          // Mirror preview easing (keyframeEngine.applyEasing): the NEXT
+          // keyframe's easing wins, default easeInOut.
+          const frac = `min(1,max(0,(${timeVar}-${a.timeOffsetSec.toFixed(3)})/${dt.toFixed(3)}))`;
+          const easingMode = b.easing ?? a.easing ?? 'easeInOut';
+          const easedFrac =
+            easingMode === 'linear'
+              ? frac
+              : easingMode === 'easeIn'
+                ? `pow(${frac},3)`
+                : easingMode === 'easeOut'
+                  ? `(1-pow(1-${frac},3))`
+                  : `if(lt(${frac},0.5),4*pow(${frac},3),1-pow(-2*${frac}+2,3)/2)`;
           const segExpr =
             Math.abs(vb - va) < 0.0001
               ? va.toFixed(4)
-              : `(${va.toFixed(4)}+(${(vb - va).toFixed(4)})*min(1,max(0,(t-${a.timeOffsetSec.toFixed(3)})/${dt.toFixed(3)})))`;
-          expr = `if(lte(t,${b.timeOffsetSec.toFixed(3)}),${segExpr},${expr})`;
+              : `(${va.toFixed(4)}+(${(vb - va).toFixed(4)})*${easedFrac})`;
+          expr = `if(lte(${timeVar},${b.timeOffsetSec.toFixed(3)}),${segExpr},${expr})`;
         }
-        return `if(lte(t,${sorted[0].timeOffsetSec.toFixed(3)}),${getter(sorted[0]).toFixed(4)},${expr})`;
+        return `if(lte(${timeVar},${sorted[0].timeOffsetSec.toFixed(3)}),${getter(sorted[0]).toFixed(4)},${expr})`;
+      };
+
+      // Maps the export graph's segment-local SOURCE time `t` to TIMELINE-local
+      // seconds (the domain keyframe offsets live in). Keyframe filters run
+      // BEFORE the speed setpts pass, so without this mapping a keyframe at
+      // timeline 1s on a 2x clip fired at source 1s (timeline 0.5s) in export.
+      const buildSourceToTimelineExpr = (
+        sourceDurSec: number,
+        baseSpeed: number,
+        ramp: VideoSpeedRampPreset,
+        reversed: boolean
+      ): string => {
+        const srcDur = Math.max(0.05, sourceDurSec);
+        const base = Math.min(4, Math.max(0.25, Number(baseSpeed) || 1));
+        const forwardTl = (v: string): string => {
+          if (!ramp || ramp === 'none') return `(${v}/${base.toFixed(4)})`;
+          const {s1, s2, s3} = getSpeedRampProfile(ramp, base);
+          const third = srcDur / 3;
+          const t1 = third / s1;
+          const t2 = t1 + third / s2;
+          return `if(lte(${v},${third.toFixed(4)}),(${v}/${s1.toFixed(4)}),if(lte(${v},${(2 * third).toFixed(4)}),${t1.toFixed(4)}+(${v}-${third.toFixed(4)})/${s2.toFixed(4)},${t2.toFixed(4)}+(${v}-${(2 * third).toFixed(4)})/${s3.toFixed(4)}))`;
+        };
+        if (!reversed) return forwardTl('t');
+        const totalTl =
+          srcDur /
+          (ramp && ramp !== 'none' ? getSpeedRampProfile(ramp, base).avgSpeed : base);
+        return `(${totalTl.toFixed(4)}-${forwardTl(`(${srcDur.toFixed(4)}-t)`)})`;
       };
 
       const buildColorGradeFilters = (): string[] => {
@@ -1403,6 +1430,46 @@ async function runLocalFfmpegToolInternal(
                 'vignette=PI/3.0'
               );
               break;
+            case 'bw':
+              f.push(
+                `hue=s=0`,
+                `eq=contrast=${(1 + 0.12 * k).toFixed(2)}:brightness=${(0.02 * k).toFixed(2)}`
+              );
+              break;
+            case 'sepia':
+              f.push(
+                `colorbalance=rs=${(0.3 * k).toFixed(2)}:gs=${(0.14 * k).toFixed(2)}:bs=${(-0.26 * k).toFixed(2)}:rm=${(0.18 * k).toFixed(2)}:gm=${(0.06 * k).toFixed(2)}:bm=${(-0.18 * k).toFixed(2)}`,
+                `eq=contrast=${(1 + 0.08 * k).toFixed(2)}:brightness=${(-0.04 * k).toFixed(2)}:saturation=${Math.max(0.3, 1 - 0.22 * k).toFixed(2)}`
+              );
+              break;
+            case 'warm_glow':
+              f.push(
+                `eq=brightness=${(0.06 * k).toFixed(2)}:contrast=${(1 + 0.08 * k).toFixed(2)}:saturation=${(1 + 0.35 * k).toFixed(2)}`,
+                `colorbalance=rs=${(0.22 * k).toFixed(2)}:gs=${(0.08 * k).toFixed(2)}:bs=${(-0.18 * k).toFixed(2)}:rh=${(0.16 * k).toFixed(2)}:gh=${(0.06 * k).toFixed(2)}:bh=${(-0.12 * k).toFixed(2)}`,
+                `unsharp=5:5:${(0.7 * k).toFixed(2)}:5:5:0.0`
+              );
+              break;
+            case 'cool_mint':
+              f.push(
+                `eq=contrast=${(1 + 0.1 * k).toFixed(2)}:saturation=${(1 + 0.3 * k).toFixed(2)}:brightness=${(0.03 * k).toFixed(2)}`,
+                `colorbalance=rs=${(-0.16 * k).toFixed(2)}:gs=${(0.18 * k).toFixed(2)}:bs=${(0.24 * k).toFixed(2)}:rh=${(-0.1 * k).toFixed(2)}:gh=${(0.12 * k).toFixed(2)}:bh=${(0.2 * k).toFixed(2)}`
+              );
+              break;
+            case 'sunset':
+              f.push(
+                `eq=brightness=${(0.05 * k).toFixed(2)}:contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.4 * k).toFixed(2)}`,
+                `colorbalance=rs=${(0.34 * k).toFixed(2)}:gs=${(0.12 * k).toFixed(2)}:bs=${(-0.3 * k).toFixed(2)}:rm=${(0.2 * k).toFixed(2)}:gm=${(0.04 * k).toFixed(2)}:bm=${(-0.2 * k).toFixed(2)}:rh=${(0.26 * k).toFixed(2)}:gh=${(0.08 * k).toFixed(2)}:bh=${(-0.18 * k).toFixed(2)}`,
+                `vignette=PI/${(3.4 - 0.7 * k).toFixed(2)}`
+              );
+              break;
+            case 'pixelate': {
+              const div = Math.max(3, Math.round(3 + 9 * k));
+              f.push(
+                `scale=w='trunc(iw/${div}/2)*2':h='trunc(ih/${div}/2)*2':flags=neighbor`,
+                `scale=w='iw*${div}':h='ih*${div}':flags=neighbor`
+              );
+              break;
+            }
             default:
               break;
           }
@@ -1513,6 +1580,50 @@ async function runLocalFfmpegToolInternal(
               `[${pad}]rgbashift=rh=9:bh=-9:enable='lt(t,${dIn})',eq=contrast=1.24:enable='lt(t,${dIn})',fade=t=in:st=0:d=${(dIn * 0.38).toFixed(2)}[${outP}]`
             );
             pad = outP;
+          } else if (aIn === 'pop_in') {
+            const bgP = nextPad('inbg');
+            const fgP = nextPad('infg');
+            const outP = nextPad('in');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*(0.55+0.45*min(1,t/${dIn})+0.12*sin(min(1,t/${dIn})*PI))/2)*2)':h='max(16,trunc(${outH}*(0.55+0.45*min(1,t/${dIn})+0.12*sin(min(1,t/${dIn})*PI))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`);
+            pad = outP;
+          } else if (aIn === 'bounce_in') {
+            const bgP = nextPad('inbg');
+            const fgP = nextPad('infg');
+            const outP = nextPad('in');
+            const hopFreq = ((3 * Math.PI) / dIn).toFixed(2);
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*(0.82+0.18*min(1,t/${dIn}))/2)*2)':h='max(16,trunc(${outH}*(0.82+0.18*min(1,t/${dIn}))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2-if(lt(t,${dIn}),abs(sin(t*${hopFreq}))*(1-t/${dIn})*${outH}*0.1,0)':shortest=1,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+            );
+            pad = outP;
+          } else if (aIn === 'roll_in') {
+            const bgP = nextPad('inbg');
+            const fgP = nextPad('infg');
+            const outP = nextPad('in');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*(0.78+0.22*min(1,t/${dIn}))/2)*2)':h='max(16,trunc(${outH}*(0.78+0.22*min(1,t/${dIn}))/2)*2)':eval=frame,rotate='if(lt(t,${dIn}),-2.09*pow(1-t/${dIn},3),0)':fillcolor=black[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2+if(lt(t,${dIn}),${outW}*0.35*pow(1-t/${dIn},3),0)':y='(H-h)/2+if(lt(t,${dIn}),${outH}*0.18*pow(1-t/${dIn},3),0)':shortest=1,fade=t=in:st=0:d=${(dIn * 0.45).toFixed(2)}[${outP}]`
+            );
+            pad = outP;
+          } else if (aIn === 'swing_in') {
+            const outP = nextPad('in');
+            const sw = makeEven(Math.round(outW * 1.12));
+            const sh = makeEven(Math.round(outH * 1.12));
+            const swingFreq = ((4 * Math.PI) / dIn).toFixed(2);
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},rotate='if(lt(t,${dIn}),sin(t*${swingFreq})*(1-t/${dIn})*0.21-(1-t/${dIn})*0.14,0)':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+            );
+            pad = outP;
           }
         }
 
@@ -1561,6 +1672,25 @@ async function runLocalFfmpegToolInternal(
             const dStr = safeDur.toFixed(2);
             graphLines.push(
               `[${pad}]scale=w='trunc(${outW}*(1.04+${(0.16 * k).toFixed(3)}*min(1,t/${dStr}))/2)*2':h='trunc(${outH}*(1.04+${(0.16 * k).toFixed(3)}*min(1,t/${dStr}))/2)*2':eval=frame,crop=${outW}:${outH}:'(iw-ow)*min(1,t/${dStr})':(ih-oh)/2[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'wave') {
+            const sw = makeEven(Math.round(outW * 1.12));
+            const sh = makeEven(Math.round(outH * 1.12));
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},crop=${outW}:${outH}:'(iw-ow)/2+sin(t*8.2-PI/2)*${Math.round(outW * 0.03 * k)}':'(ih-oh)/2+sin(t*8.2)*${Math.round(outH * 0.04 * k)}'[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'squash') {
+            // Overlay on black bg: factor dips below 1.0, a plain crop would fail.
+            const bgP = nextPad('cmbbg');
+            const fgP = nextPad('cmbfg');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*(1+${(0.09 * k).toFixed(3)}*sin(t*10))/2)*2)':h='max(16,trunc(${outH}*(1+${(0.09 * k).toFixed(3)}*sin(t*10))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2-sin(t*10)*${Math.round(outH * 0.02 * k)}':shortest=1[${outP}]`
             );
             pad = outP;
           }
@@ -1634,6 +1764,65 @@ async function runLocalFfmpegToolInternal(
               `[${pad}]eq=brightness='if(gt(t,${outSt}),0.78*((t-${outSt})/${dOut})*((t-${outSt})/${dOut}),0)':eval=frame,fade=t=out:st=${fadeSt}:d=${fadeD}[${outP}]`
             );
             pad = outP;
+          } else if (aOut === 'shake_out') {
+            const outP = nextPad('out');
+            const sw = makeEven(Math.round(outW * 1.12));
+            const sh = makeEven(Math.round(outH * 1.12));
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},crop=${outW}:${outH}:'(iw-ow)/2+if(gt(t,${outSt}),sin(t*36)*${Math.round(outW * 0.045)}*min(1,(t-${outSt})/${dOut}),0)':'(ih-oh)/2+if(gt(t,${outSt}),cos(t*28)*${Math.round(outH * 0.035)}*min(1,(t-${outSt})/${dOut}),0)',fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
+          } else if (aOut === 'glitch_out') {
+            const outP = nextPad('out');
+            graphLines.push(
+              `[${pad}]rgbashift=rh=9:bh=-9:enable='gt(t,${outSt})',eq=contrast=1.24:enable='gt(t,${outSt})',fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
+          } else if (aOut === 'pop_out') {
+            const bgP = nextPad('outbg');
+            const fgP = nextPad('outfg');
+            const outP = nextPad('out');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*max(0.45,1+0.14*sin(min(1,max(0,(t-${outSt})/${dOut}))*PI)-0.45*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':h='max(16,trunc(${outH}*max(0.45,1+0.14*sin(min(1,max(0,(t-${outSt})/${dOut}))*PI)-0.45*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`);
+            pad = outP;
+          } else if (aOut === 'bounce_out') {
+            const bgP = nextPad('outbg');
+            const fgP = nextPad('outfg');
+            const outP = nextPad('out');
+            const hopFreq = ((3 * Math.PI) / dOut).toFixed(2);
+            const relT = `(t-${outSt})`;
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*max(0.6,1-0.35*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':h='max(16,trunc(${outH}*max(0.6,1-0.35*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2+if(gt(t,${outSt}),pow(max(0,(${relT})/${dOut}),3)*${outH}*0.55+abs(sin((${relT})*${hopFreq}))*(1-min(1,(${relT})/${dOut}))*${outH}*0.1,0)':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
+          } else if (aOut === 'roll_out') {
+            const bgP = nextPad('outbg');
+            const fgP = nextPad('outfg');
+            const outP = nextPad('out');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*max(0.55,1-0.4*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':h='max(16,trunc(${outH}*max(0.55,1-0.4*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':eval=frame,rotate='if(gt(t,${outSt}),2.09*pow(min(1,(t-${outSt})/${dOut}),3),0)':fillcolor=black[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2+if(gt(t,${outSt}),${outW}*0.4*pow(min(1,(t-${outSt})/${dOut}),3),0)':y='(H-h)/2+if(gt(t,${outSt}),${outH}*0.22*pow(min(1,(t-${outSt})/${dOut}),3),0)':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
+          } else if (aOut === 'swing_out') {
+            const outP = nextPad('out');
+            const sw = makeEven(Math.round(outW * 1.12));
+            const sh = makeEven(Math.round(outH * 1.12));
+            const swingFreq = ((4 * Math.PI) / dOut).toFixed(2);
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},rotate='if(gt(t,${outSt}),sin((t-${outSt})*${swingFreq})*min(1,(t-${outSt})/${dOut})*0.21-pow(min(1,(t-${outSt})/${dOut}),3)*0.17,0)':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
           }
         }
 
@@ -1662,12 +1851,24 @@ async function runLocalFfmpegToolInternal(
         const kfZoomVals = kfs.map((item) => Math.max(1, item.zoom || 1));
         const hasAnimKfZoom =
           kfs.length >= 2 && Math.max(...kfZoomVals) - Math.min(...kfZoomVals) > 0.03;
+        // Keyframe zoom values are ABSOLUTE (captured from project zoom when
+        // the keyframe was created) and the kf-zoom pass below scales by them
+        // directly, so the pre-filter static zoom must be 1 when kf zoom is
+        // animated — otherwise export zoom = globalZoom * kfZoom while preview
+        // shows kfZoom only. For a single static kf zoom the average kf value
+        // is the preview value, not max(global, avg).
         const staticZoom =
           hasAnimKfZoom
-            ? zoom
+            ? 1
             : kfs.length > 0
-              ? Math.max(zoom, kfZoomVals.reduce((s, v) => s + v, 0) / kfZoomVals.length)
+              ? kfZoomVals.reduce((s, v) => s + v, 0) / kfZoomVals.length
               : zoom;
+        const kfTimeVar = buildSourceToTimelineExpr(
+          Math.max(0.05, clipDurationSec),
+          effSpeed,
+          clipSpeedRamp,
+          mode === 'reverse'
+        );
         const lines: string[] = [];
         const pre = buildPreFilters(staticZoom, skipChromaKey);
         let curPad = '0:v';
@@ -1725,9 +1926,35 @@ async function runLocalFfmpegToolInternal(
           curPad = 'vneon';
         }
 
+        // Invert (negative) blend — intensity is the blend opacity so the
+        // slider matches the CSS invert(k) preview proportionally.
+        if (visualFx === 'invert') {
+          const k = Math.max(0.1, Math.min(1, visualFxIntensity / 100));
+          lines.push(`[${curPad}]split=2[ivbase][ivsrc]`);
+          lines.push(`[ivsrc]negate[ivneg]`);
+          lines.push(
+            `[ivbase][ivneg]blend=all_mode=normal:all_opacity=${k.toFixed(2)}[vinv]`
+          );
+          curPad = 'vinv';
+        }
+
+        // Sparkle bloom — desaturated soft highlight bloom screened over the
+        // frame (white/gold sparkle, unlike the saturated neon bloom above).
+        if (visualFx === 'sparkle') {
+          const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
+          lines.push(`[${curPad}]split=2[spbase][spsrc]`);
+          lines.push(
+            `[spsrc]gblur=sigma=${(2 + 4 * k).toFixed(1)},eq=brightness=${(0.22 * k).toFixed(2)}:saturation=${Math.max(0.25, 1 - 0.6 * k).toFixed(2)}:contrast=${(1 + 0.15 * k).toFixed(2)}[spbloom]`
+          );
+          lines.push(
+            `[spbase][spbloom]blend=all_mode=screen:all_opacity=${(0.22 + 0.38 * k).toFixed(2)}[vspark]`
+          );
+          curPad = 'vspark';
+        }
+
         // Animated Keyframe Zoom (Ken Burns / Pulse)
         if (hasAnimKfZoom && mode !== 'snapshot') {
-          const zoomExpr = buildPiecewiseLerpExpr(kfs, (k) => Math.max(1, k.zoom || 1));
+          const zoomExpr = buildPiecewiseLerpExpr(kfs, (k) => Math.max(1, k.zoom || 1), kfTimeVar);
           lines.push(
             `[${curPad}]scale=w='trunc(${outW}*(${zoomExpr})/2)*2':h='trunc(${outH}*(${zoomExpr})/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[vkfzoom]`
           );
@@ -1747,7 +1974,7 @@ async function runLocalFfmpegToolInternal(
         // Keyframe rotation & opacity on clip
         const hasKfRot = kfs.some((k) => Math.abs(k.rotation) > 0.5);
         if (hasKfRot) {
-          const rotDegExpr = buildPiecewiseLerpExpr(kfs, (k) => k.rotation);
+          const rotDegExpr = buildPiecewiseLerpExpr(kfs, (k) => k.rotation, kfTimeVar);
           lines.push(`[${curPad}]rotate='(${rotDegExpr})*PI/180':fillcolor=black[vkfrot]`);
           curPad = 'vkfrot';
         }
@@ -1795,10 +2022,10 @@ async function runLocalFfmpegToolInternal(
           const basePxX = Math.round((canvasPosX / 100) * outW);
           const basePxY = Math.round((canvasPosY / 100) * outH);
           const xExpr = hasKfPos
-            ? `${basePxX}+(${buildPiecewiseLerpExpr(kfs, (k) => (k.posX / 100) * outW)})`
+            ? `${basePxX}+(${buildPiecewiseLerpExpr(kfs, (k) => (k.posX / 100) * outW, kfTimeVar)})`
             : String(basePxX);
           const yExpr = hasKfPos
-            ? `${basePxY}+(${buildPiecewiseLerpExpr(kfs, (k) => (k.posY / 100) * outH)})`
+            ? `${basePxY}+(${buildPiecewiseLerpExpr(kfs, (k) => (k.posY / 100) * outH, kfTimeVar)})`
             : String(basePxY);
           lines.push(`color=c=black:s=${outW}x${outH}[vpanbg]`);
           lines.push(`[vpanbg][${curPad}]overlay=x='${xExpr}':y='${yExpr}':shortest=1[vpanout]`);
@@ -2019,12 +2246,80 @@ async function runLocalFfmpegToolInternal(
         return af;
       };
 
+      // Segmented ramp audio: mirror the video's 3-equal-source-thirds model
+      // with per-third atempo + concat. Previously buildAudioChain used a
+      // single constant atempo at the harmonic-mean speed, so audio drifted
+      // against the ramped video inside the clip (up to ~0.8s on a 9s clip).
+      // Returns a full graph snippet producing [aout], or null when no ramp.
+      const buildRampAudioGraph = (p: {
+        sourceDur: number;
+        ramp: VideoSpeedRampPreset;
+        baseSpeed: number;
+        reversed: boolean;
+        volumePctOverride?: number;
+        fadeInSec?: number;
+        fadeOutSec?: number;
+        deferMasterDsp?: boolean;
+      }): string | null => {
+        if (!p.ramp || p.ramp === 'none' || p.sourceDur < 0.45) return null;
+        const prof = getSpeedRampProfile(p.ramp, p.baseSpeed);
+        const third = p.sourceDur / 3;
+        const pre: string[] = [];
+        if (noiseReduction) {
+          pre.push('highpass=f=85', 'lowpass=f=11500');
+        }
+        if (!p.deferMasterDsp) {
+          if (Math.abs(eqBassDb) >= 0.5) pre.push(`equalizer=f=100:t=q:w=1.1:g=${eqBassDb.toFixed(1)}`);
+          if (Math.abs(eqMidDb) >= 0.5) pre.push(`equalizer=f=1000:t=q:w=1.2:g=${eqMidDb.toFixed(1)}`);
+          if (Math.abs(eqTrebleDb) >= 0.5) pre.push(`equalizer=f=8000:t=q:w=1.0:g=${eqTrebleDb.toFixed(1)}`);
+          if (audioCompressor) {
+            pre.push('acompressor=threshold=-18dB:ratio=3.5:attack=15:release=180:makeup=2');
+          }
+        }
+        const segLine = (idx: number, spd: number, start: string, end: string | null) =>
+          `[ra${idx}]atrim=start=${start}${end ? `:end=${end}` : ''},asetpts=PTS-STARTPTS${buildAtempoChain(spd)
+            .map((f) => `,${f}`)
+            .join('')}[ro${idx}]`;
+        const tail: string[] = [];
+        const effVol = p.volumePctOverride ?? volumePct;
+        if (Math.abs(effVol - 100) > 1) tail.push(`volume=${(effVol / 100).toFixed(2)}`);
+        const effDur = p.sourceDur / prof.avgSpeed;
+        const effFadeIn = p.fadeInSec ?? audioFadeInSec;
+        const effFadeOut = p.fadeOutSec ?? audioFadeOutSec;
+        if (effFadeIn > 0.05) {
+          tail.push(`afade=t=in:st=0:d=${Math.min(effFadeIn, Math.max(0.15, effDur * 0.45)).toFixed(2)}`);
+        }
+        if (effFadeOut > 0.05) {
+          const dOut = Math.min(effFadeOut, Math.max(0.15, effDur * 0.45));
+          if (effDur > dOut * 1.4) {
+            tail.push(`afade=t=out:st=${Math.max(0, effDur - dOut).toFixed(2)}:d=${dOut.toFixed(2)}`);
+          }
+        }
+        if (!p.deferMasterDsp && audioLimiter) tail.push('alimiter=limit=0.95');
+        const rev = p.reversed ? ',areverse' : '';
+        const tailStr = tail.length > 0 ? `,${tail.join(',')}` : '';
+        return [
+          `[0:a:0]${pre.length > 0 ? `${pre.join(',')},` : ''}asplit=3[ra1][ra2][ra3]`,
+          segLine(1, prof.s1, '0', third.toFixed(3)),
+          segLine(2, prof.s2, third.toFixed(3), (2 * third).toFixed(3)),
+          segLine(3, prof.s3, (2 * third).toFixed(3), null),
+          `[ro1][ro2][ro3]concat=n=3:v=0:a=1${rev}${tailStr}[aout]`,
+        ].join(';');
+      };
+
       const attachAudioComplex = (
         complex: string,
         afList: string[],
-        keepAudio: boolean
+        keepAudio: boolean,
+        audioGraphOverride?: string | null
       ): {fullComplex: string; audioMapArgs: string[]} => {
         if (!keepAudio) return {fullComplex: complex, audioMapArgs: ['-an']};
+        if (audioGraphOverride) {
+          return {
+            fullComplex: `${complex};${audioGraphOverride}`,
+            audioMapArgs: ['-map', '[aout]'],
+          };
+        }
         if (afList.length === 0) return {fullComplex: complex, audioMapArgs: ['-map', '0:a:0']};
         return {
           fullComplex: `${complex};[0:a:0]${afList.join(',')}[aout]`,
@@ -2739,6 +3034,7 @@ async function runLocalFfmpegToolInternal(
                       posX: Math.min(50, Math.max(-50, Number(k?.posX) || 0)),
                       posY: Math.min(50, Math.max(-50, Number(k?.posY) || 0)),
                       rotation: Math.min(180, Math.max(-180, Number(k?.rotation) || 0)),
+                      easing: typeof k?.easing === 'string' ? k.easing : undefined,
                     };
                   })
                   .sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
@@ -3152,6 +3448,18 @@ async function runLocalFfmpegToolInternal(
                   willMixExternalAudio
                 )
               : [];
+            const rampAudioGraph = segKeepAudio
+              ? buildRampAudioGraph({
+                  sourceDur: segDur,
+                  ramp: seg.speedRamp,
+                  baseSpeed: seg.speed,
+                  reversed: seg.reversed,
+                  volumePctOverride: seg.volume,
+                  fadeInSec: effFadeIn,
+                  fadeOutSec: seg.fadeOutSec,
+                  deferMasterDsp: willMixExternalAudio,
+                })
+              : null;
 
             // Ensure every piece has matching audio format when project has audio so concat & xfade never desync
             let segExecArgs: string[];
@@ -3197,7 +3505,7 @@ async function runLocalFfmpegToolInternal(
                 segName,
               ];
             } else {
-              const gSeg = attachAudioComplex(complex, afList, segKeepAudio);
+              const gSeg = attachAudioComplex(complex, afList, segKeepAudio, rampAudioGraph);
               segExecArgs = [
                 ...(seg.sourceStart > 0.03 ? ['-ss', String(seg.sourceStart)] : []),
                 '-t',
@@ -3505,7 +3813,19 @@ async function runLocalFfmpegToolInternal(
                   willMixExternalAudio
                 )
               : [];
-            const gSeg = attachAudioComplex(complex, segAf, keepAudio);
+            const segRampAudio = keepAudio
+              ? buildRampAudioGraph({
+                  sourceDur: effectiveClipDur,
+                  ramp: singleClipSpeedRamp,
+                  baseSpeed: singleClipSpeed ?? speed,
+                  reversed: singleClipReversed,
+                  volumePctOverride: effectiveSingleVol,
+                  fadeInSec: singleClipFadeIn,
+                  fadeOutSec: singleClipFadeOut,
+                  deferMasterDsp: willMixExternalAudio,
+                })
+              : null;
+            const gSeg = attachAudioComplex(complex, segAf, keepAudio, segRampAudio);
             const rcSeg = await execFfmpegWithWatchdog(ffmpeg, [
               ...seekArgs,
               '-filter_complex',
@@ -3580,7 +3900,19 @@ async function runLocalFfmpegToolInternal(
                   willMixExternalAudio
                 )
               : [];
-            const gMain = attachAudioComplex(complex, afList, keepAudio);
+            const mainRampAudio = keepAudio
+              ? buildRampAudioGraph({
+                  sourceDur: effectiveClipDur,
+                  ramp: singleClipSpeedRamp,
+                  baseSpeed: singleClipSpeed ?? speed,
+                  reversed: singleClipReversed,
+                  volumePctOverride: effectiveSingleVol,
+                  fadeInSec: singleClipFadeIn,
+                  fadeOutSec: singleClipFadeOut,
+                  deferMasterDsp: willMixExternalAudio,
+                })
+              : null;
+            const gMain = attachAudioComplex(complex, afList, keepAudio, mainRampAudio);
             onProgress(0.22, outFile);
 
             const codecArgs = isGif
@@ -3652,7 +3984,12 @@ async function runLocalFfmpegToolInternal(
             const ovSrc = ovMeta?.vfsName ?? inName;
             const ovHasAudio = ovMeta?.hasAudio ?? info.hasAudio;
             const ovDur = Math.max(0.1, Number((ov.sourceEnd - ov.sourceStart).toFixed(3)));
-            const ovTimelineDur = ov.isFreezeFrame ? ovDur : ovDur / ov.speed;
+            const ovTimelineDur = ov.isFreezeFrame
+              ? ovDur
+              : ovDur /
+                (ov.speedRamp && ov.speedRamp !== 'none'
+                  ? getSpeedRampProfile(ov.speedRamp, ov.speed).avgSpeed
+                  : ov.speed);
             const isFullFrame = Boolean(ov.fullFrameOverlay);
             const rect = ov.pipRect ?? {x: 0.62, y: 0.06, w: 0.34, h: 0.34};
             const pipW = isFullFrame ? outW : makeEven(Math.max(48, Math.round(outW * rect.w)));
@@ -3741,8 +4078,37 @@ async function runLocalFfmpegToolInternal(
                 ovCurPad = `${pfx}neon`;
               }
 
+              if (visualFx === 'invert') {
+                const k = Math.max(0.1, Math.min(1, visualFxIntensity / 100));
+                pipChains.push(`[${ovCurPad}]split=2[${pfx}ivbase][${pfx}ivsrc]`);
+                pipChains.push(`[${pfx}ivsrc]negate[${pfx}ivneg]`);
+                pipChains.push(
+                  `[${pfx}ivbase][${pfx}ivneg]blend=all_mode=normal:all_opacity=${k.toFixed(2)}[${pfx}inv]`
+                );
+                ovCurPad = `${pfx}inv`;
+              }
+
+              if (visualFx === 'sparkle') {
+                const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
+                pipChains.push(`[${ovCurPad}]split=2[${pfx}spbase][${pfx}spsrc]`);
+                pipChains.push(
+                  `[${pfx}spsrc]gblur=sigma=${(2 + 4 * k).toFixed(1)},eq=brightness=${(0.22 * k).toFixed(2)}:saturation=${Math.max(0.25, 1 - 0.6 * k).toFixed(2)}:contrast=${(1 + 0.15 * k).toFixed(2)}[${pfx}spbloom]`
+                );
+                pipChains.push(
+                  `[${pfx}spbase][${pfx}spbloom]blend=all_mode=screen:all_opacity=${(0.22 + 0.38 * k).toFixed(2)}[${pfx}spark]`
+                );
+                ovCurPad = `${pfx}spark`;
+              }
+
+              const ovTimeVar = buildSourceToTimelineExpr(
+                Math.max(0.05, ovDur),
+                ov.speed,
+                ov.speedRamp,
+                ov.reversed
+              );
+
               if (hasOvAnimKfZoom) {
-                const zoomExpr = buildPiecewiseLerpExpr(ovKfs, (k) => Math.max(1, k.zoom || 1));
+                const zoomExpr = buildPiecewiseLerpExpr(ovKfs, (k) => Math.max(1, k.zoom || 1), ovTimeVar);
                 pipChains.push(
                   `[${ovCurPad}]scale=w='trunc(${outW}*(${zoomExpr})/2)*2':h='trunc(${outH}*(${zoomExpr})/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${pfx}kfzoom]`
                 );
@@ -3759,7 +4125,7 @@ async function runLocalFfmpegToolInternal(
               }
 
               if (ovKfs.some((k) => Math.abs(k.rotation) > 0.5)) {
-                const rotDegExpr = buildPiecewiseLerpExpr(ovKfs, (k) => k.rotation);
+                const rotDegExpr = buildPiecewiseLerpExpr(ovKfs, (k) => k.rotation, ovTimeVar);
                 pipChains.push(`[${ovCurPad}]rotate='(${rotDegExpr})*PI/180':fillcolor=black[${pfx}kfrot]`);
                 ovCurPad = `${pfx}kfrot`;
               }
@@ -3770,10 +4136,10 @@ async function runLocalFfmpegToolInternal(
                 const basePxX = Math.round((canvasPosX / 100) * outW);
                 const basePxY = Math.round((canvasPosY / 100) * outH);
                 const xExpr = hasOvKfPos
-                  ? `${basePxX}+(${buildPiecewiseLerpExpr(ovKfs, (k) => (k.posX / 100) * outW)})`
+                  ? `${basePxX}+(${buildPiecewiseLerpExpr(ovKfs, (k) => (k.posX / 100) * outW, ovTimeVar)})`
                   : String(basePxX);
                 const yExpr = hasOvKfPos
-                  ? `${basePxY}+(${buildPiecewiseLerpExpr(ovKfs, (k) => (k.posY / 100) * outH)})`
+                  ? `${basePxY}+(${buildPiecewiseLerpExpr(ovKfs, (k) => (k.posY / 100) * outH, ovTimeVar)})`
                   : String(basePxY);
                 pipChains.push(`color=c=black:s=${outW}x${outH}[${pfx}panbg]`);
                 pipChains.push(`[${pfx}panbg][${ovCurPad}]overlay=x='${xExpr}':y='${yExpr}':shortest=1[${pfx}panout]`);

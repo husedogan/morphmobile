@@ -213,6 +213,78 @@ export const VISUAL_FX_PRESETS: VisualFxPresetMeta[] = [
     category: 'glitch',
     previewFilter: 'contrast(1.06) saturate(1.08)',
   },
+  {
+    id: 'bw',
+    labelTr: 'Siyah Beyaz',
+    labelEn: 'Black & White',
+    tag: 'B&W',
+    accent: '#E5E7EB',
+    category: 'cinema',
+    previewFilter: 'grayscale(1) contrast(1.12)',
+  },
+  {
+    id: 'sepia',
+    labelTr: 'Sepya',
+    labelEn: 'Sepia',
+    tag: 'SEPIA',
+    accent: '#D97706',
+    category: 'retro',
+    previewFilter: 'sepia(0.85) contrast(1.06) brightness(0.96)',
+  },
+  {
+    id: 'invert',
+    labelTr: 'Negatif',
+    labelEn: 'Invert',
+    tag: 'NEG',
+    accent: '#FACC15',
+    category: 'glitch',
+    previewFilter: 'invert(0.75)',
+  },
+  {
+    id: 'warm_glow',
+    labelTr: 'Sıcak Parıltı',
+    labelEn: 'Warm Glow',
+    tag: 'WARM',
+    accent: '#FB923C',
+    category: 'light',
+    previewFilter: 'brightness(1.08) saturate(1.35) sepia(0.18) contrast(1.08)',
+  },
+  {
+    id: 'cool_mint',
+    labelTr: 'Soğuk Mint',
+    labelEn: 'Cool Mint',
+    tag: 'COOL',
+    accent: '#2DD4BF',
+    category: 'light',
+    previewFilter: 'saturate(1.3) hue-rotate(-12deg) contrast(1.1)',
+  },
+  {
+    id: 'sunset',
+    labelTr: 'Gün Batımı',
+    labelEn: 'Sunset',
+    tag: 'SUNSET',
+    accent: '#F97316',
+    category: 'retro',
+    previewFilter: 'sepia(0.35) hue-rotate(-18deg) saturate(1.4) contrast(1.12)',
+  },
+  {
+    id: 'sparkle',
+    labelTr: 'Işıltı',
+    labelEn: 'Sparkle',
+    tag: 'SPARK',
+    accent: '#FDE68A',
+    category: 'light',
+    previewFilter: 'brightness(1.14) contrast(1.12) saturate(1.1)',
+  },
+  {
+    id: 'pixelate',
+    labelTr: 'Piksel',
+    labelEn: 'Pixelate',
+    tag: '8-BIT',
+    accent: '#34D399',
+    category: 'glitch',
+    previewFilter: 'contrast(1.05)',
+  },
 ];
 
 export interface ClipAnimPresetMeta<T extends string> {
@@ -237,6 +309,10 @@ export const CLIP_ANIM_IN_PRESETS: ClipAnimPresetMeta<ClipAnimInPreset>[] = [
   {id: 'flash_in', labelTr: 'Flaş Giriş', labelEn: 'Flash In', tag: 'FLASH', accent: '#FACC15'},
   {id: 'blur_in', labelTr: 'Odak Açılma', labelEn: 'Blur In', tag: 'BLUR', accent: '#93C5FD'},
   {id: 'glitch_in', labelTr: 'Glitch Giriş', labelEn: 'Glitch In', tag: 'GLITCH', accent: '#FB923C'},
+  {id: 'pop_in', labelTr: 'Pop Giriş', labelEn: 'Pop In', tag: 'POP', accent: '#F472B6'},
+  {id: 'bounce_in', labelTr: 'Sekerek Giriş', labelEn: 'Bounce In', tag: 'BOUNCE', accent: '#34D399'},
+  {id: 'roll_in', labelTr: 'Yuvarlanarak Gir', labelEn: 'Roll In', tag: 'ROLL', accent: '#38BDF8'},
+  {id: 'swing_in', labelTr: 'Sallanarak Gir', labelEn: 'Swing In', tag: 'SWING', accent: '#A78BFA'},
 ];
 
 export const CLIP_ANIM_OUT_PRESETS: ClipAnimPresetMeta<ClipAnimOutPreset>[] = [
@@ -251,6 +327,12 @@ export const CLIP_ANIM_OUT_PRESETS: ClipAnimPresetMeta<ClipAnimOutPreset>[] = [
   {id: 'spin_out', labelTr: 'Dönerek Çık', labelEn: 'Spin Out', tag: 'SPIN', accent: '#FB7185'},
   {id: 'blur_out', labelTr: 'Bulanık Çık', labelEn: 'Blur Out', tag: 'BLUR', accent: '#93C5FD'},
   {id: 'flash_out', labelTr: 'Flaş Çıkış', labelEn: 'Flash Out', tag: 'FLASH', accent: '#FACC15'},
+  {id: 'shake_out', labelTr: 'Sarsıntı Çıkış', labelEn: 'Shake Out', tag: 'SHAKE', accent: '#F43F5E'},
+  {id: 'glitch_out', labelTr: 'Glitch Çıkış', labelEn: 'Glitch Out', tag: 'GLITCH', accent: '#FB923C'},
+  {id: 'pop_out', labelTr: 'Pop Çıkış', labelEn: 'Pop Out', tag: 'POP', accent: '#F472B6'},
+  {id: 'bounce_out', labelTr: 'Sekerek Çıkış', labelEn: 'Bounce Out', tag: 'BOUNCE', accent: '#34D399'},
+  {id: 'roll_out', labelTr: 'Yuvarlanarak Çık', labelEn: 'Roll Out', tag: 'ROLL', accent: '#38BDF8'},
+  {id: 'swing_out', labelTr: 'Sallanarak Çık', labelEn: 'Swing Out', tag: 'SWING', accent: '#A78BFA'},
 ];
 
 export const CLIP_ANIM_COMBO_PRESETS: ClipAnimPresetMeta<ClipAnimComboPreset>[] = [
@@ -262,6 +344,8 @@ export const CLIP_ANIM_COMBO_PRESETS: ClipAnimPresetMeta<ClipAnimComboPreset>[] 
   {id: 'wobble', labelTr: 'Dalga Salınım', labelEn: 'Wobble', tag: 'WAVE', accent: '#C084FC'},
   {id: 'spin_pop', labelTr: 'Dönüş Pop', labelEn: 'Spin Pop', tag: 'POP', accent: '#FACC15'},
   {id: 'cinematic_drift', labelTr: 'Sinematik Akış', labelEn: 'Cinema Drift', tag: 'DRIFT', accent: '#93C5FD'},
+  {id: 'wave', labelTr: 'Dalga', labelEn: 'Wave', tag: 'WAVE', accent: '#2DD4BF'},
+  {id: 'squash', labelTr: 'Ezilme', labelEn: 'Squash', tag: 'SQUASH', accent: '#EAB308'},
 ];
 
 export function buildVisualFxCssFilter(
@@ -305,6 +389,24 @@ export function buildVisualFxCssFilter(
       return `grayscale(${(0.85 * k).toFixed(2)}) contrast(${(1 + 0.34 * k).toFixed(2)}) brightness(${(1 + 0.05 * k).toFixed(2)})`;
     case 'mirror':
       return `contrast(${(1 + 0.06 * k).toFixed(2)}) saturate(${(1 + 0.08 * k).toFixed(2)})`;
+    case 'bw':
+      return `grayscale(${k.toFixed(2)}) contrast(${(1 + 0.12 * k).toFixed(2)}) brightness(${(1 + 0.02 * k).toFixed(2)})`;
+    case 'sepia':
+      return `sepia(${(0.85 * k).toFixed(2)}) contrast(${(1 + 0.08 * k).toFixed(2)}) brightness(${(1 - 0.04 * k).toFixed(2)}) saturate(${(1 - 0.15 * k).toFixed(2)})`;
+    case 'invert':
+      return `invert(${k.toFixed(2)})`;
+    case 'warm_glow':
+      return `brightness(${(1 + 0.08 * k).toFixed(2)}) saturate(${(1 + 0.35 * k).toFixed(2)}) sepia(${(0.18 * k).toFixed(2)}) contrast(${(1 + 0.08 * k).toFixed(2)})`;
+    case 'cool_mint':
+      return `saturate(${(1 + 0.3 * k).toFixed(2)}) hue-rotate(${(-12 * k).toFixed(1)}deg) brightness(${(1 + 0.03 * k).toFixed(2)}) contrast(${(1 + 0.1 * k).toFixed(2)})`;
+    case 'sunset':
+      return `sepia(${(0.35 * k).toFixed(2)}) hue-rotate(${(-18 * k).toFixed(1)}deg) saturate(${(1 + 0.4 * k).toFixed(2)}) contrast(${(1 + 0.12 * k).toFixed(2)}) brightness(${(1 + 0.05 * k).toFixed(2)})`;
+    case 'sparkle':
+      return `brightness(${(1 + 0.14 * k).toFixed(2)}) contrast(${(1 + 0.12 * k).toFixed(2)}) saturate(${(1 + 0.1 * k).toFixed(2)})`;
+    case 'pixelate':
+      // CSS cannot downscale-sample the live <video>; export does real
+      // neighbor pixelation. Preview keeps a slight contrast lift only.
+      return `contrast(${(1 + 0.05 * k).toFixed(2)})`;
     default:
       return '';
   }
@@ -509,6 +611,36 @@ export function evaluateClipAnimation(
           opacityMultiplier *= 0.5 + 0.5 * easeOut;
           break;
         }
+        case 'pop_in': {
+          // Small start, overshoot pop past 1.0 mid-way, settle exactly at 1.0.
+          const popScale = 0.55 + 0.45 * backOut + 0.12 * Math.sin(p * Math.PI);
+          opacityMultiplier *= 0.35 + 0.65 * easeOut;
+          extraScale *= Math.max(0.3, popScale);
+          break;
+        }
+        case 'bounce_in': {
+          // Falls in from above with decaying hops (mirrors combo bounce direction).
+          const hop = Math.abs(Math.sin(p * Math.PI * 3)) * (1 - p);
+          opacityMultiplier *= 0.45 + 0.55 * easeOut;
+          extraScale *= 0.82 + 0.18 * easeOut + hop * 0.05;
+          extraTranslateYPct -= hop * 10;
+          break;
+        }
+        case 'roll_in': {
+          opacityMultiplier *= 0.3 + 0.7 * easeOut;
+          extraScale *= 0.78 + 0.22 * easeOut;
+          extraRotateDeg += (1 - easeOut) * -120;
+          extraTranslateXPct += (1 - easeOut) * 35;
+          extraTranslateYPct += (1 - easeOut) * 18;
+          break;
+        }
+        case 'swing_in': {
+          const decay = 1 - p;
+          opacityMultiplier *= 0.35 + 0.65 * easeOut;
+          extraScale *= 1.05 - 0.05 * easeOut;
+          extraRotateDeg += Math.sin(p * Math.PI * 4) * 12 * decay - decay * 8;
+          break;
+        }
       }
     }
   }
@@ -565,6 +697,50 @@ export function evaluateClipAnimation(
           extraBrightness *= 1 + easeIn * 1.65;
           opacityMultiplier *= Math.max(0.08, 1 - easeIn * 0.85);
           break;
+        case 'shake_out': {
+          // Mirror of shake_in, growing stronger as the clip ends.
+          extraTranslateXPct += Math.sin(p * Math.PI * 10) * 6.5 * p;
+          extraTranslateYPct += Math.cos(p * Math.PI * 8) * 4.5 * p;
+          extraScale *= 1 + 0.1 * p;
+          opacityMultiplier *= Math.max(0.05, 1 - easeIn * 0.9);
+          break;
+        }
+        case 'glitch_out': {
+          extraTranslateXPct += (Math.sin(p * 42) > 0 ? 1 : -1) * 5.5 * p;
+          extraScale *= 1 + 0.06 * p;
+          glitchSplitPx = Math.max(glitchSplitPx, 9 * p);
+          opacityMultiplier *= Math.max(0.05, 1 - easeIn * 0.9);
+          break;
+        }
+        case 'pop_out': {
+          // Quick swell then shrink away (inverse of pop_in settle point).
+          const popScale = 1 + 0.14 * Math.sin(p * Math.PI) - 0.45 * easeIn;
+          extraScale *= Math.max(0.45, popScale);
+          extraBlurPx += easeIn * 5;
+          opacityMultiplier *= Math.max(0.04, 1 - easeIn);
+          break;
+        }
+        case 'bounce_out': {
+          const hop = Math.abs(Math.sin(p * Math.PI * 3)) * (1 - p);
+          extraTranslateYPct += easeIn * 55 + hop * 10;
+          extraScale *= Math.max(0.6, 1 - 0.35 * easeIn);
+          opacityMultiplier *= Math.max(0.05, 1 - easeIn * 0.95);
+          break;
+        }
+        case 'roll_out': {
+          extraRotateDeg += easeIn * 120;
+          extraTranslateXPct += easeIn * 40;
+          extraTranslateYPct += easeIn * 22;
+          extraScale *= Math.max(0.55, 1 - 0.4 * easeIn);
+          opacityMultiplier *= Math.max(0.04, 1 - easeIn);
+          break;
+        }
+        case 'swing_out': {
+          extraRotateDeg += Math.sin(p * Math.PI * 4) * 12 * p - easeIn * 10;
+          extraScale *= 1 + 0.04 * p;
+          opacityMultiplier *= Math.max(0.08, 1 - easeIn * 0.85);
+          break;
+        }
       }
     }
   }
@@ -615,6 +791,21 @@ export function evaluateClipAnimation(
       case 'cinematic_drift': {
         extraScale *= 1.02 + u * 0.16 * k;
         extraTranslateXPct += (u - 0.5) * 4.5 * k;
+        break;
+      }
+      case 'wave': {
+        // Continuous floating wave across the whole clip (CapCut combo Wave).
+        extraTranslateYPct += Math.sin(tLocal * Math.PI * 2.6) * 4.5 * k;
+        extraTranslateXPct += Math.sin(tLocal * Math.PI * 2.6 - Math.PI / 2) * 2.5 * k;
+        extraScale *= 1.05 + 0.03 * k;
+        break;
+      }
+      case 'squash': {
+        // Squash-and-stretch illusion with the uniform-scale model:
+        // scale pulses while Y counter-moves, like a jelly press.
+        const press = Math.sin(tLocal * Math.PI * 3.2);
+        extraScale *= 1 + press * 0.09 * k;
+        extraTranslateYPct -= press * 2.2 * k;
         break;
       }
     }

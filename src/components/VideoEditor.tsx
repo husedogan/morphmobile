@@ -118,11 +118,14 @@ import {
   loadSavedNleProjects,
   moveAudioClipOnTimeline,
   moveTextClipOnTimeline,
+  mapTimelineAfterRemovals,
   moveVideoClip2D,
   parseSrtSubtitles,
   relabelTrackClips,
   reorderClipByStep,
   sampleClipSpeedAtProgress,
+  sourceOffsetToTimelineOffset,
+  timelineOffsetToSourceOffset,
   resolveOutputDimensions,
   EXPORT_RESOLUTION_SHORT_EDGE,
   setVideoClipLayerMode,
@@ -2009,7 +2012,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (project.effectMode === 'boomerang' && boomerangPhaseRef.current === 'backward') return;
 
     const srcTime = v.currentTime;
-    const clipOffset = Math.max(0, (srcTime - currentClip.sourceStart) / currentClip.speed);
+    const clipOffset = sourceOffsetToTimelineOffset(
+      currentClip,
+      Math.max(0, srcTime - currentClip.sourceStart)
+    );
     const nextTimelineTime = Math.max(0, currentClip.timelineStart + clipOffset);
     const currentEnd = clipTimelineEnd(currentClip);
 
@@ -2034,8 +2040,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const entrySource = targetClip.isFreezeFrame
         ? targetClip.sourceStart
         : targetClip.reversed
-          ? Math.max(targetClip.sourceStart, targetClip.sourceEnd - localOffset * nextRate)
-          : Math.min(targetClip.sourceEnd, targetClip.sourceStart + localOffset * nextRate);
+          ? Math.max(
+              targetClip.sourceStart,
+              targetClip.sourceEnd - timelineOffsetToSourceOffset(targetClip, localOffset)
+            )
+          : Math.min(
+              targetClip.sourceEnd,
+              targetClip.sourceStart + timelineOffsetToSourceOffset(targetClip, localOffset)
+            );
 
       captureOutgoingFrameForClip(v, targetClip.id, curMid !== nextMid);
       lockSeamHop(curMid !== nextMid ? 900 : 120);
@@ -2690,11 +2702,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const srcTime = v.currentTime;
     if (!Number.isFinite(srcTime)) return playhead;
     if (srcTime < clip.sourceStart - 0.1 || srcTime > clip.sourceEnd + 0.1) return playhead;
-    const speed = Math.max(0.25, clip.speed || 1);
     const clampedSrc = Math.max(clip.sourceStart, Math.min(clip.sourceEnd, srcTime));
     const liveTimelineTime = Math.min(
       totalTimelineDur,
-      Math.max(0, clip.timelineStart + (clampedSrc - clip.sourceStart) / speed)
+      Math.max(
+        0,
+        clip.timelineStart + sourceOffsetToTimelineOffset(clip, clampedSrc - clip.sourceStart)
+      )
     );
     setPlayhead(liveTimelineTime);
     return liveTimelineTime;
@@ -5155,10 +5169,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
     let cancelled = false;
     draftRestoredRef.current = false;
+    const initialRefState = projectRef.current;
     loadActiveNleDraft(nleDraftKey)
       .then((draft) => {
         if (cancelled) return;
         nleDraftHydratedRef.current = true;
+        // User already edited before the draft finished loading: never
+        // overwrite their fresh edits with the restored draft.
+        if (projectRef.current !== initialRefState) return;
         if (draft && draft.state && Array.isArray(draft.state.videoClips) && draft.state.videoClips.length > 0) {
           draftRestoredRef.current = true;
           projectRef.current = draft.state;
@@ -5211,13 +5229,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   useEffect(() => {
     if (!hasUnsavedChanges) return;
+    const savedUpdatedAt = project.updatedAt;
     const timer = window.setTimeout(() => {
       void saveNleProjectIdb(project, getActiveSourceFile())
         .then((res) => {
           if (res.savedInIdb) {
             setSavedProjects(res.projects);
-            setHasUnsavedChanges(false);
-            void clearActiveNleDraft();
+            // Only mark clean / drop the crash draft if nothing changed
+            // while this save was in flight; otherwise the edits made
+            // during the (possibly multi-second) IDB write would be lost.
+            if (projectRef.current.updatedAt === savedUpdatedAt) {
+              setHasUnsavedChanges(false);
+              void clearActiveNleDraft();
+            }
           }
         })
         .catch(() => {});
@@ -5514,26 +5538,31 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       commitProject((prev) => ({
         ...prev,
         videoClips: result.clips,
+        // Shift text/audio through the same removal map the video packing
+        // used (silences + gaps). Previously they were only clamped to the
+        // new end, so everything after a cut drifted out of sync.
         textClips: prev.textClips.map((t) => {
-          if (t.timelineStart <= 0.1) return t;
+          const mappedStart = mapTimelineAfterRemovals(t.timelineStart, result.removedTimelineRanges);
+          const mappedEnd = mapTimelineAfterRemovals(
+            t.timelineStart + t.durationSec,
+            result.removedTimelineRanges
+          );
+          const newDur = Math.max(0.25, mappedEnd - mappedStart);
           const clampedStart = Math.max(
             0,
-            snapToFrame(
-              Math.min(
-                t.timelineStart,
-                Math.max(0, newMaxEnd - Math.min(t.durationSec, newMaxEnd))
-              ),
-              prev.fps
-            )
+            snapToFrame(Math.min(mappedStart, Math.max(0, newMaxEnd - Math.min(newDur, newMaxEnd))), prev.fps)
           );
-          return clampedStart !== t.timelineStart ? {...t, timelineStart: clampedStart} : t;
+          return clampedStart !== t.timelineStart || newDur !== t.durationSec
+            ? {...t, timelineStart: clampedStart, durationSec: Number(newDur.toFixed(3))}
+            : t;
         }),
         audioClips: prev.audioClips.map((a) => {
-          if (a.kind === 'original' || a.timelineStart <= 0.1) return a;
+          if (a.kind === 'original') return a;
           const durA = audioClipTimelineDuration(a);
+          const mappedStart = mapTimelineAfterRemovals(a.timelineStart, result.removedTimelineRanges);
           const clampedStart = Math.max(
             0,
-            snapToFrame(Math.min(a.timelineStart, Math.max(0, newMaxEnd - Math.min(durA, newMaxEnd))), prev.fps)
+            snapToFrame(Math.min(mappedStart, Math.max(0, newMaxEnd - Math.min(durA, newMaxEnd))), prev.fps)
           );
           return clampedStart !== a.timelineStart ? {...a, timelineStart: clampedStart} : a;
         }),
@@ -7128,10 +7157,36 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const ch = Math.min(1920, Math.max(320, targetDimensions.h));
     const list: Array<{pngDataUrl: string; startSec: number; endSec: number; animation: string}> = [];
     for (const tItem of activeTexts) {
-      const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
-      if (!pngDataUrl) continue;
       const startSec = Math.max(0, Number(tItem.timelineStart.toFixed(3)));
       const endSec = Number((startSec + Math.max(0.1, tItem.durationSec)).toFixed(3));
+      // Typewriter: export stepped substring frames (same timing formula as
+      // the preview). Previously export ignored the animation entirely and
+      // burned the full text from the first frame.
+      if (tItem.animation === 'typewriter' && tItem.text.length > 1) {
+        const typeDur = Math.min(
+          Math.max(0.45, tItem.text.length * 0.055),
+          Math.max(0.35, tItem.durationSec * 0.75)
+        );
+        const steps = Math.min(16, Math.max(4, Math.ceil(tItem.text.length / 3)));
+        let lastLen = 0;
+        for (let i = 1; i <= steps; i++) {
+          const visibleLen = Math.max(1, Math.ceil((i / steps) * tItem.text.length));
+          const frameStart = Number((startSec + ((i - 1) / steps) * typeDur).toFixed(3));
+          const frameEnd = i < steps ? Number((startSec + (i / steps) * typeDur).toFixed(3)) : endSec;
+          if (visibleLen === lastLen && i < steps) continue;
+          lastLen = visibleLen;
+          const pngDataUrl = renderSingleTextClipPng(
+            {...tItem, text: tItem.text.slice(0, visibleLen)},
+            cw,
+            ch
+          );
+          if (!pngDataUrl) continue;
+          list.push({pngDataUrl, startSec: frameStart, endSec: frameEnd, animation: 'none'});
+        }
+        continue;
+      }
+      const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
+      if (!pngDataUrl) continue;
       list.push({pngDataUrl, startSec, endSec, animation: tItem.animation ?? 'none'});
     }
     return list;

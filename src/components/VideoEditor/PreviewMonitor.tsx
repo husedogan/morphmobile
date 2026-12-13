@@ -29,6 +29,8 @@ import {
   getClipAudioTrackRow,
   getClipTrackIndex,
   isClipPipOverlay,
+  sampleClipSpeedAtProgress,
+  timelineOffsetToSourceOffset,
 } from '../../engine/videoTimelineEngine';
 import {applyLiveAudioDsp} from '../../engine/liveAudioDsp';
 import {InterpolatedKeyframeState} from '../../engine/keyframeEngine';
@@ -561,16 +563,6 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   const isBlurFillActive =
     !isNaturalAspectRatio && project.fitMode === 'blur' && Boolean(blurBgVideoSrc) && !isInGap;
   const isCropFillActive = !isNaturalAspectRatio && project.fitMode === 'crop';
-  const stageMaskClipPath =
-    evaluatedTransition.clipPathOverride ||
-    (!compareOriginal
-      ? project.vfx.maskShape === 'circle'
-        ? 'circle(42% at 50% 50%)'
-        : project.vfx.maskShape === 'rect'
-          ? 'inset(10% 10% 10% 10% round 16px)'
-          : undefined
-      : undefined);
-
   const hasCustomCropBox =
     project.cropBox.w < 0.992 ||
     project.cropBox.h < 0.992 ||
@@ -586,6 +578,18 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   // Export canvas: `shortEdge * sizeFactor` with a hard 18px floor. Mirror it on the stage so the
   // preview matches the burned-in caption (min 18 screen px keeps it readable on very small stages).
   const stageShortEdge = Math.min(stageSize.w, stageSize.h);
+
+  // Match the export mask PNG geometry exactly (VideoEditor.buildMaskOverlayPngDataUrl):
+  // circle r = 42% of short edge; rect inset 12% with radius max(12px, 2.8% of short edge).
+  const stageMaskClipPath =
+    evaluatedTransition.clipPathOverride ||
+    (!compareOriginal
+      ? project.vfx.maskShape === 'circle'
+        ? `circle(${Math.max(1, Math.round(stageShortEdge * 0.42))}px at 50% 50%)`
+        : project.vfx.maskShape === 'rect'
+          ? `inset(12% 12% 12% 12% round ${Math.max(12, Math.round(stageShortEdge * 0.028))}px)`
+          : undefined
+      : undefined);
 
   const startSplitHandleDrag = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -2371,10 +2375,9 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
       const elapsedSec = Math.max(0, (now - startTs) / 1000);
       const virtualPlayhead = startPlayhead + elapsedSec;
       const localOffset = Math.max(0, virtualPlayhead - pipClip.timelineStart);
-      const spd = Math.min(4, Math.max(0.25, pipClip.speed || 1));
       const targetSrcTime = Math.max(
         pipClip.sourceStart,
-        pipClip.sourceEnd - localOffset * spd
+        pipClip.sourceEnd - timelineOffsetToSourceOffset(pipClip, localOffset)
       );
       if (now - lastSeekTs >= 33 && Math.abs(el.currentTime - targetSrcTime) > 0.035) {
         lastSeekTs = now;
@@ -2406,12 +2409,13 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
     if (!el) return;
     const localOffset = Math.max(0, playhead - pipClip.timelineStart);
     const clipDur = Math.max(0.1, clipTimelineDuration(pipClip));
-    const spd = Math.min(4, Math.max(0.25, pipClip.speed || 1));
+    const srcOff = timelineOffsetToSourceOffset(pipClip, localOffset);
+    const spd = sampleClipSpeedAtProgress(pipClip, Math.min(1, Math.max(0, localOffset / clipDur)));
     const targetSrcTime = pipClip.isFreezeFrame
       ? pipClip.sourceStart
       : pipClip.reversed
-        ? Math.max(pipClip.sourceStart, pipClip.sourceEnd - localOffset * spd)
-        : Math.min(pipClip.sourceEnd, pipClip.sourceStart + localOffset * spd);
+        ? Math.max(pipClip.sourceStart, pipClip.sourceEnd - srcOff)
+        : Math.min(pipClip.sourceEnd, pipClip.sourceStart + srcOff);
 
     let fadeGain = 1;
     if (pipClip.fadeInSec > 0.01 && localOffset < pipClip.fadeInSec) {
@@ -2464,6 +2468,21 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
     a2Visible,
   ]);
 
+  // Visual fadeIn/fadeOut multiplier — previously PiP fades only affected
+  // audio in preview while export faded the picture as well.
+  const pipLocalOffset = Math.max(0, playhead - pipClip.timelineStart);
+  const pipClipDur = Math.max(0.1, clipTimelineDuration(pipClip));
+  let visualFadeMult = 1;
+  if (pipClip.fadeInSec > 0.01 && pipLocalOffset < pipClip.fadeInSec) {
+    visualFadeMult *= Math.min(1, Math.max(0, pipLocalOffset / pipClip.fadeInSec));
+  }
+  if (pipClip.fadeOutSec > 0.01 && pipLocalOffset > pipClipDur - pipClip.fadeOutSec) {
+    visualFadeMult *= Math.min(
+      1,
+      Math.max(0, (pipClipDur - pipLocalOffset) / pipClip.fadeOutSec)
+    );
+  }
+
   return (
     <div
       onPointerDown={(e) => onStartPipDrag(e, pipClip.id)}
@@ -2472,7 +2491,7 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
         top: `${rect.y * 100}%`,
         width: `${rect.w * 100}%`,
         height: `${rect.h * 100}%`,
-        opacity: Math.max(0.1, pipClip.opacity / 100),
+        opacity: Math.max(0, (pipClip.opacity / 100) * visualFadeMult),
         zIndex: zOrder,
       }}
       className={`absolute cursor-move overflow-hidden rounded-md touch-none ${

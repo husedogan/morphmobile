@@ -37,7 +37,8 @@ export function isNonNeutralAudioDsp(dsp: AudioMasterDspSettings | undefined | n
     Math.abs(dsp.eqMid || 0) >= 0.5 ||
     Math.abs(dsp.eqTreble || 0) >= 0.5 ||
     Boolean(dsp.compressor) ||
-    Boolean(dsp.denoise)
+    Boolean(dsp.denoise) ||
+    Boolean(dsp.limiter)
   );
 }
 

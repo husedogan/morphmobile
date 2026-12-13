@@ -1,5 +1,21 @@
 # Sürüm Geçmişi
 
+## [1.3.75] — Beta
+- **Genişletilmiş Klip Animasyonları (+12 Yeni Model, Toplam 41) (`videoTimelineEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`):**
+  - **İç (+4 → 16):** `pop_in`, `bounce_in`, `roll_in`, `swing_in`
+  - **Dış (+6 → 16):** `shake_out`, `glitch_out`, `pop_out`, `bounce_out`, `roll_out`, `swing_out`
+  - **Karma (+2 → 9):** `wave`, `squash`
+  - Tüm yeni animasyonlar canlı 60fps önizleme ve FFmpeg dışa aktarımda birebir çalışır.
+- **+8 Yeni Video Efekti (Toplam 25 + `none`) (`videoTimelineEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`):**
+  - `bw` (Siyah Beyaz), `sepia` (Sepya), `invert` (Negatif), `warm_glow` (Sıcak Parıltı), `cool_mint` (Serin Nane), `sunset` (Gün Batımı), `sparkle` (Pırıltı) ve `pixelate` (Pikselleştirme) efektleri önizleme ve dışa aktarım uyumuyla eklendi.
+- **Zamanlama, Hız Rampası, Anahtar Kare & Sessizlik Kesme Düzeltmeleri (`videoTimelineEngine.ts`, `VideoEditor.tsx`, `PreviewMonitor.tsx`, `autoCaptionEngine.ts`, `ffmpegOps.ts`):**
+  - 3 parçalı hız rampası zaman modeli (`sampleClipSpeedAtProgress`, `timelineOffsetToSourceOffset`, `sourceOffsetToTimelineOffset`) önizleme, bölme/kırpma, PiP, otomatik altyazı ve 3 segmentli dışa aktarım sesinde birleştirildi.
+  - Anahtar kareler için kübik yumuşatma (`buildPiecewiseLerpExpr`), zaman çizelgesi ekseninde değerlendirme, zoom çift sayım düzeltmesi ve klip bölme/sol-kırpma sırasında `rebaseKeyframesForSplit` eklendi.
+  - Sessizlik Kes (`autoCutSilenceIntervals`) artık kaldırılan zaman aralıklarını döndürerek PiP, metin ve harici ses kliplerini senkron kaydırıyor (`mapTimelineAfterRemovals`).
+- **Önizleme / Dışa Aktarım Eşitliği & Otomatik Kayıt Koruması (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `liveAudioDsp.ts`, `ffmpegOps.ts`):**
+  - Daktilo (`typewriter`) metin animasyonu artık dışa aktarımda kademeli PNG dilimleriyle işleniyor (`buildTimedTextOverlays`).
+  - `liveAudioDsp.ts` içinde `limiter` etkinleştiğinde DSP grafiği devreye giriyor; maske önizleme geometrisi dışa aktarım PNG'siyle eşitlendi; PiP görsel `fadeIn`/`fadeOut` önizlemeye eklendi; çıkış çözünürlüğü `resolveOutputDimensions` üzerinden birleştirildi; otomatik kayıt ve taslak geri yüklemede yarış durumu (race condition) kapatıldı.
+
 ## [1.3.73] — Beta
 - **Video Düzenleyici Klip Animasyonları (`İç / Dış / Karma`) & 18 Kategorili Video Efekti (`ClipAnimationFxPanel.tsx`, `previewEngine.ts`, `PreviewMonitor.tsx`, `videoTimelineEngine.ts`, `ffmpegOps.ts`, `VideoEditor.tsx`):**
   - `Hız/FX` sekmesi **Animasyon · Efektler · Hız & Akış** alt sekmelerine ayrıldı; tüm hız, ramp, ters çevirme, bumerang, döngü, kare dondurma, anahtar kare ve chroma key kontrolleri korunurken klip bazlı **İç** (12 model), **Dış** (10 model) ve **Karma** (7 model) animasyonları süre/yoğunluk kaydırıcıları ve tek dokunuş **Önizle** düğmesiyle eklendi.

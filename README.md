@@ -6,7 +6,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.73--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.75--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,11 +46,11 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.73` (Beta)
+## What's New in `v1.3.75` (Beta)
 
-- **CapCut-Style Clip Animations (`In / Out / Combo`) & 18 Categorized Video Effects:** Added real-time 60fps WYSIWYG preview and full FFmpeg export support for **In** (12 presets), **Out** (10 presets), and **Combo** (7 presets) clip animations with duration/intensity controls and one-tap playback preview, plus 6 new visual effects (**4K HDR**, **Strobe Flash**, **Light Leak**, **Radial Focus**, **Gothic Dark**, **Old Footage**) organized into 6 categories (`All / Trending / Light / Retro / Glitch / Cinema`).
-- **Slim Grabbable Clip Edge Handles & Frictionless Timeline Scrolling:** Replaced bulky side zoom blocks with sleek CapCut-style vertical edge bars shown only on the selected clip; mobile horizontal/vertical timeline swipes now glide natively without snagging clips, while a `240 ms` hold activates clip dragging and a scroll-pan guard prevents accidental post-scroll selection.
-- **Optional Android Bottom System Bar Hide Toggle:** Restored Android's bottom system navigation bar to visible by default inside Video Editor and added an explicit **Settings → Studio → Video Editor → Hide Bottom System Bar** toggle (while keeping the seamless borderless bottom dock).
+- **Expanded Clip Animations (+12 New Presets, 41 Total):** Added `pop_in`, `bounce_in`, `roll_in`, `swing_in` (In — 16 total), `shake_out`, `glitch_out`, `pop_out`, `bounce_out`, `roll_out`, `swing_out` (Out — 16 total), and `wave`, `squash` (Combo — 9 total) with full 60fps preview and FFmpeg export parity.
+- **+8 New Video Effects (25 Total):** Added `bw`, `sepia`, `invert`, `warm_glow`, `cool_mint`, `sunset`, `sparkle`, and `pixelate` across live preview and FFmpeg export.
+- **Speed Ramp, Keyframe, Silence Cut & Preview/Export Parity Fixes:** Unified 3-part speed-ramp time mapping across preview, split/trim, PiP, captions, and segmented export audio; added cubic keyframe easing, split/left-trim keyframe rebasing, zoom double-count fix, silence-cut overlay shifting, typewriter stepped PNG export, limiter DSP toggle, exact mask geometry sync, PiP visual fades, and autosave race protection.
 
 ## Development Commands
 

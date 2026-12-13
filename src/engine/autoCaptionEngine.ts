@@ -5,6 +5,7 @@ import {
   clipTimelineDuration,
   getClipTrackIndex,
   snapToFrame,
+  sourceOffsetToTimelineOffset,
 } from './videoTimelineEngine';
 import {CAPTION_FONTS} from './textFonts';
 
@@ -349,7 +350,9 @@ function mapSourceSegmentToTimeline(
     primaryV1Clips.length === 1 &&
     primaryV1Clips[0].sourceStart < 0.05 &&
     primaryV1Clips[0].timelineStart < 0.05 &&
-    Math.abs((primaryV1Clips[0].speed || 1) - 1) < 0.01
+    Math.abs((primaryV1Clips[0].speed || 1) - 1) < 0.01 &&
+    (!primaryV1Clips[0].speedRamp || primaryV1Clips[0].speedRamp === 'none') &&
+    !primaryV1Clips[0].reversed
   ) {
     return seg;
   }
@@ -358,9 +361,11 @@ function mapSourceSegmentToTimeline(
     const overlapStart = Math.max(seg.startSec, clip.sourceStart);
     const overlapEnd = Math.min(seg.endSec, clip.sourceEnd);
     if (overlapEnd - overlapStart >= 0.15) {
-      const speed = Math.max(0.25, clip.speed || 1);
-      const tlStart = clip.timelineStart + (overlapStart - clip.sourceStart) / speed;
-      const tlEnd = clip.timelineStart + (overlapEnd - clip.sourceStart) / speed;
+      const totalTl = clipTimelineDuration(clip);
+      const fwdStart = sourceOffsetToTimelineOffset(clip, overlapStart - clip.sourceStart);
+      const fwdEnd = sourceOffsetToTimelineOffset(clip, overlapEnd - clip.sourceStart);
+      const tlStart = clip.timelineStart + (clip.reversed ? totalTl - fwdEnd : fwdStart);
+      const tlEnd = clip.timelineStart + (clip.reversed ? totalTl - fwdStart : fwdEnd);
       const maxEnd = clip.timelineStart + clipTimelineDuration(clip);
       return {
         startSec: Math.max(0, tlStart),

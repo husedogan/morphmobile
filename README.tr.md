@@ -6,7 +6,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.73--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.75--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,11 +46,11 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.73` (Beta) Yenilikleri
+## `v1.3.75` (Beta) Yenilikleri
 
-- **Klip Animasyonları (`İç / Dış / Karma`) & 18 Kategorili Video Efekti:** Seçili klipler için gerçek zamanlı 60fps önizleme ve gerçek FFmpeg dışa aktarım destekli **İç** (12), **Dış** (10) ve **Karma** (7) animasyonları (süre/yoğunluk ayarı + tek dokunuş Önizle) ile 6 yeni video efekti (**4K HDR**, **Flaş Strobe**, **Işık Sızıntısı**, **Radyal Odak**, **Gotik Koyu**, **Eski Görüntü**) ve 6 kategori filtresi (`Tümü / Trend / Işık / Retro / Arıza / Sinema`) eklendi.
-- **İnce Tutulabilir Klip Kenar Tutamaçları & Sorunsuz Zaman Çizelgesi Kaydırma:** Klip kenarlarındaki kalın büyüteç blokları kaldırılıp yalnızca seçili klipte beliren ince beyaz/turuncu dikey tutamaçlara geçildi; mobilde yatay/dikey kaydırma kliplere takılmadan doğal akarken `240 ms` basılı tutma klip taşımayı başlatır ve kaydırma sonrası yanlış seçim engellenir.
-- **İsteğe Bağlı Android Alt Sistem Çubuğu Gizleme Ayarı:** Video Düzenleyici'de Android alt sistem gezinme çubuğu varsayılan olarak görünür hale geri getirildi; gizlemek isteyenler için **Ayarlar → Stüdyo → Video Düzenleyici → Alt Sistem Çubuğunu Gizle** anahtarı eklendi (çizgisiz alt araç çubuğu korundu).
+- **Genişletilmiş Klip Animasyonları (+12 Yeni Model, Toplam 41):** 60fps canlı önizleme ve FFmpeg dışa aktarım uyumuyla **İç** (`pop_in`, `bounce_in`, `roll_in`, `swing_in` — 16), **Dış** (`shake_out`, `glitch_out`, `pop_out`, `bounce_out`, `roll_out`, `swing_out` — 16) ve **Karma** (`wave`, `squash` — 9) animasyonları eklendi.
+- **+8 Yeni Video Efekti (Toplam 25):** Canlı önizleme ve FFmpeg dışa aktarımda birebir çalışan **Siyah Beyaz**, **Sepya**, **Negatif**, **Sıcak Parıltı**, **Serin Nane**, **Gün Batımı**, **Pırıltı** ve **Pikselleştirme** efektleri eklendi.
+- **Hız Rampası, Anahtar Kare, Sessizlik Kesme & Önizleme/Dışa Aktarım Uyum Düzeltmeleri:** 3 parçalı hız rampası zaman modeli önizleme, bölme/kırpma, PiP, otomatik altyazı ve 3 segmentli dışa aktarım sesinde birleştirildi; kübik anahtar kare yumuşatma, bölme/sol-kırpma rebase, zoom çift sayım düzeltmesi, sessizlik kesmede PiP/metin/ses kaydırma, daktilo PNG metin dışa aktarımı, limiter DSP, birebir maske geometrisi, PiP görsel geçişleri ve otomatik kayıt yarış koruması eklendi.
 
 ## Geliştirme Komutları
 

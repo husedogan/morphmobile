@@ -201,7 +201,11 @@ export type ClipAnimInPreset =
   | 'shake_in'
   | 'flash_in'
   | 'blur_in'
-  | 'glitch_in';
+  | 'glitch_in'
+  | 'pop_in'
+  | 'bounce_in'
+  | 'roll_in'
+  | 'swing_in';
 
 export type ClipAnimOutPreset =
   | 'none'
@@ -214,7 +218,13 @@ export type ClipAnimOutPreset =
   | 'slide_down_out'
   | 'spin_out'
   | 'blur_out'
-  | 'flash_out';
+  | 'flash_out'
+  | 'shake_out'
+  | 'glitch_out'
+  | 'pop_out'
+  | 'bounce_out'
+  | 'roll_out'
+  | 'swing_out';
 
 export type ClipAnimComboPreset =
   | 'none'
@@ -224,7 +234,9 @@ export type ClipAnimComboPreset =
   | 'pulse_beat'
   | 'wobble'
   | 'spin_pop'
-  | 'cinematic_drift';
+  | 'cinematic_drift'
+  | 'wave'
+  | 'squash';
 
 export interface TimelineVideoClip {
   id: string;
@@ -359,7 +371,15 @@ export type VideoVisualFxPreset =
   | 'light_leak'
   | 'radial_blur'
   | 'gothic_dark'
-  | 'vintage_film';
+  | 'vintage_film'
+  | 'bw'
+  | 'sepia'
+  | 'invert'
+  | 'warm_glow'
+  | 'cool_mint'
+  | 'sunset'
+  | 'sparkle'
+  | 'pixelate';
 
 export interface VisualEffectsSettings {
   stabilization: boolean;
@@ -565,14 +585,66 @@ export function sampleClipSpeedAtProgress(
 ): number {
   const base = Math.min(4, Math.max(0.25, clip.speed || 1));
   if (!clip.speedRamp || clip.speedRamp === 'none') return base;
+  // Match the FFmpeg export model (ffmpegOps speed-ramp pass): the SOURCE is
+  // split into 3 equal thirds, each played at a constant speed s1/s2/s3.
+  // Timeline-progress boundaries are therefore proportional to 1/s1 : 1/s2 : 1/s3,
+  // NOT at 1/3 and 2/3. (Previously this used 2 linear segments, so preview
+  // playback rate, scrub mapping and export all disagreed with each other.)
   const {s1, s2, s3} = getSpeedRampProfile(clip.speedRamp, base);
   const p = Math.min(1, Math.max(0, Number.isFinite(progress01) ? progress01 : 0));
-  if (p < 0.5) {
-    const t = p * 2;
-    return Math.min(4, Math.max(0.25, s1 + (s2 - s1) * t));
+  const invSum = 1 / s1 + 1 / s2 + 1 / s3;
+  const b1 = (1 / s1) / invSum;
+  const b2 = b1 + (1 / s2) / invSum;
+  if (p < b1) return s1;
+  if (p < b2) return s2;
+  return s3;
+}
+
+/**
+ * Maps a TIMELINE offset (seconds from clip start on the timeline) to the
+ * corresponding SOURCE offset, honouring speed ramps. This is the exact
+ * inverse of the export's 3-equal-source-thirds model, so scrubbing and
+ * playback show the same frame the export will render.
+ */
+export function timelineOffsetToSourceOffset(
+  clip: Pick<TimelineVideoClip, 'speed' | 'speedRamp' | 'sourceStart' | 'sourceEnd'>,
+  timelineOffsetSec: number
+): number {
+  const srcDur = Math.max(0.05, clip.sourceEnd - clip.sourceStart);
+  const tl = Math.max(0, Number.isFinite(timelineOffsetSec) ? timelineOffsetSec : 0);
+  const base = Math.min(4, Math.max(0.25, Number(clip.speed) || 1));
+  if (!clip.speedRamp || clip.speedRamp === 'none') {
+    return Math.min(srcDur, tl * base);
   }
-  const t = (p - 0.5) * 2;
-  return Math.min(4, Math.max(0.25, s2 + (s3 - s2) * t));
+  const {s1, s2, s3} = getSpeedRampProfile(clip.speedRamp, base);
+  const third = srcDur / 3;
+  const t1 = third / s1;
+  const t2 = t1 + third / s2;
+  if (tl <= t1) return Math.min(srcDur, tl * s1);
+  if (tl <= t2) return Math.min(srcDur, third + (tl - t1) * s2);
+  return Math.min(srcDur, 2 * third + (tl - t2) * s3);
+}
+
+/**
+ * Inverse of timelineOffsetToSourceOffset: SOURCE offset -> TIMELINE offset.
+ * Used to derive the playhead from the playing <video> element's currentTime
+ * (previously divided by base speed only, which broke ramp clips).
+ */
+export function sourceOffsetToTimelineOffset(
+  clip: Pick<TimelineVideoClip, 'speed' | 'speedRamp' | 'sourceStart' | 'sourceEnd'>,
+  sourceOffsetSec: number
+): number {
+  const srcDur = Math.max(0.05, clip.sourceEnd - clip.sourceStart);
+  const so = Math.min(srcDur, Math.max(0, Number.isFinite(sourceOffsetSec) ? sourceOffsetSec : 0));
+  const base = Math.min(4, Math.max(0.25, Number(clip.speed) || 1));
+  if (!clip.speedRamp || clip.speedRamp === 'none') {
+    return so / base;
+  }
+  const {s1, s2, s3} = getSpeedRampProfile(clip.speedRamp, base);
+  const third = srcDur / 3;
+  if (so <= third) return so / s1;
+  if (so <= 2 * third) return third / s1 + (so - third) / s2;
+  return third / s1 + third / s2 + (so - 2 * third) / s3;
 }
 
 export function clipTimelineDuration(clip: TimelineVideoClip): number {
@@ -813,7 +885,8 @@ export function timelineToSourceTime(
       return {clip: active, sourceTime: active.sourceStart, isInGap: false};
     }
     const localOffset = Math.max(0, timelineSec - active.timelineStart);
-    const scaledOffset = localOffset * active.speed;
+    // Ramp-aware mapping (export splits source into 3 equal thirds).
+    const scaledOffset = timelineOffsetToSourceOffset(active, localOffset);
     const rawSource = active.reversed
       ? active.sourceEnd - scaledOffset
       : active.sourceStart + scaledOffset;
@@ -956,6 +1029,55 @@ export function createInitialNleProject(
   };
 }
 
+/**
+ * Rebases a clip's keyframes after a split at `splitOffsetSec` (timeline-local
+ * seconds from the original clip start). Previously both halves inherited the
+ * FULL keyframe list unshifted, so the second half replayed motion from the
+ * beginning of the clip. A boundary keyframe (linearly interpolated between
+ * the surrounding pair) is inserted on both sides so motion stays continuous.
+ */
+export function rebaseKeyframesForSplit(
+  keyframes: ClipKeyframe[],
+  splitOffsetSec: number,
+  fps: ProjectFps
+): {first: ClipKeyframe[]; second: ClipKeyframe[]} {
+  if (!Array.isArray(keyframes) || keyframes.length === 0) {
+    return {first: [], second: []};
+  }
+  const sorted = [...keyframes].sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
+  const first: ClipKeyframe[] = sorted
+    .filter((k) => k.timeOffsetSec <= splitOffsetSec)
+    .map((k) => ({...k}));
+  const second: ClipKeyframe[] = sorted
+    .filter((k) => k.timeOffsetSec >= splitOffsetSec)
+    .map((k) => ({...k, timeOffsetSec: snapToFrame(k.timeOffsetSec - splitOffsetSec, fps)}));
+
+  const hasAtSplit = sorted.some((k) => Math.abs(k.timeOffsetSec - splitOffsetSec) < 0.0001);
+  if (!hasAtSplit) {
+    const before = [...sorted].reverse().find((k) => k.timeOffsetSec < splitOffsetSec);
+    const after = sorted.find((k) => k.timeOffsetSec > splitOffsetSec);
+    if (before && after) {
+      const span = Math.max(0.0001, after.timeOffsetSec - before.timeOffsetSec);
+      const t = (splitOffsetSec - before.timeOffsetSec) / span;
+      const lerp = (a: number | undefined, b: number | undefined, dflt: number) =>
+        Number((((a ?? dflt) + ((b ?? dflt) - (a ?? dflt)) * t)).toFixed(4));
+      const boundary: ClipKeyframe = {
+        id: `${before.id}-split`,
+        timeOffsetSec: snapToFrame(splitOffsetSec, fps),
+        zoom: lerp(before.zoom, after.zoom, 1),
+        opacity: Math.round(lerp(before.opacity, after.opacity, 100)),
+        posX: lerp(before.posX, after.posX, 0),
+        posY: lerp(before.posY, after.posY, 0),
+        rotation: lerp(before.rotation, after.rotation, 0),
+        easing: after.easing ?? before.easing,
+      };
+      first.push(boundary);
+      second.unshift({...boundary, id: `${before.id}-split-b`, timeOffsetSec: 0});
+    }
+  }
+  return {first, second};
+}
+
 export function splitVideoClipAtPlayhead(
   videoClips: TimelineVideoClip[],
   selectedClipId: string | null,
@@ -1014,7 +1136,10 @@ export function splitVideoClipAtPlayhead(
   }
 
   const timelineOffset = snapToFrame(snappedPlayhead - clipStart, fps);
-  const sourceSplitOffset = snapToFrame(timelineOffset * target.speed, fps);
+  const sourceSplitOffset = snapToFrame(
+    timelineOffsetToSourceOffset(target, timelineOffset),
+    fps
+  );
   const sourceSplitPoint = target.reversed
     ? snapToFrame(target.sourceEnd - sourceSplitOffset, fps)
     : snapToFrame(target.sourceStart + sourceSplitOffset, fps);
@@ -1038,6 +1163,7 @@ export function splitVideoClipAtPlayhead(
 
   const firstStart = target.reversed ? sourceSplitPoint : target.sourceStart;
   const firstEnd = target.reversed ? target.sourceEnd : sourceSplitPoint;
+  const rebasedKfs = rebaseKeyframesForSplit(target.keyframes ?? [], timelineOffset, fps);
   const firstPart: TimelineVideoClip = {
     ...target,
     id: idA,
@@ -1047,6 +1173,7 @@ export function splitVideoClipAtPlayhead(
     lockedSourceEnd: firstEnd,
     timelineStart: clipStart,
     fadeOutSec: 0,
+    keyframes: rebasedKfs.first,
   };
 
   const secondStart = target.reversed ? target.sourceStart : sourceSplitPoint;
@@ -1061,6 +1188,7 @@ export function splitVideoClipAtPlayhead(
     timelineStart: snapToFrame(clipStart + clipTimelineDuration(firstPart), fps),
     fadeInSec: 0,
     transitionIn: 'none',
+    keyframes: rebasedKfs.second,
   };
 
   const nextClips: TimelineVideoClip[] = [];
@@ -1133,15 +1261,24 @@ export function trimVideoClipHandle(
           fps
         );
         const deltaSrc = c.sourceEnd - clampedEnd;
+        // Reversed: trimming sourceEnd removes the HEAD of the timeline clip.
+        // Timeline seconds removed = total timeline dur minus the timeline
+        // offset of the remaining source span (ramp-aware).
+        const removedTlSec = Math.max(
+          0,
+          clipTimelineDuration(c) -
+            sourceOffsetToTimelineOffset(c, Math.max(0.05, clipSourceDuration(c) - deltaSrc))
+        );
         const nextTimelineStart =
           targetTrack === 0 && c.timelineStart <= 0.001
             ? 0
-            : Math.max(0, snapToFrame(c.timelineStart + deltaSrc / speed, fps));
+            : Math.max(0, snapToFrame(c.timelineStart + removedTlSec, fps));
         return {
           ...c,
           sourceEnd: clampedEnd,
           ...(lockAfterTrim ? {lockedSourceEnd: clampedEnd} : {}),
           timelineStart: nextTimelineStart,
+          keyframes: rebaseKeyframesForSplit(c.keyframes ?? [], removedTlSec, fps).second,
         };
       }
       // Never extend left past lockedSourceStart (cut/split scenes stay permanently removed)
@@ -1151,17 +1288,19 @@ export function trimVideoClipHandle(
         fps
       );
       const deltaSrc = clampedStart - c.sourceStart;
+      const removedTlSec = sourceOffsetToTimelineOffset(c, deltaSrc);
       // On V1's leading clip (timelineStart === 0), left-trimming must keep the clip anchored at 00:00
       // so trimming 10s off the start of a 60s video genuinely produces a 50s timeline (not a 10s black gap + 50s = 60s).
       const nextTimelineStart =
         targetTrack === 0 && c.timelineStart <= 0.001
           ? 0
-          : Math.max(0, snapToFrame(c.timelineStart + deltaSrc / speed, fps));
+          : Math.max(0, snapToFrame(c.timelineStart + removedTlSec, fps));
       return {
         ...c,
         sourceStart: clampedStart,
         ...(lockAfterTrim ? {lockedSourceStart: clampedStart} : {}),
         timelineStart: nextTimelineStart,
+        keyframes: rebaseKeyframesForSplit(c.keyframes ?? [], removedTlSec, fps).second,
       };
     } else {
       if (c.reversed) {
@@ -1217,7 +1356,10 @@ export function trimVideoClipHandle(
       if (nextBlocker && nextBlocker.timelineStart >= movedClip.timelineStart + minDur - 0.001) {
         const maxEnd = nextBlocker.timelineStart;
         if (movedClip.timelineStart + clipTimelineDuration(movedClip) > maxEnd + 0.001) {
-          const allowedSourceSpan = Math.max(minDur, (maxEnd - movedClip.timelineStart) * speed);
+          const allowedSourceSpan = Math.max(
+            minDur,
+            timelineOffsetToSourceOffset(movedClip, Math.max(0, maxEnd - movedClip.timelineStart))
+          );
           if (movedClip.reversed) {
             const cappedStart = snapToFrame(
               Math.min(movedClip.sourceEnd - minDur, movedClip.sourceEnd - allowedSourceSpan),
@@ -1250,7 +1392,8 @@ export function trimVideoClipHandle(
       if (prevBlocker) {
         const prevEnd = clipTimelineEnd(prevBlocker);
         if (movedClip.timelineStart < prevEnd - 0.001) {
-          const backSec = (prevEnd - movedClip.timelineStart) * speed;
+          const backTlSec = prevEnd - movedClip.timelineStart;
+          const backSec = timelineOffsetToSourceOffset(movedClip, backTlSec);
           if (movedClip.reversed) {
             const cappedEnd = snapToFrame(
               Math.max(movedClip.sourceStart + minDur, movedClip.sourceEnd - backSec),
@@ -1262,6 +1405,7 @@ export function trimVideoClipHandle(
               sourceEnd: nextEnd,
               ...(lockAfterTrim ? {lockedSourceEnd: nextEnd} : {}),
               timelineStart: prevEnd,
+              keyframes: rebaseKeyframesForSplit(movedClip.keyframes ?? [], backTlSec, fps).second,
             };
           } else {
             const cappedStart = snapToFrame(
@@ -1274,6 +1418,7 @@ export function trimVideoClipHandle(
               sourceStart: nextStart,
               ...(lockAfterTrim ? {lockedSourceStart: nextStart} : {}),
               timelineStart: prevEnd,
+              keyframes: rebaseKeyframesForSplit(movedClip.keyframes ?? [], backTlSec, fps).second,
             };
           }
         }
@@ -2623,30 +2768,83 @@ export function splitAudioClipAtPlayhead(
  * Removes detected silent source intervals from the timeline clips and packs
  * the remaining speaking/active segments cleanly (Auto Silence Cut).
  */
+export interface RemovedTimelineRange {
+  startSec: number;
+  endSec: number;
+}
+
+/**
+ * Maps an old-timeline position to its position after the given timeline
+ * ranges were removed (silence cuts + gap packing). Positions inside a
+ * removed range clamp to the range's mapped start (the junction point).
+ * Used to keep text/audio/PiP clips in sync after Auto Cut Silence.
+ */
+export function mapTimelineAfterRemovals(
+  timelineSec: number,
+  ranges: RemovedTimelineRange[]
+): number {
+  if (!ranges.length) return Math.max(0, timelineSec);
+  const sorted = [...ranges]
+    .filter((r) => r.endSec > r.startSec)
+    .sort((a, b) => a.startSec - b.startSec);
+  const merged: RemovedTimelineRange[] = [];
+  for (const r of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && r.startSec <= last.endSec) {
+      last.endSec = Math.max(last.endSec, r.endSec);
+    } else {
+      merged.push({...r});
+    }
+  }
+  let removed = 0;
+  for (const r of merged) {
+    if (timelineSec <= r.startSec) break;
+    removed += Math.min(timelineSec, r.endSec) - r.startSec;
+  }
+  return Math.max(0, timelineSec - removed);
+}
+
 export function autoCutSilenceIntervals(
   videoClips: TimelineVideoClip[],
   silences: Array<{startSec: number; endSec: number}>,
   fps: ProjectFps
-): {clips: TimelineVideoClip[]; removedCount: number; removedSec: number} {
+): {
+  clips: TimelineVideoClip[];
+  removedCount: number;
+  removedSec: number;
+  removedTimelineRanges: RemovedTimelineRange[];
+} {
+  const emptyRanges: RemovedTimelineRange[] = [];
   if (!videoClips.length || !silences.length) {
-    return {clips: videoClips, removedCount: 0, removedSec: 0};
+    return {clips: videoClips, removedCount: 0, removedSec: 0, removedTimelineRanges: emptyRanges};
   }
 
   const sortedSilences = [...silences]
     .filter((s) => s.endSec - s.startSec >= 0.35)
     .sort((a, b) => a.startSec - b.startSec);
   if (sortedSilences.length === 0) {
-    return {clips: videoClips, removedCount: 0, removedSec: 0};
+    return {clips: videoClips, removedCount: 0, removedSec: 0, removedTimelineRanges: emptyRanges};
   }
 
   const result: TimelineVideoClip[] = [];
   let removedCount = 0;
   let removedSec = 0;
+  const removedTimelineRanges: RemovedTimelineRange[] = [];
 
   const mainClips = videoClips
     .filter((c) => !isClipPipOverlay(c))
     .sort((a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(a) - getClipTrackIndex(b));
   const pipClips = videoClips.filter((c) => isClipPipOverlay(c));
+
+  // Packing (below) also removes inter-clip gaps, so record those as removed
+  // ranges too; text/audio/PiP shifted through this map stay in sync.
+  let gapCursor = 0;
+  for (const clip of mainClips) {
+    if (clip.timelineStart > gapCursor + 0.001) {
+      removedTimelineRanges.push({startSec: gapCursor, endSec: clip.timelineStart});
+    }
+    gapCursor = Math.max(gapCursor, clipTimelineEnd(clip));
+  }
 
   for (const clip of mainClips) {
     if (getClipMediaId(clip) !== PRIMARY_MEDIA_ID || clip.isFreezeFrame) {
@@ -2655,9 +2853,21 @@ export function autoCutSilenceIntervals(
     }
     let segStart = clip.sourceStart;
     const clipEnd = clip.sourceEnd;
-    const speed = Math.max(0.25, clip.speed || 1);
+    const totalTl = clipTimelineDuration(clip);
     const clipPieces: TimelineVideoClip[] = [];
     let pieceIdx = 0;
+
+    // Timeline-local interval [start,end] covered by a source sub-range.
+    const pieceTlInterval = (srcA: number, srcB: number): [number, number] => {
+      const a = sourceOffsetToTimelineOffset(clip, srcA - clip.sourceStart);
+      const b = sourceOffsetToTimelineOffset(clip, srcB - clip.sourceStart);
+      return clip.reversed ? [totalTl - b, totalTl - a] : [a, b];
+    };
+    const pieceKfs = (srcA: number, srcB: number): ClipKeyframe[] => {
+      const [tlA, tlB] = pieceTlInterval(srcA, srcB);
+      const first = rebaseKeyframesForSplit(clip.keyframes ?? [], tlB, fps).first;
+      return rebaseKeyframesForSplit(first, tlA, fps).second;
+    };
 
     for (const sil of sortedSilences) {
       const ovStart = Math.max(segStart, sil.startSec + 0.08);
@@ -2670,12 +2880,17 @@ export function autoCutSilenceIntervals(
           id: pieceIdx === 0 ? clip.id : `${clip.id}-sc${pieceIdx}`,
           sourceStart: snapToFrame(segStart, fps),
           sourceEnd: snapToFrame(ovStart, fps),
-          keyframes: [],
+          keyframes: pieceKfs(segStart, ovStart),
         });
         pieceIdx++;
       }
+      const [remTlStart, remTlEnd] = pieceTlInterval(ovStart, ovEnd);
+      removedTimelineRanges.push({
+        startSec: clip.timelineStart + remTlStart,
+        endSec: clip.timelineStart + remTlEnd,
+      });
       removedCount++;
-      removedSec += (ovEnd - ovStart) / speed;
+      removedSec += remTlEnd - remTlStart;
       segStart = ovEnd;
     }
 
@@ -2685,7 +2900,7 @@ export function autoCutSilenceIntervals(
         id: pieceIdx === 0 ? clip.id : `${clip.id}-sc${pieceIdx}`,
         sourceStart: snapToFrame(segStart, fps),
         sourceEnd: snapToFrame(clipEnd, fps),
-        keyframes: pieceIdx === 0 ? clip.keyframes : [],
+        keyframes: pieceKfs(segStart, clipEnd),
       });
     }
 
@@ -2696,7 +2911,7 @@ export function autoCutSilenceIntervals(
   }
 
   if (result.length === 0 || removedCount === 0) {
-    return {clips: videoClips, removedCount: 0, removedSec: 0};
+    return {clips: videoClips, removedCount: 0, removedSec: 0, removedTimelineRanges: emptyRanges};
   }
 
   let cursor = 0;
@@ -2709,10 +2924,19 @@ export function autoCutSilenceIntervals(
     };
   });
 
+  const shiftedPips = pipClips.map((c) => ({
+    ...c,
+    timelineStart: snapToFrame(
+      mapTimelineAfterRemovals(c.timelineStart, removedTimelineRanges),
+      fps
+    ),
+  }));
+
   return {
-    clips: relabelTrackClips([...packedMain, ...pipClips]),
+    clips: relabelTrackClips([...packedMain, ...shiftedPips]),
     removedCount,
     removedSec: Number(removedSec.toFixed(2)),
+    removedTimelineRanges,
   };
 }
 
