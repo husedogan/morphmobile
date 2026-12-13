@@ -36,7 +36,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import {Capacitor, SystemBars, SystemBarsStyle} from '@capacitor/core';
+import {Capacitor, SystemBars, SystemBarsStyle, SystemBarType} from '@capacitor/core';
 import nleSampleImg from '../assets/images/nle_filter_reference_1795084645929.jpg';
 import {Lang} from '../data/i18n';
 import {
@@ -641,6 +641,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     try {
       if (Capacitor.isNativePlatform()) {
         SystemBars.setStyle({style: SystemBarsStyle.Dark}).catch(() => {});
+        SystemBars.hide({bar: SystemBarType.NavigationBar}).catch(() => {});
       }
     } catch {
       // Ignore on web
@@ -657,6 +658,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
       try {
         if (Capacitor.isNativePlatform()) {
+          SystemBars.show({bar: SystemBarType.NavigationBar}).catch(() => {});
           SystemBars.setStyle({
             style: currentIsLight ? SystemBarsStyle.Light : SystemBarsStyle.Dark,
           }).catch(() => {});
@@ -1062,17 +1064,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       // Protect up to ~44% of viewport height (comfortably fits 1–4 tracks unclipped while keeping 5+ track projects draggable!)
       const desiredTracksH = Math.min(rawTracksH + 10, Math.round(dvhBasePx * 0.44));
       const slackPx = scrollerRect.height - desiredTracksH;
-      const dockVh = (58 / dvhBasePx) * 100;
+      const dockVh = (52 / dvhBasePx) * 100;
 
       let exactFitVh: number;
       if (effectiveArmadilloReel && foldNow >= 0.99) {
-        // Rolled up: 58px dock spacer is already 0px, so scrollerRect.height is full track space
+        // Rolled up: 52px dock spacer is already 0px, so scrollerRect.height is full track space
         exactFitVh = currentVh + (slackPx / dvhBasePx) * 100;
       } else if (effectiveArmadilloReel) {
-        // Flat: 58px dock spacer is active; rolling into Cinema Wheel frees 58px (dockVh)
+        // Flat: 52px dock spacer is active; rolling into Cinema Wheel frees 52px (dockVh)
         exactFitVh = currentVh + (slackPx / dvhBasePx) * 100 + dockVh;
       } else {
-        // Flat StudioDock mode: dock stays 58px tall
+        // Flat StudioDock mode: dock stays 52px tall
         exactFitVh = currentVh + (slackPx / dvhBasePx) * 100;
       }
 

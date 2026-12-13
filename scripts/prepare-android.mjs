@@ -734,13 +734,14 @@ public class MorphDownloadService extends Service {
 `;
   fs.writeFileSync(proguardRulesPath, proguardContent, 'utf8');
 
-  // Patch MainActivity.java to register MorphEnginesPlugin, enable COOP/COEP for @ffmpeg/core-mt, disable native scrollbars, and forward hardware Back to SPA
+  // Patch MainActivity.java to register MorphEnginesPlugin, enable COOP/COEP for @ffmpeg/core-mt, disable native scrollbars, configure transient immersive bars, and forward hardware Back to SPA
   if (
     !mainActivityContent.includes('MorphEnginesPlugin') ||
     !mainActivityContent.includes('setVerticalScrollBarEnabled') ||
     !mainActivityContent.includes('morphNativeBack') ||
     !mainActivityContent.includes('this.bridge.setWebViewClient') ||
-    !mainActivityContent.includes('setMediaPlaybackRequiresUserGesture')
+    !mainActivityContent.includes('setMediaPlaybackRequiresUserGesture') ||
+    !mainActivityContent.includes('BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE')
   ) {
     const updatedMain = `package ${appPkg};
 
@@ -750,6 +751,8 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import java.util.HashMap;
@@ -760,6 +763,10 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(MorphEnginesPlugin.class);
         super.onCreate(savedInstanceState);
+        WindowInsetsControllerCompat insetsCtrl = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (insetsCtrl != null) {
+            insetsCtrl.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        }
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView wv = this.bridge.getWebView();
             wv.setVerticalScrollBarEnabled(false);

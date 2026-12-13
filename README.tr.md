@@ -6,7 +6,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.69--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.71--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,10 +46,10 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.69` (Beta) Yenilikleri
+## `v1.3.71` (Beta) Yenilikleri
 
-- **Uygulama Geneli Harf Altı Kırpılma Düzeltmesi (Video Düzenleyici, Hızlı Çark, Sekmeler & İşlem Kartları):** Video Düzenleyici alt çubuğundaki **Klip** ve **Filigran** başta olmak üzere `p, g, y, ç, ş, ğ` harflerinin alt uzantılarını kesen `leading-none` / sıkı `truncate` sınıfları `StudioDock`, `ArmadilloReelDock`, `MultiTrackTimeline`, `StudioHeader`, `PreviewMonitor`, `WheelMenu`, `MorphTabBar`, `ExperimentalToolLauncher`, `JobOverlay`, `ToolFlow`, `SettingsScreen` ve Çark özelleştirme modallarında giderildi.
-- **Uygulama İçi Güncelleyici Güvenliği (`v1.3.67` Koruması):** `MorphEnginesPlugin.java` içinde `husedogan/morphmobile` → public `husedogan/morph` yönlendirmesi, `githubUpdater.ts` içinde `isValidApkBlob` (`≥ 1 MB` + `PK\x03\x04` doğrulaması), HTML/JSON akış reddi ve Android'de tarayıcıya düşmeden uygulama içi `phase: 'error'` hata bildirimi korundu.
+- **Video Düzenleyici Kesintisiz Alt Çubuk & Alt Çizgi Kaldırma:** Video Düzenleyici açıkken Android alt gezinme/hareket çizgisi (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`) gizlenip çıkışta geri açılır; alt araç düğmeleri daha alçak ve dengeli konuma (`52 px`) indirildi ve üstteki yatay ayırıcı çizgi kaldırılarak `#08080A` koyu tuvalle bütünleştirildi.
+- **Tek Satır Güncelleme İndirme Göstergesi:** Uygulama içi APK indirme kartındaki `break-all` kırılması kaldırıldı; dosya adı tek satır `truncate`, sürüm etiketi ve yüzde (`%`) alanları `whitespace-nowrap font-mono-num` ile korunarak tek hanelerin alt satıra düşmesi engellendi.
 
 ## Geliştirme Komutları
 

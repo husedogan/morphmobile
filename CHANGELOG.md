@@ -1,5 +1,12 @@
 # Sürüm Geçmişi
 
+## [1.3.71] — Beta
+- **Video Düzenleyici Alt Araç Çubuğu & Tam Ekran Alt Çizgi Düzeltmesi (`VideoEditor.tsx`, `ArmadilloReelDock.tsx`, `StudioDock.tsx`, `scripts/prepare-android.mjs`):**
+  - Video Düzenleyici açıkken Android alt gezinme/hareket çubuğu (`SystemBarType.NavigationBar`) `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` kipiyle otomatik gizlenip çıkışta geri yükleniyor; böylece alttaki gri çizgi ve gereksiz alt boşluk kalktı.
+  - `ArmadilloReelDock` yüksekliği `58 px → 52 px` olarak sıkılaştırılıp düğmeler alt kenara dengeli biçimde indirildi; üstteki belirgin yatay ayırıcı çizgi (`border-t`) ve çift tonlu şerit kaldırılarak `#08080A` koyu tuvalle kesintisiz bütünleştirildi (`StudioDock` dahil).
+- **Uygulama İçi Güncelleme İndirme Metin Taşması Düzeltmesi (`SettingsScreen.tsx`):**
+  - Güncelleme indirilirken dosya adındaki sürüm rakamının (`9` gibi tek hanenin) alt satıra düşmesine yol açan `break-all` sınıfı kaldırılarak tek satır `min-w-0 flex-1 truncate` düzenine geçildi; boyut, yüzde (`%69`) ve sürüm etiketi alanları `whitespace-nowrap font-mono-num` ile kilitlendi.
+
 ## [1.3.69] — Beta
 - **Uygulama Geneli Harf Altı (Descender) Kırpılma Düzeltmesi (`StudioDock.tsx`, `ArmadilloReelDock.tsx`, `MultiTrackTimeline.tsx`, `StudioHeader.tsx`, `PreviewMonitor.tsx`, `WheelMenu.tsx`, `MorphTabBar.tsx`, `ExperimentalToolLauncher.tsx`, `JobOverlay.tsx`, `ToolFlow.tsx`, `SettingsScreen.tsx`, `WheelCustomizeModal.tsx`, `MainWheelCustomizeModal.tsx`):**
   - Video Düzenleyici alt çubuğu (`Klip`, `Filigran`) ve döner sinema tekerleğinde `p, g, y, ç, ş, ğ` harflerinin alt kısmını kesen `truncate + leading-none` birleşimleri `leading-[1.3] py-[1px]` ile düzeltildi.
@@ -9,8 +16,6 @@
 - **Uygulama İçi Güncelleyici & Public Release Koruması (`MorphEnginesPlugin.java`, `githubUpdater.ts`, `build-apk.yml`):**
   - `MorphEnginesPlugin.java` içinde `downloadAndInstallApk` bağlantıları `github.com/husedogan/morphmobile/` yerine public `github.com/husedogan/morph/` reposuna yönlendirildi.
   - `githubUpdater.ts` içine `isValidApkBlob` (`≥ 1 MB` + `PK\x03\x04` ZIP/APK başlığı) doğrulaması, `/api/download-stream` için `text/html` / `application/json` reddi ve native Android'de harici tarayıcıya düşmeden uygulama içi `phase: 'error'` dönüşü eklendi.
-
-## [1.3.65] — Beta
 - **Video Düzenleyici Filigran Konumlandırma & Boyutlandırma (`PreviewMonitor.tsx`, `VideoEditor.tsx`, `WatermarkPanel.tsx`):**
   - Önizleme filigran boyutları (görsel en-boy oranı, metin puntosu, kutu dolgusu ve 3×3 döşeme koordinatları) dışa aktarım tuvali (`buildWatermarkPngDataUrl`) ile birebir (`stageShortEdge`) eşitlendi.
   - Geçersiz `z-15`/`z-16` katman sınıfları düzeltildi, `setPointerCapture` ve dinamik kenar sınırı eklendi; doğrudan tuval üzerinde sağ alt köşe boyutlandırma tutamacı, iki parmakla büyütme/küçültme, `%20–%250` hassas ölçek kaydırıcısı, `−10% / 100% / +10%` ve **Ortala** düğmeleri eklendi.
@@ -21,8 +26,6 @@
 - **Güncelleme Düğmeleri & Yüksek Çözünürlüklü Uygulama Simgesi (`i18n.ts`, `SettingsScreen.tsx`, `public/morph-icon-1024.png`, `README.md`, `README.tr.md`):**
   - Ayarlar → Sistem → Güncellemeler bölümündeki *"APK İndir"* / *"İndirilen APK'yı Kur"* etiketleri **"Uygulamayı İndir"** / **"Uygulamayı Kur"** olarak sadeleştirildi.
   - GitHub profili ve repo sayfası için `1024×1024` çözünürlükte `public/morph-icon-1024.png` oluşturuldu ve `README.md` / `README.tr.md` üst bölümüne yerleştirildi.
-
-## [1.3.63] — Beta
 - **YouTube Süre Hesaplama & Kesit Seç İndirme (`server.ts`, `linkMetadata.ts`, `mediaUrlResolver.ts`, `LinkDownloaderPro.tsx`, `linkDownloader.ts`, `MorphEnginesPlugin.java`):**
   - Web ve Android tarafında YouTube video süresi artık çok aşamalı sorgu (`ANDROID_VR 1.60.19` → InnerTube arama → `watch` HTML) ile bot duvarına takılmadan güvenilir biçimde hesaplanıyor; Kesit Seç paneli toplam süreyi otomatik dolduruyor, kesit uzunluğunu ve tahmini boyutu canlı güncelliyor.
   - Kesit Seç başlangıç/bitiş kutucukları kısayol girişlerini (`12`, `90`, `130`, `1.30`, `1:5` vb.) canlı `→ 00:00` önizlemesiyle gösterip onayda/odak çıkışında otomatik `00:00` (`sa:dk:sn` saatlik videolarda `00:00:00`) biçimine uyarlıyor ve video süresine sabitliyor.

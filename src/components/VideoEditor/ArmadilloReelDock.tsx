@@ -320,7 +320,7 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
   );
 
   // Geometry constants
-  const dockHeight = 58;
+  const dockHeight = 52;
   const fabSize = 58;
   const R = fabSize / 2; // 29px
   const sideMargin = 16;
@@ -530,7 +530,7 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
         aria-hidden="true"
         style={{
           height: `calc(${Math.round(spacerKeep * dockHeight)}px + var(--morph-safe-bottom, 0px))`,
-          backgroundColor: remainingBarOpacity > 0.05 ? `rgba(11, 11, 14, ${remainingBarOpacity.toFixed(2)})` : 'transparent',
+          backgroundColor: remainingBarOpacity > 0.05 ? `rgba(8, 8, 10, ${remainingBarOpacity.toFixed(2)})` : 'transparent',
           transition: isResizingPreview ? 'none' : 'height 220ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
         className="w-full shrink-0"
@@ -579,7 +579,7 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
               borderTopRightRadius: wheelSide === 'left' || wheelSide === 'center' ? `${Math.round(easeFold * 16)}px` : '0px',
               transition: stageTransition,
             }}
-            className={`absolute inset-y-0 border-t border-white/[0.09] bg-gradient-to-b from-[#14141A] to-[#0A0A0D] ${
+            className={`absolute inset-y-0 bg-[#08080A] ${
               isFlat ? 'pointer-events-auto' : 'pointer-events-none'
             }`}
           />
@@ -601,7 +601,7 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
 
             const posBlend = smoothstep(u / 0.34);
             const curX = lerp(flatCx, rimPt.x, posBlend);
-            const curY = lerp(dockHeight / 2, rimPt.y, posBlend);
+            const curY = lerp(dockHeight - 24, rimPt.y, posBlend);
             const curRotate = dir * wrapEase * 170;
             const curScale = lerp(1, 0.42, wrapEase);
             const labelOpacity = Math.max(0, 1 - u * 4.2);

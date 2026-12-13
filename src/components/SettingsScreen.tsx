@@ -1525,17 +1525,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       disabled={(!isOnline && !apkDownloaded) || Boolean(updateDownload?.active)}
                       onClick={onApplyUpdate}
-                      className="morph-accent-btn min-h-[42px] rounded-xl border border-[var(--accent)]/60 px-3.5 text-xs font-bold disabled:opacity-60"
+                      className="morph-accent-btn min-h-[42px] shrink-0 whitespace-nowrap rounded-xl border border-[var(--accent)]/60 px-3.5 text-xs font-bold disabled:opacity-60"
                     >
-                      {updateDownload?.active
-                        ? updateDownload.phase === 'installing'
-                          ? lang === 'tr'
-                            ? 'Açılıyor…'
-                            : 'Opening…'
-                          : `%${updateDownload.percent}`
-                        : apkDownloaded
-                          ? t('InstallUpdate', lang)
-                          : t('DownloadUpdate', lang)}
+                      {updateDownload?.active ? (
+                        updateDownload.phase === 'installing' ? (
+                          lang === 'tr' ? 'Açılıyor…' : 'Opening…'
+                        ) : (
+                          <span className="font-mono-num whitespace-nowrap">%{updateDownload.percent}</span>
+                        )
+                      ) : apkDownloaded ? (
+                        t('InstallUpdate', lang)
+                      ) : (
+                        t('DownloadUpdate', lang)
+                      )}
                     </button>
                   );
                 })()
@@ -7679,16 +7681,37 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       ) : (
                         <Download className="h-4 w-4 shrink-0" />
                       )}
-                      <span>
-                        {updateDownload?.active
-                          ? updateDownload.phase === 'installing'
-                            ? lang === 'tr'
-                              ? 'Kurulum açılıyor…'
-                              : 'Opening installer…'
-                            : `${t('DownloadingUpdate', lang)} (%${updateDownload.percent})`
-                          : apkDownloaded
-                            ? `${t('InstallUpdate', lang)}${updateInfo.releaseTag ? ` (${updateInfo.releaseTag})` : ''}`
-                            : `${t('DownloadUpdate', lang)}${updateInfo.releaseTag ? ` (${updateInfo.releaseTag})` : ''}`}
+                      <span className="min-w-0 break-normal">
+                        {updateDownload?.active ? (
+                          updateDownload.phase === 'installing' ? (
+                            lang === 'tr' ? 'Kurulum açılıyor…' : 'Opening installer…'
+                          ) : (
+                            <>
+                              {t('DownloadingUpdate', lang)}{' '}
+                              <span className="font-mono-num whitespace-nowrap">(%{updateDownload.percent})</span>
+                            </>
+                          )
+                        ) : apkDownloaded ? (
+                          <>
+                            {t('InstallUpdate', lang)}
+                            {updateInfo.releaseTag && (
+                              <>
+                                {' '}
+                                <span className="font-mono-num whitespace-nowrap">({updateInfo.releaseTag})</span>
+                              </>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {t('DownloadUpdate', lang)}
+                            {updateInfo.releaseTag && (
+                              <>
+                                {' '}
+                                <span className="font-mono-num whitespace-nowrap">({updateInfo.releaseTag})</span>
+                              </>
+                            )}
+                          </>
+                        )}
                       </span>
                     </button>
                   );
@@ -7718,10 +7741,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               {updateDownload && (updateDownload.active || updateDownload.phase === 'done') && (
                 <div className="rounded-2xl border border-[var(--accent)]/45 bg-[var(--inset)] p-3">
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="break-all font-semibold text-[var(--ink)]">
+                    <span
+                      title={updateDownload.fileName}
+                      className="min-w-0 flex-1 truncate font-semibold text-[var(--ink)]"
+                    >
                       {updateDownload.fileName}
                     </span>
-                    <span className="font-mono-num shrink-0 font-bold text-[var(--accent-text)]">
+                    <span className="font-mono-num shrink-0 whitespace-nowrap font-bold text-[var(--accent-text)]">
                       {updateDownload.totalBytes > 0
                         ? `${formatBytes(updateDownload.downloadedBytes)} / ${formatBytes(updateDownload.totalBytes)} · %${updateDownload.percent}`
                         : `%${updateDownload.percent}`}
@@ -7808,9 +7834,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         ? lang === 'tr'
                           ? 'Kontrol edilemedi'
                           : 'Check failed'
-                        : updateInfo?.hasUpdate
-                          ? `${t('UpdateAvailable', lang)}${updateInfo.releaseTag ? ` · ${updateInfo.releaseTag}` : ''}`
-                          : t('UpToDateShort', lang)}
+                        : updateInfo?.hasUpdate ? (
+                          <>
+                            {t('UpdateAvailable', lang)}
+                            {updateInfo.releaseTag && (
+                              <span className="font-mono-num whitespace-nowrap"> · {updateInfo.releaseTag}</span>
+                            )}
+                          </>
+                        ) : (
+                          t('UpToDateShort', lang)
+                        )}
                 </span>
               </div>
 
@@ -7863,16 +7896,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       ) : (
                         <Download className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                       )}
-                      <span className="text-center leading-tight">
-                        {updateDownload?.active
-                          ? updateDownload.phase === 'installing'
-                            ? lang === 'tr'
-                              ? 'Açılıyor…'
-                              : 'Opening…'
-                            : `%${updateDownload.percent}`
-                          : apkDownloaded
-                            ? t('InstallDownloadedApk', lang)
-                            : t('DownloadApk', lang)}
+                      <span className="whitespace-nowrap text-center leading-tight">
+                        {updateDownload?.active ? (
+                          updateDownload.phase === 'installing' ? (
+                            lang === 'tr' ? 'Açılıyor…' : 'Opening…'
+                          ) : (
+                            <span className="font-mono-num whitespace-nowrap">%{updateDownload.percent}</span>
+                          )
+                        ) : apkDownloaded ? (
+                          t('InstallDownloadedApk', lang)
+                        ) : (
+                          t('DownloadApk', lang)
+                        )}
                       </span>
                     </button>
                   );

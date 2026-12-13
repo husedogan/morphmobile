@@ -60,7 +60,7 @@ export const StudioDock: React.FC<StudioDockProps> = ({
   const showContextStrip = Boolean(selectedContextLabel) && !isCompactLandscape && !isInspectorOpen;
 
   return (
-    <div className="shrink-0 border-t border-white/[0.08] bg-[#09090B]">
+    <div className="shrink-0 bg-[#08080A]">
       {showContextStrip && (
         <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-white/[0.07] bg-[#0E0E11] px-2 py-1">
           <span className="max-w-[96px] shrink-0 truncate rounded-md border border-white/[0.08] bg-[#16161B] px-2 py-1.5 text-[10.5px] font-bold text-white/85">
@@ -122,8 +122,8 @@ export const StudioDock: React.FC<StudioDockProps> = ({
       )}
 
       <nav
-        className={`no-scrollbar flex items-center justify-between gap-0.5 overflow-x-auto bg-[#09090B] px-1.5 ${
-          isPortraitMode ? 'pb-safe pt-1' : 'py-0.5'
+        className={`no-scrollbar flex items-center justify-between gap-0.5 overflow-x-auto bg-[#08080A] px-1.5 ${
+          isPortraitMode ? 'pt-0.5 pb-[max(2px,var(--morph-safe-bottom))]' : 'py-0.5'
         }`}
       >
         {items.map((tab) => {

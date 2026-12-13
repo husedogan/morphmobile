@@ -6,7 +6,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.69--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.71--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,10 +46,10 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.69` (Beta)
+## What's New in `v1.3.71` (Beta)
 
-- **App-Wide Descender Clipping Fix (Video Editor, Quick Wheel, Tabs & Job Overlays):** Fixed clipped lower letter strokes (`p`, `g`, `y`, `ç`, `ş`, `ğ`) on **Klip**, **Filigran**, and compact labels across `StudioDock`, `ArmadilloReelDock`, `MultiTrackTimeline`, `StudioHeader`, `PreviewMonitor`, `WheelMenu`, `MorphTabBar`, `ExperimentalToolLauncher`, `JobOverlay`, `ToolFlow`, `SettingsScreen`, and Wheel customization modals.
-- **Native Updater Hardening & Public Release Sync:** Preserved `husedogan/morphmobile` → `husedogan/morph` public release routing in `MorphEnginesPlugin.java`, enforced `isValidApkBlob` (`≥ 1 MB` + `PK\x03\x04` header) and HTML/JSON stream rejection, and kept native update errors strictly in-app (`phase: 'error'`).
+- **Video Editor Seamless Bottom Dock & Immersive Navigation Bar:** Automatically hides the Android bottom gesture/navigation bar (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`) while Video Editor is open and restores it on exit, lowers the bottom tool buttons comfortably toward the edge (`52px` dock), and removes the top divider hairline for a seamless `#08080A` studio finish.
+- **Single-Line Update Download Progress:** Replaced `break-all` with single-line `truncate` on the in-app APK download progress card and locked percentages/release tags with `whitespace-nowrap font-mono-num` so version digits never wrap onto a new line.
 
 ## Development Commands
 
