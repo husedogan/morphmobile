@@ -1,5 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.3.87] — Beta
+- **Stil & FX Zaman Çizelgesi Barı, Filigran Temizliği & Türkçe Filtre Düzeltmeleri (`VideoEditor.tsx`, `MultiTrackTimeline.tsx`, `PreviewMonitor.tsx`, `StyleFxMiniTimeline.tsx`, `ClipAnimationFxPanel.tsx`):**
+  - Video efektleri doğrudan V1 kanalının üstünde tutup sürüklenip kenarlarından kısaltılabilen ve üstünden tek dokunuşla silinebilen FX barı olarak yerleştirilir; klip animasyonları (İç/Dış/Karma) V1 klip üst kenarında kenarından çekilerek ayarlanabilir şerit olarak görünür.
+  - Filigran köşesindeki buton kaldırılarak sade 4 köşe çerçevesi, tek parmakla taşıma, iki parmakla büyütme/küçültme ve çift dokunmayla ortalama/sıfırlama akışına geçildi.
+  - Sinematik Filtreler ve geçiş etiketleri Türkçeleştirildi (`Sinema`, `Nostaljik`, `Sıcak`, `Soğuk`, `Siyah Beyaz`, `Solma`, `Eritme`, `Kaydır`, `Yakınlaş`, `Bulanık`, `Süpür`); **Orijinal** seçiliyken tüm renk ayarları sıfırlanır ve alttaki bilgi barı gizlenir.
+  - Mobil `Sinematik Filtreler (LUT)` panelindeki yatay taşma ve sola kayma (`overflow-x-hidden` + ayrı tam genişlikli stil kaydet satırı), **Video Karesi** önizlemelerinin siyah görünmesi (canlı `videoRef` karesi yakalama + siyah kare denetimi) ve `Siyah & Be...` kırpılması giderildi.
+- **Deneysel → Diğer (Şifre Korumalı `1–9` Kademeli Deneme Bölümü) (`SettingsScreen.tsx`, `models.ts`, `AdminPanel.tsx`, `ToolFlow.tsx`, `StyleFxMiniTimeline.tsx`):**
+  - Deneysel sekmesi içine şifreyle anında açılan **Diğer** kartı ve 9 kademeli Stil & FX deneme seçeneği eklendi: **1** Sabit Yoğunluk/Süre Çubuğu, **2** Favori & Son Kullanılan Efektler, **3** Basılı Tut Önce/Sonra Kıyaslama, **4** Tüm Kliplere Animasyon Uygula, **5** Tek Tık Stil Tarifleri, **6** Filigran Güvenli Alan Rehberi, **7** Stil & FX Üst Mini Zaman Çubuğu, **8** Tut-Sürükle Bara Bırak ve **9** Barda Sürükle-Aralık Çiz.
+
 ## [1.3.85] — Beta
 - **Toplu 7 Sekmeli Alt Bar (`Stil & FX` + `Hız`) (`StudioDock.tsx`, `ArmadilloReelDock.tsx`, `VideoEditor.tsx`):**
   - Dağınık duran `Renk`, `Filigran` ve `Hız/FX` sekmeleri tek ferah **`Stil & FX`** başlığı altında 4 alt sekmeye (`Efektler · Animasyon · Renk · Filigran`) toplandı; hız/rampa/akış/maske/chroma/keyframe **`Hız`** sekmesine alındı (`v1.3.73` tam panel açılış düzeni korundu, `ArmadilloReelDock` `--ve-dock-*` boyut ayarlarına bağlandı).

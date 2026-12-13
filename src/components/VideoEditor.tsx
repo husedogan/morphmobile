@@ -67,7 +67,9 @@ import {applyScreenOrientationPref} from '../engine/morphEnginesBridge';
 import {loadPrefs} from '../engine/libraryDb';
 import {
   AspectRatioPreset,
+  ClipAnimComboPreset,
   ClipAnimInPreset,
+  ClipAnimOutPreset,
   ClipTransitionType,
   ColorFilterPreset,
   ColorGradingSettings,
@@ -241,6 +243,10 @@ import {FxClipSettingsSheet} from './VideoEditor/FxClipSettingsSheet';
 import {ArmadilloReelDock} from './VideoEditor/ArmadilloReelDock';
 import {WatermarkPanel} from './VideoEditor/WatermarkPanel';
 import {
+  StyleFxCardDragPayload,
+  StyleFxMiniTimeline,
+} from './VideoEditor/StyleFxMiniTimeline';
+import {
   ClipQuickActionPopup,
   ExportConfirmPopup,
   MediaLayerQuickPopup,
@@ -326,6 +332,9 @@ interface VideoEditorProps {
   expFxApplyAllClips?: boolean;
   expFxStyleRecipes?: boolean;
   expFxWatermarkSafeZone?: boolean;
+  expFxMiniTimelineBar?: boolean;
+  expFxDragToTimeline?: boolean;
+  expFxRangePainter?: boolean;
   expAltLauncher?: boolean;
   expAltLauncherStyle?: ExpLauncherStyle;
   expAltLauncherLabelsEnabled?: boolean;
@@ -461,7 +470,7 @@ const COLOR_PRESET_VALUES: Record<
     },
   },
   bw: {
-    labelTr: 'Siyah & Beyaz',
+    labelTr: 'Siyah Beyaz',
     labelEn: 'Black & White',
     grading: {
       brightness: 2,
@@ -672,6 +681,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   expFxApplyAllClips = false,
   expFxStyleRecipes = false,
   expFxWatermarkSafeZone = false,
+  expFxMiniTimelineBar = false,
+  expFxDragToTimeline = false,
+  expFxRangePainter = false,
   expAltLauncher = false,
   expAltLauncherStyle = 'cascade_sheet',
   expAltLauncherLabelsEnabled,
@@ -900,6 +912,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   });
   const [timelineZoom, setTimelineZoom] = useState<number>(1);
   const [thumbnails, setThumbnails] = useState<string[]>([]);
+  const [liveVideoFrameThumb, setLiveVideoFrameThumb] = useState<string | null>(null);
+  const miniTimelineRailRef = useRef<HTMLDivElement | null>(null);
+  const [styleFxPaintActive, setStyleFxPaintActive] = useState(false);
+  const [lastPickedFxForPaint, setLastPickedFxForPaint] =
+    useState<VideoVisualFxPreset>('vintage_film');
+  const [styleFxCardDrag, setStyleFxCardDrag] = useState<{
+    payload: StyleFxCardDragPayload;
+    x: number;
+    y: number;
+    hoverTimeSec: number | null;
+    hoverClipId: string | null;
+  } | null>(null);
   const [realWaveformBars, setRealWaveformBars] = useState<number[] | null>(null);
   const [waveformStatus, setWaveformStatus] = useState<'loading' | 'ready' | 'silent'>('loading');
   const [trackVisibility, setTrackVisibility] = useState({
@@ -1229,12 +1253,88 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     extraTrackRows.pip,
   ]);
 
+  const isCanvasMostlyBlack = useCallback(
+    (ctx: CanvasRenderingContext2D, w: number, h: number): boolean => {
+      try {
+        const sampleW = Math.min(32, w);
+        const sampleH = Math.min(18, h);
+        const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
+        let sum = 0;
+        let count = 0;
+        for (let i = 0; i < data.length; i += 16) {
+          sum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          count++;
+        }
+        return count > 0 && sum / count < 5.5;
+      } catch {
+        return false;
+      }
+    },
+    []
+  );
+
+  const captureCurrentVideoFrameThumb = useCallback((): boolean => {
+    const v = videoRef.current;
+    if (!v || v.readyState < 2 || v.videoWidth <= 0 || v.videoHeight <= 0) return false;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 144;
+      const ctx = canvas.getContext('2d', {willReadFrequently: true});
+      if (!ctx) return false;
+      const vw = v.videoWidth;
+      const vh = v.videoHeight;
+      const targetRatio = canvas.width / canvas.height;
+      const srcRatio = vw / vh;
+      let sx = 0;
+      let sy = 0;
+      let sw = vw;
+      let sh = vh;
+      if (srcRatio > targetRatio) {
+        sw = vh * targetRatio;
+        sx = (vw - sw) * 0.5;
+      } else {
+        sh = vw / targetRatio;
+        sy = (vh - sh) * 0.5;
+      }
+      ctx.drawImage(v, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      if (isCanvasMostlyBlack(ctx, canvas.width, canvas.height)) return false;
+      const url = canvas.toDataURL('image/jpeg', 0.84);
+      if (url && url.length > 256) {
+        setLiveVideoFrameThumb(url);
+        return true;
+      }
+    } catch {
+      // Ignore canvas capture errors
+    }
+    return false;
+  }, [isCanvasMostlyBlack]);
+
+  useEffect(() => {
+    if (filterPreviewMode !== 'video') return;
+    captureCurrentVideoFrameThumb();
+    const v = videoRef.current;
+    if (!v) return;
+    const onFrameReady = () => {
+      captureCurrentVideoFrameThumb();
+    };
+    v.addEventListener('loadeddata', onFrameReady);
+    v.addEventListener('seeked', onFrameReady);
+    return () => {
+      v.removeEventListener('loadeddata', onFrameReady);
+      v.removeEventListener('seeked', onFrameReady);
+    };
+  }, [filterPreviewMode, videoUrl, captureCurrentVideoFrameThumb]);
+
   const previewThumbSrc = useMemo(() => {
-    if (filterPreviewMode === 'video' && thumbnails.length > 0) {
-      return thumbnails[Math.floor(thumbnails.length / 2)] || thumbnails[0];
+    if (filterPreviewMode === 'video') {
+      if (liveVideoFrameThumb) return liveVideoFrameThumb;
+      if (thumbnails.length > 0) {
+        return thumbnails[Math.floor(thumbnails.length / 2)] || thumbnails[0];
+      }
     }
     return nleSampleImg;
-  }, [filterPreviewMode, thumbnails]);
+  }, [filterPreviewMode, liveVideoFrameThumb, thumbnails]);
 
   const openEditorTab = useCallback(
     (tab: VideoEditorTab, subTab?: StyleFxSubTab, openInspector = true) => {
@@ -1709,28 +1809,36 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
 
-        const frames: string[] = [];
+        const brightFrames: string[] = [];
+        const fallbackFrames: string[] = [];
         for (let i = 0; i < count; i++) {
           if (cancelled) return;
           const targetTime = Math.min(
             vid.duration - 0.05,
-            Math.max(0.05, ((i + 0.35) / count) * vid.duration)
+            Math.max(0.12, ((i + 0.35) / count) * vid.duration)
           );
           vid.currentTime = targetTime;
           await new Promise<void>((resolve) => {
             const onSeeked = () => resolve();
             vid.addEventListener('seeked', onSeeked, {once: true});
-            setTimeout(onSeeked, 350);
+            setTimeout(onSeeked, isLarge ? 1400 : 1100);
           });
+          if (vid.readyState < 2) continue;
           ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
           try {
-            frames.push(canvas.toDataURL('image/jpeg', 0.82));
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+            if (!isCanvasMostlyBlack(ctx, canvas.width, canvas.height)) {
+              brightFrames.push(dataUrl);
+            } else {
+              fallbackFrames.push(dataUrl);
+            }
           } catch {
             break;
           }
         }
-        if (!cancelled && frames.length > 0) {
-          setThumbnails(frames);
+        const finalFrames = brightFrames.length > 0 ? brightFrames : fallbackFrames;
+        if (!cancelled && finalFrames.length > 0) {
+          setThumbnails(finalFrames);
         }
       } finally {
         try {
@@ -7589,6 +7697,231 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     [commitProject, isTr, notifyStatus, selectedClip, totalTimelineDur, tr]
   );
 
+  const handleMiniTimelineMoveFx = useCallback(
+    (fxId: string, nextStartSec: number, commit: boolean) => {
+      const updater = (prev: NleProjectState): NleProjectState => ({
+        ...prev,
+        fxClips: moveFxClipOnTimeline(prev.fxClips ?? [], fxId, nextStartSec, prev.fps),
+      });
+      if (commit) commitProject(updater);
+      else setProject(updater);
+    },
+    [commitProject]
+  );
+
+  const handleMiniTimelineTrimFx = useCallback(
+    (fxId: string, edge: 'left' | 'right', nextSec: number, commit: boolean) => {
+      const updater = (prev: NleProjectState): NleProjectState => ({
+        ...prev,
+        fxClips: trimFxClipHandle(
+          prev.fxClips ?? [],
+          fxId,
+          edge,
+          nextSec,
+          Math.max(0.5, totalTimelineDur),
+          prev.fps
+        ),
+      });
+      if (commit) commitProject(updater);
+      else setProject(updater);
+    },
+    [commitProject, totalTimelineDur]
+  );
+
+  const handleMiniTimelinePaintRange = useCallback(
+    (startSec: number, endSec: number) => {
+      const existingSelected = selectedFxClipId
+        ? (projectRef.current.fxClips ?? []).find((f) => f.id === selectedFxClipId)
+        : null;
+      const fxId: VideoVisualFxPreset =
+        existingSelected?.effectId ||
+        (lastPickedFxForPaint && lastPickedFxForPaint !== 'none'
+          ? lastPickedFxForPaint
+          : 'vintage_film');
+      const meta = VISUAL_FX_PRESETS.find((p) => p.id === fxId);
+      const label = meta ? (isTr ? meta.labelTr : meta.labelEn) : fxId;
+      const dur = Math.max(0.25, endSec - startSec);
+      let createdId: string | null = null;
+      commitProject((prev) => {
+        const res = addFxClipToTimeline(
+          prev.fxClips ?? [],
+          fxId,
+          label,
+          startSec,
+          dur,
+          prev.fps,
+          prev.vfx.visualFxIntensity ?? 75
+        );
+        createdId = res.newClip.id;
+        return {
+          ...prev,
+          vfx: {...prev.vfx, visualFx: 'none'},
+          fxClips: res.fxClips,
+        };
+      });
+      if (createdId) setSelectedFxClipId(createdId);
+      seekTimelineTo(startSec);
+      notifyStatus(
+        tr(
+          `"${label}" çizilen aralığa yerleştirildi (${startSec.toFixed(1)}s – ${endSec.toFixed(1)}s).`,
+          `Painted "${label}" (${startSec.toFixed(1)}s – ${endSec.toFixed(1)}s).`
+        )
+      );
+    },
+    [commitProject, isTr, lastPickedFxForPaint, notifyStatus, seekTimelineTo, selectedFxClipId, tr]
+  );
+
+  const resolveMiniRailHit = useCallback(
+    (clientX: number, clientY: number): {timeSec: number | null; clipId: string | null} => {
+      const rail = miniTimelineRailRef.current;
+      if (!rail) return {timeSec: null, clipId: null};
+      const rect = rail.getBoundingClientRect();
+      if (clientY < rect.top - 56 || clientY > rect.bottom + 56) {
+        return {timeSec: null, clipId: null};
+      }
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+      const safeDur = Math.max(0.5, totalTimelineDur);
+      const timeSec = Math.round(ratio * safeDur * 20) / 20;
+      const mainClips = projectRef.current.videoClips.filter((c) => getClipTrackIndex(c) === 0);
+      const hitClip =
+        mainClips.find(
+          (c) => timeSec >= c.timelineStart && timeSec <= c.timelineStart + clipTimelineDuration(c)
+        ) ?? mainClips[mainClips.length - 1];
+      return {timeSec, clipId: hitClip?.id ?? null};
+    },
+    [totalTimelineDur]
+  );
+
+  const handleStartStyleFxCardDrag = useCallback(
+    (payload: StyleFxCardDragPayload, clientX: number, clientY: number) => {
+      const hit = resolveMiniRailHit(clientX, clientY);
+      setStyleFxCardDrag({
+        payload,
+        x: clientX,
+        y: clientY,
+        hoverTimeSec: hit.timeSec,
+        hoverClipId: hit.clipId,
+      });
+    },
+    [resolveMiniRailHit]
+  );
+
+  useEffect(() => {
+    if (!styleFxCardDrag) return;
+    const payload = styleFxCardDrag.payload;
+
+    const onMove = (ev: PointerEvent) => {
+      const hit = resolveMiniRailHit(ev.clientX, ev.clientY);
+      setStyleFxCardDrag((prev) =>
+        prev
+          ? {
+              ...prev,
+              x: ev.clientX,
+              y: ev.clientY,
+              hoverTimeSec: hit.timeSec,
+              hoverClipId: hit.clipId,
+            }
+          : null
+      );
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      const hit = resolveMiniRailHit(ev.clientX, ev.clientY);
+      setStyleFxCardDrag(null);
+      if (hit.timeSec === null) return;
+
+      if (payload.kind === 'fx') {
+        const safeDur = Math.max(0.5, totalTimelineDur);
+        const startSec = Math.max(0, Math.min(safeDur - 0.35, hit.timeSec));
+        const dur = Math.max(0.35, Math.min(3.0, safeDur - startSec));
+        let createdId: string | null = null;
+        setLastPickedFxForPaint(payload.fxId);
+        commitProject((prev) => {
+          const res = addFxClipToTimeline(
+            prev.fxClips ?? [],
+            payload.fxId,
+            payload.label,
+            startSec,
+            dur,
+            prev.fps,
+            prev.vfx.visualFxIntensity ?? 75
+          );
+          createdId = res.newClip.id;
+          return {
+            ...prev,
+            vfx: {...prev.vfx, visualFx: 'none'},
+            fxClips: res.fxClips,
+          };
+        });
+        if (createdId) setSelectedFxClipId(createdId);
+        seekTimelineTo(startSec);
+        notifyStatus(
+          tr(
+            `"${payload.label}" ${startSec.toFixed(1)}s konumuna bırakıldı.`,
+            `Dropped "${payload.label}" at ${startSec.toFixed(1)}s.`
+          )
+        );
+      } else {
+        const targetClipId = hit.clipId ?? selectedClipId;
+        if (!targetClipId) return;
+        const targetClip = projectRef.current.videoClips.find((c) => c.id === targetClipId);
+        if (!targetClip) return;
+        setSelectedClipId(targetClipId);
+        commitProject((prev) => ({
+          ...prev,
+          videoClips: prev.videoClips.map((c) => {
+            if (c.id !== targetClipId) return c;
+            if (payload.animGroup === 'in') {
+              return {
+                ...c,
+                animIn: payload.animId as ClipAnimInPreset,
+                animInDurationSec: c.animInDurationSec ?? 0.6,
+              };
+            }
+            if (payload.animGroup === 'out') {
+              return {
+                ...c,
+                animOut: payload.animId as ClipAnimOutPreset,
+                animOutDurationSec: c.animOutDurationSec ?? 0.6,
+              };
+            }
+            return {
+              ...c,
+              animCombo: payload.animId as ClipAnimComboPreset,
+              animComboIntensity: c.animComboIntensity ?? 75,
+            };
+          }),
+        }));
+        notifyStatus(
+          tr(
+            `"${payload.label}" → ${targetClip.label} üzerine bırakıldı.`,
+            `Dropped "${payload.label}" onto ${targetClip.label}.`
+          )
+        );
+      }
+    };
+
+    const onCancel = () => setStyleFxCardDrag(null);
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+  }, [
+    Boolean(styleFxCardDrag),
+    commitProject,
+    notifyStatus,
+    resolveMiniRailHit,
+    seekTimelineTo,
+    selectedClipId,
+    totalTimelineDur,
+    tr,
+  ]);
+
   // Real-time CapCut Clip Animation Evaluator (paused/scrubbing only — while playing, 60fps rAF drives animStageRef imperatively)
   // BUG 5a: At exact clip start (localOffset < 0.02) while paused, keep the first frame visible instead of blanking on fade/wipe-in p=0.
   const evaluatedClipAnim = useMemo(() => {
@@ -8467,8 +8800,52 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           )}
         </div>
 
+        {/* PINNED MINI TIMELINE BAR INSIDE STİL & FX (Diğer 7 / 8 / 9) */}
+        {activeTab === 'fx' &&
+          (expFxMiniTimelineBar || expFxRangePainter || Boolean(styleFxCardDrag)) && (() => {
+            const activeFxForPaintId =
+              (selectedFxClipId
+                ? (project.fxClips ?? []).find((f) => f.id === selectedFxClipId)?.effectId
+                : null) || lastPickedFxForPaint;
+            const paintMeta = VISUAL_FX_PRESETS.find((p) => p.id === activeFxForPaintId);
+            const paintFxLabel = paintMeta
+              ? isTr
+                ? paintMeta.labelTr
+                : paintMeta.labelEn
+              : null;
+            return (
+              <StyleFxMiniTimeline
+                isTr={isTr}
+                totalDuration={totalTimelineDur}
+                playhead={playhead}
+                videoClips={project.videoClips}
+                fxClips={project.fxClips ?? []}
+                selectedClipId={selectedClipId}
+                selectedFxClipId={selectedFxClipId}
+                paintEnabled={expFxRangePainter}
+                paintActive={styleFxPaintActive}
+                onTogglePaintActive={() => setStyleFxPaintActive((p) => !p)}
+                activePaintFxLabel={paintFxLabel}
+                dragPayload={styleFxCardDrag?.payload ?? null}
+                dragHoverTimeSec={styleFxCardDrag?.hoverTimeSec ?? null}
+                dragHoverClipId={styleFxCardDrag?.hoverClipId ?? null}
+                railRef={miniTimelineRailRef}
+                onSeek={(sec) => seekTimelineTo(sec)}
+                onSelectVideoClip={(id) => {
+                  setSelectedClipId(id);
+                  setSelectedLayerType('video');
+                }}
+                onSelectFxClip={(id) => setSelectedFxClipId(id)}
+                onMoveFxClip={handleMiniTimelineMoveFx}
+                onTrimFxClip={handleMiniTimelineTrimFx}
+                onDeleteFxClip={handleDeleteFxClip}
+                onPaintRangeComplete={handleMiniTimelinePaintRange}
+              />
+            );
+          })()}
+
         <div
-          className={`morph-nle-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain ${
+          className={`morph-nle-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain ${
             isCompactLandscape
               ? 'p-2 pb-[max(1.25rem,calc(var(--morph-safe-bottom,0px)+1rem))]'
               : 'p-3 pb-[max(1.75rem,calc(var(--morph-safe-bottom,0px)+1.25rem))]'
@@ -9913,8 +10290,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
         {/* STİL & FX SUB-TAB: FILTERS WITH LIVE PHOTO PREVIEWS & FINE COLOR GRADING */}
         {activeTab === 'fx' && fxPanelSection === 'color' && (
-          <div className="space-y-3">
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
+          <div className="min-w-0 space-y-3">
+            <div className="min-w-0 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
               <div className="mb-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
@@ -9974,61 +10351,67 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   <button
                     type="button"
                     onClick={() => cubeLutInputRef.current?.click()}
-                    className="flex min-h-[36px] items-center gap-1 rounded-lg border border-[#45C5D7]/45 bg-[#45C5D7]/12 px-2.5 py-1 text-[10.5px] font-bold text-[#45C5D7] hover:bg-[#45C5D7]/20"
+                    className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[#45C5D7]/45 bg-[#45C5D7]/12 px-2.5 py-1 text-[10.5px] font-bold text-[#45C5D7] hover:bg-[#45C5D7]/20"
                   >
-                    <Upload className="h-3 w-3" />
-                    <span>.CUBE LUT</span>
+                    <Upload className="h-3 w-3 shrink-0" />
+                    <span className="whitespace-nowrap">.CUBE LUT</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setSplitCompareEnabled((s) => !s)}
-                    className={`flex min-h-[36px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[10.5px] font-bold transition-colors ${
+                    className={`flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-[10.5px] font-bold transition-colors ${
                       splitCompareEnabled
                         ? 'border-[#38BDF8] bg-[#38BDF8]/18 text-[#38BDF8]'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[#38BDF8]/60 hover:text-[var(--ink)]'
                     }`}
                   >
-                    <Columns2 className="h-3 w-3" />
-                    <span>{tr('Önce/Sonra', 'Split Wipe')}</span>
+                    <Columns2 className="h-3 w-3 shrink-0" />
+                    <span className="whitespace-nowrap">{tr('Önce/Sonra', 'Split Wipe')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() =>
-                      setFilterPreviewMode((m) => (m === 'sample' ? 'video' : 'sample'))
+                      setFilterPreviewMode((m) => {
+                        const next = m === 'sample' ? 'video' : 'sample';
+                        if (next === 'video') {
+                          window.setTimeout(() => captureCurrentVideoFrameThumb(), 0);
+                        }
+                        return next;
+                      })
                     }
-                    className="flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[10.5px] font-bold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                    className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[10.5px] font-bold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
                   >
-                    <ImageIcon className="h-3 w-3 text-[var(--accent)]" />
-                    <span>
+                    <ImageIcon className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                    <span className="whitespace-nowrap">
                       {filterPreviewMode === 'sample'
                         ? tr('Örnek Görsel', 'Sample Photo')
                         : tr('Video Karesi', 'Video Frame')}
                     </span>
                   </button>
-                  <div className="flex min-w-0 flex-1 items-center gap-1">
-                    <input
-                      type="text"
-                      value={customLookNameInput}
-                      onChange={(e) => setCustomLookNameInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleSaveCustomFilterPreset();
-                        }
-                      }}
-                      placeholder={tr('Stil adı…', 'Look name…')}
-                      aria-label={tr('Özel renk stili adı', 'Custom color look name')}
-                      className="min-h-[36px] w-24 min-w-[84px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 py-1 text-[11px] font-semibold text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[#61C995] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleSaveCustomFilterPreset}
-                      className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[#61C995]/45 bg-[#61C995]/12 px-2.5 py-1 text-[10.5px] font-bold text-[#61C995] hover:bg-[#61C995]/20"
-                    >
-                      <Save className="h-3 w-3" />
-                      <span>{tr('Kaydet', 'Save')}</span>
-                    </button>
-                  </div>
+                </div>
+                <div className="flex w-full min-w-0 items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={customLookNameInput}
+                    onChange={(e) => setCustomLookNameInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveCustomFilterPreset();
+                      }
+                    }}
+                    placeholder={tr('Stil adı…', 'Look name…')}
+                    aria-label={tr('Özel renk stili adı', 'Custom color look name')}
+                    className="min-h-[36px] min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[#61C995] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveCustomFilterPreset}
+                    className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[#61C995]/45 bg-[#61C995]/12 px-3 py-1 text-[10.5px] font-bold text-[#61C995] hover:bg-[#61C995]/20"
+                  >
+                    <Save className="h-3 w-3 shrink-0" />
+                    <span>{tr('Kaydet', 'Save')}</span>
+                  </button>
                 </div>
               </div>
 
@@ -10054,7 +10437,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                           },
                         }));
                       }}
-                      className={`group flex flex-col overflow-hidden rounded-xl border transition-all ${
+                      className={`group flex min-w-0 flex-col overflow-hidden rounded-xl border transition-all ${
                         active
                           ? 'border-[var(--accent)] bg-[var(--accent)]/15 ring-1 ring-[var(--accent)]'
                           : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/55'
@@ -10085,7 +10468,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         )}
                       </div>
                       <span
-                        className={`w-full truncate px-1 py-1 text-center text-[10px] font-bold ${
+                        className={`w-full whitespace-nowrap break-normal px-0.5 py-1 text-center text-[9.5px] font-bold leading-tight ${
                           active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
                         }`}
                       >
@@ -10809,8 +11192,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               expFxStickySlider={expFxStickySlider}
               expFxFavRecent={expFxFavRecent}
               expFxApplyAllClips={expFxApplyAllClips}
+              expFxDragToTimeline={expFxDragToTimeline}
               canApplyAnimToAll={project.videoClips.length > 1}
               onApplyAnimToAllClips={handleApplyClipAnimToAll}
+              onStartCardDrag={handleStartStyleFxCardDrag}
               replacingFxClipLabel={
                 replacingFxClipId
                   ? project.fxClips?.find((f) => f.id === replacingFxClipId)?.label ?? null
@@ -10927,6 +11312,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   handleClearAllFx();
                   return;
                 }
+                setLastPickedFxForPaint(fxId);
                 // Place or update a real draggable/trimmable FX bar directly above V1
                 const existingClips = projectRef.current.fxClips ?? [];
                 const targetFx =
@@ -13607,6 +13993,29 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
+      {/* Floating Card Drag Ghost (Diğer 8: Tut-Sürükle Bara Bırak) */}
+      {styleFxCardDrag && (
+        <div
+          style={{
+            left: `${styleFxCardDrag.x}px`,
+            top: `${Math.max(24, styleFxCardDrag.y - 44)}px`,
+            borderColor: styleFxCardDrag.payload.accent,
+          }}
+          className="pointer-events-none fixed z-[140] -translate-x-1/2 -translate-y-1/2 flex items-center gap-1.5 rounded-xl border bg-[#120D1B]/95 px-3 py-1.5 text-xs font-extrabold text-white shadow-[0_8px_24px_rgba(0,0,0,0.65)] backdrop-blur-md"
+        >
+          {styleFxCardDrag.payload.kind === 'fx' ? (
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#D8B4FE]" />
+          ) : (
+            <Wand2 className="h-3.5 w-3.5 shrink-0 text-[#7DD3FC]" />
+          )}
+          <span className="whitespace-nowrap">{styleFxCardDrag.payload.label}</span>
+          {styleFxCardDrag.hoverTimeSec !== null && (
+            <span className="font-mono-num rounded bg-white/15 px-1.5 py-0.5 text-[10px] text-[#E9D5FF]">
+              {styleFxCardDrag.hoverTimeSec.toFixed(1)}s
+            </span>
+          )}
         </div>
       )}
     </div>

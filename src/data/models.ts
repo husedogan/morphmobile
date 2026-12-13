@@ -942,6 +942,12 @@ export interface Prefs {
   expFxStyleRecipes?: boolean;
   /** Experimental (Diğer 6): Safe-zone guide lines + magnetic snap while dragging watermark */
   expFxWatermarkSafeZone?: boolean;
+  /** Experimental (Diğer 7): Compact live video & FX mini timeline bar docked above Style & FX controls */
+  expFxMiniTimelineBar?: boolean;
+  /** Experimental (Diğer 8): Press-and-drag effect/animation cards directly onto the video timeline bar */
+  expFxDragToTimeline?: boolean;
+  /** Experimental (Diğer 9): Touch-and-drag across the mini timeline bar to paint an exact FX time range */
+  expFxRangePainter?: boolean;
   /** Optional extra timecode badges in Video Editor experimental bars & wheel top strip (wheel center timecode always stays ON) */
   expVideoExtraTimecodes?: boolean;
   expWheelCenterHoldCustomize?: boolean;

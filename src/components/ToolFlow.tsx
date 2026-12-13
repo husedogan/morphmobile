@@ -1119,6 +1119,9 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           expFxApplyAllClips={!simpleMode && Boolean(prefs?.expFxApplyAllClips)}
           expFxStyleRecipes={!simpleMode && Boolean(prefs?.expFxStyleRecipes)}
           expFxWatermarkSafeZone={!simpleMode && Boolean(prefs?.expFxWatermarkSafeZone)}
+          expFxMiniTimelineBar={!simpleMode && Boolean(prefs?.expFxMiniTimelineBar)}
+          expFxDragToTimeline={!simpleMode && Boolean(prefs?.expFxDragToTimeline)}
+          expFxRangePainter={!simpleMode && Boolean(prefs?.expFxRangePainter)}
           expAltLauncher={!simpleMode && Boolean(prefs?.expAltLauncher) && prefs?.expAltLauncherForVideo !== false}
           expAltLauncherStyle={prefs?.expAltLauncherStyle ?? 'cascade_sheet'}
           expAltLauncherLabelsEnabled={prefs?.expAltLauncherLabelsEnabled}

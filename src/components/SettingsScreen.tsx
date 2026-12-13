@@ -4778,7 +4778,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expFxHoldCompare ||
                 prefs.expFxApplyAllClips ||
                 prefs.expFxStyleRecipes ||
-                prefs.expFxWatermarkSafeZone) && (
+                prefs.expFxWatermarkSafeZone ||
+                prefs.expFxMiniTimelineBar ||
+                prefs.expFxDragToTimeline ||
+                prefs.expFxRangePainter) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -4857,6 +4860,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expFxApplyAllClips: false,
                       expFxStyleRecipes: false,
                       expFxWatermarkSafeZone: false,
+                      expFxMiniTimelineBar: false,
+                      expFxDragToTimeline: false,
+                      expFxRangePainter: false,
                     }));
                     onShowToast?.(
                       lang === 'tr'
@@ -7732,6 +7738,39 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Shows Reels/TikTok/Shorts UI safe-margin guides with gentle magnetic snap while dragging watermark.',
               },
+              {
+                slot: 7,
+                key: 'expFxMiniTimelineBar' as const,
+                Icon: Film,
+                titleTr: '7 · Stil & FX Üst Mini Zaman Çubuğu',
+                titleEn: '7 · Style & FX Top Mini Timeline Bar',
+                descTr:
+                  'Stil & FX açıkken üstte canlı video, animasyon ve FX çubuğunu gösterir; FX barlarını üstünden tutup sürükleyip kenarından kısaltabilirsin.',
+                descEn:
+                  'Keeps a live compact video, animation & FX timeline pinned above Style & FX so you can scrub, move, trim and delete FX bars right away.',
+              },
+              {
+                slot: 8,
+                key: 'expFxDragToTimeline' as const,
+                Icon: ArrowUp,
+                titleTr: '8 · Tut-Sürükle Bara Bırak',
+                titleEn: '8 · Press & Drag Cards to Timeline Bar',
+                descTr:
+                  'Efekt veya animasyon kartına basılı tutup yukarıdaki video barına sürükleyerek istediğin saniyeye veya klibe bırakmanı sağlar.',
+                descEn:
+                  'Press and hold any effect or animation card, then drag upward onto the video bar to drop it at an exact second or clip.',
+              },
+              {
+                slot: 9,
+                key: 'expFxRangePainter' as const,
+                Icon: Zap,
+                titleTr: '9 · Barda Sürükle-Aralık Çiz',
+                titleEn: '9 · Paint FX Range on Timeline Bar',
+                descTr:
+                  'Mini zaman çubuğunda "Aralık Çiz" kipini açarak seçili efekti parmağınla başlangıçtan bitişe doğrudan video barı üzerine çizer.',
+                descEn:
+                  'Adds a Paint Range mode on the mini timeline bar: drag across the video strip from start to end to place the active effect.',
+              },
             ] as const;
 
             const activeOtherCount = otherFeatures.filter((item) => Boolean(prefs[item.key])).length;
@@ -7745,15 +7784,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 subtitle={
                   expOtherUnlocked
                     ? lang === 'tr'
-                      ? 'Stil & FX kademeli deneme özellikleri (1–6)'
-                      : 'Staged Style & FX test features (1–6)'
+                      ? 'Stil & FX kademeli deneme özellikleri (1–9)'
+                      : 'Staged Style & FX test features (1–9)'
                     : lang === 'tr'
                       ? 'Şifre korumalı deneme bölümü'
                       : 'PIN-protected test section'
                 }
                 badge={
                   expOtherUnlocked
-                    ? `${activeOtherCount}/6 ${lang === 'tr' ? 'açık' : 'on'}`
+                    ? `${activeOtherCount}/${otherFeatures.length} ${lang === 'tr' ? 'açık' : 'on'}`
                     : lang === 'tr'
                       ? 'Kilitli'
                       : 'Locked'

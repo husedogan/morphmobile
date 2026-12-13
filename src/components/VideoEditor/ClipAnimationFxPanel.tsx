@@ -65,6 +65,7 @@ import {
   TEXT_ANIM_LOOP_PRESETS,
   TEXT_ANIM_OUT_PRESETS,
 } from '../../engine/textAnimationEngine';
+import type {StyleFxCardDragPayload} from './StyleFxMiniTimeline';
 
 export type FxPanelSection = 'animation' | 'effects' | 'speed' | 'text_animation';
 export type FxInsertDurationMode = 'clip' | '3s' | '5s' | 'all';
@@ -84,8 +85,10 @@ export interface ClipAnimationFxPanelProps {
   expFxStickySlider?: boolean;
   expFxFavRecent?: boolean;
   expFxApplyAllClips?: boolean;
+  expFxDragToTimeline?: boolean;
   canApplyAnimToAll?: boolean;
   onApplyAnimToAllClips?: () => void;
+  onStartCardDrag?: (payload: StyleFxCardDragPayload, clientX: number, clientY: number) => void;
   onUpdateClipAnim: (
     patch: Partial<
       Pick<
@@ -1492,8 +1495,10 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
   expFxStickySlider = false,
   expFxFavRecent = false,
   expFxApplyAllClips = false,
+  expFxDragToTimeline = false,
   canApplyAnimToAll = false,
   onApplyAnimToAllClips,
+  onStartCardDrag,
   onUpdateClipAnim,
   onPreviewClipAnimation,
   onUpdateTextAnim,
@@ -1525,6 +1530,56 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
   const [fxRecents, setFxRecents] = useState<string[]>(() => readStoredStringList(FX_RECENT_STORAGE_KEY));
   const [animFavs, setAnimFavs] = useState<string[]>(() => readStoredStringList(ANIM_FAV_STORAGE_KEY));
   const [animRecents, setAnimRecents] = useState<string[]>(() => readStoredStringList(ANIM_RECENT_STORAGE_KEY));
+  const suppressCardClickRef = React.useRef(false);
+
+  const beginCardHoldDrag = (
+    e: React.PointerEvent,
+    payload: StyleFxCardDragPayload
+  ) => {
+    if (!expFxDragToTimeline || !onStartCardDrag) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let curX = startX;
+    let curY = startY;
+    let settled = false;
+
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      curX = ev.clientX;
+      curY = ev.clientY;
+      if (Math.hypot(curX - startX, curY - startY) > 10) {
+        cleanup();
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      cleanup();
+      suppressCardClickRef.current = true;
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // Ignore vibrate restrictions
+      }
+      onStartCardDrag(payload, curX, curY);
+      window.setTimeout(() => {
+        suppressCardClickRef.current = false;
+      }, 450);
+    }, 185);
+
+    window.addEventListener('pointermove', onMove, {passive: true});
+    window.addEventListener('pointerup', cleanup, {passive: true});
+    window.addEventListener('pointercancel', cleanup, {passive: true});
+  };
 
   const toggleFxFav = (id: string) => {
     setFxFavs((prev) => {
@@ -2517,7 +2572,18 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                           >
                             <button
                               type="button"
+                              onPointerDown={(e) => {
+                                if (preset.id === 'none') return;
+                                beginCardHoldDrag(e, {
+                                  kind: 'anim',
+                                  animGroup: 'in',
+                                  animId: preset.id,
+                                  label: tr(preset.labelTr, preset.labelEn),
+                                  accent: preset.accent,
+                                });
+                              }}
                               onClick={() => {
+                                if (suppressCardClickRef.current) return;
                                 onUpdateClipAnim({
                                   animIn: preset.id,
                                   animInDurationSec: currentInDur,
@@ -2584,7 +2650,18 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                           >
                             <button
                               type="button"
+                              onPointerDown={(e) => {
+                                if (preset.id === 'none') return;
+                                beginCardHoldDrag(e, {
+                                  kind: 'anim',
+                                  animGroup: 'out',
+                                  animId: preset.id,
+                                  label: tr(preset.labelTr, preset.labelEn),
+                                  accent: preset.accent,
+                                });
+                              }}
                               onClick={() => {
+                                if (suppressCardClickRef.current) return;
                                 onUpdateClipAnim({
                                   animOut: preset.id,
                                   animOutDurationSec: currentOutDur,
@@ -2651,7 +2728,18 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                           >
                             <button
                               type="button"
+                              onPointerDown={(e) => {
+                                if (preset.id === 'none') return;
+                                beginCardHoldDrag(e, {
+                                  kind: 'anim',
+                                  animGroup: 'combo',
+                                  animId: preset.id,
+                                  label: tr(preset.labelTr, preset.labelEn),
+                                  accent: preset.accent,
+                                });
+                              }}
                               onClick={() => {
+                                if (suppressCardClickRef.current) return;
                                 onUpdateClipAnim({
                                   animCombo: preset.id,
                                   animComboIntensity: currentComboIntensity,
@@ -3224,7 +3312,17 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                 <button
                   type="button"
                   title={approxTooltip}
+                  onPointerDown={(e) => {
+                    if (fxItem.id === 'none' || replacingFxClipLabel) return;
+                    beginCardHoldDrag(e, {
+                      kind: 'fx',
+                      fxId: fxItem.id,
+                      label: tr(fxItem.labelTr, fxItem.labelEn),
+                      accent: fxItem.accent,
+                    });
+                  }}
                   onClick={() => {
+                    if (suppressCardClickRef.current) return;
                     if (fxItem.id === 'none' && !replacingFxClipLabel && onClearAllFx) {
                       onClearAllFx();
                     } else {
