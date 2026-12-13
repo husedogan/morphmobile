@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   Activity,
   Archive,
@@ -767,11 +767,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     };
   }, []);
 
+  useLayoutEffect(() => {
+    if (!expGateOpen) return;
+    try {
+      expGateInputRef.current?.focus({preventScroll: true});
+    } catch {
+      expGateInputRef.current?.focus();
+    }
+  }, [expGateOpen]);
+
   useEffect(() => {
     if (!expGateOpen) return;
-    const focusTimer = window.setTimeout(() => {
-      expGateInputRef.current?.focus();
-    }, 40);
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         setExpGateOpen(false);
@@ -781,7 +787,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [expGateOpen]);
@@ -928,7 +933,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         setExpPassError(false);
         return;
       }
-      expGateInputRef.current?.focus();
+      try {
+        expGateInputRef.current?.focus({preventScroll: true});
+      } catch {
+        expGateInputRef.current?.focus();
+      }
     }
   };
 
@@ -8381,11 +8390,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             setExpPassInput('');
             setExpPassError(false);
           }}
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 px-safe backdrop-blur-md"
+          className="fixed inset-0 z-[80] flex items-center justify-center overflow-hidden overscroll-contain bg-black/60 p-4 px-safe backdrop-blur-md"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[90dvh] w-full max-w-[310px] overflow-y-auto rounded-[26px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.55)]"
+            className="relative max-h-[90%] w-full max-w-[310px] overflow-y-auto overscroll-contain rounded-[26px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.55)]"
           >
             <div
               aria-hidden="true"
@@ -8441,7 +8450,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     spellCheck={false}
                     placeholder={lang === 'tr' ? 'Anahtar kelime' : 'Passphrase'}
                     aria-label={lang === 'tr' ? 'Deneysel sekme şifresi' : 'Experimental tab password'}
-                    className={`h-11 w-full rounded-2xl border bg-[var(--inset)] pl-9 pr-10 text-sm font-semibold text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none transition-colors ${
+                    className={`h-11 w-full rounded-2xl border bg-[var(--inset)] pl-9 pr-10 text-base font-semibold text-[var(--ink)] placeholder:text-sm placeholder:text-[var(--muted)] focus:outline-none transition-colors ${
                       expPassError
                         ? 'border-red-500/80 focus:border-red-500'
                         : 'border-[var(--line)] focus:border-[var(--accent)]'

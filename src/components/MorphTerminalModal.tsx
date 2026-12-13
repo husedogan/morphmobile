@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import JSZip from 'jszip';
 import {Terminal, Trash2, X} from 'lucide-react';
 import {Lang} from '../data/i18n';
@@ -141,10 +141,17 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
     ]);
   };
 
-  useEffect(() => {
+  const focusInputSafely = () => {
+    try {
+      inputRef.current?.focus({preventScroll: true});
+    } catch {
+      inputRef.current?.focus();
+    }
+  };
+
+  useLayoutEffect(() => {
     if (!open) return;
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
-    return () => window.clearTimeout(timer);
+    focusInputSafely();
   }, [open]);
 
   useEffect(() => {
@@ -891,12 +898,12 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
       aria-modal="true"
       aria-label="Morph Shell Terminal"
       onClick={onClose}
-      className="fixed inset-0 z-[95] flex items-end justify-center bg-black/70 p-2 backdrop-blur-xs sm:items-center sm:p-4"
+      className="fixed inset-0 z-[95] flex items-end justify-center overflow-hidden overscroll-contain bg-black/70 p-2 backdrop-blur-xs sm:items-center sm:p-4"
     >
       <div
         onClick={(e) => {
           e.stopPropagation();
-          inputRef.current?.focus();
+          focusInputSafely();
         }}
         className="flex h-[78dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#27272A] bg-[#090A0D] font-mono text-[#E4E4E7] shadow-[0_24px_70px_rgba(0,0,0,0.85)] sm:h-[72dvh]"
       >
@@ -989,7 +996,7 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
               onClick={(e) => {
                 e.stopPropagation();
                 k.run();
-                inputRef.current?.focus();
+                focusInputSafely();
               }}
               className="shrink-0 rounded-md border border-white/12 bg-white/[0.05] px-2.5 py-1 text-[11px] font-bold text-zinc-200 transition-colors hover:border-emerald-400/50 hover:text-emerald-300 active:scale-95"
             >

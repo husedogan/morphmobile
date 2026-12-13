@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {
   ArrowLeft,
   Check,
@@ -59,11 +59,18 @@ export const AdminSunsetVaultModal: React.FC<AdminSunsetVaultModalProps> = ({
       setErrorText(null);
       setVaultUnlocked(false);
       setCopied(false);
-      return;
     }
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 60);
-    return () => window.clearTimeout(timer);
   }, [open]);
+
+  // Transfer focus synchronously on mount before mobile keyboard begins dismissing (prevents viewport bounce/shake)
+  useLayoutEffect(() => {
+    if (!open || vaultUnlocked) return;
+    try {
+      inputRef.current?.focus({preventScroll: true});
+    } catch {
+      inputRef.current?.focus();
+    }
+  }, [open, vaultUnlocked]);
 
   // Live 16-character rotating token refresh loop once secondary key is verified
   useEffect(() => {
@@ -106,7 +113,11 @@ export const AdminSunsetVaultModal: React.FC<AdminSunsetVaultModalProps> = ({
         ? `Doğrulama anahtarı hatalı (${state.failedAttempts}/${state.maxFails}).`
         : `Invalid verification key (${state.failedAttempts}/${state.maxFails}).`
     );
-    inputRef.current?.focus();
+    try {
+      inputRef.current?.focus({preventScroll: true});
+    } catch {
+      inputRef.current?.focus();
+    }
   };
 
   const handleCopyToken = async () => {
@@ -146,11 +157,11 @@ export const AdminSunsetVaultModal: React.FC<AdminSunsetVaultModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={lang === 'tr' ? 'Yönetici Paneli Doğrulama' : 'Admin Panel Verification'}
-      className="fixed inset-0 z-[95] flex items-center justify-center overflow-y-auto bg-black/75 px-4 pt-[calc(var(--morph-safe-top,0px)+1rem)] pb-[calc(var(--morph-safe-bottom,0px)+1rem)] backdrop-blur-md"
+      className="fixed inset-0 z-[95] flex items-center justify-center overflow-hidden overscroll-contain bg-black/75 px-4 pt-[calc(var(--morph-safe-top,0px)+1rem)] pb-[calc(var(--morph-safe-bottom,0px)+1rem)] backdrop-blur-md"
       onClick={onClose}
     >
       <div
-        className="relative my-auto max-h-[90dvh] w-full max-w-[360px] overflow-y-auto rounded-3xl p-5 shadow-2xl"
+        className="relative max-h-[90%] w-full max-w-[360px] overflow-y-auto overscroll-contain rounded-3xl p-5 shadow-2xl"
         style={{
           backgroundColor: '#0D0B16',
           border: '1px solid rgba(168, 85, 247, 0.36)',
@@ -215,7 +226,7 @@ export const AdminSunsetVaultModal: React.FC<AdminSunsetVaultModalProps> = ({
                 spellCheck={false}
                 placeholder={lang === 'tr' ? 'İkinci erişim anahtarı' : 'Second access key'}
                 aria-label={lang === 'tr' ? 'İkinci erişim anahtarı' : 'Second access key'}
-                className="h-11 w-full rounded-2xl border bg-[#151226] pl-10 pr-11 text-sm font-semibold text-white placeholder:text-purple-200/40 focus:outline-none transition-colors"
+                className="h-11 w-full rounded-2xl border bg-[#151226] pl-10 pr-11 text-base font-semibold text-white placeholder:text-sm placeholder:text-purple-200/40 focus:outline-none transition-colors"
                 style={{
                   borderColor: errorText ? 'rgba(248, 113, 113, 0.85)' : 'rgba(168, 85, 247, 0.35)',
                 }}
@@ -372,11 +383,11 @@ export const AdminSunsetLockoutOverlay: React.FC<{lang: Lang}> = ({lang}) => {
       aria-modal="true"
       aria-live="assertive"
       aria-label={lang === 'tr' ? 'Uygulama geçici olarak kilitlendi' : 'App temporarily locked'}
-      className="fixed inset-0 z-[9999] flex flex-col items-center justify-center overflow-y-auto bg-[#06050B]/96 px-6 pt-[calc(var(--morph-safe-top,0px)+1.5rem)] pb-[calc(var(--morph-safe-bottom,0px)+1.5rem)] text-center backdrop-blur-xl select-none"
+      className="fixed inset-0 z-[9999] flex flex-col items-center justify-center overflow-hidden overscroll-contain bg-[#06050B]/96 px-6 pt-[calc(var(--morph-safe-top,0px)+1.5rem)] pb-[calc(var(--morph-safe-bottom,0px)+1.5rem)] text-center backdrop-blur-xl select-none"
       onClick={(e) => e.stopPropagation()}
     >
       <div
-        className="my-auto flex max-h-[90dvh] w-full max-w-[330px] flex-col items-center overflow-y-auto rounded-3xl px-6 py-8 shadow-2xl"
+        className="flex max-h-[90%] w-full max-w-[330px] flex-col items-center overflow-y-auto overscroll-contain rounded-3xl px-6 py-8 shadow-2xl"
         style={{
           backgroundColor: '#100E1B',
           border: '1px solid rgba(244, 63, 94, 0.35)',

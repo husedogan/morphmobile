@@ -13772,9 +13772,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="ve-unsaved-exit-title"
-          className="fixed inset-0 z-[130] flex items-center justify-center overflow-y-auto bg-black/75 p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] backdrop-blur-sm"
+          className="fixed inset-0 z-[130] flex items-center justify-center overflow-hidden overscroll-contain bg-black/75 p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] backdrop-blur-sm"
         >
-          <div className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#141418] p-4 shadow-2xl">
+          <div className="max-h-[90%] w-full max-w-sm overflow-y-auto overscroll-contain rounded-2xl border border-white/[0.12] bg-[#141418] p-4 shadow-2xl">
             <h3 id="ve-unsaved-exit-title" className="text-sm font-extrabold text-white">
               {tr('Kaydedilmemiş Değişiklikler Var', 'Unsaved Changes')}
             </h3>
@@ -13840,7 +13840,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#141418] p-5 shadow-2xl"
+            className="max-h-[90%] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-white/[0.12] bg-[#141418] p-5 shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <div>
@@ -13889,14 +13889,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="ve-portrait-lock-title"
-          className="fixed inset-0 z-[120] flex items-center justify-center overflow-y-auto bg-[#07080B]/96 px-4 py-4 pt-safe pb-safe px-safe backdrop-blur-xl"
+          className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden overscroll-contain bg-[#07080B]/96 px-4 py-4 pt-safe pb-safe px-safe backdrop-blur-xl"
           onClick={() => {
             if (!isMobileLandscapeBlocked) setLandscapeLockNoticeOpen(false);
           }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative flex w-full max-w-md flex-col items-center gap-4 rounded-3xl border border-white/[0.12] bg-[#12131A] p-5 text-center shadow-[0_24px_80px_rgba(0,0,0,0.75)] [@media(max-height:500px)]:max-w-lg [@media(max-height:500px)]:flex-row [@media(max-height:500px)]:items-center [@media(max-height:500px)]:gap-5 [@media(max-height:500px)]:p-4 [@media(max-height:500px)]:text-left"
+            className="relative flex max-h-[90%] w-full max-w-md flex-col items-center gap-4 overflow-y-auto overscroll-contain rounded-3xl border border-white/[0.12] bg-[#12131A] p-5 text-center shadow-[0_24px_80px_rgba(0,0,0,0.75)] [@media(max-height:500px)]:max-w-lg [@media(max-height:500px)]:flex-row [@media(max-height:500px)]:items-center [@media(max-height:500px)]:gap-5 [@media(max-height:500px)]:p-4 [@media(max-height:500px)]:text-left"
           >
             <div
               aria-hidden="true"

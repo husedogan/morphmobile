@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import {PDFDocument, degrees} from 'pdf-lib';
 import {
@@ -647,6 +647,26 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const textCacheRef = useRef<Map<number, string>>(new Map());
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const noteInputRef = useRef<HTMLTextAreaElement>(null);
+  const jumpInputRef = useRef<HTMLInputElement>(null);
+
+  useLayoutEffect(() => {
+    if (!searchOpen) return;
+    try {
+      searchInputRef.current?.focus({preventScroll: true});
+    } catch {
+      searchInputRef.current?.focus();
+    }
+  }, [searchOpen]);
+
+  useLayoutEffect(() => {
+    if (!jumpEditing) return;
+    try {
+      jumpInputRef.current?.focus({preventScroll: true});
+    } catch {
+      jumpInputRef.current?.focus();
+    }
+  }, [jumpEditing]);
 
   // Mobile Quick Annotate & Export state
   const [annotateMode, setAnnotateMode] = useState(false);
@@ -658,6 +678,15 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
   const [noteDraft, setNoteDraft] = useState('');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    if (!pendingNote) return;
+    try {
+      noteInputRef.current?.focus({preventScroll: true});
+    } catch {
+      noteInputRef.current?.focus();
+    }
+  }, [pendingNote]);
 
   const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -1272,7 +1301,6 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                   const next = !v;
                   if (next) {
                     setChromeVisible(true);
-                    setTimeout(() => searchInputRef.current?.focus(), 60);
                   } else {
                     setSearchQuery('');
                     setSearchMatches([]);
@@ -1587,7 +1615,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
       {/* INLINE NOTE TEXT COMPOSER SHEET */}
       {pendingNote && (
         <div
-          className="absolute inset-0 z-40 flex items-end justify-center bg-black/55 backdrop-blur-xs sm:items-center sm:p-4"
+          className="absolute inset-0 z-40 flex items-end justify-center overflow-hidden overscroll-contain bg-black/55 backdrop-blur-xs sm:items-center sm:p-4"
           onClick={() => setPendingNote(null)}
         >
           <div
@@ -1599,12 +1627,12 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
               {isTr ? `Sayfa ${pendingNote.pageNum} Not Ekle` : `Add Note on Page ${pendingNote.pageNum}`}
             </p>
             <textarea
-              autoFocus
+              ref={noteInputRef}
               rows={3}
               value={noteDraft}
               onChange={(e) => setNoteDraft(e.target.value)}
               placeholder={isTr ? 'Notunu yaz...' : 'Type your note...'}
-              className="mt-2.5 w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              className="mt-2.5 w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 text-base text-[var(--ink)] placeholder:text-xs outline-none focus:border-[var(--accent)]"
             />
             <div className="mt-3 flex gap-2">
               <button
@@ -1828,10 +1856,10 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                     className="flex items-center gap-1"
                   >
                     <input
+                      ref={jumpInputRef}
                       type="number"
                       min={1}
                       max={totalPages}
-                      autoFocus
                       value={jumpDraft}
                       onChange={(e) => setJumpDraft(e.target.value)}
                       onBlur={commitPageJump}

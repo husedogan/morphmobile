@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Capacitor} from '@capacitor/core';
 import JSZip from 'jszip';
 import {MorphTabBar} from './MorphTabBar';
@@ -277,6 +277,26 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const folderHoldVisualTimerRef = useRef<number | null>(null);
   const folderHoldOriginRef = useRef<{x: number; y: number} | null>(null);
   const suppressFolderClickRef = useRef<string | null>(null);
+  const folderNameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!addingFolder || editingFolderId) return;
+    try {
+      folderNameInputRef.current?.focus({preventScroll: true});
+    } catch {
+      folderNameInputRef.current?.focus();
+    }
+  }, [addingFolder, editingFolderId]);
+
+  useLayoutEffect(() => {
+    if (!renamingItem) return;
+    try {
+      renameInputRef.current?.focus({preventScroll: true});
+    } catch {
+      renameInputRef.current?.focus();
+    }
+  }, [renamingItem]);
 
   useEffect(() => {
     setFolders(loadLibraryFolders());
@@ -1023,6 +1043,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               <div className="flex items-center gap-2">
                 {editingFolderId !== 'all' ? (
                   <input
+                    ref={folderNameInputRef}
                     type="text"
                     value={newFolderName}
                     onChange={(e) => setNewFolderName(e.target.value)}
@@ -1030,8 +1051,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       if (e.key === 'Enter') commitFolderForm();
                     }}
                     placeholder={lang === 'tr' ? 'Ad (isteğe bağlı)…' : 'Name (optional)…'}
-                    className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                    autoFocus={!editingFolderId}
+                    className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-base text-[var(--ink)] placeholder:text-xs focus:border-[var(--accent)] focus:outline-none"
                   />
                 ) : (
                   <p className="min-w-0 flex-1 text-xs text-[var(--muted)]">
@@ -1643,7 +1663,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           aria-modal="true"
           aria-label={lang === 'tr' ? 'Yeniden Adlandır' : 'Rename'}
           onClick={() => setRenamingItem(null)}
-          className="fixed inset-0 z-[82] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-[82] flex items-end justify-center overflow-hidden overscroll-contain bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:p-4"
         >
           <form
             onClick={(e) => e.stopPropagation()}
@@ -1674,12 +1694,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               </button>
             </div>
             <input
+              ref={renameInputRef}
               type="text"
-              autoFocus
               value={renameDraft}
               onChange={(e) => setRenameDraft(e.target.value)}
               placeholder={lang === 'tr' ? 'Yeni dosya adı…' : 'New file name…'}
-              className="mt-3.5 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-sm font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              className="mt-3.5 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-base font-medium text-[var(--ink)] placeholder:text-sm outline-none focus:border-[var(--accent)]"
             />
             <div className="mt-4 grid grid-cols-2 gap-2.5">
               <button
