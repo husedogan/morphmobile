@@ -21,6 +21,7 @@ import {
   DEFAULT_PIP_RECT,
   DEFAULT_WATERMARK,
   NleProjectState,
+  TimelineFxClip,
   TimelineTextClip,
   TimelineVideoClip,
   audioClipTimelineDuration,
@@ -34,7 +35,14 @@ import {
 } from '../../engine/videoTimelineEngine';
 import {applyLiveAudioDsp} from '../../engine/liveAudioDsp';
 import {InterpolatedKeyframeState} from '../../engine/keyframeEngine';
-import {EvaluatedClipAnimStyle, EvaluatedTransitionStyle} from '../../engine/previewEngine';
+import {
+  ActiveFxOverlayEntry,
+  EvaluatedClipAnimStyle,
+  EvaluatedTransitionStyle,
+  evaluateActiveFxStack,
+  evaluateClipAnimation,
+} from '../../engine/previewEngine';
+import {evaluateTextAnimation} from '../../engine/textAnimationEngine';
 import {StudioTooltipBtn} from './StudioTooltipBtn';
 
 const TRANSPARENT_POSTER =
@@ -149,6 +157,8 @@ interface PreviewMonitorProps {
   v2VideoRef: React.RefObject<HTMLVideoElement | null>;
   compareVideoRef: React.RefObject<HTMLVideoElement | null>;
   previewStageRef: React.RefObject<HTMLDivElement | null>;
+  animStageRef?: React.RefObject<HTMLDivElement | null>;
+  fxClips?: TimelineFxClip[];
   activePreviewVideoSrc: string;
   activeV2VideoSrc: string | null;
   blurBgVideoSrc: string;
@@ -251,6 +261,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   v2VideoRef,
   compareVideoRef,
   previewStageRef,
+  animStageRef,
+  fxClips,
   activePreviewVideoSrc,
   activeV2VideoSrc,
   blurBgVideoSrc,
@@ -510,8 +522,28 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   };
   const v1Clips = project.videoClips.filter((c) => getClipTrackIndex(c) === 0);
   const externalAudios = project.audioClips.filter((a) => a.kind !== 'original');
-  const activeVisualFx = compareOriginal ? 'none' : project.vfx.visualFx ?? 'none';
-  const fxStrength = Math.max(0.1, Math.min(1, (project.vfx.visualFxIntensity ?? 75) / 100));
+  const resolvedFxClips = fxClips ?? project.fxClips;
+  const activeFxStack = React.useMemo(
+    () =>
+      compareOriginal
+        ? {cssFilter: '', activeOverlays: [] as ActiveFxOverlayEntry[], activeEffectIds: [], hasActiveFx: false}
+        : evaluateActiveFxStack(
+            resolvedFxClips,
+            playhead,
+            project.vfx.visualFx,
+            project.vfx.visualFxIntensity ?? 75
+          ),
+    [compareOriginal, resolvedFxClips, playhead, project.vfx.visualFx, project.vfx.visualFxIntensity]
+  );
+  const activeFxSet = React.useMemo(
+    () => new Set(activeFxStack.activeEffectIds),
+    [activeFxStack.activeEffectIds]
+  );
+  const mirrorFxEntry = activeFxStack.activeOverlays.find((e) => e.effectId === 'mirror');
+  const isMirrorFxActive = !compareOriginal && !isInGap && Boolean(mirrorFxEntry);
+  const mirrorFxStrength = mirrorFxEntry?.strength ?? Math.max(0.1, Math.min(1, (project.vfx.visualFxIntensity ?? 75) / 100));
+  const hasShakeFx = !compareOriginal && activeFxSet.has('shake');
+  const hasZoomPulseFx = !compareOriginal && activeFxSet.has('zoom_pulse');
   const hasCanvasOffset =
     Math.abs(project.canvasPosX ?? 0) > 0.2 || Math.abs(project.canvasPosY ?? 0) > 0.2;
 
@@ -581,8 +613,14 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
 
   // Match the export mask PNG geometry exactly (VideoEditor.buildMaskOverlayPngDataUrl):
   // circle r = 42% of short edge; rect inset 12% with radius max(12px, 2.8% of short edge).
+  const animClipPathInset =
+    !compareOriginal && evaluatedClipAnim?.clipPathInset
+      ? `inset(${evaluatedClipAnim.clipPathInset.top.toFixed(1)}% ${evaluatedClipAnim.clipPathInset.right.toFixed(1)}% ${evaluatedClipAnim.clipPathInset.bottom.toFixed(1)}% ${evaluatedClipAnim.clipPathInset.left.toFixed(1)}%)`
+      : undefined;
+
   const stageMaskClipPath =
     evaluatedTransition.clipPathOverride ||
+    animClipPathInset ||
     (!compareOriginal
       ? project.vfx.maskShape === 'circle'
         ? `circle(${Math.max(1, Math.round(stageShortEdge * 0.42))}px at 50% 50%)`
@@ -590,6 +628,30 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           ? `inset(12% 12% 12% 12% round ${Math.max(12, Math.round(stageShortEdge * 0.028))}px)`
           : undefined
       : undefined);
+
+  // Compose extended 3D / non-uniform clip animation transform for paused state (when playing, VideoEditor drives animStageRef at 60fps imperatively)
+  const animStageTransform = React.useMemo(() => {
+    if (compareOriginal || !evaluatedClipAnim || !evaluatedClipAnim.isActive) {
+      return 'translateZ(0)';
+    }
+    const parts: string[] = [];
+    const rx = evaluatedClipAnim.extraRotateXDeg ?? 0;
+    const ry = evaluatedClipAnim.extraRotateYDeg ?? 0;
+    const skewX = evaluatedClipAnim.extraSkewXDeg ?? 0;
+    const sx = evaluatedClipAnim.extraScaleX ?? 1;
+    const sy = evaluatedClipAnim.extraScaleY ?? 1;
+    if (Math.abs(rx) > 0.05 || Math.abs(ry) > 0.05) {
+      parts.push('perspective(800px)');
+      if (Math.abs(rx) > 0.05) parts.push(`rotateX(${rx.toFixed(1)}deg)`);
+      if (Math.abs(ry) > 0.05) parts.push(`rotateY(${ry.toFixed(1)}deg)`);
+    }
+    if (Math.abs(skewX) > 0.05) parts.push(`skewX(${skewX.toFixed(1)}deg)`);
+    if (Math.abs(sx - 1) > 0.002 || Math.abs(sy - 1) > 0.002) {
+      parts.push(`scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`);
+    }
+    parts.push('translateZ(0)');
+    return parts.join(' ');
+  }, [compareOriginal, evaluatedClipAnim]);
 
   const startSplitHandleDrag = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -691,9 +753,22 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
         aux.pause();
       }
     };
-    if (isBlurFillActive) syncAuxVideo(blurBgVideoRef.current);
-    if (activeVisualFx === 'mirror' && !isInGap) syncAuxVideo(mirrorVideoRef.current);
-  }, [playhead, isPlaying, isBlurFillActive, activeVisualFx, isInGap, videoRef]);
+    const pauseAuxVideo = (aux: HTMLVideoElement | null) => {
+      if (aux && !aux.paused) {
+        aux.pause();
+      }
+    };
+    if (isBlurFillActive) {
+      syncAuxVideo(blurBgVideoRef.current);
+    } else {
+      pauseAuxVideo(blurBgVideoRef.current);
+    }
+    if (isMirrorFxActive) {
+      syncAuxVideo(mirrorVideoRef.current);
+    } else {
+      pauseAuxVideo(mirrorVideoRef.current);
+    }
+  }, [playhead, isPlaying, isBlurFillActive, isMirrorFxActive, videoRef]);
 
   const chromaKeyActive = Boolean(project.vfx.chromaKeyEnabled) && !compareOriginal && !isInGap;
   const hasActivePipOverlays = trackVisibility.v2 && resolvedPipList.length > 0;
@@ -776,7 +851,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             }`}
           />
 
-          {/* V1 Primary Video Layer (Wrapped for live Shake / Zoom-Pulse FX, Mask Clip & Free Canvas Drag) */}
+          {/* V1 Primary Video Layer (Wrapped with imperative animStageRef for 60fps zero-re-render clip animations, Mask Clip & Free Canvas Drag) */}
           {activePreviewVideoSrc && (
             <div
               onPointerDown={(e) => {
@@ -788,13 +863,21 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 clipPath: stageMaskClipPath,
               }}
               className={`relative z-[1] h-full w-full ${
-                activeVisualFx === 'shake'
+                hasShakeFx
                   ? 'morph-fx-anim-shake'
-                  : activeVisualFx === 'zoom_pulse'
+                  : hasZoomPulseFx
                     ? 'morph-fx-anim-zoom-pulse'
                     : ''
               } ${freePositionMode ? 'cursor-grab touch-none active:cursor-grabbing' : ''}`}
             >
+              <div
+                ref={animStageRef}
+                style={{
+                  willChange: 'transform, opacity, filter',
+                  transform: animStageTransform,
+                }}
+                className="relative h-full w-full"
+              >
               <video
                 ref={videoRef}
                 src={activePreviewVideoSrc}
@@ -850,7 +933,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 }}
                 className={`morph-nle-video h-full w-full ${
                   project.fitMode === 'blur' || showTransitionUnderlay || chromaOnMain ? '' : 'bg-black'
-                } ${isCropFillActive ? 'object-cover' : 'object-contain'} transition-transform duration-100 ${
+                } ${isCropFillActive ? 'object-cover' : 'object-contain'} ${
+                  isPlaying || evaluatedClipAnim?.isActive ? '' : 'transition-transform duration-100'
+                } ${
                   freePositionMode ? 'pointer-events-none' : 'cursor-pointer'
                 }`}
               />
@@ -910,10 +995,10 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   )}
                 </div>
               )}
-              {activeVisualFx === 'mirror' && !isInGap && (
+              {isMirrorFxActive && (
                 <div
                   style={{
-                    opacity: Math.min(0.95, 0.45 + fxStrength * 0.5),
+                    opacity: Math.min(0.95, 0.45 + mirrorFxStrength * 0.5),
                     clipPath: 'inset(0 0 0 50%)',
                   }}
                   className="pointer-events-none absolute inset-0 overflow-hidden"
@@ -936,6 +1021,21 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   />
                 </div>
               )}
+              {/* Blind Slats clip animation overlay */}
+              {!isInGap && !compareOriginal && (evaluatedClipAnim?.blindSlats ?? 0) > 0.02 && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    backgroundImage: `repeating-linear-gradient(0deg, rgba(0,0,0,0.96) 0%, rgba(0,0,0,0.96) ${(
+                      Math.min(1, evaluatedClipAnim!.blindSlats!) * 12.5
+                    ).toFixed(1)}%, transparent ${(
+                      Math.min(1, evaluatedClipAnim!.blindSlats!) * 12.5
+                    ).toFixed(1)}%, transparent 12.5%)`,
+                  }}
+                  className="pointer-events-none absolute inset-0 z-[5]"
+                />
+              )}
+              </div>
             </div>
           )}
 
@@ -1030,267 +1130,365 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             />
           )}
 
-          {/* LIVE VISUAL FX PROCEDURAL OVERLAYS (VHS, Glitch, Film Grain, Neon, Dreamy, Fisheye, CRT, Duotone) */}
-          {!isInGap && activeVisualFx === 'vhs' && (
-            <>
-              <div
-                style={{
-                  opacity: 0.35 + fxStrength * 0.45,
-                  backgroundImage:
-                    'repeating-linear-gradient(0deg, rgba(255,255,255,0.08) 0px, rgba(255,255,255,0.08) 1px, transparent 1px, transparent 4px)',
-                }}
-                className="morph-fx-anim-vhs pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
-              />
-              <div
-                style={{
-                  opacity: 0.22 * fxStrength,
-                  background:
-                    'linear-gradient(90deg, rgba(244,63,94,0.45), transparent 16%, transparent 84%, rgba(56,189,248,0.45))',
-                }}
-                className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
-              />
-            </>
-          )}
-
-          {!isInGap && activeVisualFx === 'glitch' && (
-            <>
-              <div
-                style={{
-                  opacity: 0.35 * fxStrength,
-                  background:
-                    'repeating-linear-gradient(0deg, rgba(244,63,94,0.22) 0px, transparent 3px, rgba(56,189,248,0.22) 6px, transparent 14px)',
-                }}
-                className="morph-fx-anim-glitch pointer-events-none absolute inset-0 z-12 mix-blend-screen"
-              />
-              <div
-                style={{
-                  opacity: 0.28 * fxStrength,
-                  boxShadow: 'inset 4px 0 0 rgba(244,63,94,0.7), inset -4px 0 0 rgba(56,189,248,0.7)',
-                }}
-                className="pointer-events-none absolute inset-0 z-12"
-              />
-            </>
-          )}
-
-          {!isInGap && activeVisualFx === 'cinema_grain' && (
-            <>
-              <div
-                style={{
-                  opacity: 0.22 * fxStrength,
-                  backgroundImage:
-                    'radial-gradient(rgba(255,255,255,0.25) 1px, transparent 0), radial-gradient(rgba(0,0,0,0.35) 1px, transparent 0)',
-                  backgroundSize: '4px 4px',
-                  backgroundPosition: '0 0, 2px 2px',
-                }}
-                className="pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
-              />
-              <div
-                style={{height: `${Math.round(9 * fxStrength)}%`}}
-                className="pointer-events-none absolute inset-x-0 top-0 z-12 bg-black/95"
-              />
-              <div
-                style={{height: `${Math.round(9 * fxStrength)}%`}}
-                className="pointer-events-none absolute inset-x-0 bottom-0 z-12 bg-black/95"
-              />
-            </>
-          )}
-
-          {!isInGap && activeVisualFx === 'neon_glow' && (
-            <div
-              style={{
-                opacity: 0.42 * fxStrength,
-                background:
-                  'radial-gradient(circle at 20% 20%, rgba(192,132,252,0.55), transparent 55%), radial-gradient(circle at 80% 80%, rgba(244,63,94,0.5), transparent 55%)',
-              }}
-              className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'dreamy' && (
-            <div
-              style={{
-                opacity: 0.4 * fxStrength,
-                background:
-                  'radial-gradient(circle at 50% 35%, rgba(255,244,248,0.52), rgba(56,189,248,0.18) 55%, transparent 85%)',
-              }}
-              className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'fisheye' && (
-            <div
-              style={{
-                boxShadow: `inset 0 0 ${Math.round(54 * fxStrength)}px ${Math.round(
-                  26 * fxStrength
-                )}px rgba(0,0,0,0.92)`,
-                borderRadius: '18%',
-              }}
-              className="pointer-events-none absolute inset-0 z-12"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'crt' && (
-            <div
-              style={{
-                opacity: 0.42 + fxStrength * 0.4,
-                backgroundImage:
-                  'repeating-linear-gradient(0deg, rgba(0,0,0,0.52) 0px, rgba(0,0,0,0.52) 1px, transparent 1px, transparent 3px)',
-                boxShadow: 'inset 0 0 36px rgba(45,212,191,0.22)',
-              }}
-              className="pointer-events-none absolute inset-0 z-12"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'duotone' && (
-            <div
-              style={{
-                opacity: 0.58 * fxStrength,
-                background:
-                  'linear-gradient(135deg, rgba(244,63,94,0.85) 0%, rgba(168,85,247,0.45) 50%, rgba(56,189,248,0.85) 100%)',
-              }}
-              className="pointer-events-none absolute inset-0 z-12 mix-blend-color"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'hdr_4k' && (
-            <div
-              style={{
-                opacity: 0.24 * fxStrength,
-                background:
-                  'radial-gradient(circle at 50% 40%, rgba(255,255,255,0.22), transparent 68%)',
-                boxShadow: 'inset 0 0 28px rgba(56,189,248,0.22)',
-              }}
-              className="pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'strobe_flash' && (
-            <div
-              style={{
-                background:
-                  'radial-gradient(circle at 50% 45%, rgba(255,255,255,0.85), rgba(250,204,21,0.35) 55%, rgba(255,255,255,0.22) 100%)',
-              }}
-              className="morph-fx-anim-strobe pointer-events-none absolute inset-0 z-12 mix-blend-screen"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'light_leak' && (
-            <div
-              style={{
-                opacity: 0.62 * fxStrength,
-                background:
-                  'linear-gradient(122deg, rgba(251,146,60,0.78) 0%, rgba(244,63,94,0.42) 34%, transparent 65%, rgba(250,204,21,0.28) 100%)',
-              }}
-              className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'radial_blur' && (
-            <div
-              style={{
-                opacity: 0.85 * fxStrength,
-                backdropFilter: `blur(${(3.5 * fxStrength).toFixed(1)}px)`,
-                WebkitBackdropFilter: `blur(${(3.5 * fxStrength).toFixed(1)}px)`,
-                maskImage: 'radial-gradient(circle at center, transparent 42%, black 88%)',
-                WebkitMaskImage: 'radial-gradient(circle at center, transparent 42%, black 88%)',
-              }}
-              className="pointer-events-none absolute inset-0 z-12"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'rain' && (
-            <div
-              style={{
-                opacity: 0.25 + fxStrength * 0.45,
-                backgroundImage:
-                  'repeating-linear-gradient(105deg, transparent 0px, transparent 7px, rgba(186,230,253,0.35) 7px, rgba(186,230,253,0.35) 8px, transparent 8px, transparent 15px)',
-                backgroundSize: '90px 90px',
-              }}
-              className="morph-fx-anim-rain pointer-events-none absolute inset-0 z-12 mix-blend-screen"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'snow' && (
-            <div
-              style={{
-                opacity: 0.35 + fxStrength * 0.5,
-                backgroundImage:
-                  'radial-gradient(rgba(255,255,255,0.95) 1.6px, transparent 1.7px), radial-gradient(rgba(255,255,255,0.75) 2.6px, transparent 2.7px)',
-                backgroundSize: '46px 46px, 72px 72px',
-              }}
-              className="morph-fx-anim-snow pointer-events-none absolute inset-0 z-12 mix-blend-screen"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'fire_glow' && (
-            <div
-              style={{
-                opacity: 0.3 + fxStrength * 0.45,
-                background:
-                  'radial-gradient(ellipse 90% 55% at 50% 108%, rgba(249,115,22,0.75) 0%, rgba(234,88,12,0.38) 45%, transparent 75%)',
-              }}
-              className="morph-fx-anim-fire pointer-events-none absolute inset-0 z-12 mix-blend-screen"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'bokeh' && (
-            <div
-              style={{
-                opacity: 0.3 + fxStrength * 0.45,
-                backgroundImage:
-                  'radial-gradient(rgba(253,230,138,0.5) 0 6px, transparent 7px), radial-gradient(rgba(255,255,255,0.35) 0 10px, transparent 11px), radial-gradient(rgba(125,211,252,0.35) 0 4px, transparent 5px)',
-                backgroundSize: '130px 130px, 210px 210px, 84px 84px',
-                backgroundPosition: '12px 20px, 60px 90px, 30px 60px',
-                filter: 'blur(2px)',
-              }}
-              className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'vignette' && (
-            <div
-              style={{
-                opacity: 0.35 + fxStrength * 0.6,
-                background:
-                  'radial-gradient(circle at center, transparent 52%, rgba(0,0,0,0.88) 100%)',
-              }}
-              className="pointer-events-none absolute inset-0 z-12"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'gothic_dark' && (
-            <div
-              style={{
-                opacity: 0.78 * fxStrength,
-                background:
-                  'radial-gradient(circle at 50% 46%, rgba(15,23,42,0.14) 24%, rgba(2,6,23,0.9) 100%)',
-              }}
-              className="pointer-events-none absolute inset-0 z-12"
-            />
-          )}
-
-          {!isInGap && activeVisualFx === 'vintage_film' && (
-            <>
-              <div
-                style={{
-                  opacity: 0.34 * fxStrength,
-                  backgroundImage:
-                    'radial-gradient(rgba(255,236,196,0.3) 1px, transparent 0), radial-gradient(rgba(0,0,0,0.42) 1px, transparent 0)',
-                  backgroundSize: '4px 4px',
-                  backgroundPosition: '0 0, 2px 2px',
-                }}
-                className="pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
-              />
-              <div
-                style={{
-                  opacity: 0.48 * fxStrength,
-                  background:
-                    'radial-gradient(circle at center, rgba(245,158,11,0.12) 45%, rgba(24,12,4,0.82) 100%)',
-                }}
-                className="pointer-events-none absolute inset-0 z-12"
-              />
-            </>
-          )}
+          {/* LIVE STACKED VISUAL FX PROCEDURAL OVERLAYS (Legacy + P6 CapCut Catalog) */}
+          {!isInGap &&
+            !compareOriginal &&
+            activeFxStack.activeOverlays.map((entry) => {
+              const fxId = entry.effectId;
+              const s = entry.strength;
+              const oc = entry.overlayClass;
+              return (
+                <React.Fragment key={entry.id}>
+                  {fxId === 'vhs' && (
+                    <>
+                      <div
+                        style={{
+                          opacity: 0.35 + s * 0.45,
+                          backgroundImage:
+                            'repeating-linear-gradient(0deg, rgba(255,255,255,0.08) 0px, rgba(255,255,255,0.08) 1px, transparent 1px, transparent 4px)',
+                        }}
+                        className="morph-fx-anim-vhs pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
+                      />
+                      <div
+                        style={{
+                          opacity: 0.22 * s,
+                          background:
+                            'linear-gradient(90deg, rgba(244,63,94,0.45), transparent 16%, transparent 84%, rgba(56,189,248,0.45))',
+                        }}
+                        className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                      />
+                    </>
+                  )}
+                  {(fxId === 'glitch' || fxId === 'chromatic_aberration' || oc === 'morph-fx-anim-glitch') && (
+                    <>
+                      <div
+                        style={{
+                          opacity: 0.35 * s,
+                          background:
+                            'repeating-linear-gradient(0deg, rgba(244,63,94,0.22) 0px, transparent 3px, rgba(56,189,248,0.22) 6px, transparent 14px)',
+                        }}
+                        className="morph-fx-anim-glitch pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                      />
+                      <div
+                        style={{
+                          opacity: 0.28 * s,
+                          boxShadow:
+                            'inset 4px 0 0 rgba(244,63,94,0.7), inset -4px 0 0 rgba(56,189,248,0.7)',
+                        }}
+                        className="pointer-events-none absolute inset-0 z-12"
+                      />
+                    </>
+                  )}
+                  {fxId === 'cinema_grain' && (
+                    <>
+                      <div
+                        style={{
+                          opacity: 0.22 * s,
+                          backgroundImage:
+                            'radial-gradient(rgba(255,255,255,0.25) 1px, transparent 0), radial-gradient(rgba(0,0,0,0.35) 1px, transparent 0)',
+                          backgroundSize: '4px 4px',
+                          backgroundPosition: '0 0, 2px 2px',
+                        }}
+                        className="pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
+                      />
+                      <div
+                        style={{height: `${Math.round(9 * s)}%`}}
+                        className="pointer-events-none absolute inset-x-0 top-0 z-12 bg-black/95"
+                      />
+                      <div
+                        style={{height: `${Math.round(9 * s)}%`}}
+                        className="pointer-events-none absolute inset-x-0 bottom-0 z-12 bg-black/95"
+                      />
+                    </>
+                  )}
+                  {fxId === 'neon_glow' && (
+                    <div
+                      style={{
+                        opacity: 0.42 * s,
+                        background:
+                          'radial-gradient(circle at 20% 20%, rgba(192,132,252,0.55), transparent 55%), radial-gradient(circle at 80% 80%, rgba(244,63,94,0.5), transparent 55%)',
+                      }}
+                      className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {fxId === 'dreamy' && (
+                    <div
+                      style={{
+                        opacity: 0.4 * s,
+                        background:
+                          'radial-gradient(circle at 50% 35%, rgba(255,244,248,0.52), rgba(56,189,248,0.18) 55%, transparent 85%)',
+                      }}
+                      className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {fxId === 'fisheye' && (
+                    <div
+                      style={{
+                        boxShadow: `inset 0 0 ${Math.round(54 * s)}px ${Math.round(26 * s)}px rgba(0,0,0,0.92)`,
+                        borderRadius: '18%',
+                      }}
+                      className="pointer-events-none absolute inset-0 z-12"
+                    />
+                  )}
+                  {fxId === 'crt' && (
+                    <div
+                      style={{
+                        opacity: 0.42 + s * 0.4,
+                        backgroundImage:
+                          'repeating-linear-gradient(0deg, rgba(0,0,0,0.52) 0px, rgba(0,0,0,0.52) 1px, transparent 1px, transparent 3px)',
+                        boxShadow: 'inset 0 0 36px rgba(45,212,191,0.22)',
+                      }}
+                      className="pointer-events-none absolute inset-0 z-12"
+                    />
+                  )}
+                  {fxId === 'duotone' && (
+                    <div
+                      style={{
+                        opacity: 0.58 * s,
+                        background:
+                          'linear-gradient(135deg, rgba(244,63,94,0.85) 0%, rgba(168,85,247,0.45) 50%, rgba(56,189,248,0.85) 100%)',
+                      }}
+                      className="pointer-events-none absolute inset-0 z-12 mix-blend-color"
+                    />
+                  )}
+                  {fxId === 'hdr_4k' && (
+                    <div
+                      style={{
+                        opacity: 0.24 * s,
+                        background:
+                          'radial-gradient(circle at 50% 40%, rgba(255,255,255,0.22), transparent 68%)',
+                        boxShadow: 'inset 0 0 28px rgba(56,189,248,0.22)',
+                      }}
+                      className="pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
+                    />
+                  )}
+                  {(fxId === 'strobe_flash' || oc === 'morph-fx-anim-strobe') && (
+                    <div
+                      style={{
+                        opacity: Math.min(1, 0.35 + s * 0.65),
+                        background:
+                          'radial-gradient(circle at 50% 45%, rgba(255,255,255,0.85), rgba(250,204,21,0.35) 55%, rgba(255,255,255,0.22) 100%)',
+                      }}
+                      className="morph-fx-anim-strobe pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {(fxId === 'light_leak' || fxId === 'lens_flare') && (
+                    <div
+                      style={{
+                        opacity: 0.62 * s,
+                        background:
+                          'linear-gradient(122deg, rgba(251,146,60,0.78) 0%, rgba(244,63,94,0.42) 34%, transparent 65%, rgba(250,204,21,0.28) 100%)',
+                      }}
+                      className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {(fxId === 'radial_blur' || fxId === 'tilt_shift') && (
+                    <div
+                      style={{
+                        opacity: 0.85 * s,
+                        backdropFilter: `blur(${(3.5 * s).toFixed(1)}px)`,
+                        WebkitBackdropFilter: `blur(${(3.5 * s).toFixed(1)}px)`,
+                        maskImage:
+                          fxId === 'tilt_shift'
+                            ? 'linear-gradient(180deg, black 0%, transparent 32%, transparent 68%, black 100%)'
+                            : 'radial-gradient(circle at center, transparent 42%, black 88%)',
+                        WebkitMaskImage:
+                          fxId === 'tilt_shift'
+                            ? 'linear-gradient(180deg, black 0%, transparent 32%, transparent 68%, black 100%)'
+                            : 'radial-gradient(circle at center, transparent 42%, black 88%)',
+                      }}
+                      className="pointer-events-none absolute inset-0 z-12"
+                    />
+                  )}
+                  {fxId === 'rain' && (
+                    <div
+                      style={{
+                        opacity: 0.25 + s * 0.45,
+                        backgroundImage:
+                          'repeating-linear-gradient(105deg, transparent 0px, transparent 7px, rgba(186,230,253,0.35) 7px, rgba(186,230,253,0.35) 8px, transparent 8px, transparent 15px)',
+                        backgroundSize: '90px 90px',
+                      }}
+                      className="morph-fx-anim-rain pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {fxId === 'snow' && (
+                    <div
+                      style={{
+                        opacity: 0.35 + s * 0.5,
+                        backgroundImage:
+                          'radial-gradient(rgba(255,255,255,0.95) 1.6px, transparent 1.7px), radial-gradient(rgba(255,255,255,0.75) 2.6px, transparent 2.7px)',
+                        backgroundSize: '46px 46px, 72px 72px',
+                      }}
+                      className="morph-fx-anim-snow pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {(fxId === 'fire_glow' || fxId === 'fire_flame' || oc === 'morph-fx-anim-fire') && (
+                    <div
+                      style={{
+                        opacity: 0.3 + s * 0.45,
+                        background:
+                          'radial-gradient(ellipse 90% 55% at 50% 108%, rgba(249,115,22,0.75) 0%, rgba(234,88,12,0.38) 45%, transparent 75%)',
+                      }}
+                      className="morph-fx-anim-fire pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {fxId === 'bokeh' && (
+                    <div
+                      style={{
+                        opacity: 0.3 + s * 0.45,
+                        backgroundImage:
+                          'radial-gradient(rgba(253,230,138,0.5) 0 6px, transparent 7px), radial-gradient(rgba(255,255,255,0.35) 0 10px, transparent 11px), radial-gradient(rgba(125,211,252,0.35) 0 4px, transparent 5px)',
+                        backgroundSize: '130px 130px, 210px 210px, 84px 84px',
+                        backgroundPosition: '12px 20px, 60px 90px, 30px 60px',
+                        filter: 'blur(2px)',
+                      }}
+                      className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {fxId === 'vignette' && (
+                    <div
+                      style={{
+                        opacity: 0.35 + s * 0.6,
+                        background:
+                          'radial-gradient(circle at center, transparent 52%, rgba(0,0,0,0.88) 100%)',
+                      }}
+                      className="pointer-events-none absolute inset-0 z-12"
+                    />
+                  )}
+                  {fxId === 'gothic_dark' && (
+                    <div
+                      style={{
+                        opacity: 0.78 * s,
+                        background:
+                          'radial-gradient(circle at 50% 46%, rgba(15,23,42,0.14) 24%, rgba(2,6,23,0.9) 100%)',
+                      }}
+                      className="pointer-events-none absolute inset-0 z-12"
+                    />
+                  )}
+                  {fxId === 'vintage_film' && (
+                    <>
+                      <div
+                        style={{
+                          opacity: 0.34 * s,
+                          backgroundImage:
+                            'radial-gradient(rgba(255,236,196,0.3) 1px, transparent 0), radial-gradient(rgba(0,0,0,0.42) 1px, transparent 0)',
+                          backgroundSize: '4px 4px',
+                          backgroundPosition: '0 0, 2px 2px',
+                        }}
+                        className="pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
+                      />
+                      <div
+                        style={{
+                          opacity: 0.48 * s,
+                          background:
+                            'radial-gradient(circle at center, rgba(245,158,11,0.12) 45%, rgba(24,12,4,0.82) 100%)',
+                        }}
+                        className="pointer-events-none absolute inset-0 z-12"
+                      />
+                    </>
+                  )}
+                  {/* P6 New GPU-Composited FX Overlay Classes */}
+                  {oc === 'morph-fx-anim-lightning' && (
+                    <div
+                      style={{
+                        opacity: Math.min(1, 0.4 + s * 0.6),
+                        background:
+                          'linear-gradient(115deg, transparent 42%, rgba(224,242,254,0.9) 49%, rgba(56,189,248,0.55) 52%, transparent 58%), radial-gradient(circle at 50% 30%, rgba(255,255,255,0.65), transparent 65%)',
+                      }}
+                      className="morph-fx-anim-lightning pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {oc === 'morph-fx-anim-leaves' && (
+                    <div
+                      style={{
+                        opacity: 0.35 + s * 0.55,
+                        backgroundImage:
+                          'radial-gradient(ellipse 6px 3px at 20% 20%, rgba(245,158,11,0.85) 60%, transparent 70%), radial-gradient(ellipse 7px 3.5px at 72% 45%, rgba(234,88,12,0.8) 60%, transparent 70%), radial-gradient(ellipse 5px 2.5px at 45% 80%, rgba(251,191,36,0.75) 60%, transparent 70%)',
+                        backgroundSize: '92px 92px',
+                      }}
+                      className="morph-fx-anim-leaves pointer-events-none absolute inset-0 z-12"
+                    />
+                  )}
+                  {oc === 'morph-fx-anim-petals' && (
+                    <div
+                      style={{
+                        opacity: 0.35 + s * 0.55,
+                        backgroundImage:
+                          'radial-gradient(ellipse 5px 3px at 25% 25%, rgba(251,113,133,0.85) 60%, transparent 70%), radial-gradient(ellipse 6px 3.5px at 75% 55%, rgba(244,114,182,0.82) 60%, transparent 70%), radial-gradient(ellipse 4px 2.5px at 50% 82%, rgba(253,164,175,0.8) 60%, transparent 70%)',
+                        backgroundSize: '86px 86px',
+                      }}
+                      className="morph-fx-anim-petals pointer-events-none absolute inset-0 z-12"
+                    />
+                  )}
+                  {oc === 'morph-fx-anim-hearts' && (
+                    <div
+                      style={{
+                        opacity: 0.35 + s * 0.55,
+                        backgroundImage:
+                          'radial-gradient(circle 4px at 25% 70%, rgba(244,63,94,0.85) 65%, transparent 75%), radial-gradient(circle 5px at 72% 35%, rgba(236,72,153,0.82) 65%, transparent 75%), radial-gradient(circle 3.5px at 50% 18%, rgba(251,113,133,0.8) 65%, transparent 75%)',
+                        backgroundSize: '84px 84px',
+                      }}
+                      className="morph-fx-anim-hearts pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {oc === 'morph-fx-anim-disco' && (
+                    <div
+                      style={{
+                        opacity: 0.32 + s * 0.48,
+                        background:
+                          'conic-gradient(from 0deg at 50% 50%, rgba(244,63,94,0.45), rgba(168,85,247,0.45), rgba(56,189,248,0.45), rgba(52,211,153,0.45), rgba(250,204,21,0.45), rgba(244,63,94,0.45))',
+                      }}
+                      className="morph-fx-anim-disco pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {oc === 'morph-fx-anim-speedlines' && (
+                    <div
+                      style={{
+                        opacity: 0.32 + s * 0.52,
+                        background:
+                          'repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.45) 0deg 2deg, transparent 2deg 14deg)',
+                        maskImage: 'radial-gradient(circle at center, transparent 36%, black 80%)',
+                        WebkitMaskImage:
+                          'radial-gradient(circle at center, transparent 36%, black 80%)',
+                      }}
+                      className="morph-fx-anim-speedlines pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                  {oc === 'morph-fx-anim-tvstatic' && (
+                    <div
+                      style={{
+                        opacity: 0.28 + s * 0.48,
+                        backgroundImage:
+                          'repeating-linear-gradient(0deg, rgba(255,255,255,0.22) 0px, rgba(0,0,0,0.3) 2px, transparent 4px)',
+                        backgroundSize: '100% 6px',
+                      }}
+                      className="morph-fx-anim-tvstatic pointer-events-none absolute inset-0 z-12 mix-blend-overlay"
+                    />
+                  )}
+                  {oc === 'morph-fx-anim-cctv' && (
+                    <div
+                      style={{
+                        opacity: 0.4 + s * 0.45,
+                        backgroundImage:
+                          'repeating-linear-gradient(0deg, rgba(16,185,129,0.14) 0px, rgba(0,0,0,0.35) 1px, transparent 2px, transparent 4px)',
+                        boxShadow: 'inset 0 0 42px rgba(0,0,0,0.85)',
+                      }}
+                      className="morph-fx-anim-cctv pointer-events-none absolute inset-0 z-12"
+                    />
+                  )}
+                  {oc === 'morph-fx-anim-smoke' && (
+                    <div
+                      style={{
+                        opacity: 0.28 + s * 0.5,
+                        background:
+                          'radial-gradient(ellipse 80% 55% at 30% 85%, rgba(226,232,240,0.48), transparent 70%), radial-gradient(ellipse 75% 50% at 75% 75%, rgba(203,213,225,0.42), transparent 68%)',
+                      }}
+                      className="morph-fx-anim-smoke pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+                    />
+                  )}
+                </React.Fragment>
+              );
+            })}
 
           {/* Live Glitch-In Clip Animation RGB Split Accent */}
           {!isInGap && !compareOriginal && (evaluatedClipAnim?.glitchSplitPx ?? 0) > 0.4 && (
@@ -1628,39 +1826,39 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                       ? 'text-right'
                       : 'text-center';
                 const elapsed = Math.max(0, playhead - tItem.timelineStart);
-                const animPreset = tItem.animation ?? 'none';
-                let animOpacity = 1;
-                let animTransform: string | undefined;
-                let displayText = tItem.text;
-                if (animPreset === 'fade') {
-                  const dur = Math.min(0.45, Math.max(0.15, tItem.durationSec * 0.35));
-                  animOpacity = Math.min(1, elapsed / dur);
-                } else if (animPreset === 'pop') {
-                  const p = Math.min(1, elapsed / 0.34);
-                  const scale =
-                    p < 0.7
-                      ? 0.55 + (p / 0.7) * 0.57
-                      : 1.12 - ((p - 0.7) / 0.3) * 0.12;
-                  animOpacity = Math.min(1, p * 2.2);
-                  animTransform = `scale(${scale.toFixed(3)})`;
-                } else if (animPreset === 'slide_up') {
-                  const p = Math.min(1, elapsed / 0.38);
-                  const ease = 1 - Math.pow(1 - p, 3);
-                  animOpacity = Math.min(1, p * 1.8);
-                  animTransform = `translateY(${((1 - ease) * 24).toFixed(1)}px)`;
-                } else if (animPreset === 'typewriter' && tItem.text.length > 0) {
-                  const typeDur = Math.min(
-                    Math.max(0.45, tItem.text.length * 0.055),
-                    Math.max(0.35, tItem.durationSec * 0.75)
+                const textAnim = evaluateTextAnimation(tItem, elapsed, tItem.durationSec);
+                const animOpacity = textAnim.opacity;
+                const displayText = textAnim.visibleText;
+                const textAnimTransformParts: string[] = [];
+                if (
+                  Math.abs(textAnim.translateX) > 0.05 ||
+                  Math.abs(textAnim.translateY) > 0.05
+                ) {
+                  textAnimTransformParts.push(
+                    `translate(${textAnim.translateX.toFixed(1)}%, ${textAnim.translateY.toFixed(1)}%)`
                   );
-                  if (elapsed < typeDur) {
-                    const visibleLen = Math.max(
-                      1,
-                      Math.ceil((elapsed / typeDur) * tItem.text.length)
-                    );
-                    displayText = tItem.text.slice(0, visibleLen);
-                  }
                 }
+                if (Math.abs(textAnim.rotateDeg) > 0.05) {
+                  textAnimTransformParts.push(`rotate(${textAnim.rotateDeg.toFixed(1)}deg)`);
+                }
+                if (
+                  Math.abs(textAnim.scaleX - 1) > 0.002 ||
+                  Math.abs(textAnim.scaleY - 1) > 0.002
+                ) {
+                  textAnimTransformParts.push(
+                    `scale(${textAnim.scaleX.toFixed(3)}, ${textAnim.scaleY.toFixed(3)})`
+                  );
+                }
+                const animTransform =
+                  textAnimTransformParts.length > 0 ? textAnimTransformParts.join(' ') : undefined;
+                const animFilter =
+                  textAnim.blurPx > 0.15 ? `blur(${textAnim.blurPx.toFixed(1)}px)` : undefined;
+                const animGlowShadow =
+                  textAnim.glowStrength > 0.05
+                    ? `0 0 ${Math.round(14 * textAnim.glowStrength)}px ${tItem.textColor}, 0 2px 6px rgba(0,0,0,0.85)`
+                    : tItem.shadowEnabled
+                      ? '0 2px 6px rgba(0,0,0,0.85)'
+                      : 'none';
                 const isSelectedText = selectedTextId === tItem.id;
                 const textFactor = TEXT_FONT_SIZE_FACTOR[tItem.fontSize] ?? TEXT_FONT_SIZE_FACTOR.md;
                 // Same formula the export canvas uses (VideoEditor.renderSingleTextClipPng).
@@ -1716,6 +1914,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                         borderRadius: `${radius}px`,
                         opacity: animOpacity,
                         transform: animTransform,
+                        filter: animFilter,
+                        clipPath: textAnim.clipPath,
                         // Scale the stroke with the stage instead of pinning it to 1 CSS px: the old
                         // fixed 1px burned ~half a pixel into each glyph and turned a 14px caption
                         // into an unreadable smear on phones.
@@ -1723,7 +1923,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                           tItem.strokeWidth > 0 && strokePx > 0
                             ? `${Math.max(0.5, strokePx).toFixed(2)}px ${tItem.strokeColor}`
                             : undefined,
-                        textShadow: tItem.shadowEnabled ? '0 2px 6px rgba(0,0,0,0.85)' : 'none',
+                        textShadow: animGlowShadow,
                         ...(previewFontPx > 0
                           ? {fontSize: `${previewFontPx}px`, lineHeight: 1.26}
                           : {}),
@@ -2328,9 +2528,21 @@ const ChromaKeyCanvasOverlay: React.FC<ChromaKeyCanvasOverlayProps> = ({
     renderFrameRef.current = renderFrame;
     renderFrame();
     if (isPlaying) {
-      const tick = () => {
+      let lastDrawTs = 0;
+      let lastDrawnTime = -1;
+      const tick = (now: number) => {
         if (cancelled) return;
-        renderFrame();
+        const vidEl = videoElRef.current;
+        if (
+          now - lastDrawTs >= 48 &&
+          vidEl &&
+          !vidEl.paused &&
+          Math.abs(vidEl.currentTime - lastDrawnTime) > 0.005
+        ) {
+          lastDrawTs = now;
+          lastDrawnTime = vidEl.currentTime;
+          renderFrame();
+        }
         rafId = requestAnimationFrame(tick);
       };
       rafId = requestAnimationFrame(tick);
@@ -2543,6 +2755,48 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
     );
   }
 
+  // Evaluate CapCut clip animations on PiP layer too (P3/P4)
+  const pipAnim = evaluateClipAnimation(pipClip, playhead);
+  const pipTransformParts: string[] = [];
+  if (pipAnim.isActive) {
+    if (Math.abs(pipAnim.extraRotateXDeg) > 0.05 || Math.abs(pipAnim.extraRotateYDeg) > 0.05) {
+      pipTransformParts.push('perspective(800px)');
+      if (Math.abs(pipAnim.extraRotateXDeg) > 0.05) {
+        pipTransformParts.push(`rotateX(${pipAnim.extraRotateXDeg.toFixed(1)}deg)`);
+      }
+      if (Math.abs(pipAnim.extraRotateYDeg) > 0.05) {
+        pipTransformParts.push(`rotateY(${pipAnim.extraRotateYDeg.toFixed(1)}deg)`);
+      }
+    }
+    if (
+      Math.abs(pipAnim.extraTranslateXPct) > 0.05 ||
+      Math.abs(pipAnim.extraTranslateYPct) > 0.05
+    ) {
+      pipTransformParts.push(
+        `translate(${pipAnim.extraTranslateXPct.toFixed(1)}%, ${pipAnim.extraTranslateYPct.toFixed(1)}%)`
+      );
+    }
+    if (Math.abs(pipAnim.extraRotateDeg) > 0.05) {
+      pipTransformParts.push(`rotate(${pipAnim.extraRotateDeg.toFixed(1)}deg)`);
+    }
+    if (Math.abs(pipAnim.extraSkewXDeg) > 0.05) {
+      pipTransformParts.push(`skewX(${pipAnim.extraSkewXDeg.toFixed(1)}deg)`);
+    }
+    const psx = pipAnim.extraScale * pipAnim.extraScaleX;
+    const psy = pipAnim.extraScale * pipAnim.extraScaleY;
+    if (Math.abs(psx - 1) > 0.002 || Math.abs(psy - 1) > 0.002) {
+      pipTransformParts.push(`scale(${psx.toFixed(3)}, ${psy.toFixed(3)})`);
+    }
+  }
+  const pipClipPath = pipAnim.clipPathInset
+    ? `inset(${pipAnim.clipPathInset.top.toFixed(1)}% ${pipAnim.clipPathInset.right.toFixed(1)}% ${pipAnim.clipPathInset.bottom.toFixed(1)}% ${pipAnim.clipPathInset.left.toFixed(1)}%)`
+    : undefined;
+  const pipFilterParts: string[] = [];
+  if (pipAnim.extraBlurPx > 0.15) pipFilterParts.push(`blur(${pipAnim.extraBlurPx.toFixed(1)}px)`);
+  if (Math.abs(pipAnim.extraBrightness - 1) > 0.02) {
+    pipFilterParts.push(`brightness(${pipAnim.extraBrightness.toFixed(2)})`);
+  }
+
   return (
     <div
       onPointerDown={(e) => onStartPipDrag(e, pipClip.id)}
@@ -2551,7 +2805,10 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
         top: `${rect.y * 100}%`,
         width: `${rect.w * 100}%`,
         height: `${rect.h * 100}%`,
-        opacity: Math.max(0, (pipClip.opacity / 100) * visualFadeMult),
+        opacity: Math.max(0, (pipClip.opacity / 100) * visualFadeMult * pipAnim.opacityMultiplier),
+        transform: pipTransformParts.length > 0 ? pipTransformParts.join(' ') : undefined,
+        clipPath: pipClipPath,
+        filter: pipFilterParts.length > 0 ? pipFilterParts.join(' ') : undefined,
         zIndex: zOrder,
       }}
       className={`absolute cursor-move overflow-hidden rounded-md touch-none ${
@@ -2570,6 +2827,19 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
           chromaKeyEnabled ? 'opacity-0' : ''
         }`}
       />
+      {(pipAnim.blindSlats ?? 0) > 0.02 && (
+        <div
+          aria-hidden="true"
+          style={{
+            backgroundImage: `repeating-linear-gradient(0deg, rgba(0,0,0,0.96) 0%, rgba(0,0,0,0.96) ${(
+              Math.min(1, pipAnim.blindSlats!) * 12.5
+            ).toFixed(1)}%, transparent ${(
+              Math.min(1, pipAnim.blindSlats!) * 12.5
+            ).toFixed(1)}%, transparent 12.5%)`,
+          }}
+          className="pointer-events-none absolute inset-0 z-[5]"
+        />
+      )}
       {chromaKeyEnabled && (
         <ChromaKeyCanvasOverlay
           videoElRef={localRef}

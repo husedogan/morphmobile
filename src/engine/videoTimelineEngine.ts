@@ -1,4 +1,27 @@
 import {PRIMARY_MEDIA_ID, ProjectMediaAssetMeta} from './mediaLibraryEngine';
+import type {
+  ClipAnimComboPreset,
+  ClipAnimInPreset,
+  ClipAnimOutPreset,
+  VideoVisualFxPreset,
+} from './capcutCatalog';
+import type {
+  TextAnimInPreset,
+  TextAnimLoopPreset,
+  TextAnimOutPreset,
+} from './textAnimationEngine';
+
+export type {
+  ClipAnimComboPreset,
+  ClipAnimInPreset,
+  ClipAnimOutPreset,
+  VideoVisualFxPreset,
+} from './capcutCatalog';
+export type {
+  TextAnimInPreset,
+  TextAnimLoopPreset,
+  TextAnimOutPreset,
+} from './textAnimationEngine';
 
 export const TIMELINE_TIMEBASE_TICKS = 90000;
 
@@ -47,7 +70,7 @@ export type ClipTransitionType =
   | 'blur'
   | 'wipe';
 
-export type TextAnimationPreset = 'none' | 'fade' | 'pop' | 'slide_up' | 'typewriter';
+export type TextAnimationPreset = TextAnimInPreset;
 
 export type ExportResolution = 'orig' | '2160' | '1440' | '1080' | '720' | '480';
 export type ExportQualityCrf = '18' | '23' | '28';
@@ -188,74 +211,8 @@ export type VideoSpeedRampPreset =
   | 'ramp_up'
   | 'ramp_down';
 
-export type ClipAnimInPreset =
-  | 'none'
-  | 'fade_in'
-  | 'zoom_in'
-  | 'zoom_out'
-  | 'slide_left'
-  | 'slide_right'
-  | 'slide_up'
-  | 'slide_down'
-  | 'spin_in'
-  | 'shake_in'
-  | 'flash_in'
-  | 'blur_in'
-  | 'glitch_in'
-  | 'pop_in'
-  | 'bounce_in'
-  | 'roll_in'
-  | 'swing_in'
-  | 'elastic_in'
-  | 'tada_in'
-  | 'rubber_in'
-  | 'drop_in'
-  | 'rise_in'
-  | 'twist_in';
-
-export type ClipAnimOutPreset =
-  | 'none'
-  | 'fade_out'
-  | 'zoom_in_out'
-  | 'zoom_out_out'
-  | 'slide_left_out'
-  | 'slide_right_out'
-  | 'slide_up_out'
-  | 'slide_down_out'
-  | 'spin_out'
-  | 'blur_out'
-  | 'flash_out'
-  | 'shake_out'
-  | 'glitch_out'
-  | 'pop_out'
-  | 'bounce_out'
-  | 'roll_out'
-  | 'swing_out'
-  | 'elastic_out'
-  | 'tada_out'
-  | 'rubber_out'
-  | 'fall_out'
-  | 'fly_out'
-  | 'shrink_out'
-  | 'drop_out';
-
-export type ClipAnimComboPreset =
-  | 'none'
-  | 'pendulum'
-  | 'bounce'
-  | 'zoom_bounce'
-  | 'pulse_beat'
-  | 'wobble'
-  | 'spin_pop'
-  | 'cinematic_drift'
-  | 'wave'
-  | 'squash'
-  | 'tada'
-  | 'rubber_band'
-  | 'jelly'
-  | 'teeter'
-  | 'float'
-  | 'rotate_loop';
+// ClipAnimInPreset, ClipAnimOutPreset, ClipAnimComboPreset are defined in
+// ./capcutCatalog.ts and re-exported at the top of this module.
 
 export interface TimelineVideoClip {
   id: string;
@@ -334,8 +291,24 @@ export interface TimelineTextClip {
   customPosX?: number; // 0.06..0.94 normalized free X position on preview canvas
   customPosY?: number; // 0.06..0.94 normalized free Y position on preview canvas
   animation: TextAnimationPreset;
+  animInDurationSec?: number;
+  animOut?: TextAnimOutPreset;
+  animOutDurationSec?: number;
+  loopAnimation?: TextAnimLoopPreset;
+  loopAnimationSpeed?: number; // 0.4..3.0 (default 1)
   transitionIn?: ClipTransitionType;
   transitionDurationSec?: number;
+}
+
+export interface TimelineFxClip {
+  id: string;
+  effectId: VideoVisualFxPreset;
+  label: string;
+  timelineStart: number;
+  durationSec: number;
+  intensity: number; // 10..100
+  trackRow?: number; // 0 = FX1, 1 = FX2, ...
+  params?: Record<string, number | string | boolean>;
 }
 
 export interface ColorGradingSettings {
@@ -372,39 +345,7 @@ export const DEFAULT_AUDIO_DSP: AudioMasterDspSettings = {
   denoise: false,
 };
 
-export type VideoVisualFxPreset =
-  | 'none'
-  | 'vhs'
-  | 'glitch'
-  | 'cinema_grain'
-  | 'neon_glow'
-  | 'dreamy'
-  | 'shake'
-  | 'zoom_pulse'
-  | 'fisheye'
-  | 'crt'
-  | 'duotone'
-  | 'mirror'
-  | 'hdr_4k'
-  | 'strobe_flash'
-  | 'light_leak'
-  | 'radial_blur'
-  | 'gothic_dark'
-  | 'vintage_film'
-  | 'bw'
-  | 'sepia'
-  | 'invert'
-  | 'warm_glow'
-  | 'cool_mint'
-  | 'sunset'
-  | 'sparkle'
-  | 'pixelate'
-  | 'rain'
-  | 'snow'
-  | 'fire_glow'
-  | 'bokeh'
-  | 'vignette'
-  | 'sharpen';
+// VideoVisualFxPreset is defined in ./capcutCatalog.ts and re-exported above.
 
 export interface VisualEffectsSettings {
   stabilization: boolean;
@@ -524,6 +465,7 @@ export interface NleProjectState {
   videoClips: TimelineVideoClip[];
   audioClips: TimelineAudioClip[];
   textClips: TimelineTextClip[];
+  fxClips?: TimelineFxClip[];
   watermark?: WatermarkSettings;
   masterVolume: number;
   masterMuted: boolean;
@@ -534,6 +476,8 @@ export interface NleProjectState {
   extraTrackRows?: {audio: number; text: number; pip: number};
   exportSettings: ExportProjectSettings;
 }
+
+export type VideoTimelineProject = NleProjectState;
 
 let _uidSeq = 0;
 function nextUidSuffix(): string {
@@ -2827,6 +2771,271 @@ export function mapTimelineAfterRemovals(
     removed += Math.min(timelineSec, r.endSec) - r.startSec;
   }
   return Math.max(0, timelineSec - removed);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FX TIMELINE CLIP HELPERS (Pack06 — P2)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function findAvailableFxRow(
+  fxClips: TimelineFxClip[],
+  startSec: number,
+  endSec: number,
+  preferredRow = 0
+): number {
+  const startRow = Math.max(0, Math.min(5, Math.floor(preferredRow)));
+  for (let r = startRow; r < 6; r += 1) {
+    const overlaps = fxClips.some(
+      (f) =>
+        (f.trackRow ?? 0) === r &&
+        f.timelineStart < endSec - 0.04 &&
+        f.timelineStart + f.durationSec > startSec + 0.04
+    );
+    if (!overlaps) return r;
+  }
+  return startRow;
+}
+
+export function addFxClipToTimeline(
+  fxClips: TimelineFxClip[],
+  effectId: VideoVisualFxPreset,
+  label: string,
+  timelineStart: number,
+  durationSec: number,
+  fps: ProjectFps,
+  intensity = 75,
+  params?: Record<string, number | string | boolean>
+): {fxClips: TimelineFxClip[]; newClip: TimelineFxClip} {
+  const safeStart = Math.max(0, snapToFrame(timelineStart, fps));
+  const safeDur = Math.max(0.25, snapToFrame(Math.max(0.25, durationSec), fps));
+  const row = findAvailableFxRow(fxClips, safeStart, safeStart + safeDur, 0);
+  const newClip: TimelineFxClip = {
+    id: `fx-${nextUidSuffix()}`,
+    effectId,
+    label,
+    timelineStart: safeStart,
+    durationSec: safeDur,
+    intensity: Math.max(10, Math.min(100, Math.round(intensity))),
+    trackRow: row,
+    ...(params ? {params: {...params}} : {}),
+  };
+  return {
+    fxClips: [...fxClips, newClip],
+    newClip,
+  };
+}
+
+export function moveFxClipOnTimeline(
+  fxClips: TimelineFxClip[],
+  fxId: string,
+  targetStartSec: number,
+  fps: ProjectFps,
+  targetRow?: number
+): TimelineFxClip[] {
+  const target = fxClips.find((f) => f.id === fxId);
+  if (!target) return fxClips;
+  const row = Math.max(
+    0,
+    Math.min(5, Math.floor(targetRow !== undefined ? targetRow : target.trackRow ?? 0))
+  );
+  const sameRowBlockers: TrackTimeInterval[] = fxClips
+    .filter((f) => f.id !== fxId && (f.trackRow ?? 0) === row)
+    .map((f) => ({id: f.id, start: f.timelineStart, end: f.timelineStart + f.durationSec}));
+  const safeStart = resolveNonOverlappingStart(
+    Math.max(0, targetStartSec),
+    target.durationSec,
+    sameRowBlockers,
+    fps
+  );
+  return fxClips.map((f) =>
+    f.id === fxId
+      ? {
+          ...f,
+          timelineStart: safeStart,
+          trackRow: row,
+        }
+      : f
+  );
+}
+
+export function trimFxClipHandle(
+  fxClips: TimelineFxClip[],
+  fxId: string,
+  side: 'left' | 'right',
+  targetSec: number,
+  maxTimelineDur: number,
+  fps: ProjectFps
+): TimelineFxClip[] {
+  const minDur = Math.max(0.25, framesToSec(6, fps));
+  const target = fxClips.find((f) => f.id === fxId);
+  if (!target) return fxClips;
+  const row = target.trackRow ?? 0;
+  const sameRowOthers = fxClips
+    .filter((f) => f.id !== fxId && (f.trackRow ?? 0) === row)
+    .sort((a, b) => a.timelineStart - b.timelineStart);
+  const prevNeighbor = [...sameRowOthers]
+    .reverse()
+    .find((f) => f.timelineStart + f.durationSec <= target.timelineStart + 0.05);
+  const nextNeighbor = sameRowOthers.find(
+    (f) => f.timelineStart >= target.timelineStart + target.durationSec - 0.05
+  );
+
+  return fxClips.map((f) => {
+    if (f.id !== fxId) return f;
+    const endSec = f.timelineStart + f.durationSec;
+    if (side === 'left') {
+      const minAllowedStart = prevNeighbor ? prevNeighbor.timelineStart + prevNeighbor.durationSec : 0;
+      const nextStart = Math.max(
+        minAllowedStart,
+        Math.min(endSec - minDur, snapToFrame(targetSec, fps))
+      );
+      const nextDur = Math.max(minDur, snapToFrame(endSec - nextStart, fps));
+      return {...f, timelineStart: nextStart, durationSec: nextDur};
+    }
+    const maxAllowedEnd = nextNeighbor
+      ? nextNeighbor.timelineStart
+      : Math.max(maxTimelineDur, endSec + 5);
+    const clampedEnd = Math.min(
+      maxAllowedEnd,
+      Math.max(f.timelineStart + minDur, snapToFrame(targetSec, fps))
+    );
+    return {...f, durationSec: Math.max(minDur, snapToFrame(clampedEnd - f.timelineStart, fps))};
+  });
+}
+
+export function deleteFxClipFromTimeline(
+  fxClips: TimelineFxClip[],
+  fxId: string
+): TimelineFxClip[] {
+  return fxClips.filter((f) => f.id !== fxId);
+}
+
+export function duplicateFxClipOnTimeline(
+  fxClips: TimelineFxClip[],
+  fxId: string,
+  fps: ProjectFps
+): {fxClips: TimelineFxClip[]; newId: string | null} {
+  const orig = fxClips.find((f) => f.id === fxId);
+  if (!orig) return {fxClips, newId: null};
+  const newId = `fx-${nextUidSuffix()}`;
+  const desiredStart = snapToFrame(orig.timelineStart + orig.durationSec + 0.1, fps);
+  const prefRow = orig.trackRow ?? 0;
+  const row = findAvailableFxRow(fxClips, desiredStart, desiredStart + orig.durationSec, prefRow);
+  const sameRowBlockers = fxClips
+    .filter((f) => (f.trackRow ?? 0) === row)
+    .map((f) => ({id: f.id, start: f.timelineStart, end: f.timelineStart + f.durationSec}));
+  const safeStart = resolveNonOverlappingStart(desiredStart, orig.durationSec, sameRowBlockers, fps);
+  const copy: TimelineFxClip = {
+    ...orig,
+    id: newId,
+    trackRow: row,
+    timelineStart: safeStart,
+    ...(orig.params ? {params: {...orig.params}} : {}),
+  };
+  return {fxClips: [...fxClips, copy], newId};
+}
+
+export function updateFxClipProps(
+  fxClips: TimelineFxClip[],
+  fxId: string,
+  patch: Partial<Omit<TimelineFxClip, 'id'>>
+): TimelineFxClip[] {
+  return fxClips.map((f) => {
+    if (f.id !== fxId) return f;
+    const nextIntensity =
+      patch.intensity !== undefined
+        ? Math.max(10, Math.min(100, Math.round(patch.intensity)))
+        : f.intensity;
+    return {
+      ...f,
+      ...patch,
+      intensity: nextIntensity,
+      ...(patch.params !== undefined ? {params: {...(f.params ?? {}), ...patch.params}} : {}),
+    };
+  });
+}
+
+/**
+ * Returns all FX clips active at `playheadSec`, ordered by track row ascending
+ * (so higher rows composite on top of lower rows deterministically).
+ */
+export function getActiveFxClipsAtTime(
+  fxClips: TimelineFxClip[] | undefined,
+  playheadSec: number
+): TimelineFxClip[] {
+  if (!fxClips || fxClips.length === 0) return [];
+  const t = Number.isFinite(playheadSec) ? playheadSec : 0;
+  return fxClips
+    .filter(
+      (f) =>
+        f.effectId !== 'none' &&
+        t >= f.timelineStart - 0.001 &&
+        t < f.timelineStart + f.durationSec - 0.001
+    )
+    .sort((a, b) => (a.trackRow ?? 0) - (b.trackRow ?? 0) || a.timelineStart - b.timelineStart);
+}
+
+/**
+ * Backward-compatible migration: if an old saved project has a project-global
+ * `vfx.visualFx !== 'none'` and no `fxClips` yet, synthesizes one `TimelineFxClip`
+ * spanning the entire timeline duration so old projects load identically.
+ */
+export function migrateLegacyVisualFxToClips(
+  project: NleProjectState,
+  fallbackDurationSec = 10
+): NleProjectState {
+  const existing = project.fxClips;
+  if (existing && existing.length > 0) return project;
+  const legacyFx = project.vfx?.visualFx;
+  if (!legacyFx || legacyFx === 'none') {
+    return existing ? project : {...project, fxClips: []};
+  }
+  const totalDur = Math.max(
+    0.5,
+    computeTotalTimelineDuration(project.videoClips ?? [], fallbackDurationSec)
+  );
+  const migrated: TimelineFxClip = {
+    id: `fx-legacy-${legacyFx}`,
+    effectId: legacyFx,
+    label: legacyFx.replace(/_/g, ' '),
+    timelineStart: 0,
+    durationSec: snapToFrame(totalDur, project.fps || 30),
+    intensity: Math.max(10, Math.min(100, Math.round(project.vfx.visualFxIntensity ?? 75))),
+    trackRow: 0,
+  };
+  return {
+    ...project,
+    fxClips: [migrated],
+  };
+}
+
+/**
+ * Shifts and trims FX clips to stay in sync after Auto Cut Silence removes ranges.
+ */
+export function shiftFxClipsAfterRemovals(
+  fxClips: TimelineFxClip[] | undefined,
+  ranges: RemovedTimelineRange[],
+  fps: ProjectFps
+): TimelineFxClip[] {
+  if (!fxClips || fxClips.length === 0 || !ranges.length) return fxClips ?? [];
+  const minDur = Math.max(0.2, framesToSec(4, fps));
+  const next: TimelineFxClip[] = [];
+  for (const fx of fxClips) {
+    const newStart = snapToFrame(mapTimelineAfterRemovals(fx.timelineStart, ranges), fps);
+    const newEnd = snapToFrame(
+      mapTimelineAfterRemovals(fx.timelineStart + fx.durationSec, ranges),
+      fps
+    );
+    const newDur = newEnd - newStart;
+    if (newDur >= minDur) {
+      next.push({
+        ...fx,
+        timelineStart: newStart,
+        durationSec: snapToFrame(newDur, fps),
+      });
+    }
+  }
+  return next;
 }
 
 export function autoCutSilenceIntervals(

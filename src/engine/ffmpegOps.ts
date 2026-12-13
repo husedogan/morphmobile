@@ -5,8 +5,18 @@ import {getAudioClipBlob} from './audioEngine';
 import {PRIMARY_MEDIA_ID, getMediaAssetBlob} from './mediaLibraryEngine';
 import {hasNativeFfmpeg, runNativeFfmpeg} from './nativeBridge';
 import {
+  ClipAnimComboPreset,
+  ClipAnimInPreset,
+  ClipAnimOutPreset,
+  VideoVisualFxPreset,
+  getAnimComboParamSpec,
+  getAnimInParamSpec,
+  getAnimOutParamSpec,
+} from './capcutCatalog';
+import {
   ASPECT_RATIO_VALUES,
   EXPORT_RESOLUTION_SHORT_EDGE,
+  TimelineFxClip,
   VideoSpeedRampPreset,
   applyResolutionCap,
   getSpeedRampProfile,
@@ -453,6 +463,929 @@ function makeEven(n: number): number {
   return Math.max(2, Math.round(n / 2) * 2);
 }
 
+/**
+ * Optional typed export options accepted by `runLocalFfmpegTool` in addition to
+ * legacy `Record<string, string>` payloads. Supports passing `fxClips` directly
+ * or serialized as `fxClipsJson`.
+ */
+export interface VideoEditOptions {
+  fxClips?: TimelineFxClip[];
+  fxClipsJson?: string;
+  [key: string]: string | TimelineFxClip[] | undefined;
+}
+
+/**
+ * Appends `:enable='...'` to timeline-compatible FFmpeg filters when `enableExpr` is set.
+ */
+function withEnable(filter: string, enableExpr?: string): string {
+  if (!enableExpr) return filter;
+  return `${filter}:enable='${enableExpr}'`;
+}
+
+/**
+ * Reusable Visual FX pre-filter builder for all 89 active CapCut/Morph presets.
+ *
+ * When `enableExpr` is provided (timeline FX clip mode), only timeline-editing
+ * compatible filters (`eq`, `colorbalance`, `hue`, `unsharp`, `gblur`, `noise`,
+ * `drawbox`, `drawgrid`, `vignette`, `rgbashift`, `tblend`) are emitted here;
+ * geometry/scaling presets (`shake`, `zoom_pulse`, `zoom_burst`, `fisheye`,
+ * `pixelate`, `mosaic`, `funny_big_stretch`) are deferred to
+ * `appendVisualFxPostPasses` so they compose cleanly via timed `overlay`.
+ */
+export function buildVisualFxPreFilters(
+  preset: VideoVisualFxPreset,
+  intensity: number,
+  enableExpr?: string
+): string[] {
+  if (!preset || preset === 'none') return [];
+  const k = Math.max(0.1, Math.min(1, (Number(intensity) || 75) / 100));
+  const f: string[] = [];
+  const en = (flt: string) => withEnable(flt, enableExpr);
+
+  switch (preset) {
+    // ── Legacy v1.3.77 Presets (31 active) ───────────────────────────────────
+    case 'vhs':
+      f.push(
+        en(`eq=contrast=${(1 + 0.18 * k).toFixed(2)}:saturation=${(1 + 0.3 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.14 * k).toFixed(2)}:bs=${(-0.1 * k).toFixed(2)}`),
+        en(`noise=alls=${Math.round(8 + 14 * k)}:allf=t+u`)
+      );
+      break;
+    case 'glitch': {
+      const pxShift = Math.max(2, Math.round(7 * k));
+      f.push(
+        en(`eq=contrast=${(1 + 0.25 * k).toFixed(2)}:saturation=${(1 + 0.42 * k).toFixed(2)}`),
+        en(`rgbashift=rh=${pxShift}:bh=${-pxShift}`)
+      );
+      break;
+    }
+    case 'cinema_grain':
+      f.push(
+        en(`eq=contrast=${(1 + 0.14 * k).toFixed(2)}:saturation=${(1 - 0.14 * k).toFixed(2)}`),
+        en(`noise=alls=${Math.round(6 + 12 * k)}:allf=t`),
+        en(`drawbox=x=0:y=0:w=iw:h=trunc(ih*${(0.085 * k).toFixed(3)}):color=black@0.95:t=fill`),
+        en(`drawbox=x=0:y=ih-trunc(ih*${(0.085 * k).toFixed(3)}):w=iw:h=trunc(ih*${(0.085 * k).toFixed(3)}):color=black@0.95:t=fill`)
+      );
+      break;
+    case 'neon_glow':
+      f.push(
+        en(`eq=brightness=${(0.06 * k).toFixed(2)}:contrast=${(1 + 0.22 * k).toFixed(2)}:saturation=${(1 + 0.65 * k).toFixed(2)}`)
+      );
+      break;
+    case 'dreamy':
+      f.push(
+        en(`eq=brightness=${(0.1 * k).toFixed(2)}:contrast=${(1 - 0.08 * k).toFixed(2)}:saturation=${(1 + 0.2 * k).toFixed(2)}`),
+        en(`gblur=sigma=${(0.8 + 1.8 * k).toFixed(2)}`)
+      );
+      break;
+    case 'shake':
+      if (!enableExpr) {
+        f.push(
+          `crop='trunc(iw*0.92/2)*2':'trunc(ih*0.92/2)*2':'(iw-ow)/2+sin(t*22)*iw*${(0.018 * k).toFixed(3)}':'(ih-oh)/2+cos(t*19)*ih*${(0.018 * k).toFixed(3)}'`
+        );
+      }
+      break;
+    case 'zoom_pulse':
+      f.push(en(`eq=contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.18 * k).toFixed(2)}`));
+      if (!enableExpr) {
+        f.push(`crop='trunc(iw/${(1 + 0.12 * k).toFixed(2)}/2)*2':'trunc(ih/${(1 + 0.12 * k).toFixed(2)}/2)*2'`);
+      }
+      break;
+    case 'fisheye':
+      f.push(en(`eq=contrast=${(1 + 0.14 * k).toFixed(2)}:saturation=${(1 + 0.1 * k).toFixed(2)}`));
+      if (!enableExpr) {
+        f.push(`lenscorrection=k1=${(-0.22 * k).toFixed(3)}:k2=${(-0.08 * k).toFixed(3)}`);
+      }
+      break;
+    case 'crt':
+      f.push(
+        en(`eq=contrast=${(1 + 0.2 * k).toFixed(2)}:saturation=${(1 + 0.15 * k).toFixed(2)}:brightness=${(-0.04 * k).toFixed(2)}`),
+        en(`drawgrid=w=0:h=4:t=1:c=black@${(0.32 * k).toFixed(2)}`)
+      );
+      break;
+    case 'duotone':
+      f.push(
+        en(`hue=s=${Math.max(0.05, 1 - 0.85 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.35 * k).toFixed(2)}:gs=${(-0.1 * k).toFixed(2)}:bs=${(0.28 * k).toFixed(2)}:rh=${(0.25 * k).toFixed(2)}:bh=${(0.3 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.28 * k).toFixed(2)}`)
+      );
+      break;
+    case 'hdr_4k':
+      f.push(
+        en(`unsharp=5:5:${(0.85 * k).toFixed(2)}:5:5:0.0`),
+        en(`eq=contrast=${(1 + 0.24 * k).toFixed(2)}:saturation=${(1 + 0.34 * k).toFixed(2)}:brightness=${(0.04 * k).toFixed(2)}`)
+      );
+      break;
+    case 'strobe_flash':
+      f.push(
+        en(`eq=contrast=${(1 + 0.16 * k).toFixed(2)}:brightness='if(lt(mod(t,0.52),0.09),${(0.38 * k).toFixed(2)},0)':eval=frame`)
+      );
+      break;
+    case 'light_leak':
+      f.push(
+        en(`eq=brightness=${(0.06 * k).toFixed(2)}:saturation=${(1 + 0.24 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.28 * k).toFixed(2)}:gs=${(0.08 * k).toFixed(2)}:bs=${(-0.14 * k).toFixed(2)}:rh=${(0.32 * k).toFixed(2)}:gh=${(0.1 * k).toFixed(2)}`)
+      );
+      break;
+    case 'radial_blur':
+      f.push(
+        en(`eq=contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.14 * k).toFixed(2)}`),
+        en(`vignette=PI/${(3.2 - 0.8 * k).toFixed(2)}`),
+        en(`unsharp=5:5:${(0.55 * k).toFixed(2)}:3:3:0`)
+      );
+      break;
+    case 'gothic_dark':
+      f.push(
+        en(`eq=brightness=${(-0.14 * k).toFixed(2)}:contrast=${(1 + 0.36 * k).toFixed(2)}:saturation=${Math.max(0.2, 1 - 0.52 * k).toFixed(2)}`),
+        en(`colorbalance=bs=${(0.14 * k).toFixed(2)}:rs=${(-0.08 * k).toFixed(2)}`),
+        en(`vignette=PI/${(2.6 - 0.5 * k).toFixed(2)}`)
+      );
+      break;
+    case 'vintage_film':
+      f.push(
+        en(`colorbalance=rs=${(0.24 * k).toFixed(2)}:gs=${(0.12 * k).toFixed(2)}:bs=${(-0.22 * k).toFixed(2)}:rm=${(0.14 * k).toFixed(2)}:bm=${(-0.16 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.18 * k).toFixed(2)}:brightness=${(-0.04 * k).toFixed(2)}:saturation=${Math.max(0.35, 1 - 0.38 * k).toFixed(2)}`),
+        en(`noise=alls=${Math.round(7 + 12 * k)}:allf=t`),
+        en('vignette=PI/3.0')
+      );
+      break;
+    case 'bw':
+      f.push(
+        en('hue=s=0'),
+        en(`eq=contrast=${(1 + 0.12 * k).toFixed(2)}:brightness=${(0.02 * k).toFixed(2)}`)
+      );
+      break;
+    case 'sepia':
+      f.push(
+        en(`colorbalance=rs=${(0.3 * k).toFixed(2)}:gs=${(0.14 * k).toFixed(2)}:bs=${(-0.26 * k).toFixed(2)}:rm=${(0.18 * k).toFixed(2)}:gm=${(0.06 * k).toFixed(2)}:bm=${(-0.18 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.08 * k).toFixed(2)}:brightness=${(-0.04 * k).toFixed(2)}:saturation=${Math.max(0.3, 1 - 0.22 * k).toFixed(2)}`)
+      );
+      break;
+    case 'warm_glow':
+      f.push(
+        en(`eq=brightness=${(0.06 * k).toFixed(2)}:contrast=${(1 + 0.08 * k).toFixed(2)}:saturation=${(1 + 0.35 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.22 * k).toFixed(2)}:gs=${(0.08 * k).toFixed(2)}:bs=${(-0.18 * k).toFixed(2)}:rh=${(0.16 * k).toFixed(2)}:gh=${(0.06 * k).toFixed(2)}:bh=${(-0.12 * k).toFixed(2)}`),
+        en(`unsharp=5:5:${(0.7 * k).toFixed(2)}:5:5:0.0`)
+      );
+      break;
+    case 'cool_mint':
+      f.push(
+        en(`eq=contrast=${(1 + 0.1 * k).toFixed(2)}:saturation=${(1 + 0.3 * k).toFixed(2)}:brightness=${(0.03 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(-0.16 * k).toFixed(2)}:gs=${(0.18 * k).toFixed(2)}:bs=${(0.24 * k).toFixed(2)}:rh=${(-0.1 * k).toFixed(2)}:gh=${(0.12 * k).toFixed(2)}:bh=${(0.2 * k).toFixed(2)}`)
+      );
+      break;
+    case 'sunset':
+      f.push(
+        en(`eq=brightness=${(0.05 * k).toFixed(2)}:contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.4 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.34 * k).toFixed(2)}:gs=${(0.12 * k).toFixed(2)}:bs=${(-0.3 * k).toFixed(2)}:rm=${(0.2 * k).toFixed(2)}:gm=${(0.04 * k).toFixed(2)}:bm=${(-0.2 * k).toFixed(2)}:rh=${(0.26 * k).toFixed(2)}:gh=${(0.08 * k).toFixed(2)}:bh=${(-0.18 * k).toFixed(2)}`),
+        en(`vignette=PI/${(3.4 - 0.7 * k).toFixed(2)}`)
+      );
+      break;
+    case 'pixelate': {
+      if (!enableExpr) {
+        const div = Math.max(3, Math.round(3 + 9 * k));
+        f.push(
+          `scale=w='trunc(iw/${div}/2)*2':h='trunc(ih/${div}/2)*2':flags=neighbor`,
+          `scale=w='iw*${div}':h='ih*${div}':flags=neighbor`
+        );
+      }
+      break;
+    }
+    case 'vignette':
+      f.push(
+        en(`eq=contrast=${(1 + 0.06 * k).toFixed(2)}`),
+        en(`vignette=PI/${(3.4 - 1.4 * k).toFixed(2)}`)
+      );
+      break;
+    case 'sharpen':
+      f.push(
+        en(`unsharp=5:5:${(0.5 + 1.6 * k).toFixed(2)}:5:5:0.0`),
+        en(`eq=contrast=${(1 + 0.08 * k).toFixed(2)}`)
+      );
+      break;
+    case 'fire_glow':
+      f.push(
+        en(`eq=brightness='(${(0.04 * k).toFixed(3)}+${(0.05 * k).toFixed(3)}*sin(t*9))':contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.5 * k).toFixed(2)}:eval=frame`),
+        en(`colorbalance=rs=${(0.3 * k).toFixed(2)}:gs=${(0.1 * k).toFixed(2)}:bs=${(-0.24 * k).toFixed(2)}:rm=${(0.2 * k).toFixed(2)}:gm=${(0.06 * k).toFixed(2)}:bm=${(-0.2 * k).toFixed(2)}:rh=${(0.24 * k).toFixed(2)}:bh=${(-0.18 * k).toFixed(2)}`)
+      );
+      break;
+
+    // ── Pack06 Opening & Closing (4) ─────────────────────────────────────────
+    case 'open_fade_bars':
+      f.push(
+        en(`eq=contrast=${(1 + 0.08 * k).toFixed(2)}`),
+        en(`drawbox=x=0:y=0:w=iw:h=trunc(ih*${(0.14 * k).toFixed(3)}):color=black@0.92:t=fill`),
+        en(`drawbox=x=0:y=ih-trunc(ih*${(0.14 * k).toFixed(3)}):w=iw:h=trunc(ih*${(0.14 * k).toFixed(3)}):color=black@0.92:t=fill`)
+      );
+      break;
+    case 'open_cinema_bars':
+      f.push(
+        en(`eq=contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 - 0.06 * k).toFixed(2)}`),
+        en(`drawbox=x=0:y=0:w=iw:h=trunc(ih*${(0.12 * k).toFixed(3)}):color=black@1.0:t=fill`),
+        en(`drawbox=x=0:y=ih-trunc(ih*${(0.12 * k).toFixed(3)}):w=iw:h=trunc(ih*${(0.12 * k).toFixed(3)}):color=black@1.0:t=fill`)
+      );
+      break;
+    case 'open_iris':
+      f.push(
+        en(`eq=contrast=${(1 + 0.08 * k).toFixed(2)}`),
+        en(`vignette=angle=PI/${(2.4 - 0.9 * k).toFixed(2)}`)
+      );
+      break;
+    case 'close_curtain':
+      f.push(
+        en(`eq=brightness=${(-0.08 * k).toFixed(2)}:contrast=${(1 + 0.1 * k).toFixed(2)}`),
+        en(`drawbox=x=0:y=0:w=trunc(iw*${(0.16 * k).toFixed(3)}):h=ih:color=black@0.95:t=fill`),
+        en(`drawbox=x=iw-trunc(iw*${(0.16 * k).toFixed(3)}):y=0:w=trunc(iw*${(0.16 * k).toFixed(3)}):h=ih:color=black@0.95:t=fill`)
+      );
+      break;
+
+    // ── Pack06 Lens (4) ──────────────────────────────────────────────────────
+    case 'lens_flare':
+      f.push(
+        en(`eq=brightness=${(0.08 * k).toFixed(2)}:contrast=${(1 + 0.06 * k).toFixed(2)}:saturation=${(1 + 0.22 * k).toFixed(2)}`),
+        en(`colorbalance=rh=${(0.24 * k).toFixed(2)}:gh=${(0.16 * k).toFixed(2)}:bh=${(-0.08 * k).toFixed(2)}`)
+      );
+      break;
+    case 'tilt_shift':
+      f.push(
+        en(`eq=saturation=${(1 + 0.3 * k).toFixed(2)}:contrast=${(1 + 0.16 * k).toFixed(2)}`)
+      );
+      break;
+    case 'zoom_burst':
+      f.push(
+        en(`eq=contrast=${(1 + 0.18 * k).toFixed(2)}:saturation=${(1 + 0.18 * k).toFixed(2)}`),
+        en(`vignette=PI/${(3.3 - 0.8 * k).toFixed(2)}`)
+      );
+      if (!enableExpr) {
+        f.push(`crop='trunc(iw/${(1 + 0.16 * k).toFixed(2)}/2)*2':'trunc(ih/${(1 + 0.16 * k).toFixed(2)}/2)*2'`);
+      }
+      break;
+    case 'anamorphic':
+      f.push(
+        en(`eq=contrast=${(1 + 0.16 * k).toFixed(2)}:saturation=${(1 + 0.12 * k).toFixed(2)}`),
+        en(`colorbalance=bs=${(0.16 * k).toFixed(2)}:bm=${(0.12 * k).toFixed(2)}:rh=${(0.1 * k).toFixed(2)}`),
+        en(`drawbox=x=0:y=0:w=iw:h=trunc(ih*${(0.11 * k).toFixed(3)}):color=black@1.0:t=fill`),
+        en(`drawbox=x=0:y=ih-trunc(ih*${(0.11 * k).toFixed(3)}):w=iw:h=trunc(ih*${(0.11 * k).toFixed(3)}):color=black@1.0:t=fill`)
+      );
+      break;
+
+    // ── Pack06 Light (3) ─────────────────────────────────────────────────────
+    case 'star_sparkle':
+      f.push(
+        en(`eq=brightness=${(0.08 * k).toFixed(2)}:contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.18 * k).toFixed(2)}`)
+      );
+      break;
+    case 'prism_light': {
+      const shift = Math.max(2, Math.round(6 * k));
+      f.push(
+        en(`eq=saturation=${(1 + 0.38 * k).toFixed(2)}:contrast=${(1 + 0.12 * k).toFixed(2)}`),
+        en(`rgbashift=rh=${shift}:rv=${Math.round(shift * 0.5)}:bh=${-shift}:bv=${-Math.round(shift * 0.5)}`)
+      );
+      break;
+    }
+    case 'golden_hour':
+      f.push(
+        en(`eq=brightness=${(0.06 * k).toFixed(2)}:contrast=${(1 + 0.08 * k).toFixed(2)}:saturation=${(1 + 0.36 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.28 * k).toFixed(2)}:gs=${(0.14 * k).toFixed(2)}:bs=${(-0.22 * k).toFixed(2)}:rm=${(0.2 * k).toFixed(2)}:gm=${(0.1 * k).toFixed(2)}:bm=${(-0.18 * k).toFixed(2)}:rh=${(0.22 * k).toFixed(2)}:gh=${(0.12 * k).toFixed(2)}:bh=${(-0.14 * k).toFixed(2)}`)
+      );
+      break;
+
+    // ── Pack06 Retro & Film (4) ──────────────────────────────────────────────
+    case 'retro_8mm':
+      f.push(
+        en(`colorbalance=rs=${(0.28 * k).toFixed(2)}:gs=${(0.12 * k).toFixed(2)}:bs=${(-0.26 * k).toFixed(2)}:rm=${(0.16 * k).toFixed(2)}:bm=${(-0.18 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.22 * k).toFixed(2)}:brightness='(${(-0.05 * k).toFixed(3)}+${(0.03 * k).toFixed(3)}*sin(t*18))':saturation=${Math.max(0.3, 1 - 0.32 * k).toFixed(2)}:eval=frame`),
+        en(`noise=alls=${Math.round(10 + 16 * k)}:allf=t+u`),
+        en(`vignette=PI/${(2.8 - 0.5 * k).toFixed(2)}`)
+      );
+      break;
+    case 'film_noir':
+      f.push(
+        en('hue=s=0'),
+        en(`eq=contrast=${(1 + 0.45 * k).toFixed(2)}:brightness=${(-0.07 * k).toFixed(2)}`),
+        en(`vignette=PI/${(2.5 - 0.5 * k).toFixed(2)}`)
+      );
+      break;
+    case 'polaroid':
+      f.push(
+        en(`colorbalance=rs=${(0.18 * k).toFixed(2)}:gs=${(0.1 * k).toFixed(2)}:bs=${(-0.14 * k).toFixed(2)}:rh=${(0.12 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.08 * k).toFixed(2)}:brightness=${(0.05 * k).toFixed(2)}:saturation=${(1 + 0.12 * k).toFixed(2)}`),
+        en(`drawbox=x=0:y=0:w=iw:h=ih:color=white@0.85:t=${Math.max(4, Math.round(10 * k))}`)
+      );
+      break;
+    case 'kodak_warm':
+      f.push(
+        en(`colorbalance=rs=${(0.2 * k).toFixed(2)}:gs=${(0.08 * k).toFixed(2)}:bs=${(-0.14 * k).toFixed(2)}:rm=${(0.14 * k).toFixed(2)}:bm=${(-0.1 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.15 * k).toFixed(2)}:saturation=${(1 + 0.22 * k).toFixed(2)}:brightness=${(0.03 * k).toFixed(2)}`),
+        en(`noise=alls=${Math.round(4 + 7 * k)}:allf=t`)
+      );
+      break;
+
+    // ── Pack06 Party & Night (4) ─────────────────────────────────────────────
+    case 'party_disco':
+      f.push(
+        en(`hue=h='t*${Math.round(70 + 60 * k)}':s=${(1 + 0.45 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.18 * k).toFixed(2)}`)
+      );
+      break;
+    case 'party_strobe_rgb':
+      f.push(
+        en(`hue=h='t*${Math.round(140 + 90 * k)}':s=${(1 + 0.52 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.22 * k).toFixed(2)}:brightness='if(lt(mod(t,0.42),0.08),${(0.32 * k).toFixed(2)},0)':eval=frame`)
+      );
+      break;
+    case 'night_vision':
+      f.push(
+        en('hue=s=0.15'),
+        en(`colorbalance=rs=${(-0.35 * k).toFixed(2)}:gs=${(0.55 * k).toFixed(2)}:bs=${(-0.35 * k).toFixed(2)}:rm=${(-0.3 * k).toFixed(2)}:gm=${(0.45 * k).toFixed(2)}:bm=${(-0.3 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.24 * k).toFixed(2)}:brightness=${(-0.04 * k).toFixed(2)}`),
+        en(`noise=alls=${Math.round(10 + 18 * k)}:allf=t+u`),
+        en(`drawgrid=w=0:h=4:t=1:c=black@${(0.25 * k).toFixed(2)}`),
+        en(`vignette=PI/${(2.6 - 0.5 * k).toFixed(2)}`)
+      );
+      break;
+    case 'night_cyber':
+      f.push(
+        en(`eq=brightness=${(-0.07 * k).toFixed(2)}:contrast=${(1 + 0.28 * k).toFixed(2)}:saturation=${(1 + 0.55 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.18 * k).toFixed(2)}:gs=${(-0.14 * k).toFixed(2)}:bs=${(0.34 * k).toFixed(2)}:rh=${(0.22 * k).toFixed(2)}:bh=${(0.28 * k).toFixed(2)}`)
+      );
+      break;
+
+    // ── Pack06 Vlog & Travel (4) ─────────────────────────────────────────────
+    case 'vlog_fresh':
+      f.push(
+        en(`eq=brightness=${(0.06 * k).toFixed(2)}:contrast=${(1 + 0.07 * k).toFixed(2)}:saturation=${(1 + 0.2 * k).toFixed(2)}`),
+        en(`unsharp=5:5:${(0.45 * k).toFixed(2)}:5:5:0.0`)
+      );
+      break;
+    case 'vlog_pastel':
+      f.push(
+        en(`eq=brightness=${(0.09 * k).toFixed(2)}:contrast=${(1 - 0.08 * k).toFixed(2)}:saturation=${(1 + 0.16 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.12 * k).toFixed(2)}:gs=${(0.04 * k).toFixed(2)}:bs=${(0.08 * k).toFixed(2)}`)
+      );
+      break;
+    case 'travel_teal_orange':
+      f.push(
+        en(`eq=contrast=${(1 + 0.18 * k).toFixed(2)}:saturation=${(1 + 0.34 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(-0.22 * k).toFixed(2)}:gs=${(0.08 * k).toFixed(2)}:bs=${(0.24 * k).toFixed(2)}:rh=${(0.28 * k).toFixed(2)}:gh=${(0.1 * k).toFixed(2)}:bh=${(-0.22 * k).toFixed(2)}`)
+      );
+      break;
+    case 'travel_tropical':
+      f.push(
+        en(`eq=brightness=${(0.05 * k).toFixed(2)}:contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.44 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(-0.08 * k).toFixed(2)}:gs=${(0.16 * k).toFixed(2)}:bs=${(0.18 * k).toFixed(2)}:rh=${(0.14 * k).toFixed(2)}`)
+      );
+      break;
+
+    // ── Pack06 Anime & Cartoon (2) ───────────────────────────────────────────
+    case 'anime_vivid':
+      f.push(
+        en(`eq=contrast=${(1 + 0.24 * k).toFixed(2)}:saturation=${(1 + 0.65 * k).toFixed(2)}:brightness=${(0.05 * k).toFixed(2)}`),
+        en(`unsharp=5:5:${(1.1 * k).toFixed(2)}:5:5:0.0`)
+      );
+      break;
+    case 'comic_ink':
+      f.push(
+        en(`eq=contrast=${(1 + 0.42 * k).toFixed(2)}:saturation=${(1 + 0.32 * k).toFixed(2)}:brightness=${(0.04 * k).toFixed(2)}`),
+        en(`unsharp=5:5:${(1.3 * k).toFixed(2)}:5:5:0.0`)
+      );
+      break;
+
+    // ── Pack06 Blur (3) ──────────────────────────────────────────────────────
+    case 'bg_soft_blur':
+      // Approximation: full-frame soft blur (true background-only blur requires person segmentation)
+      f.push(
+        en(`gblur=sigma=${(1.5 + 4.5 * k).toFixed(2)}`),
+        en(`eq=brightness=${(0.03 * k).toFixed(2)}`)
+      );
+      break;
+    case 'motion_blur_fx':
+      f.push(
+        en('tblend=all_mode=average'),
+        en(`gblur=sigma=${(0.6 + 1.4 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.06 * k).toFixed(2)}`)
+      );
+      break;
+    case 'spin_blur':
+      f.push(
+        en(`gblur=sigma=${(1.0 + 2.5 * k).toFixed(2)}`),
+        en(`vignette=PI/${(3.0 - 0.7 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.08 * k).toFixed(2)}`)
+      );
+      break;
+
+    // ── Pack06 Glitch / Distortion (4) ───────────────────────────────────────
+    case 'mosaic': {
+      if (!enableExpr) {
+        const div = Math.max(4, Math.round(5 + 12 * k));
+        f.push(
+          `scale=w='trunc(iw/${div}/2)*2':h='trunc(ih/${div}/2)*2':flags=neighbor`,
+          `scale=w='iw*${div}':h='ih*${div}':flags=neighbor`
+        );
+      }
+      break;
+    }
+    case 'chromatic_aberration': {
+      const sh = Math.max(2, Math.round(9 * k));
+      f.push(
+        en(`rgbashift=rh=${sh}:rv=${Math.round(sh * 0.35)}:bh=${-sh}:bv=${-Math.round(sh * 0.35)}`),
+        en(`eq=contrast=${(1 + 0.16 * k).toFixed(2)}:saturation=${(1 + 0.32 * k).toFixed(2)}`)
+      );
+      break;
+    }
+    case 'rgb_wave': {
+      const sh = Math.max(2, Math.round(7 * k));
+      f.push(
+        en(`hue=h='sin(t*4.5)*${Math.round(28 * k)}':s=${(1 + 0.42 * k).toFixed(2)}`),
+        en(`rgbashift=rh=${sh}:bh=${-sh}`),
+        en(`eq=contrast=${(1 + 0.18 * k).toFixed(2)}`)
+      );
+      break;
+    }
+
+    // ── Pack06 Color & Food (3) ──────────────────────────────────────────────
+    case 'color_shift':
+      f.push(
+        en(`hue=h=${(48 * k).toFixed(1)}:s=${(1 + 0.35 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.1 * k).toFixed(2)}`)
+      );
+      break;
+    case 'food_vivid':
+      f.push(
+        en(`eq=saturation=${(1 + 0.48 * k).toFixed(2)}:contrast=${(1 + 0.14 * k).toFixed(2)}:brightness=${(0.05 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.12 * k).toFixed(2)}:gs=${(0.05 * k).toFixed(2)}:bs=${(-0.1 * k).toFixed(2)}`),
+        en(`unsharp=5:5:${(0.75 * k).toFixed(2)}:5:5:0.0`)
+      );
+      break;
+    case 'food_warm_crispy':
+      f.push(
+        en(`colorbalance=rs=${(0.2 * k).toFixed(2)}:gs=${(0.1 * k).toFixed(2)}:bs=${(-0.18 * k).toFixed(2)}:rh=${(0.16 * k).toFixed(2)}`),
+        en(`eq=saturation=${(1 + 0.42 * k).toFixed(2)}:contrast=${(1 + 0.16 * k).toFixed(2)}:brightness=${(0.04 * k).toFixed(2)}`),
+        en(`unsharp=5:5:${(0.95 * k).toFixed(2)}:5:5:0.0`)
+      );
+      break;
+
+    // ── Pack06 Screens (3) ───────────────────────────────────────────────────
+    case 'screen_cctv':
+      f.push(
+        en(`hue=s=${Math.max(0.15, 1 - 0.72 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(-0.14 * k).toFixed(2)}:gs=${(0.24 * k).toFixed(2)}:bs=${(-0.12 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.28 * k).toFixed(2)}:brightness=${(-0.05 * k).toFixed(2)}`),
+        en(`noise=alls=${Math.round(12 + 20 * k)}:allf=t+u`),
+        en(`drawgrid=w=0:h=4:t=1:c=black@${(0.3 * k).toFixed(2)}`),
+        en(`vignette=PI/${(2.7 - 0.5 * k).toFixed(2)}`)
+      );
+      break;
+    case 'screen_tv_static':
+      f.push(
+        en(`hue=s=${Math.max(0.25, 1 - 0.5 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.3 * k).toFixed(2)}:brightness=${(-0.04 * k).toFixed(2)}`),
+        en(`noise=alls=${Math.round(22 + 38 * k)}:allf=t+u`),
+        en(`drawgrid=w=0:h=3:t=1:c=white@${(0.18 * k).toFixed(2)}`)
+      );
+      break;
+    case 'screen_phone_frame':
+      f.push(
+        en(`eq=contrast=${(1 + 0.08 * k).toFixed(2)}:saturation=${(1 + 0.08 * k).toFixed(2)}`),
+        en(`drawbox=x=0:y=0:w=iw:h=ih:color=black@0.95:t=${Math.max(6, Math.round(14 * k))}`),
+        en(`drawbox=x=trunc(iw*0.36):y=0:w=trunc(iw*0.28):h=${Math.max(12, Math.round(24 * k))}:color=black@0.98:t=fill`)
+      );
+      break;
+
+    // ── Pack06 Fire & Smoke (4) ──────────────────────────────────────────────
+    case 'fire_flame':
+      f.push(
+        en(`eq=brightness='(${(0.05 * k).toFixed(3)}+${(0.06 * k).toFixed(3)}*sin(t*13))':contrast=${(1 + 0.16 * k).toFixed(2)}:saturation=${(1 + 0.58 * k).toFixed(2)}:eval=frame`),
+        en(`colorbalance=rs=${(0.38 * k).toFixed(2)}:gs=${(0.12 * k).toFixed(2)}:bs=${(-0.32 * k).toFixed(2)}:rh=${(0.3 * k).toFixed(2)}:gh=${(0.08 * k).toFixed(2)}:bh=${(-0.24 * k).toFixed(2)}`)
+      );
+      break;
+    case 'fire_smoke':
+      f.push(
+        en(`eq=brightness=${(-0.04 * k).toFixed(2)}:contrast=${(1 - 0.08 * k).toFixed(2)}:saturation=${Math.max(0.45, 1 - 0.22 * k).toFixed(2)}`)
+      );
+      break;
+    case 'fire_fog':
+      f.push(
+        en(`eq=brightness=${(0.09 * k).toFixed(2)}:contrast=${(1 - 0.14 * k).toFixed(2)}:saturation=${Math.max(0.45, 1 - 0.24 * k).toFixed(2)}`)
+      );
+      break;
+    case 'fire_spark':
+      f.push(
+        en(`eq=contrast=${(1 + 0.16 * k).toFixed(2)}:saturation=${(1 + 0.32 * k).toFixed(2)}:brightness=${(0.05 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.18 * k).toFixed(2)}:gs=${(0.08 * k).toFixed(2)}:bs=${(-0.14 * k).toFixed(2)}`)
+      );
+      break;
+
+    // ── Pack06 Weather & Particles (5) ───────────────────────────────────────
+    case 'weather_lightning':
+      f.push(
+        en(`eq=contrast=${(1 + 0.24 * k).toFixed(2)}:saturation=${Math.max(0.55, 1 - 0.15 * k).toFixed(2)}:brightness='if(lt(mod(t,1.9),0.07),${(0.55 * k).toFixed(2)},if(between(mod(t,1.9),0.12,0.17),${(0.38 * k).toFixed(2)},${(-0.05 * k).toFixed(2)}))':eval=frame`),
+        en(`colorbalance=bs=${(0.16 * k).toFixed(2)}:rs=${(-0.08 * k).toFixed(2)}`)
+      );
+      break;
+    case 'weather_leaves':
+      // Approximation: warm autumn color grade + subtle warm bokeh/particle bloom in post pass
+      f.push(
+        en(`colorbalance=rs=${(0.24 * k).toFixed(2)}:gs=${(0.1 * k).toFixed(2)}:bs=${(-0.2 * k).toFixed(2)}`),
+        en(`eq=saturation=${(1 + 0.22 * k).toFixed(2)}:contrast=${(1 + 0.06 * k).toFixed(2)}`)
+      );
+      break;
+    case 'weather_petals':
+      // Approximation: soft rose tint + subtle bright petal speckle in post pass
+      f.push(
+        en(`colorbalance=rs=${(0.16 * k).toFixed(2)}:gs=${(-0.04 * k).toFixed(2)}:bs=${(0.1 * k).toFixed(2)}`),
+        en(`eq=brightness=${(0.05 * k).toFixed(2)}:saturation=${(1 + 0.18 * k).toFixed(2)}`)
+      );
+      break;
+    case 'weather_butterflies':
+      // Approximation: vibrant lavender-warm grade + subtle sparkle speckle in post pass
+      f.push(
+        en(`colorbalance=rs=${(0.12 * k).toFixed(2)}:bs=${(0.18 * k).toFixed(2)}`),
+        en(`eq=brightness=${(0.05 * k).toFixed(2)}:saturation=${(1 + 0.22 * k).toFixed(2)}`)
+      );
+      break;
+    case 'weather_hearts':
+      // Approximation: warm pink-rose grade + soft bloom/speckle in post pass
+      f.push(
+        en(`colorbalance=rs=${(0.22 * k).toFixed(2)}:gs=${(-0.06 * k).toFixed(2)}:bs=${(0.12 * k).toFixed(2)}`),
+        en(`eq=brightness=${(0.05 * k).toFixed(2)}:saturation=${(1 + 0.24 * k).toFixed(2)}`)
+      );
+      break;
+
+    // ── Pack06 Dance / Love / Funny / Gaming / Seasonal (6) ──────────────────
+    case 'dance_speed_lines':
+      f.push(
+        en(`eq=contrast=${(1 + 0.2 * k).toFixed(2)}:saturation=${(1 + 0.28 * k).toFixed(2)}:brightness='(${(0.02 * k).toFixed(3)}+${(0.08 * k).toFixed(3)}*pow(max(0,sin(t*10)),4))':eval=frame`),
+        en(`vignette=PI/${(2.7 - 0.6 * k).toFixed(2)}`),
+        en(`unsharp=5:5:${(0.8 * k).toFixed(2)}:5:5:0.0`)
+      );
+      break;
+    case 'love_pink_glow':
+      f.push(
+        en(`eq=brightness=${(0.07 * k).toFixed(2)}:saturation=${(1 + 0.32 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.26 * k).toFixed(2)}:gs=${(-0.08 * k).toFixed(2)}:bs=${(0.18 * k).toFixed(2)}:rh=${(0.22 * k).toFixed(2)}:bh=${(0.14 * k).toFixed(2)}`)
+      );
+      break;
+    case 'funny_big_stretch':
+      f.push(en(`eq=contrast=${(1 + 0.1 * k).toFixed(2)}:saturation=${(1 + 0.22 * k).toFixed(2)}`));
+      if (!enableExpr) {
+        // Approximation: comical barrel distortion in global pre-filter mode
+        f.push(`lenscorrection=k1=${(-0.34 * k).toFixed(3)}:k2=${(0.14 * k).toFixed(3)}`);
+      }
+      break;
+    case 'gaming_hud_glow':
+      f.push(
+        en(`eq=contrast=${(1 + 0.24 * k).toFixed(2)}:saturation=${(1 + 0.48 * k).toFixed(2)}:brightness=${(0.04 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(-0.14 * k).toFixed(2)}:gs=${(0.16 * k).toFixed(2)}:bs=${(0.28 * k).toFixed(2)}`),
+        en(`unsharp=5:5:${(0.85 * k).toFixed(2)}:5:5:0.0`),
+        en(`drawbox=x=12:y=12:w=iw-24:h=ih-24:color=0x22D3EE@${(0.55 * k).toFixed(2)}:t=3`)
+      );
+      break;
+    case 'seasonal_christmas':
+      f.push(
+        en(`eq=contrast=${(1 + 0.14 * k).toFixed(2)}:saturation=${(1 + 0.28 * k).toFixed(2)}:brightness=${(0.05 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.18 * k).toFixed(2)}:gs=${(0.06 * k).toFixed(2)}:bs=${(-0.08 * k).toFixed(2)}`)
+      );
+      break;
+    case 'seasonal_halloween':
+      f.push(
+        en(`eq=brightness=${(-0.12 * k).toFixed(2)}:contrast=${(1 + 0.36 * k).toFixed(2)}:saturation=${(1 + 0.18 * k).toFixed(2)}`),
+        en(`colorbalance=rs=${(0.32 * k).toFixed(2)}:gs=${(-0.06 * k).toFixed(2)}:bs=${(-0.22 * k).toFixed(2)}:rh=${(0.24 * k).toFixed(2)}`),
+        en(`vignette=PI/${(2.4 - 0.5 * k).toFixed(2)}`)
+      );
+      break;
+
+    // ── Pack06 Body & Photo Effects (4 — honest approximations) ──────────────
+    case 'body_glow_outline':
+      // Approximation (requiresSegmentation): high-sat cyber boost + full-frame edgedetect neon glow in post pass
+      f.push(
+        en(`eq=contrast=${(1 + 0.2 * k).toFixed(2)}:saturation=${(1 + 0.45 * k).toFixed(2)}:brightness=${(0.04 * k).toFixed(2)}`)
+      );
+      break;
+    case 'body_motion_trail':
+      // Approximation (requiresSegmentation): full-frame temporal average ghost trail
+      f.push(
+        en('tblend=all_mode=average'),
+        en(`eq=contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.2 * k).toFixed(2)}`)
+      );
+      break;
+    case 'photo_oil_paint':
+      // Approximation (no on-device AI diffusion): smooth blur + painterly high-saturation contrast + crisp edges
+      f.push(
+        en(`gblur=sigma=${(0.9 + 1.4 * k).toFixed(2)}`),
+        en(`eq=contrast=${(1 + 0.3 * k).toFixed(2)}:saturation=${(1 + 0.55 * k).toFixed(2)}`),
+        en(`unsharp=5:5:${(1.1 * k).toFixed(2)}:5:5:0.0`)
+      );
+      break;
+    case 'photo_sketch':
+      // Approximation: high-contrast monochrome base + inverted edge-sketch blend in post pass
+      f.push(
+        en('hue=s=0'),
+        en(`eq=contrast=${(1 + 0.55 * k).toFixed(2)}:brightness=${(0.1 * k).toFixed(2)}`)
+      );
+      break;
+
+    default:
+      break;
+  }
+  return f;
+}
+
+/**
+ * Reusable Visual FX post-frame complex filter pass builder (multi-input blends,
+ * clones, splits, tilt-shift, particle/bloom overlays, and timed geometry passes).
+ *
+ * When `enableExpr` is provided, every pass blends/overlays with `:enable='${enableExpr}'`
+ * so multiple stacked FX clips compose cleanly in order at their exact timeline windows.
+ */
+export function appendVisualFxPostPasses(
+  lines: string[],
+  curPad: string,
+  preset: VideoVisualFxPreset,
+  intensity: number,
+  padPrefix: string,
+  enableExpr?: string,
+  dims?: {outW: number; outH: number}
+): string {
+  if (!preset || preset === 'none') return curPad;
+  const k = Math.max(0.1, Math.min(1, (Number(intensity) || 75) / 100));
+  const p = padPrefix;
+  const enOpt = enableExpr ? `:enable='${enableExpr}'` : '';
+  const outW = dims ? makeEven(dims.outW) : 0;
+  const outH = dims ? makeEven(dims.outH) : 0;
+  const halfW = outW > 0 ? makeEven(Math.max(2, Math.floor(outW / 2))) : 0;
+  const halfH = outH > 0 ? makeEven(Math.max(2, Math.floor(outH / 2))) : 0;
+
+  // Helper to wrap a geometry/split sub-chain with timed overlay when enableExpr is active
+  const wrapGeometryPass = (buildFxBranch: (srcPad: string, dstPad: string) => void): string => {
+    if (!enableExpr) {
+      const dst = `${p}out`;
+      buildFxBranch(curPad, dst);
+      return dst;
+    }
+    lines.push(`[${curPad}]split=2[${p}gbase][${p}gsrc]`);
+    buildFxBranch(`${p}gsrc`, `${p}gfx`);
+    lines.push(`[${p}gbase][${p}gfx]overlay=0:0:enable='${enableExpr}'[${p}gout]`);
+    return `${p}gout`;
+  };
+
+  switch (preset) {
+    // ── Legacy Special Post-Passes ───────────────────────────────────────────
+    case 'neon_glow':
+    case 'night_cyber': {
+      const nk = Math.max(0.15, k);
+      lines.push(`[${curPad}]split=2[${p}ngbase][${p}ngsrc]`);
+      lines.push(
+        `[${p}ngsrc]gblur=sigma=${(4 + 8 * nk).toFixed(1)},eq=brightness=${(0.1 * nk).toFixed(2)}:saturation=${(1.35 + 0.45 * nk).toFixed(2)}[${p}ngbloom]`
+      );
+      lines.push(
+        `[${p}ngbase][${p}ngbloom]blend=all_mode=screen:all_opacity=${(0.32 + 0.36 * nk).toFixed(2)}${enOpt}[${p}neon]`
+      );
+      return `${p}neon`;
+    }
+    case 'invert': {
+      lines.push(`[${curPad}]split=2[${p}ivbase][${p}ivsrc]`);
+      lines.push(`[${p}ivsrc]negate[${p}ivneg]`);
+      lines.push(
+        `[${p}ivbase][${p}ivneg]blend=all_mode=normal:all_opacity=${k.toFixed(2)}${enOpt}[${p}inv]`
+      );
+      return `${p}inv`;
+    }
+    case 'sparkle':
+    case 'star_sparkle': {
+      const sk = Math.max(0.15, k);
+      lines.push(`[${curPad}]split=2[${p}spbase][${p}spsrc]`);
+      lines.push(
+        `[${p}spsrc]gblur=sigma=${(2 + 4 * sk).toFixed(1)},eq=brightness=${(0.22 * sk).toFixed(2)}:saturation=${Math.max(0.25, 1 - 0.6 * sk).toFixed(2)}:contrast=${(1 + 0.15 * sk).toFixed(2)}[${p}spbloom]`
+      );
+      lines.push(
+        `[${p}spbase][${p}spbloom]blend=all_mode=screen:all_opacity=${(0.22 + 0.38 * sk).toFixed(2)}${enOpt}[${p}spark]`
+      );
+      return `${p}spark`;
+    }
+    case 'rain': {
+      const rk = Math.max(0.15, k);
+      lines.push(`[${curPad}]split=2[${p}rnbase][${p}rnsrc]`);
+      lines.push(
+        `[${p}rnsrc]noise=alls=${Math.round(20 + 28 * rk)}:allf=t+u,eq=brightness=${(0.14 * rk).toFixed(2)}:saturation=0.55,gblur=sigma=0.6[${p}rnrain]`
+      );
+      lines.push(
+        `[${p}rnbase][${p}rnrain]blend=all_mode=screen:all_opacity=${(0.16 + 0.2 * rk).toFixed(2)}${enOpt}[${p}rain]`
+      );
+      return `${p}rain`;
+    }
+    case 'snow':
+    case 'seasonal_christmas': {
+      const snk = Math.max(0.15, k);
+      lines.push(`[${curPad}]split=2[${p}snbase][${p}snsrc]`);
+      lines.push(
+        `[${p}snsrc]noise=alls=100:allf=t,lutrgb=r='if(gt(val,185),255,0)':g='if(gt(val,185),255,0)':b='if(gt(val,185),255,0)',gblur=sigma=0.8[${p}snsnow]`
+      );
+      lines.push(
+        `[${p}snbase][${p}snsnow]blend=all_mode=screen:all_opacity=${(0.26 + 0.38 * snk).toFixed(2)}${enOpt}[${p}snow]`
+      );
+      return `${p}snow`;
+    }
+    case 'bokeh':
+    case 'lens_flare':
+    case 'love_pink_glow': {
+      const bk = Math.max(0.15, k);
+      lines.push(`[${curPad}]split=2[${p}bkbase][${p}bksrc]`);
+      lines.push(
+        `[${p}bksrc]gblur=sigma=${(8 + 10 * bk).toFixed(1)},eq=brightness=${(0.26 * bk).toFixed(2)}:contrast=${(1 + 0.22 * bk).toFixed(2)}:saturation=${(1 + 0.22 * bk).toFixed(2)}[${p}bkbloom]`
+      );
+      lines.push(
+        `[${p}bkbase][${p}bkbloom]blend=all_mode=screen:all_opacity=${(0.24 + 0.34 * bk).toFixed(2)}${enOpt}[${p}bokeh]`
+      );
+      return `${p}bokeh`;
+    }
+    case 'mirror': {
+      return wrapGeometryPass((src, dst) => {
+        const cropW = halfW > 0 ? String(halfW) : `'trunc(iw/2/2)*2'`;
+        const cropH = outH > 0 ? String(outH) : 'ih';
+        const scaleTail = outW > 0 ? `,scale=${outW}:${outH}` : '';
+        lines.push(`[${src}]split=2[${p}ml][${p}mr]`);
+        lines.push(`[${p}ml]crop=${cropW}:${cropH}:0:0[${p}mlc]`);
+        lines.push(`[${p}mr]crop=${cropW}:${cropH}:0:0,hflip[${p}mrc]`);
+        lines.push(`[${p}mlc][${p}mrc]hstack=inputs=2${scaleTail}[${dst}]`);
+      });
+    }
+
+    // ── Pack06 Clone / Split-Screen / Kaleidoscope Passes ────────────────────
+    case 'clone_split_2': {
+      return wrapGeometryPass((src, dst) => {
+        const sw = halfW > 0 ? String(halfW) : `'trunc(iw/2/2)*2'`;
+        const sh = outH > 0 ? String(outH) : 'ih';
+        const scaleTail = outW > 0 ? `,scale=${outW}:${outH}` : '';
+        lines.push(`[${src}]split=2[${p}c2a][${p}c2b]`);
+        lines.push(`[${p}c2a]scale=${sw}:${sh}[${p}c2as]`);
+        lines.push(`[${p}c2b]scale=${sw}:${sh}[${p}c2bs]`);
+        lines.push(`[${p}c2as][${p}c2bs]hstack=inputs=2${scaleTail}[${dst}]`);
+      });
+    }
+    case 'clone_grid_4': {
+      return wrapGeometryPass((src, dst) => {
+        const sw = halfW > 0 ? String(halfW) : `'trunc(iw/2/2)*2'`;
+        const sh = halfH > 0 ? String(halfH) : `'trunc(ih/2/2)*2'`;
+        const scaleTail = outW > 0 ? `,scale=${outW}:${outH}` : '';
+        lines.push(`[${src}]scale=${sw}:${sh},split=4[${p}q1][${p}q2][${p}q3][${p}q4]`);
+        lines.push(`[${p}q1][${p}q2]hstack=inputs=2[${p}qtop]`);
+        lines.push(`[${p}q3][${p}q4]hstack=inputs=2[${p}qbot]`);
+        lines.push(`[${p}qtop][${p}qbot]vstack=inputs=2${scaleTail}[${dst}]`);
+      });
+    }
+    case 'clone_mirror_v': {
+      return wrapGeometryPass((src, dst) => {
+        const cw = outW > 0 ? String(outW) : 'iw';
+        const ch = halfH > 0 ? String(halfH) : `'trunc(ih/2/2)*2'`;
+        const scaleTail = outW > 0 ? `,scale=${outW}:${outH}` : '';
+        lines.push(`[${src}]split=2[${p}mt][${p}mb]`);
+        lines.push(`[${p}mt]crop=${cw}:${ch}:0:0[${p}mtc]`);
+        lines.push(`[${p}mb]crop=${cw}:${ch}:0:0,vflip[${p}mbc]`);
+        lines.push(`[${p}mtc][${p}mbc]vstack=inputs=2${scaleTail}[${dst}]`);
+      });
+    }
+    case 'kaleidoscope': {
+      // Approximation: 4-way mirrored quad symmetry (hflip + vflip) for kaleidoscope
+      return wrapGeometryPass((src, dst) => {
+        const sw = halfW > 0 ? String(halfW) : `'trunc(iw/2/2)*2'`;
+        const sh = halfH > 0 ? String(halfH) : `'trunc(ih/2/2)*2'`;
+        const scaleTail = outW > 0 ? `,scale=${outW}:${outH}` : '';
+        lines.push(`[${src}]scale=${sw}:${sh},split=4[${p}k1][${p}k2][${p}k3][${p}k4]`);
+        lines.push(`[${p}k2]hflip[${p}k2f]`);
+        lines.push(`[${p}k3]vflip[${p}k3f]`);
+        lines.push(`[${p}k4]hflip,vflip[${p}k4f]`);
+        lines.push(`[${p}k1][${p}k2f]hstack=inputs=2[${p}ktop]`);
+        lines.push(`[${p}k3f][${p}k4f]hstack=inputs=2[${p}kbot]`);
+        lines.push(`[${p}ktop][${p}kbot]vstack=inputs=2${scaleTail}[${dst}]`);
+      });
+    }
+
+    // ── Pack06 Tilt-Shift (blurred top/bottom bands over sharp center) ───────
+    case 'tilt_shift': {
+      return wrapGeometryPass((src, dst) => {
+        const bandH = outH > 0 ? makeEven(Math.max(4, Math.round(outH * (0.24 + 0.08 * k)))) : 0;
+        const cw = outW > 0 ? String(outW) : 'iw';
+        const ch = bandH > 0 ? String(bandH) : `'trunc(ih*${(0.24 + 0.08 * k).toFixed(2)}/2)*2'`;
+        const blurRad = Math.max(4, Math.round(6 + 10 * k));
+        lines.push(`[${src}]split=3[${p}tsbase][${p}tstop][${p}tsbot]`);
+        lines.push(`[${p}tstop]crop=${cw}:${ch}:0:0,boxblur=${blurRad}:2[${p}tstopb]`);
+        lines.push(`[${p}tsbot]crop=${cw}:${ch}:0:ih-${ch},boxblur=${blurRad}:2[${p}tsbotb]`);
+        lines.push(`[${p}tsbase][${p}tstopb]overlay=0:0[${p}tsm]`);
+        lines.push(`[${p}tsm][${p}tsbotb]overlay=0:H-h[${dst}]`);
+      });
+    }
+
+    // ── Pack06 Smoke / Fog / Sparks / Particle Approximations ────────────────
+    case 'fire_smoke':
+    case 'fire_fog': {
+      const isFog = preset === 'fire_fog';
+      lines.push(`[${curPad}]split=2[${p}smbase][${p}smsrc]`);
+      lines.push(
+        `[${p}smsrc]noise=alls=${Math.round(14 + 18 * k)}:allf=t,gblur=sigma=${(isFog ? 9 + 8 * k : 6 + 6 * k).toFixed(1)},eq=brightness=${((isFog ? 0.28 : 0.14) * k).toFixed(2)}:saturation=0.15[${p}smhaze]`
+      );
+      lines.push(
+        `[${p}smbase][${p}smhaze]blend=all_mode=screen:all_opacity=${((isFog ? 0.34 : 0.24) * k).toFixed(2)}${enOpt}[${p}smout]`
+      );
+      return `${p}smout`;
+    }
+    case 'fire_spark':
+    case 'weather_leaves':
+    case 'weather_petals':
+    case 'weather_butterflies':
+    case 'weather_hearts': {
+      // Approximation: thresholded warm/tinted animated speckle particles screened over frame
+      const pk = Math.max(0.15, k);
+      const rScale = preset === 'weather_butterflies' ? 190 : 255;
+      const gScale = preset === 'fire_spark' || preset === 'weather_leaves' ? 175 : 150;
+      const bScale = preset === 'weather_petals' || preset === 'weather_hearts' || preset === 'weather_butterflies' ? 210 : 60;
+      lines.push(`[${curPad}]split=2[${p}ptbase][${p}ptsrc]`);
+      lines.push(
+        `[${p}ptsrc]noise=alls=100:allf=t,lutrgb=r='if(gt(val,205),${rScale},0)':g='if(gt(val,205),${gScale},0)':b='if(gt(val,205),${bScale},0)',gblur=sigma=1.1[${p}ptfx]`
+      );
+      lines.push(
+        `[${p}ptbase][${p}ptfx]blend=all_mode=screen:all_opacity=${(0.24 + 0.36 * pk).toFixed(2)}${enOpt}[${p}ptout]`
+      );
+      return `${p}ptout`;
+    }
+
+    // ── Pack06 Comic / Body Outline / Photo Sketch Edge Passes ───────────────
+    case 'comic_ink': {
+      lines.push(`[${curPad}]split=2[${p}cmbase][${p}cmsrc]`);
+      lines.push(`[${p}cmsrc]edgedetect=low=0.12:high=0.32:mode=wires,negate[${p}cmedge]`);
+      lines.push(
+        `[${p}cmbase][${p}cmedge]blend=all_mode=multiply:all_opacity=${(0.32 + 0.4 * k).toFixed(2)}${enOpt}[${p}cmout]`
+      );
+      return `${p}cmout`;
+    }
+    case 'body_glow_outline': {
+      // Approximation (requiresSegmentation): full-frame edgedetect neon-purple glow screened over video
+      lines.push(`[${curPad}]split=2[${p}bgbase][${p}bgsrc]`);
+      lines.push(
+        `[${p}bgsrc]edgedetect=low=0.1:high=0.28:mode=wires,colorbalance=rs=0.55:gs=-0.25:bs=0.75,gblur=sigma=${(1.2 + 2.2 * k).toFixed(1)}[${p}bgedge]`
+      );
+      lines.push(
+        `[${p}bgbase][${p}bgedge]blend=all_mode=screen:all_opacity=${(0.38 + 0.42 * k).toFixed(2)}${enOpt}[${p}bgout]`
+      );
+      return `${p}bgout`;
+    }
+    case 'photo_sketch': {
+      // Approximation: monochrome inverted Sobel/Canny wires blended over high-contrast B&W
+      lines.push(`[${curPad}]split=2[${p}skbase][${p}sksrc]`);
+      lines.push(`[${p}sksrc]edgedetect=low=0.08:high=0.24:mode=wires,negate[${p}skedge]`);
+      lines.push(
+        `[${p}skbase][${p}skedge]blend=all_mode=multiply:all_opacity=${(0.45 + 0.45 * k).toFixed(2)}${enOpt}[${p}skout]`
+      );
+      return `${p}skout`;
+    }
+
+    // ── Timed Geometry Passes (only needed here when enableExpr is set) ──────
+    case 'pixelate':
+    case 'mosaic': {
+      if (!enableExpr) return curPad;
+      const div = preset === 'mosaic' ? Math.max(4, Math.round(5 + 12 * k)) : Math.max(3, Math.round(3 + 9 * k));
+      return wrapGeometryPass((src, dst) => {
+        const restore = outW > 0 ? `scale=${outW}:${outH}:flags=neighbor` : `scale=w='iw*${div}':h='ih*${div}':flags=neighbor`;
+        lines.push(
+          `[${src}]scale=w='max(4,trunc(iw/${div}/2)*2)':h='max(4,trunc(ih/${div}/2)*2)':flags=neighbor,${restore}[${dst}]`
+        );
+      });
+    }
+    case 'shake': {
+      if (!enableExpr) return curPad;
+      return wrapGeometryPass((src, dst) => {
+        const restore = outW > 0 ? `,scale=${outW}:${outH}` : '';
+        lines.push(
+          `[${src}]crop='trunc(iw*0.92/2)*2':'trunc(ih*0.92/2)*2':'(iw-ow)/2+sin(t*22)*iw*${(0.018 * k).toFixed(3)}':'(ih-oh)/2+cos(t*19)*ih*${(0.018 * k).toFixed(3)}'${restore}[${dst}]`
+        );
+      });
+    }
+    case 'zoom_pulse':
+    case 'zoom_burst': {
+      if (!enableExpr) return curPad;
+      const amt = preset === 'zoom_burst' ? 0.16 * k : 0.12 * k;
+      return wrapGeometryPass((src, dst) => {
+        const restore = outW > 0 ? `,scale=${outW}:${outH}` : '';
+        lines.push(
+          `[${src}]crop='trunc(iw/${(1 + amt).toFixed(2)}/2)*2':'trunc(ih/${(1 + amt).toFixed(2)}/2)*2'${restore}[${dst}]`
+        );
+      });
+    }
+    case 'fisheye':
+    case 'funny_big_stretch': {
+      if (!enableExpr) return curPad;
+      const k1 = preset === 'funny_big_stretch' ? -0.34 * k : -0.22 * k;
+      const k2 = preset === 'funny_big_stretch' ? 0.14 * k : -0.08 * k;
+      return wrapGeometryPass((src, dst) => {
+        lines.push(`[${src}]lenscorrection=k1=${k1.toFixed(3)}:k2=${k2.toFixed(3)}[${dst}]`);
+      });
+    }
+
+    default:
+      return curPad;
+  }
+}
+
 const PRESERVABLE_AUDIO_EXTS = ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'opus'] as const;
 
 function resolveAudioOutExt(curExt: string): string {
@@ -633,12 +1566,21 @@ export async function muxVideoAndAudioBlobs(
 export async function runLocalFfmpegTool(
   toolId: string,
   files: PickedFile[],
-  options: Record<string, string>,
+  options: Record<string, string> | VideoEditOptions,
   onProgress: (ratio: number, step: string) => void,
   signal?: AbortSignal
 ): Promise<Array<{name: string; blob: Blob}>> {
+  const rawFxClips = (options as VideoEditOptions)?.fxClips;
+  const fxClipsOverride = Array.isArray(rawFxClips) ? rawFxClips : undefined;
   return enqueueFfmpegJob(() =>
-    runLocalFfmpegToolInternal(toolId, files, options, onProgress, signal)
+    runLocalFfmpegToolInternal(
+      toolId,
+      files,
+      options as Record<string, string>,
+      onProgress,
+      signal,
+      fxClipsOverride
+    )
   );
 }
 
@@ -647,7 +1589,8 @@ async function runLocalFfmpegToolInternal(
   files: PickedFile[],
   options: Record<string, string>,
   onProgress: (ratio: number, step: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  fxClipsOverride?: TimelineFxClip[]
 ): Promise<Array<{name: string; blob: Blob}>> {
   const ffmpeg = await getFFmpeg((msg) => onProgress(0.05, msg));
   if (signal?.aborted) throw new Error('Cancelled');
@@ -1011,8 +1954,50 @@ async function runLocalFfmpegToolInternal(
     const gainPct = Math.min(40, Math.max(-40, Number(options.gain) || 0));
     const canvasPosX = Math.min(55, Math.max(-55, Number(options.canvasPosX) || 0));
     const canvasPosY = Math.min(55, Math.max(-55, Number(options.canvasPosY) || 0));
-    const visualFx = (options.visualFx || 'none').toLowerCase();
+    const visualFx = (options.visualFx || 'none').toLowerCase() as VideoVisualFxPreset;
     const visualFxIntensity = Math.min(100, Math.max(10, Number(options.visualFxIntensity) || 75));
+    const parsedFxClips: TimelineFxClip[] = [];
+    {
+      const pushNormalizedFxClip = (raw: unknown, idx: number) => {
+        if (!raw || typeof raw !== 'object') return;
+        const r = raw as Record<string, unknown>;
+        const effectId = String(r.effectId || 'none').toLowerCase() as VideoVisualFxPreset;
+        if (!effectId || effectId === 'none') return;
+        const timelineStart = Math.max(0, Number(r.timelineStart) || 0);
+        const durationSec = Math.max(0.08, Number(r.durationSec) || 0);
+        const intensity = Math.min(100, Math.max(10, Number(r.intensity) || 75));
+        const trackRow = Math.max(0, Math.floor(Number(r.trackRow) || 0));
+        parsedFxClips.push({
+          id: typeof r.id === 'string' ? r.id : `fx_${idx}`,
+          effectId,
+          label: typeof r.label === 'string' ? r.label : effectId,
+          timelineStart,
+          durationSec,
+          intensity,
+          trackRow,
+        });
+      };
+      if (fxClipsOverride && fxClipsOverride.length > 0) {
+        fxClipsOverride.forEach((c, idx) => pushNormalizedFxClip(c, idx));
+      } else {
+        const fxRaw = options.fxClipsJson || (typeof options.fxClips === 'string' ? options.fxClips : '');
+        if (fxRaw) {
+          try {
+            const arr = JSON.parse(fxRaw);
+            if (Array.isArray(arr)) {
+              arr.forEach((c, idx) => pushNormalizedFxClip(c, idx));
+            }
+          } catch {
+            // Ignore malformed fxClipsJson
+          }
+        }
+      }
+      parsedFxClips.sort((a, b) => {
+        const rowDiff = (a.trackRow ?? 0) - (b.trackRow ?? 0);
+        return rowDiff !== 0 ? rowDiff : a.timelineStart - b.timelineStart;
+      });
+    }
+    const hasTimelineFxClips = parsedFxClips.length > 0;
     const motionBlurPct = Math.min(100, Math.max(0, Number(options.motionBlur) || 0));
     const validRampPresets = new Set<VideoSpeedRampPreset>([
       'none',
@@ -1145,6 +2130,8 @@ async function runLocalFfmpegToolInternal(
         startSec: number;
         endSec: number;
         animation: string;
+        loopAnimation?: string;
+        loopSpeed?: number;
       }
       const timedTextOverlays: ParsedTimedTextOverlay[] = [];
       if (textOverlaysRaw && (action === 'export' || action === 'snapshot')) {
@@ -1155,8 +2142,16 @@ async function runLocalFfmpegToolInternal(
               const entry = parsedArr[ti] as Record<string, unknown>;
               const dataUrl = typeof entry?.pngDataUrl === 'string' ? entry.pngDataUrl : '';
               const startT = Math.max(0, Number(entry?.startSec) || 0);
-              const endT = Math.max(startT + 0.08, Number(entry?.endSec) || startT + 2);
+              // Allow short stepped PNG frames (down to 16ms / 60fps) without overlap/ghosting
+              const endT = Math.max(startT + 0.016, Number(entry?.endSec) || startT + 2);
               const anim = typeof entry?.animation === 'string' ? entry.animation : 'none';
+              const loopAnim =
+                typeof entry?.loopAnimation === 'string' && entry.loopAnimation !== 'none'
+                  ? entry.loopAnimation
+                  : undefined;
+              const loopSpd = Number.isFinite(Number(entry?.loopSpeed ?? entry?.loopAnimationSpeed))
+                ? Math.max(0.3, Math.min(3.5, Number(entry?.loopSpeed ?? entry?.loopAnimationSpeed)))
+                : 1;
               const pngBytes = dataUrl ? dataUrlToUint8Array(dataUrl) : null;
               if (pngBytes && pngBytes.length > 64) {
                 const vfsName = `nle_txt_${ti}.png`;
@@ -1167,6 +2162,8 @@ async function runLocalFfmpegToolInternal(
                   startSec: Number(startT.toFixed(3)),
                   endSec: Number(endT.toFixed(3)),
                   animation: anim,
+                  loopAnimation: loopAnim,
+                  loopSpeed: loopSpd,
                 });
               }
             }
@@ -1324,173 +2321,8 @@ async function runLocalFfmpegToolInternal(
           f.push(`crop='trunc(iw/${effZoom.toFixed(2)}/2)*2':'trunc(ih/${effZoom.toFixed(2)}/2)*2'`);
         }
         f.push(...buildColorGradeFilters());
-        if (visualFx && visualFx !== 'none') {
-          const k = visualFxIntensity / 100;
-          switch (visualFx) {
-            case 'vhs':
-              f.push(
-                `eq=contrast=${(1 + 0.18 * k).toFixed(2)}:saturation=${(1 + 0.3 * k).toFixed(2)}`,
-                `colorbalance=rs=${(0.14 * k).toFixed(2)}:bs=${(-0.1 * k).toFixed(2)}`,
-                `noise=alls=${Math.round(8 + 14 * k)}:allf=t+u`
-              );
-              break;
-            case 'glitch': {
-              const pxShift = Math.max(2, Math.round(7 * k));
-              f.push(
-                `eq=contrast=${(1 + 0.25 * k).toFixed(2)}:saturation=${(1 + 0.42 * k).toFixed(2)}`,
-                `rgbashift=rh=${pxShift}:bh=${-pxShift}`
-              );
-              break;
-            }
-            case 'cinema_grain':
-              f.push(
-                `eq=contrast=${(1 + 0.14 * k).toFixed(2)}:saturation=${(1 - 0.14 * k).toFixed(2)}`,
-                `noise=alls=${Math.round(6 + 12 * k)}:allf=t`,
-                `drawbox=x=0:y=0:w=iw:h=trunc(ih*${(0.085 * k).toFixed(3)}):color=black@0.95:t=fill`,
-                `drawbox=x=0:y=ih-trunc(ih*${(0.085 * k).toFixed(3)}):w=iw:h=trunc(ih*${(0.085 * k).toFixed(3)}):color=black@0.95:t=fill`
-              );
-              break;
-            case 'neon_glow':
-              f.push(
-                `eq=brightness=${(0.06 * k).toFixed(2)}:contrast=${(1 + 0.22 * k).toFixed(2)}:saturation=${(1 + 0.65 * k).toFixed(2)}`
-              );
-              break;
-            case 'dreamy':
-              f.push(
-                `eq=brightness=${(0.1 * k).toFixed(2)}:contrast=${(1 - 0.08 * k).toFixed(2)}:saturation=${(1 + 0.2 * k).toFixed(2)}`,
-                `gblur=sigma=${(0.8 + 1.8 * k).toFixed(2)}`
-              );
-              break;
-            case 'shake':
-              f.push(
-                `crop='trunc(iw*0.92/2)*2':'trunc(ih*0.92/2)*2':'(iw-ow)/2+sin(t*22)*iw*${(0.018 * k).toFixed(3)}':'(ih-oh)/2+cos(t*19)*ih*${(0.018 * k).toFixed(3)}'`
-              );
-              break;
-            case 'zoom_pulse':
-              f.push(
-                `eq=contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.18 * k).toFixed(2)}`,
-                `crop='trunc(iw/${(1 + 0.12 * k).toFixed(2)}/2)*2':'trunc(ih/${(1 + 0.12 * k).toFixed(2)}/2)*2'`
-              );
-              break;
-            case 'fisheye':
-              f.push(
-                `eq=contrast=${(1 + 0.14 * k).toFixed(2)}:saturation=${(1 + 0.1 * k).toFixed(2)}`,
-                `lenscorrection=k1=${(-0.22 * k).toFixed(3)}:k2=${(-0.08 * k).toFixed(3)}`
-              );
-              break;
-            case 'crt':
-              f.push(
-                `eq=contrast=${(1 + 0.2 * k).toFixed(2)}:saturation=${(1 + 0.15 * k).toFixed(2)}:brightness=${(-0.04 * k).toFixed(2)}`,
-                `drawgrid=w=0:h=4:t=1:c=black@${(0.32 * k).toFixed(2)}`
-              );
-              break;
-            case 'duotone':
-              f.push(
-                `hue=s=${Math.max(0.05, 1 - 0.85 * k).toFixed(2)}`,
-                `colorbalance=rs=${(0.35 * k).toFixed(2)}:gs=${(-0.1 * k).toFixed(2)}:bs=${(0.28 * k).toFixed(2)}:rh=${(0.25 * k).toFixed(2)}:bh=${(0.3 * k).toFixed(2)}`,
-                `eq=contrast=${(1 + 0.28 * k).toFixed(2)}`
-              );
-              break;
-            case 'hdr_4k':
-              f.push(
-                `unsharp=5:5:${(0.85 * k).toFixed(2)}:5:5:0.0`,
-                `eq=contrast=${(1 + 0.24 * k).toFixed(2)}:saturation=${(1 + 0.34 * k).toFixed(2)}:brightness=${(0.04 * k).toFixed(2)}`
-              );
-              break;
-            case 'strobe_flash':
-              f.push(
-                `eq=contrast=${(1 + 0.16 * k).toFixed(2)}:brightness='if(lt(mod(t,0.52),0.09),${(0.38 * k).toFixed(2)},0)':eval=frame`
-              );
-              break;
-            case 'light_leak':
-              f.push(
-                `eq=brightness=${(0.06 * k).toFixed(2)}:saturation=${(1 + 0.24 * k).toFixed(2)}`,
-                `colorbalance=rs=${(0.28 * k).toFixed(2)}:gs=${(0.08 * k).toFixed(2)}:bs=${(-0.14 * k).toFixed(2)}:rh=${(0.32 * k).toFixed(2)}:gh=${(0.1 * k).toFixed(2)}`
-              );
-              break;
-            case 'radial_blur':
-              f.push(
-                `eq=contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.14 * k).toFixed(2)}`,
-                `vignette=PI/${(3.2 - 0.8 * k).toFixed(2)}`,
-                `unsharp=5:5:${(0.55 * k).toFixed(2)}:3:3:0`
-              );
-              break;
-            case 'gothic_dark':
-              f.push(
-                `eq=brightness=${(-0.14 * k).toFixed(2)}:contrast=${(1 + 0.36 * k).toFixed(2)}:saturation=${Math.max(0.2, 1 - 0.52 * k).toFixed(2)}`,
-                `colorbalance=bs=${(0.14 * k).toFixed(2)}:rs=${(-0.08 * k).toFixed(2)}`,
-                `vignette=PI/${(2.6 - 0.5 * k).toFixed(2)}`
-              );
-              break;
-            case 'vintage_film':
-              f.push(
-                `colorbalance=rs=${(0.24 * k).toFixed(2)}:gs=${(0.12 * k).toFixed(2)}:bs=${(-0.22 * k).toFixed(2)}:rm=${(0.14 * k).toFixed(2)}:bm=${(-0.16 * k).toFixed(2)}`,
-                `eq=contrast=${(1 + 0.18 * k).toFixed(2)}:brightness=${(-0.04 * k).toFixed(2)}:saturation=${Math.max(0.35, 1 - 0.38 * k).toFixed(2)}`,
-                `noise=alls=${Math.round(7 + 12 * k)}:allf=t`,
-                'vignette=PI/3.0'
-              );
-              break;
-            case 'bw':
-              f.push(
-                `hue=s=0`,
-                `eq=contrast=${(1 + 0.12 * k).toFixed(2)}:brightness=${(0.02 * k).toFixed(2)}`
-              );
-              break;
-            case 'sepia':
-              f.push(
-                `colorbalance=rs=${(0.3 * k).toFixed(2)}:gs=${(0.14 * k).toFixed(2)}:bs=${(-0.26 * k).toFixed(2)}:rm=${(0.18 * k).toFixed(2)}:gm=${(0.06 * k).toFixed(2)}:bm=${(-0.18 * k).toFixed(2)}`,
-                `eq=contrast=${(1 + 0.08 * k).toFixed(2)}:brightness=${(-0.04 * k).toFixed(2)}:saturation=${Math.max(0.3, 1 - 0.22 * k).toFixed(2)}`
-              );
-              break;
-            case 'warm_glow':
-              f.push(
-                `eq=brightness=${(0.06 * k).toFixed(2)}:contrast=${(1 + 0.08 * k).toFixed(2)}:saturation=${(1 + 0.35 * k).toFixed(2)}`,
-                `colorbalance=rs=${(0.22 * k).toFixed(2)}:gs=${(0.08 * k).toFixed(2)}:bs=${(-0.18 * k).toFixed(2)}:rh=${(0.16 * k).toFixed(2)}:gh=${(0.06 * k).toFixed(2)}:bh=${(-0.12 * k).toFixed(2)}`,
-                `unsharp=5:5:${(0.7 * k).toFixed(2)}:5:5:0.0`
-              );
-              break;
-            case 'cool_mint':
-              f.push(
-                `eq=contrast=${(1 + 0.1 * k).toFixed(2)}:saturation=${(1 + 0.3 * k).toFixed(2)}:brightness=${(0.03 * k).toFixed(2)}`,
-                `colorbalance=rs=${(-0.16 * k).toFixed(2)}:gs=${(0.18 * k).toFixed(2)}:bs=${(0.24 * k).toFixed(2)}:rh=${(-0.1 * k).toFixed(2)}:gh=${(0.12 * k).toFixed(2)}:bh=${(0.2 * k).toFixed(2)}`
-              );
-              break;
-            case 'sunset':
-              f.push(
-                `eq=brightness=${(0.05 * k).toFixed(2)}:contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.4 * k).toFixed(2)}`,
-                `colorbalance=rs=${(0.34 * k).toFixed(2)}:gs=${(0.12 * k).toFixed(2)}:bs=${(-0.3 * k).toFixed(2)}:rm=${(0.2 * k).toFixed(2)}:gm=${(0.04 * k).toFixed(2)}:bm=${(-0.2 * k).toFixed(2)}:rh=${(0.26 * k).toFixed(2)}:gh=${(0.08 * k).toFixed(2)}:bh=${(-0.18 * k).toFixed(2)}`,
-                `vignette=PI/${(3.4 - 0.7 * k).toFixed(2)}`
-              );
-              break;
-            case 'pixelate': {
-              const div = Math.max(3, Math.round(3 + 9 * k));
-              f.push(
-                `scale=w='trunc(iw/${div}/2)*2':h='trunc(ih/${div}/2)*2':flags=neighbor`,
-                `scale=w='iw*${div}':h='ih*${div}':flags=neighbor`
-              );
-              break;
-            }
-            case 'vignette':
-              f.push(
-                `eq=contrast=${(1 + 0.06 * k).toFixed(2)}`,
-                `vignette=PI/${(3.4 - 1.4 * k).toFixed(2)}`
-              );
-              break;
-            case 'sharpen':
-              f.push(
-                `unsharp=5:5:${(0.5 + 1.6 * k).toFixed(2)}:5:5:0.0`,
-                `eq=contrast=${(1 + 0.08 * k).toFixed(2)}`
-              );
-              break;
-            case 'fire_glow':
-              f.push(
-                `eq=brightness='(${(0.04 * k).toFixed(3)}+${(0.05 * k).toFixed(3)}*sin(t*9))':eval=frame,contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.5 * k).toFixed(2)}`,
-                `colorbalance=rs=${(0.3 * k).toFixed(2)}:gs=${(0.1 * k).toFixed(2)}:bs=${(-0.24 * k).toFixed(2)}:rm=${(0.2 * k).toFixed(2)}:gm=${(0.06 * k).toFixed(2)}:bm=${(-0.2 * k).toFixed(2)}:rh=${(0.24 * k).toFixed(2)}:bh=${(-0.18 * k).toFixed(2)}`
-              );
-              break;
-            default:
-              break;
-          }
+        if (!hasTimelineFxClips && visualFx && visualFx !== 'none') {
+          f.push(...buildVisualFxPreFilters(visualFx, visualFxIntensity));
         }
         if (chromaKeyEnabled && !skipChromaKey) {
           f.push(`colorkey=${chromaKeyColor}:${chromaKeySim.toFixed(2)}:0.1`);
@@ -1708,6 +2540,277 @@ async function runLocalFfmpegToolInternal(
             );
             graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.45).toFixed(2)}[${outP}]`);
             pad = outP;
+          } else {
+            // Pack06 Parametric IN fallback (34 new CapCut presets via AnimParamSpec)
+            const spec = getAnimInParamSpec(aIn as ClipAnimInPreset);
+            if (spec) {
+              const dir = spec.dir ?? 1;
+              const pExpr = `min(1,t/${dIn})`;
+              const decExpr = `max(0,1-t/${dIn})`;
+              const easeOutExpr = `(1-pow(${decExpr},3))`;
+              switch (spec.family) {
+                case 'zoom': {
+                  const amt = spec.amount ?? 0.35;
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  const blurTail =
+                    amt > 0.5 ? `,gblur=sigma=5:enable='lt(t,${(dIn * 0.5).toFixed(2)})'` : '';
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]scale=w='max(16,trunc(${outW}*(${(1 - amt).toFixed(2)}+${amt.toFixed(2)}*${easeOutExpr})/2)*2)':h='max(16,trunc(${outH}*(${(1 - amt).toFixed(2)}+${amt.toFixed(2)}*${easeOutExpr})/2)*2)':eval=frame${blurTail}[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.45).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'flip': {
+                  // Approximation: 3D flip simulated via non-uniform scaleX/scaleY foreshortening on black bg
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  const wExpr =
+                    spec.axis === 'x'
+                      ? `max(8,trunc(${outW}*max(0.06,${easeOutExpr})/2)*2)`
+                      : String(outW);
+                  const hExpr =
+                    spec.axis === 'x'
+                      ? String(outH)
+                      : `max(8,trunc(${outH}*max(0.06,${easeOutExpr})/2)*2)`;
+                  graphLines.push(`[${pad}]scale=w='${wExpr}':h='${hExpr}':eval=frame[${fgP}]`);
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'stretch':
+                case 'elastic': {
+                  const isElastic = spec.family === 'elastic';
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  const osc = isElastic
+                    ? `0.26*sin(${pExpr}*3.5*PI)*${decExpr}`
+                    : `0.34*sin(${pExpr}*PI)*${decExpr}`;
+                  const prim = isElastic
+                    ? `max(0.25,0.55+0.45*${easeOutExpr}+${osc})`
+                    : `max(0.18,0.22+0.78*${easeOutExpr}+${osc})`;
+                  const sec = isElastic
+                    ? `max(0.5,1.2-0.2*${easeOutExpr}-0.6*(${osc}))`
+                    : `max(0.55,1.35-0.35*${easeOutExpr}-0.5*(${osc}))`;
+                  const wExpr = `max(16,trunc(${outW}*(${spec.axis === 'x' ? prim : sec})/2)*2)`;
+                  const hExpr = `max(16,trunc(${outH}*(${spec.axis === 'x' ? sec : prim})/2)*2)`;
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(`[${pad}]scale=w='${wExpr}':h='${hExpr}':eval=frame[${fgP}]`);
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.35).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'wipe': {
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  if (spec.axis === 'x') {
+                    const cw = `max(2,trunc(iw*max(0.02,${easeOutExpr})/2)*2)`;
+                    const cx = dir < 0 ? 'iw-ow' : '0';
+                    const ox = dir < 0 ? 'W-w' : '0';
+                    graphLines.push(`[${pad}]crop=w='${cw}':h=ih:x='${cx}':y=0[${fgP}]`);
+                    graphLines.push(`[${bgP}][${fgP}]overlay=x='${ox}':y=0:shortest=1[${outP}]`);
+                  } else {
+                    const ch = `max(2,trunc(ih*max(0.02,${easeOutExpr})/2)*2)`;
+                    const cy = dir < 0 ? 'ih-oh' : '0';
+                    const oy = dir < 0 ? 'H-h' : '0';
+                    graphLines.push(`[${pad}]crop=w=iw:h='${ch}':x=0:y='${cy}'[${fgP}]`);
+                    graphLines.push(`[${bgP}][${fgP}]overlay=x=0:y='${oy}':shortest=1[${outP}]`);
+                  }
+                  pad = outP;
+                  break;
+                }
+                case 'center_reveal': {
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  if (spec.axis === 'x') {
+                    graphLines.push(
+                      `[${pad}]crop=w='max(2,trunc(iw*max(0.02,${easeOutExpr})/2)*2)':h=ih:x='(iw-ow)/2':y=0[${fgP}]`
+                    );
+                    graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y=0:shortest=1[${outP}]`);
+                  } else {
+                    graphLines.push(
+                      `[${pad}]crop=w=iw:h='max(2,trunc(ih*max(0.02,${easeOutExpr})/2)*2)':x=0:y='(ih-oh)/2'[${fgP}]`
+                    );
+                    graphLines.push(`[${bgP}][${fgP}]overlay=x=0:y='(H-h)/2':shortest=1[${outP}]`);
+                  }
+                  pad = outP;
+                  break;
+                }
+                case 'blind': {
+                  // Approximation: venetian blind slats via 3-stage stepped drawgrid bars + fade-in
+                  const outP = nextPad('in');
+                  const t1 = (dIn * 0.33).toFixed(2);
+                  const t2 = (dIn * 0.66).toFixed(2);
+                  const cell = spec.axis === 'x' ? Math.max(16, Math.round(outH / 8)) : Math.max(16, Math.round(outW / 8));
+                  const gridArgs = (thick: number) =>
+                    spec.axis === 'x' ? `w=0:h=${cell}:t=${thick}` : `w=${cell}:h=0:t=${thick}`;
+                  graphLines.push(
+                    `[${pad}]drawgrid=${gridArgs(Math.round(cell * 0.65))}:c=black@0.95:enable='lt(t,${t1})',drawgrid=${gridArgs(Math.round(cell * 0.35))}:c=black@0.92:enable='between(t,${t1},${t2})',drawgrid=${gridArgs(Math.max(2, Math.round(cell * 0.14)))}:c=black@0.85:enable='between(t,${t2},${dIn})',fade=t=in:st=0:d=${(dIn * 0.45).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'puzzle': {
+                  // Approximation: puzzle tile reveal approximated via dynamic inset crop + scale-in on black bg
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]crop=w='max(16,trunc(iw*(0.44+0.56*${easeOutExpr})/2)*2)':h='max(16,trunc(ih*(0.66+0.34*${easeOutExpr})/2)*2)':x='(iw-ow)/2':y='(ih-oh)/2'[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.45).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'vortex': {
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]scale=w='max(16,trunc(${outW}*(0.2+0.8*${easeOutExpr})/2)*2)':h='max(16,trunc(${outH}*(0.2+0.8*${easeOutExpr})/2)*2)':eval=frame,rotate='if(lt(t,${dIn}),${(5.58 * dir).toFixed(2)}*pow(${decExpr},2),0)':fillcolor=black,gblur=sigma=4:enable='lt(t,${(dIn * 0.55).toFixed(2)})'[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.45).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'wiper': {
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]rotate='if(lt(t,${dIn}),${(-0.73 * dir).toFixed(2)}*pow(${decExpr},2),0)':fillcolor=black,crop=w='max(8,trunc(iw*(0.15+0.85*${easeOutExpr})/2)*2)':h=ih:x=0:y=0[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x=0:y=0:shortest=1,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'rock': {
+                  const outP = nextPad('in');
+                  const sw = makeEven(Math.round(outW * 1.14));
+                  const sh = makeEven(Math.round(outH * 1.14));
+                  const freq = ((3 * Math.PI) / dIn).toFixed(2);
+                  graphLines.push(
+                    `[${pad}]scale=${sw}:${sh},rotate='if(lt(t,${dIn}),sin(t*${freq})*${decExpr}*0.24+(${(-0.31 * dir).toFixed(2)})*${decExpr},0)':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'shake': {
+                  const bgP = nextPad('inbg');
+                  const outP = nextPad('in');
+                  const freq = ((9 * Math.PI) / dIn).toFixed(2);
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${bgP}][${pad}]overlay=x='if(lt(t,${dIn}),cos(t*${freq})*${Math.round(outW * 0.025)}*${decExpr},0)':y='if(lt(t,${dIn}),${dir}*${Math.round(outH * 0.32)}*pow(${decExpr},3)+sin(t*${freq})*${Math.round(outH * 0.055)}*${decExpr},0)':shortest=1,fade=t=in:st=0:d=${(dIn * 0.35).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'swing': {
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  const freq = ((2.5 * Math.PI) / dIn).toFixed(2);
+                  const rotRad = spec.axis === 'x' ? (0.28 * dir).toFixed(2) : '0.21';
+                  const xOff = spec.axis === 'x' ? `if(lt(t,${dIn}),${dir}*${Math.round(outW * 0.45)}*pow(${decExpr},3),0)` : '0';
+                  const yOff = spec.axis === 'y' ? `if(lt(t,${dIn}),${dir}*${Math.round(outH * 0.45)}*pow(${decExpr},3),0)` : '0';
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]rotate='if(lt(t,${dIn}),sin(t*${freq})*${decExpr}*${rotRad},0)':fillcolor=black[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='${xOff}':y='${yOff}':shortest=1,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'roll': {
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]scale=w='max(16,trunc(${outW}*(0.75+0.25*${easeOutExpr})/2)*2)':h='max(16,trunc(${outH}*(0.75+0.25*${easeOutExpr})/2)*2)':eval=frame,rotate='if(lt(t,${dIn}),${(2.79 * dir).toFixed(2)}*pow(${decExpr},3),0)':fillcolor=black[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2+if(lt(t,${dIn}),${dir}*${Math.round(outW * 0.65)}*pow(${decExpr},3),0)':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'spin': {
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]scale=w='max(16,trunc(${outW}*(0.45+0.55*${easeOutExpr})/2)*2)':h='max(16,trunc(${outH}*(0.45+0.55*${easeOutExpr})/2)*2)':eval=frame,rotate='if(lt(t,${dIn}),${(3.66 * dir).toFixed(2)}*pow(${decExpr},3),0)':fillcolor=black[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'rotate_3d': {
+                  // Approximation: 3D rotateY approximated via horizontal scale foreshortening + subtle tilt
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]scale=w='max(16,trunc(${outW}*max(0.12,cos(pow(${decExpr},2)*1.42))/2)*2)':h='max(16,trunc(${outH}*(0.78+0.22*${easeOutExpr})/2)*2)':eval=frame,rotate='if(lt(t,${dIn}),0.14*${decExpr},0)':fillcolor=black[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.45).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'skew': {
+                  // Approximation: CSS skewX approximated via tilt rotate + directional horizontal slide on black bg
+                  const bgP = nextPad('inbg');
+                  const fgP = nextPad('infg');
+                  const outP = nextPad('in');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]rotate='if(lt(t,${dIn}),${(0.32 * dir).toFixed(2)}*pow(${decExpr},3),0)':fillcolor=black[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='if(lt(t,${dIn}),${dir}*${Math.round(outW * 0.48)}*pow(${decExpr},3),0)':y=0:shortest=1,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                default:
+                  break;
+              }
+            }
           }
         }
 
@@ -1823,6 +2926,217 @@ async function runLocalFfmpegToolInternal(
               `[${pad}]scale=${sw}:${sh},rotate='t*${(1.047 * k).toFixed(3)}':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
             );
             pad = outP;
+          } else {
+            // Pack06 Parametric COMBO fallback (38 new CapCut presets via AnimParamSpec)
+            const spec = getAnimComboParamSpec(aCombo as ClipAnimComboPreset);
+            if (spec) {
+              const dStr = safeDur.toFixed(2);
+              const uExpr = `min(1,t/${dStr})`;
+              const dir = spec.dir ?? 1;
+              if (aCombo === 'pendulum_1' || aCombo === 'pendulum_2') {
+                const freq = ((spec.freq ?? 1.8) * Math.PI).toFixed(2);
+                const rad = (((spec.amount ?? 13) * Math.PI) / 180 * k).toFixed(3);
+                const sw = makeEven(Math.round(outW * (1.14 + 0.04 * k)));
+                const sh = makeEven(Math.round(outH * (1.14 + 0.04 * k)));
+                const xPan = aCombo === 'pendulum_2' ? `+sin(t*${freq})*${Math.round(outW * 0.04 * k)}` : '';
+                graphLines.push(
+                  `[${pad}]scale=${sw}:${sh},rotate='sin(t*${freq})*${rad}':fillcolor=black,crop=${outW}:${outH}:'(iw-ow)/2${xPan}':(ih-oh)/2[${outP}]`
+                );
+                pad = outP;
+              } else if (
+                aCombo === 'split2_rotate' ||
+                aCombo === 'split3_rotate' ||
+                aCombo === 'split4_rotate'
+              ) {
+                // Approximation: multi-pane split rotate uses scaled rotate + zoom pulse (matches preview transform)
+                const n = spec.splitCount ?? 2;
+                const rad = (((10 + n * 3) * Math.PI) / 180 * k).toFixed(3);
+                const sw = makeEven(Math.round(outW * (1.18 + 0.06 * k)));
+                const sh = makeEven(Math.round(outH * (1.18 + 0.06 * k)));
+                graphLines.push(
+                  `[${pad}]scale=${sw}:${sh},rotate='sin(${uExpr}*2*PI)*${rad}':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
+                );
+                pad = outP;
+              } else if (
+                aCombo === 'domino' ||
+                aCombo === 'phone_flip' ||
+                aCombo === 'card_3d' ||
+                aCombo === 'cube_3d' ||
+                aCombo === 'magic_cube'
+              ) {
+                // Approximation: 3D perspective/card/cube/domino flip via non-uniform scaleX/scaleY foreshortening + tilt on black bg
+                const bgP = nextPad('cmbbg');
+                const fgP = nextPad('cmbfg');
+                const freq = aCombo === 'domino' ? `(${uExpr}*3*PI)` : `(t*5.6)`;
+                const scaleX =
+                  aCombo === 'cube_3d'
+                    ? `max(0.55,1-abs(${uExpr}-0.5)*${(0.65 * k).toFixed(2)})`
+                    : `max(0.45,1-abs(sin(${freq}))*${(0.42 * k).toFixed(2)})`;
+                const scaleY =
+                  aCombo === 'magic_cube'
+                    ? `max(0.55,1-abs(sin(t*4.7))*${(0.32 * k).toFixed(2)})`
+                    : `max(0.85,0.94+abs(cos(${freq}))*0.06)`;
+                graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                graphLines.push(
+                  `[${pad}]scale=w='max(16,trunc(${outW}*${scaleX}/2)*2)':h='max(16,trunc(${outH}*${scaleY}/2)*2)':eval=frame,rotate='sin(${freq})*${(0.12 * k).toFixed(3)}':fillcolor=black[${fgP}]`
+                );
+                graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1[${outP}]`);
+                pad = outP;
+              } else if (aCombo === 'sliding_door' || aCombo === 'center_split') {
+                const bgP = nextPad('cmbbg');
+                const fgP = nextPad('cmbfg');
+                const frac = aCombo === 'sliding_door' ? `(1-(1-abs(sin(${uExpr}*PI)))*${(0.48 * k).toFixed(2)})` : `(1-abs(sin(${uExpr}*PI))*${(0.4 * k).toFixed(2)})`;
+                graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                graphLines.push(
+                  `[${pad}]crop=w='max(16,trunc(iw*${frac}/2)*2)':h=ih:x='(iw-ow)/2':y=0[${fgP}]`
+                );
+                graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y=0:shortest=1[${outP}]`);
+                pad = outP;
+              } else if (aCombo === 'sandwich_split') {
+                const bgP = nextPad('cmbbg');
+                const fgP = nextPad('cmbfg');
+                graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                graphLines.push(
+                  `[${pad}]crop=w=iw:h='max(16,trunc(ih*(1-abs(sin(${uExpr}*2*PI))*${(0.28 * k).toFixed(2)})/2)*2)':x=0:y='(ih-oh)/2'[${fgP}]`
+                );
+                graphLines.push(`[${bgP}][${fgP}]overlay=x=0:y='(H-h)/2':shortest=1[${outP}]`);
+                pad = outP;
+              } else if (aCombo === 'checker_slide' || aCombo === 'slip_and_slide' || aCombo === 'switch_snap') {
+                const sw = makeEven(Math.round(outW * 1.16));
+                const sh = makeEven(Math.round(outH * 1.16));
+                const amp = Math.round(outW * 0.06 * k);
+                const xExpr =
+                  aCombo === 'switch_snap'
+                    ? `(iw-ow)/2+if(gt(sin(t*12.5),0),${Math.round(outW * 0.045 * k)},-${Math.round(outW * 0.045 * k)})`
+                    : `(iw-ow)/2+sin(t*6.9)*${amp}`;
+                graphLines.push(`[${pad}]scale=${sw}:${sh},crop=${outW}:${outH}:'${xExpr}':(ih-oh)/2[${outP}]`);
+                pad = outP;
+              } else if (aCombo === 'train_slide') {
+                const sw = makeEven(Math.round(outW * 1.24));
+                const sh = makeEven(Math.round(outH * 1.24));
+                const amp = Math.round(outW * 0.1 * k);
+                graphLines.push(
+                  `[${pad}]scale=${sw}:${sh},crop=${outW}:${outH}:'(iw-ow)/2+(0.5-mod(${uExpr}*2,1))*${amp}':(ih-oh)/2[${outP}]`
+                );
+                pad = outP;
+              } else if (aCombo === 'up_down_split') {
+                const sw = makeEven(Math.round(outW * 1.14));
+                const sh = makeEven(Math.round(outH * 1.14));
+                graphLines.push(
+                  `[${pad}]scale=${sw}:${sh},crop=${outW}:${outH}:(iw-ow)/2:'(ih-oh)/2+sin(${uExpr}*2*PI)*${Math.round(outH * 0.055 * k)}'[${outP}]`
+                );
+                pad = outP;
+              } else if (aCombo === 'top_spin' || aCombo === 'quarter_turn' || aCombo === 'zoom_roll') {
+                const sw = makeEven(Math.round(outW * 1.32));
+                const sh = makeEven(Math.round(outH * 1.32));
+                const rotExpr =
+                  aCombo === 'top_spin'
+                    ? `${uExpr}*6.283*${k.toFixed(2)}`
+                    : aCombo === 'quarter_turn'
+                      ? `sin(${uExpr}*PI)*1.571*${k.toFixed(2)}`
+                      : `sin(${uExpr}*2*PI)*0.49*${k.toFixed(2)}`;
+                graphLines.push(
+                  `[${pad}]scale=${sw}:${sh},rotate='${rotExpr}':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
+                );
+                pad = outP;
+              } else if (aCombo === 'angle_tilt' || aCombo === 'skew_left' || aCombo === 'skew_right') {
+                // Approximation: skewX simulated via scaled oscillation rotate
+                const sw = makeEven(Math.round(outW * 1.16));
+                const sh = makeEven(Math.round(outH * 1.16));
+                const rotExpr =
+                  aCombo === 'angle_tilt'
+                    ? `(${uExpr}-0.5)*${(0.38 * k).toFixed(3)}`
+                    : `${dir}*sin(t*6.9)*${(0.22 * k).toFixed(3)}`;
+                graphLines.push(
+                  `[${pad}]scale=${sw}:${sh},rotate='${rotExpr}':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
+                );
+                pad = outP;
+              } else if (aCombo === 'funhouse_mirror') {
+                const bgP = nextPad('cmbbg');
+                const fgP = nextPad('cmbfg');
+                graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                graphLines.push(
+                  `[${pad}]scale=w='max(16,trunc(${outW}*(1+${(0.2 * k).toFixed(3)}*sin(t*8.16))/2)*2)':h='max(16,trunc(${outH}*(1-${(0.16 * k).toFixed(3)}*sin(t*8.16))/2)*2)':eval=frame[${fgP}]`
+                );
+                graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1[${outP}]`);
+                pad = outP;
+              } else if (aCombo === 'kaleidoscope_zoom') {
+                // Approximation: horizontal mirror symmetry + zoom/rotate pulse
+                const halfW = makeEven(Math.max(2, Math.floor(outW / 2)));
+                const ml = nextPad('kml');
+                const mr = nextPad('kmr');
+                const mlc = nextPad('kmlc');
+                const mrc = nextPad('kmrc');
+                const kmir = nextPad('kmir');
+                graphLines.push(`[${pad}]split=2[${ml}][${mr}]`);
+                graphLines.push(`[${ml}]crop=${halfW}:${outH}:0:0[${mlc}]`);
+                graphLines.push(`[${mr}]crop=${halfW}:${outH}:0:0,hflip[${mrc}]`);
+                graphLines.push(`[${mlc}][${mrc}]hstack=inputs=2,scale=${outW}:${outH}[${kmir}]`);
+                graphLines.push(
+                  `[${kmir}]scale=w='trunc(${outW}*(1.06+${(0.18 * k).toFixed(3)}*abs(sin(${uExpr}*2*PI)))/2)*2':h='trunc(${outH}*(1.06+${(0.18 * k).toFixed(3)}*abs(sin(${uExpr}*2*PI)))/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
+                );
+                pad = outP;
+              } else if (aCombo === 'puzzle_combo') {
+                const bgP = nextPad('cmbbg');
+                const fgP = nextPad('cmbfg');
+                graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                graphLines.push(
+                  `[${pad}]crop=w='max(16,trunc(iw*(1-abs(sin(${uExpr}*2*PI))*${(0.2 * k).toFixed(2)})/2)*2)':h='max(16,trunc(ih*(1-abs(sin(${uExpr}*2*PI))*${(0.16 * k).toFixed(2)})/2)*2)':x='(iw-ow)/2':y='(ih-oh)/2'[${fgP}]`
+                );
+                graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1[${outP}]`);
+                pad = outP;
+              } else if (aCombo === 'blind_combo') {
+                // Approximation: periodic venetian blind slats via drawgrid
+                const cell = Math.max(16, Math.round(outH / 8));
+                graphLines.push(
+                  `[${pad}]drawgrid=w=0:h=${cell}:t=${Math.max(4, Math.round(cell * 0.32 * k))}:c=black@0.88:enable='gt(abs(sin(${uExpr}*2*PI)),0.35)'[${outP}]`
+                );
+                pad = outP;
+              } else if (aCombo === 'approach') {
+                graphLines.push(
+                  `[${pad}]scale=w='trunc(${outW}*(1.0+${(0.34 * k).toFixed(3)}*${uExpr})/2)*2':h='trunc(${outH}*(1.0+${(0.34 * k).toFixed(3)}*${uExpr})/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
+                );
+                pad = outP;
+              } else if (aCombo === 'heartbeat') {
+                const beatExpr = `(pow(max(0,sin(t*8.8)),6)+0.65*pow(max(0,sin(t*8.8-0.9)),6))`;
+                graphLines.push(
+                  `[${pad}]scale=w='trunc(${outW}*(1.0+${(0.16 * k).toFixed(3)}*${beatExpr})/2)*2':h='trunc(${outH}*(1.0+${(0.16 * k).toFixed(3)}*${beatExpr})/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,eq=brightness='${(0.12 * k).toFixed(3)}*${beatExpr}':eval=frame[${outP}]`
+                );
+                pad = outP;
+              } else if (aCombo === 'pan_zoom_left' || aCombo === 'pan_zoom_right') {
+                const xExpr =
+                  aCombo === 'pan_zoom_left' ? `(iw-ow)*${uExpr}` : `(iw-ow)*(1-${uExpr})`;
+                graphLines.push(
+                  `[${pad}]scale=w='trunc(${outW}*(1.08+${(0.22 * k).toFixed(3)}*${uExpr})/2)*2':h='trunc(${outH}*(1.08+${(0.22 * k).toFixed(3)}*${uExpr})/2)*2':eval=frame,crop=${outW}:${outH}:'${xExpr}':(ih-oh)/2[${outP}]`
+                );
+                pad = outP;
+              } else {
+                // roller_coaster, round_orbit, pirate_ship, sway_zoom, fall_left, fall_right
+                const sw = makeEven(Math.round(outW * 1.2));
+                const sh = makeEven(Math.round(outH * 1.2));
+                const freq = ((spec.freq ?? 2.0) * Math.PI).toFixed(2);
+                const rotExpr =
+                  aCombo === 'pirate_ship'
+                    ? `sin(t*${freq})*${(0.31 * k).toFixed(3)}`
+                    : aCombo === 'fall_left' || aCombo === 'fall_right'
+                      ? `${dir}*${uExpr}*${(0.28 * k).toFixed(3)}`
+                      : aCombo === 'round_orbit'
+                        ? '0'
+                        : `sin(t*${freq})*${(0.16 * k).toFixed(3)}`;
+                const xPan =
+                  aCombo === 'fall_left' || aCombo === 'fall_right'
+                    ? `${dir}*${uExpr}*${Math.round(outW * 0.05 * k)}`
+                    : `cos(t*${freq})*${Math.round(outW * 0.045 * k)}`;
+                const yPan =
+                  aCombo === 'fall_left' || aCombo === 'fall_right'
+                    ? `${uExpr}*${Math.round(outH * 0.045 * k)}`
+                    : `sin(t*${freq})*${Math.round(outH * 0.045 * k)}`;
+                graphLines.push(
+                  `[${pad}]scale=${sw}:${sh},rotate='${rotExpr}':fillcolor=black,crop=${outW}:${outH}:'(iw-ow)/2+${xPan}':'(ih-oh)/2+${yPan}'[${outP}]`
+                );
+                pad = outP;
+              }
+            }
           }
         }
 
@@ -2028,6 +3342,279 @@ async function runLocalFfmpegToolInternal(
               `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2+if(gt(t,${outSt}),${outH}*0.85*pow(min(1,(t-${outSt})/${dOut}),3),0)':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
             );
             pad = outP;
+          } else {
+            // Pack06 Parametric OUT fallback (32 new CapCut presets via AnimParamSpec)
+            const spec = getAnimOutParamSpec(aOut as ClipAnimOutPreset);
+            if (spec) {
+              const dir = spec.dir ?? 1;
+              const pExpr = `min(1,max(0,(t-${outSt})/${dOut}))`;
+              const easeInExpr = `pow(${pExpr},3)`;
+              switch (spec.family) {
+                case 'zoom': {
+                  const amt = spec.amount ?? 0.35;
+                  const blurTail =
+                    amt > 0.5 ? `,gblur=sigma=5:enable='gt(t,${(outSt + dOut * 0.45).toFixed(2)})'` : '';
+                  if (dir > 0) {
+                    const outP = nextPad('out');
+                    graphLines.push(
+                      `[${pad}]scale=w='trunc(${outW}*(1.0+${amt.toFixed(2)}*${easeInExpr})/2)*2':h='trunc(${outH}*(1.0+${amt.toFixed(2)}*${easeInExpr})/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2${blurTail},fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                    );
+                    pad = outP;
+                  } else {
+                    const bgP = nextPad('outbg');
+                    const fgP = nextPad('outfg');
+                    const outP = nextPad('out');
+                    graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                    graphLines.push(
+                      `[${pad}]scale=w='max(16,trunc(${outW}*max(0.25,1.0-${amt.toFixed(2)}*${easeInExpr})/2)*2)':h='max(16,trunc(${outH}*max(0.25,1.0-${amt.toFixed(2)}*${easeInExpr})/2)*2)':eval=frame${blurTail}[${fgP}]`
+                    );
+                    graphLines.push(
+                      `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                    );
+                    pad = outP;
+                  }
+                  break;
+                }
+                case 'flip': {
+                  // Approximation: 3D flip-out via non-uniform scaleX/scaleY collapse on black bg
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  const wExpr =
+                    spec.axis === 'x'
+                      ? `max(8,trunc(${outW}*max(0.06,1-${easeInExpr})/2)*2)`
+                      : String(outW);
+                  const hExpr =
+                    spec.axis === 'x'
+                      ? String(outH)
+                      : `max(8,trunc(${outH}*max(0.06,1-${easeInExpr})/2)*2)`;
+                  graphLines.push(`[${pad}]scale=w='${wExpr}':h='${hExpr}':eval=frame[${fgP}]`);
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'stretch':
+                case 'elastic': {
+                  const isElastic = spec.family === 'elastic';
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  const osc = isElastic ? `0.22*sin(${pExpr}*3.5*PI)*${pExpr}` : '0';
+                  const prim = isElastic
+                    ? `max(0.2,1-0.55*${easeInExpr}+${osc})`
+                    : `(1+0.85*${easeInExpr})`;
+                  const sec = isElastic
+                    ? `max(0.5,1+0.2*${easeInExpr}-0.5*(${osc}))`
+                    : `max(0.14,1-0.82*${easeInExpr})`;
+                  const wExpr = `max(16,trunc(${outW}*(${spec.axis === 'x' ? prim : sec})/2)*2)`;
+                  const hExpr = `max(16,trunc(${outH}*(${spec.axis === 'x' ? sec : prim})/2)*2)`;
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(`[${pad}]scale=w='${wExpr}':h='${hExpr}':eval=frame[${fgP}]`);
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'wipe': {
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  if (spec.axis === 'x') {
+                    const cw = `max(2,trunc(iw*max(0.02,1-${easeInExpr})/2)*2)`;
+                    const cx = dir < 0 ? '0' : 'iw-ow';
+                    const ox = dir < 0 ? '0' : 'W-w';
+                    graphLines.push(`[${pad}]crop=w='${cw}':h=ih:x='${cx}':y=0[${fgP}]`);
+                    graphLines.push(`[${bgP}][${fgP}]overlay=x='${ox}':y=0:shortest=1[${outP}]`);
+                  } else {
+                    const ch = `max(2,trunc(ih*max(0.02,1-${easeInExpr})/2)*2)`;
+                    const cy = dir < 0 ? '0' : 'ih-oh';
+                    const oy = dir < 0 ? '0' : 'H-h';
+                    graphLines.push(`[${pad}]crop=w=iw:h='${ch}':x=0:y='${cy}'[${fgP}]`);
+                    graphLines.push(`[${bgP}][${fgP}]overlay=x=0:y='${oy}':shortest=1[${outP}]`);
+                  }
+                  pad = outP;
+                  break;
+                }
+                case 'center_reveal': {
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  if (spec.axis === 'x') {
+                    graphLines.push(
+                      `[${pad}]crop=w='max(2,trunc(iw*max(0.02,1-${easeInExpr})/2)*2)':h=ih:x='(iw-ow)/2':y=0[${fgP}]`
+                    );
+                    graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y=0:shortest=1[${outP}]`);
+                  } else {
+                    graphLines.push(
+                      `[${pad}]crop=w=iw:h='max(2,trunc(ih*max(0.02,1-${easeInExpr})/2)*2)':x=0:y='(ih-oh)/2'[${fgP}]`
+                    );
+                    graphLines.push(`[${bgP}][${fgP}]overlay=x=0:y='(H-h)/2':shortest=1[${outP}]`);
+                  }
+                  pad = outP;
+                  break;
+                }
+                case 'blind': {
+                  // Approximation: venetian blind slats closing via 3-stage stepped drawgrid bars + fade-out
+                  const outP = nextPad('out');
+                  const t1 = (outSt + dOut * 0.33).toFixed(2);
+                  const t2 = (outSt + dOut * 0.66).toFixed(2);
+                  const cell = spec.axis === 'x' ? Math.max(16, Math.round(outH / 8)) : Math.max(16, Math.round(outW / 8));
+                  const gridArgs = (thick: number) =>
+                    spec.axis === 'x' ? `w=0:h=${cell}:t=${thick}` : `w=${cell}:h=0:t=${thick}`;
+                  graphLines.push(
+                    `[${pad}]drawgrid=${gridArgs(Math.max(2, Math.round(cell * 0.14)))}:c=black@0.85:enable='between(t,${outSt},${t1})',drawgrid=${gridArgs(Math.round(cell * 0.35))}:c=black@0.92:enable='between(t,${t1},${t2})',drawgrid=${gridArgs(Math.round(cell * 0.65))}:c=black@0.95:enable='gt(t,${t2})',fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'puzzle': {
+                  // Approximation: puzzle tile collapse via dynamic inset crop + black bg overlay
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]crop=w='max(16,trunc(iw*(1-0.68*${easeInExpr})/2)*2)':h='max(16,trunc(ih*(1-0.48*${easeInExpr})/2)*2)':x='(iw-ow)/2':y='(ih-oh)/2'[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'vortex': {
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]scale=w='max(16,trunc(${outW}*max(0.16,1-0.84*${easeInExpr})/2)*2)':h='max(16,trunc(${outH}*max(0.16,1-0.84*${easeInExpr})/2)*2)':eval=frame,rotate='if(gt(t,${outSt}),${(5.58 * dir).toFixed(2)}*${easeInExpr},0)':fillcolor=black,gblur=sigma=5:enable='gt(t,${(outSt + dOut * 0.45).toFixed(2)})'[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'wiper': {
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]rotate='if(gt(t,${outSt}),${(0.73 * dir).toFixed(2)}*${easeInExpr},0)':fillcolor=black,crop=w='max(8,trunc(iw*max(0.12,1-0.88*${easeInExpr})/2)*2)':h=ih:x='iw-ow':y=0[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='W-w':y=0:shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'rock': {
+                  const outP = nextPad('out');
+                  const sw = makeEven(Math.round(outW * 1.14));
+                  const sh = makeEven(Math.round(outH * 1.14));
+                  const freq = ((3 * Math.PI) / dOut).toFixed(2);
+                  graphLines.push(
+                    `[${pad}]scale=${sw}:${sh},rotate='if(gt(t,${outSt}),sin((t-${outSt})*${freq})*${pExpr}*0.24+(${(0.35 * dir).toFixed(2)})*${easeInExpr},0)':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'shake': {
+                  const bgP = nextPad('outbg');
+                  const outP = nextPad('out');
+                  const freq = ((9 * Math.PI) / dOut).toFixed(2);
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${bgP}][${pad}]overlay=x='if(gt(t,${outSt}),cos((t-${outSt})*${freq})*${Math.round(outW * 0.025)}*${pExpr},0)':y='if(gt(t,${outSt}),${dir}*${Math.round(outH * 0.38)}*${easeInExpr}+sin((t-${outSt})*${freq})*${Math.round(outH * 0.055)}*${pExpr},0)':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'swing': {
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  const freq = ((2.5 * Math.PI) / dOut).toFixed(2);
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]rotate='if(gt(t,${outSt}),${(0.42 * dir).toFixed(2)}*${easeInExpr}+sin((t-${outSt})*${freq})*0.17*${pExpr},0)':fillcolor=black[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='if(gt(t,${outSt}),${dir}*${Math.round(outW * 0.55)}*${easeInExpr},0)':y=0:shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'roll': {
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]scale=w='max(16,trunc(${outW}*max(0.5,1-0.35*${easeInExpr})/2)*2)':h='max(16,trunc(${outH}*max(0.5,1-0.35*${easeInExpr})/2)*2)':eval=frame,rotate='if(gt(t,${outSt}),${(2.96 * dir).toFixed(2)}*${easeInExpr},0)':fillcolor=black[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2+if(gt(t,${outSt}),${dir}*${Math.round(outW * 0.7)}*${easeInExpr},0)':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'spin': {
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]scale=w='max(16,trunc(${outW}*max(0.35,1-0.6*${easeInExpr})/2)*2)':h='max(16,trunc(${outH}*max(0.35,1-0.6*${easeInExpr})/2)*2)':eval=frame,rotate='if(gt(t,${outSt}),${(3.84 * dir).toFixed(2)}*${easeInExpr},0)':fillcolor=black[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'rotate_3d': {
+                  // Approximation: 3D rotateY out via horizontal scale foreshortening + tilt
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]scale=w='max(16,trunc(${outW}*max(0.12,cos(${easeInExpr}*1.45))/2)*2)':h='max(16,trunc(${outH}*max(0.65,1-0.25*${easeInExpr})/2)*2)':eval=frame,rotate='if(gt(t,${outSt}),-0.14*${pExpr},0)':fillcolor=black[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                case 'skew': {
+                  // Approximation: CSS skewX out via tilt rotate + directional slide on black bg
+                  const bgP = nextPad('outbg');
+                  const fgP = nextPad('outfg');
+                  const outP = nextPad('out');
+                  graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+                  graphLines.push(
+                    `[${pad}]rotate='if(gt(t,${outSt}),${(0.35 * dir).toFixed(2)}*${easeInExpr},0)':fillcolor=black[${fgP}]`
+                  );
+                  graphLines.push(
+                    `[${bgP}][${fgP}]overlay=x='if(gt(t,${outSt}),${dir}*${Math.round(outW * 0.55)}*${easeInExpr},0)':y=0:shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+                  );
+                  pad = outP;
+                  break;
+                }
+                default:
+                  break;
+              }
+            }
           }
         }
 
@@ -2118,83 +3705,17 @@ async function runLocalFfmpegToolInternal(
           curPad = 'vframed';
         }
 
-        // Real Neon Bloom Glow screen-blend pass
-        if (visualFx === 'neon_glow') {
-          const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
-          lines.push(`[${curPad}]split=2[ngbase][ngsrc]`);
-          lines.push(
-            `[ngsrc]gblur=sigma=${(4 + 8 * k).toFixed(1)},eq=brightness=${(0.1 * k).toFixed(2)}:saturation=${(1.35 + 0.45 * k).toFixed(2)}[ngbloom]`
+        // Legacy global Visual FX post-frame passes (skipped when timeline fxClips are active)
+        if (!hasTimelineFxClips && visualFx && visualFx !== 'none') {
+          curPad = appendVisualFxPostPasses(
+            lines,
+            curPad,
+            visualFx,
+            visualFxIntensity,
+            'vfx_',
+            undefined,
+            {outW, outH}
           );
-          lines.push(
-            `[ngbase][ngbloom]blend=all_mode=screen:all_opacity=${(0.32 + 0.36 * k).toFixed(2)}[vneon]`
-          );
-          curPad = 'vneon';
-        }
-
-        // Invert (negative) blend — intensity is the blend opacity so the
-        // slider matches the CSS invert(k) preview proportionally.
-        if (visualFx === 'invert') {
-          const k = Math.max(0.1, Math.min(1, visualFxIntensity / 100));
-          lines.push(`[${curPad}]split=2[ivbase][ivsrc]`);
-          lines.push(`[ivsrc]negate[ivneg]`);
-          lines.push(
-            `[ivbase][ivneg]blend=all_mode=normal:all_opacity=${k.toFixed(2)}[vinv]`
-          );
-          curPad = 'vinv';
-        }
-
-        // Sparkle bloom — desaturated soft highlight bloom screened over the
-        // frame (white/gold sparkle, unlike the saturated neon bloom above).
-        if (visualFx === 'sparkle') {
-          const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
-          lines.push(`[${curPad}]split=2[spbase][spsrc]`);
-          lines.push(
-            `[spsrc]gblur=sigma=${(2 + 4 * k).toFixed(1)},eq=brightness=${(0.22 * k).toFixed(2)}:saturation=${Math.max(0.25, 1 - 0.6 * k).toFixed(2)}:contrast=${(1 + 0.15 * k).toFixed(2)}[spbloom]`
-          );
-          lines.push(
-            `[spbase][spbloom]blend=all_mode=screen:all_opacity=${(0.22 + 0.38 * k).toFixed(2)}[vspark]`
-          );
-          curPad = 'vspark';
-        }
-
-        // Rain — animated noise grain screened over the frame (streaky
-        // downpour approximation; preview uses the CSS rain overlay).
-        if (visualFx === 'rain') {
-          const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
-          lines.push(`[${curPad}]split=2[rnbase][rnsrc]`);
-          lines.push(
-            `[rnsrc]noise=alls=${Math.round(20 + 28 * k)}:allf=t+u,eq=brightness=${(0.14 * k).toFixed(2)}:saturation=0.55,gblur=sigma=0.6[rnrain]`
-          );
-          lines.push(
-            `[rnbase][rnrain]blend=all_mode=screen:all_opacity=${(0.16 + 0.2 * k).toFixed(2)}[vrain]`
-          );
-          curPad = 'vrain';
-        }
-
-        // Snow — thresholded white noise specks screened over the frame.
-        if (visualFx === 'snow') {
-          const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
-          lines.push(`[${curPad}]split=2[snbase][snsrc]`);
-          lines.push(
-            `[snsrc]noise=alls=100:allf=t,lutrgb=r='if(gt(val,185),255,0)':g='if(gt(val,185),255,0)':b='if(gt(val,185),255,0)',gblur=sigma=0.8[snsnow]`
-          );
-          lines.push(
-            `[snbase][snsnow]blend=all_mode=screen:all_opacity=${(0.3 + 0.4 * k).toFixed(2)}[vsnow]`
-          );
-          curPad = 'vsnow';
-        }
-
-        // Bokeh — large soft highlight bloom (big sigma) over the frame.
-        if (visualFx === 'bokeh') {
-          const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
-          lines.push(`[${curPad}]split=2[bkbase][bksrc]`);
-          lines.push(
-            `[bksrc]gblur=sigma=${(8 + 10 * k).toFixed(1)},eq=brightness=${(0.28 * k).toFixed(2)}:contrast=${(1 + 0.25 * k).toFixed(2)}:saturation=${(1 + 0.2 * k).toFixed(2)}[bkbloom]`
-          );
-          lines.push(
-            `[bkbase][bkbloom]blend=all_mode=screen:all_opacity=${(0.25 + 0.35 * k).toFixed(2)}[vbokeh]`
-          );
-          curPad = 'vbokeh';
         }
 
         // Animated Keyframe Zoom (Ken Burns / Pulse)
@@ -2204,16 +3725,6 @@ async function runLocalFfmpegToolInternal(
             `[${curPad}]scale=w='trunc(${outW}*(${zoomExpr})/2)*2':h='trunc(${outH}*(${zoomExpr})/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[vkfzoom]`
           );
           curPad = 'vkfzoom';
-        }
-
-        // Mirror / Split symmetry Visual FX
-        if (visualFx === 'mirror') {
-          const halfW = makeEven(Math.max(2, Math.floor(outW / 2)));
-          lines.push(`[${curPad}]split=2[ml][mr]`);
-          lines.push(`[ml]crop=${halfW}:${outH}:0:0[mlc]`);
-          lines.push(`[mr]crop=${halfW}:${outH}:0:0,hflip[mrc]`);
-          lines.push(`[mlc][mrc]hstack=inputs=2,scale=${outW}:${outH}[vmir]`);
-          curPad = 'vmir';
         }
 
         // Keyframe rotation & opacity on clip
@@ -2707,6 +4218,41 @@ async function runLocalFfmpegToolInternal(
           snapCropSteps.push('setsar=1');
           snapChains.push(`[${curPad}]${snapCropSteps.join(',')}[sbase]`);
           curPad = 'sbase';
+        }
+
+        if (hasTimelineFxClips) {
+          const activeSnapFx = parsedFxClips.filter(
+            (fx) =>
+              timelinePlayheadSec >= fx.timelineStart - 0.05 &&
+              timelinePlayheadSec <= fx.timelineStart + fx.durationSec + 0.05
+          );
+          activeSnapFx.forEach((fx, fxIdx) => {
+            const preFx = buildVisualFxPreFilters(fx.effectId, fx.intensity);
+            if (preFx.length > 0) {
+              const pPad = `sfxpre_${fxIdx}`;
+              snapChains.push(`[${curPad}]${preFx.join(',')}[${pPad}]`);
+              curPad = pPad;
+            }
+            curPad = appendVisualFxPostPasses(
+              snapChains,
+              curPad,
+              fx.effectId,
+              fx.intensity,
+              `sfxp${fxIdx}_`,
+              undefined,
+              {outW: snapW, outH: snapH}
+            );
+          });
+        } else if (visualFx && visualFx !== 'none') {
+          curPad = appendVisualFxPostPasses(
+            snapChains,
+            curPad,
+            visualFx,
+            visualFxIntensity,
+            'svfx_',
+            undefined,
+            {outW: snapW, outH: snapH}
+          );
         }
 
         const snapInputs: string[] = [];
@@ -4311,74 +5857,16 @@ async function runLocalFfmpegToolInternal(
                 ovCurPad = `${pfx}framed`;
               }
 
-              if (visualFx === 'neon_glow') {
-                const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
-                pipChains.push(`[${ovCurPad}]split=2[${pfx}ngbase][${pfx}ngsrc]`);
-                pipChains.push(
-                  `[${pfx}ngsrc]gblur=sigma=${(4 + 8 * k).toFixed(1)},eq=brightness=${(0.1 * k).toFixed(2)}:saturation=${(1.35 + 0.45 * k).toFixed(2)}[${pfx}ngbloom]`
+              if (!hasTimelineFxClips && visualFx && visualFx !== 'none') {
+                ovCurPad = appendVisualFxPostPasses(
+                  pipChains,
+                  ovCurPad,
+                  visualFx,
+                  visualFxIntensity,
+                  `${pfx}vfx_`,
+                  undefined,
+                  {outW, outH}
                 );
-                pipChains.push(
-                  `[${pfx}ngbase][${pfx}ngbloom]blend=all_mode=screen:all_opacity=${(0.32 + 0.36 * k).toFixed(2)}[${pfx}neon]`
-                );
-                ovCurPad = `${pfx}neon`;
-              }
-
-              if (visualFx === 'invert') {
-                const k = Math.max(0.1, Math.min(1, visualFxIntensity / 100));
-                pipChains.push(`[${ovCurPad}]split=2[${pfx}ivbase][${pfx}ivsrc]`);
-                pipChains.push(`[${pfx}ivsrc]negate[${pfx}ivneg]`);
-                pipChains.push(
-                  `[${pfx}ivbase][${pfx}ivneg]blend=all_mode=normal:all_opacity=${k.toFixed(2)}[${pfx}inv]`
-                );
-                ovCurPad = `${pfx}inv`;
-              }
-
-              if (visualFx === 'sparkle') {
-                const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
-                pipChains.push(`[${ovCurPad}]split=2[${pfx}spbase][${pfx}spsrc]`);
-                pipChains.push(
-                  `[${pfx}spsrc]gblur=sigma=${(2 + 4 * k).toFixed(1)},eq=brightness=${(0.22 * k).toFixed(2)}:saturation=${Math.max(0.25, 1 - 0.6 * k).toFixed(2)}:contrast=${(1 + 0.15 * k).toFixed(2)}[${pfx}spbloom]`
-                );
-                pipChains.push(
-                  `[${pfx}spbase][${pfx}spbloom]blend=all_mode=screen:all_opacity=${(0.22 + 0.38 * k).toFixed(2)}[${pfx}spark]`
-                );
-                ovCurPad = `${pfx}spark`;
-              }
-
-              if (visualFx === 'rain') {
-                const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
-                pipChains.push(`[${ovCurPad}]split=2[${pfx}rnbase][${pfx}rnsrc]`);
-                pipChains.push(
-                  `[${pfx}rnsrc]noise=alls=${Math.round(20 + 28 * k)}:allf=t+u,eq=brightness=${(0.14 * k).toFixed(2)}:saturation=0.55,gblur=sigma=0.6[${pfx}rnrain]`
-                );
-                pipChains.push(
-                  `[${pfx}rnbase][${pfx}rnrain]blend=all_mode=screen:all_opacity=${(0.16 + 0.2 * k).toFixed(2)}[${pfx}rain]`
-                );
-                ovCurPad = `${pfx}rain`;
-              }
-
-              if (visualFx === 'snow') {
-                const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
-                pipChains.push(`[${ovCurPad}]split=2[${pfx}snbase][${pfx}snsrc]`);
-                pipChains.push(
-                  `[${pfx}snsrc]noise=alls=100:allf=t,lutrgb=r='if(gt(val,185),255,0)':g='if(gt(val,185),255,0)':b='if(gt(val,185),255,0)',gblur=sigma=0.8[${pfx}snsnow]`
-                );
-                pipChains.push(
-                  `[${pfx}snbase][${pfx}snsnow]blend=all_mode=screen:all_opacity=${(0.3 + 0.4 * k).toFixed(2)}[${pfx}snow]`
-                );
-                ovCurPad = `${pfx}snow`;
-              }
-
-              if (visualFx === 'bokeh') {
-                const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
-                pipChains.push(`[${ovCurPad}]split=2[${pfx}bkbase][${pfx}bksrc]`);
-                pipChains.push(
-                  `[${pfx}bksrc]gblur=sigma=${(8 + 10 * k).toFixed(1)},eq=brightness=${(0.28 * k).toFixed(2)}:contrast=${(1 + 0.25 * k).toFixed(2)}:saturation=${(1 + 0.2 * k).toFixed(2)}[${pfx}bkbloom]`
-                );
-                pipChains.push(
-                  `[${pfx}bkbase][${pfx}bkbloom]blend=all_mode=screen:all_opacity=${(0.25 + 0.35 * k).toFixed(2)}[${pfx}bokeh]`
-                );
-                ovCurPad = `${pfx}bokeh`;
               }
 
               const ovTimeVar = buildSourceToTimelineExpr(
@@ -4394,15 +5882,6 @@ async function runLocalFfmpegToolInternal(
                   `[${ovCurPad}]scale=w='trunc(${outW}*(${zoomExpr})/2)*2':h='trunc(${outH}*(${zoomExpr})/2)*2':eval=frame,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${pfx}kfzoom]`
                 );
                 ovCurPad = `${pfx}kfzoom`;
-              }
-
-              if (visualFx === 'mirror') {
-                const halfW = makeEven(Math.max(2, Math.floor(outW / 2)));
-                pipChains.push(`[${ovCurPad}]split=2[${pfx}ml][${pfx}mr]`);
-                pipChains.push(`[${pfx}ml]crop=${halfW}:${outH}:0:0[${pfx}mlc]`);
-                pipChains.push(`[${pfx}mr]crop=${halfW}:${outH}:0:0,hflip[${pfx}mrc]`);
-                pipChains.push(`[${pfx}mlc][${pfx}mrc]hstack=inputs=2,scale=${outW}:${outH}[${pfx}mir]`);
-                ovCurPad = `${pfx}mir`;
               }
 
               if (ovKfs.some((k) => Math.abs(k.rotation) > 0.5)) {
@@ -4633,6 +6112,84 @@ async function runLocalFfmpegToolInternal(
           }
         }
 
+        // Timeline FX Track Composite Pass (P2: stacked FxClips with exact timeline windows)
+        if (hasTimelineFxClips) {
+          onProgress(0.81, outFile);
+          const fxChains: string[] = [];
+          let curFxPad = '0:v';
+
+          parsedFxClips.forEach((fxClip, fxIdx) => {
+            const adjStart = mapTimelineSecToExportSec(fxClip.timelineStart);
+            const adjEnd = Math.max(
+              adjStart + 0.05,
+              mapTimelineSecToExportSec(fxClip.timelineStart + fxClip.durationSec)
+            );
+            const enableExpr = `between(t,${adjStart.toFixed(3)},${adjEnd.toFixed(3)})`;
+            const preFilters = buildVisualFxPreFilters(
+              fxClip.effectId,
+              fxClip.intensity,
+              enableExpr
+            );
+            if (preFilters.length > 0) {
+              const nextPad = `fxc_pre_${fxIdx}`;
+              fxChains.push(`[${curFxPad}]${preFilters.join(',')}[${nextPad}]`);
+              curFxPad = nextPad;
+            }
+            curFxPad = appendVisualFxPostPasses(
+              fxChains,
+              curFxPad,
+              fxClip.effectId,
+              fxClip.intensity,
+              `fxc${fxIdx}_`,
+              enableExpr,
+              {outW, outH}
+            );
+          });
+
+          if (fxChains.length > 0) {
+            const fxOut = `nle_fx_${outFile}`;
+            tempFilesToClean.push(fxOut);
+            const fxCodecArgs = isGif
+              ? ['-an']
+              : outFmt === 'webm'
+                ? ['-c:v', 'libvpx', '-b:v', '1.8M', ...(renderedHasAudio ? ['-c:a', 'copy'] : ['-an'])]
+                : [
+                    '-pix_fmt',
+                    'yuv420p',
+                    '-c:v',
+                    'libx264',
+                    '-preset',
+                    'ultrafast',
+                    '-crf',
+                    crf,
+                    ...(renderedHasAudio ? ['-c:a', 'copy'] : ['-an']),
+                  ];
+            const rcFx = await execFfmpegWithWatchdog(ffmpeg, [
+              '-i',
+              currentFile,
+              '-filter_complex',
+              fxChains.join(';'),
+              '-map',
+              `[${curFxPad}]`,
+              ...(!isGif && renderedHasAudio ? ['-map', '0:a:0?'] : []),
+              ...fxCodecArgs,
+              ...faststartArgs,
+              '-y',
+              fxOut,
+            ]);
+            if (signal?.aborted) throw new Error('Cancelled');
+            if (rcFx !== 0) {
+              throw new Error(
+                describeFfmpegFailure(
+                  studioLogTail,
+                  'Efekt kanalı dışa aktarma sırasında işlenemedi.'
+                )
+              );
+            }
+            await advanceCurrentFile(fxOut);
+          }
+        }
+
         // Unified Mask + Animated Timed Captions/Text + Watermark Burn-in Pass (eliminates redundant H.264 re-encodes)
         if (hasMaskPng || timedTextOverlays.length > 0 || hasWatermarkPng) {
           onProgress(0.84, outFile);
@@ -4663,13 +6220,19 @@ async function runLocalFfmpegToolInternal(
 
             batch.forEach((item, idxInBatch) => {
               const adjStart = mapTimelineSecToExportSec(item.startSec);
-              const adjEnd = Math.max(adjStart + 0.08, mapTimelineSecToExportSec(item.endSec));
-              const itemDur = Math.max(0.08, adjEnd - adjStart);
+              // Preserve tight stepped PNG windows (min 16ms) so stepped P5 text frames never overlap
+              const adjEnd = Math.max(adjStart + 0.016, mapTimelineSecToExportSec(item.endSec));
+              const itemDur = Math.max(0.016, adjEnd - adjStart);
               const scaledPad = `vt${idxInBatch}`;
               const outPadLabel = `vto${idxInBatch}`;
               const anim = item.animation || 'none';
+              const loopAnim = item.loopAnimation || 'none';
+              const spd = item.loopSpeed ?? 1;
+              const stStr = adjStart.toFixed(3);
+              const endStr = adjEnd.toFixed(3);
+              const localT = `(t-${stStr})`;
 
-              if (anim === 'fade' && itemDur >= 0.25) {
+              if (anim === 'fade' && itemDur >= 0.25 && loopAnim === 'none') {
                 const fadeInD = Math.min(0.45, Math.max(0.14, itemDur * 0.3));
                 const fadeOutD = Math.min(0.28, Math.max(0.1, itemDur * 0.2));
                 const fadeOutSt = Math.max(fadeInD, itemDur - fadeOutD);
@@ -4685,25 +6248,69 @@ async function runLocalFfmpegToolInternal(
                 );
                 const inIdx = nextInputIdx++;
                 ovChains.push(
-                  `[${inIdx}:v]scale=${outW}:${outH},format=rgba,fade=t=in:st=0:d=${fadeInD.toFixed(3)}:alpha=1,fade=t=out:st=${fadeOutSt.toFixed(3)}:d=${fadeOutD.toFixed(3)}:alpha=1,setpts=PTS+${adjStart.toFixed(3)}/TB[${scaledPad}]`
+                  `[${inIdx}:v]scale=${outW}:${outH},format=rgba,fade=t=in:st=0:d=${fadeInD.toFixed(3)}:alpha=1,fade=t=out:st=${fadeOutSt.toFixed(3)}:d=${fadeOutD.toFixed(3)}:alpha=1,setpts=PTS+${stStr}/TB[${scaledPad}]`
                 );
                 ovChains.push(
-                  `[${curVidPad}][${scaledPad}]overlay=0:0:enable='between(t,${adjStart.toFixed(3)},${adjEnd.toFixed(3)})':eof_action=pass[${outPadLabel}]`
+                  `[${curVidPad}][${scaledPad}]overlay=0:0:enable='between(t,${stStr},${endStr})':eof_action=pass[${outPadLabel}]`
                 );
               } else {
                 ovInputs.push('-i', item.vfsName);
                 const inIdx = nextInputIdx++;
                 ovChains.push(`[${inIdx}:v]scale=${outW}:${outH},format=rgba[${scaledPad}]`);
-                let yExpr = '0';
+                const xTerms: string[] = [];
+                const yTerms: string[] = [];
+                let enableExpr = `between(t,${stStr},${endStr})`;
+
+                // Entry motion expressions (when not pre-baked as stepped PNG frames)
                 if (anim === 'slide_up') {
                   const slidePx = Math.max(12, Math.round(outH * 0.032));
-                  yExpr = `'if(lt(t-${adjStart.toFixed(3)},0.38),round(${slidePx}*pow(1-(t-${adjStart.toFixed(3)})/0.38,3)),0)'`;
-                } else if (anim === 'pop') {
+                  yTerms.push(`if(lt(${localT},0.38),round(${slidePx}*pow(1-${localT}/0.38,3)),0)`);
+                } else if (anim === 'slide_down') {
+                  const slidePx = Math.max(12, Math.round(outH * 0.032));
+                  yTerms.push(`if(lt(${localT},0.38),round(-${slidePx}*pow(1-${localT}/0.38,3)),0)`);
+                } else if (anim === 'slide_left') {
+                  const slidePx = Math.max(16, Math.round(outW * 0.05));
+                  xTerms.push(`if(lt(${localT},0.38),round(${slidePx}*pow(1-${localT}/0.38,3)),0)`);
+                } else if (anim === 'slide_right') {
+                  const slidePx = Math.max(16, Math.round(outW * 0.05));
+                  xTerms.push(`if(lt(${localT},0.38),round(-${slidePx}*pow(1-${localT}/0.38,3)),0)`);
+                } else if (anim === 'pop' || anim === 'bounce') {
                   const popPx = Math.max(8, Math.round(outH * 0.018));
-                  yExpr = `'if(lt(t-${adjStart.toFixed(3)},0.28),round(-${popPx}*sin(((t-${adjStart.toFixed(3)})/0.28)*PI)),0)'`;
+                  yTerms.push(`if(lt(${localT},0.28),round(-${popPx}*sin((${localT}/0.28)*PI)),0)`);
                 }
+
+                // Loop motion expressions (pulse / blink / float / shake / wave)
+                const effectiveLoop =
+                  loopAnim !== 'none'
+                    ? loopAnim
+                    : ['pulse', 'blink', 'float', 'shake', 'wave'].includes(anim)
+                      ? anim
+                      : 'none';
+                if (effectiveLoop === 'float' || effectiveLoop === 'loop_float') {
+                  const ampY = Math.max(4, Math.round(outH * 0.012));
+                  yTerms.push(`round(sin(${localT}*${(3.2 * spd).toFixed(2)})*${ampY})`);
+                } else if (effectiveLoop === 'shake' || effectiveLoop === 'loop_shake') {
+                  const ampX = Math.max(3, Math.round(outW * 0.008));
+                  const ampY = Math.max(2, Math.round(outH * 0.006));
+                  xTerms.push(`round(sin(${localT}*${(28 * spd).toFixed(2)})*${ampX})`);
+                  yTerms.push(`round(cos(${localT}*${(23 * spd).toFixed(2)})*${ampY})`);
+                } else if (effectiveLoop === 'wave' || effectiveLoop === 'loop_wave') {
+                  const ampY = Math.max(5, Math.round(outH * 0.014));
+                  const ampX = Math.max(3, Math.round(outW * 0.006));
+                  xTerms.push(`round(cos(${localT}*${(2.8 * spd).toFixed(2)})*${ampX})`);
+                  yTerms.push(`round(sin(${localT}*${(5.2 * spd).toFixed(2)})*${ampY})`);
+                } else if (effectiveLoop === 'pulse' || effectiveLoop === 'loop_pulse') {
+                  // Subtle vertical beat pop when not pre-baked as stepped PNG frames
+                  const ampY = Math.max(3, Math.round(outH * 0.008));
+                  yTerms.push(`round(-abs(sin(${localT}*${(4.2 * spd).toFixed(2)}))*${ampY})`);
+                } else if (effectiveLoop === 'blink' || effectiveLoop === 'loop_blink') {
+                  enableExpr = `between(t,${stStr},${endStr})*gt(sin(${localT}*${(7.5 * spd).toFixed(2)}),-0.25)`;
+                }
+
+                const xExpr = xTerms.length > 0 ? `'${xTerms.join('+')}'` : '0';
+                const yExpr = yTerms.length > 0 ? `'${yTerms.join('+')}'` : '0';
                 ovChains.push(
-                  `[${curVidPad}][${scaledPad}]overlay=x=0:y=${yExpr}:enable='between(t,${adjStart.toFixed(3)},${adjEnd.toFixed(3)})'[${outPadLabel}]`
+                  `[${curVidPad}][${scaledPad}]overlay=x=${xExpr}:y=${yExpr}:enable='${enableExpr}'[${outPadLabel}]`
                 );
               }
               curVidPad = outPadLabel;

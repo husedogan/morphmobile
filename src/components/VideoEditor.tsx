@@ -92,12 +92,17 @@ import {
   clipTimelineDuration,
   clipTimelineEnd,
   computeAttachedAudioRowMap,
+  TimelineFxClip,
+  VideoVisualFxPreset,
+  addFxClipToTimeline,
   computeTotalTimelineDuration,
   createAppendedVideoClip,
   createInitialNleProject,
   deleteClipKeepGap,
   deleteClipRipple,
+  deleteFxClipFromTimeline,
   duplicateAudioClip,
+  duplicateFxClipOnTimeline,
   duplicateTextClip,
   duplicateVideoClip,
   estimateOutputFileSizeBytes,
@@ -116,7 +121,9 @@ import {
   insertFreezeFrameAtPlayhead,
   isClipPipOverlay,
   loadSavedNleProjects,
+  migrateLegacyVisualFxToClips,
   moveAudioClipOnTimeline,
+  moveFxClipOnTimeline,
   moveTextClipOnTimeline,
   mapTimelineAfterRemovals,
   moveVideoClip2D,
@@ -124,6 +131,7 @@ import {
   relabelTrackClips,
   reorderClipByStep,
   sampleClipSpeedAtProgress,
+  shiftFxClipsAfterRemovals,
   sourceOffsetToTimelineOffset,
   timelineOffsetToSourceOffset,
   resolveOutputDimensions,
@@ -136,8 +144,10 @@ import {
   timelineToSourceTime,
   toggleClipTrackLayer,
   trimAudioClipHandle,
+  trimFxClipHandle,
   trimTextClipHandle,
   trimVideoClipHandle,
+  updateFxClipProps,
 } from '../engine/videoTimelineEngine';
 import {
   PRIMARY_MEDIA_ID,
@@ -179,10 +189,15 @@ import {
   saveActiveNleDraft,
 } from '../engine/sessionDraftDb';
 import {
-  buildVisualFxCssFilter,
+  VISUAL_FX_PRESETS,
+  evaluateActiveFxStack,
   evaluateClipAnimation,
   evaluateClipTransition,
 } from '../engine/previewEngine';
+import {
+  EvaluatedTextAnimStyle,
+  evaluateTextAnimation,
+} from '../engine/textAnimationEngine';
 import {
   clearProxyCache,
   evaluateProxyRecommendation,
@@ -220,6 +235,13 @@ import {
   TimelineDragMode,
 } from './VideoEditor/MultiTrackTimeline';
 import {StudioDock} from './VideoEditor/StudioDock';
+import {
+  STUDIO_BOTTOM_TOOLS,
+  StudioBottomBar,
+  StudioBottomSheet,
+  StudioBottomToolId,
+} from './VideoEditor/StudioBottomBar';
+import {FxClipSettingsSheet} from './VideoEditor/FxClipSettingsSheet';
 import {ArmadilloReelDock} from './VideoEditor/ArmadilloReelDock';
 import {WatermarkPanel} from './VideoEditor/WatermarkPanel';
 import {
@@ -815,9 +837,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [playhead, setPlayhead] = useState(0);
   const playheadRef = useRef(0);
   playheadRef.current = playhead;
+  const animStageRef = useRef<HTMLDivElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeTab, setActiveTab] = useState<VideoEditorTab>(initialTab);
   const [fxPanelSection, setFxPanelSection] = useState<FxPanelSection>('animation');
+  const [activeBottomTool, setActiveBottomTool] = useState<StudioBottomToolId | null>(
+    initialTab === 'trim' ? null : 'edit'
+  );
+  const [selectedFxClipId, setSelectedFxClipId] = useState<string | null>(null);
+  const [replacingFxClipId, setReplacingFxClipId] = useState<string | null>(null);
   const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(initialTab !== 'trim');
   const [previewHeightVh, setPreviewHeightVh] = useState<number>(50);
   const [isResizingPreview, setIsResizingPreview] = useState<boolean>(false);
@@ -1189,9 +1217,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     [activeTab, isInspectorOpen, isPortraitMode]
   );
 
-  // Initialize NLE Project State
+  // Initialize NLE Project State (with automatic legacy visualFx -> fxClips migration)
   const [project, setProject] = useState<NleProjectState>(() =>
-    initialImportedProject ?? createInitialNleProject(file.name, 10, 30, lang === 'tr')
+    migrateLegacyVisualFxToClips(
+      initialImportedProject ?? createInitialNleProject(file.name, 10, 30, lang === 'tr')
+    )
   );
   const [historyState, setHistoryState] = useState<{
     entries: NleProjectState[];
@@ -2264,6 +2294,101 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     };
   }, [isPlaying, isSpecialClockActive, activeTimelineClip]);
 
+  // P0: Imperative 60fps clip animation driver — writes transform/opacity/filter/clipPath directly
+  // to animStageRef.current.style during playback without triggering React setState per frame.
+  useEffect(() => {
+    const stageEl = animStageRef.current;
+    if (!stageEl) return;
+    if (!isPlaying || compareOriginal) {
+      stageEl.style.opacity = '';
+      stageEl.style.filter = '';
+      stageEl.style.clipPath = '';
+      return;
+    }
+
+    let rafId = 0;
+    const driveAnimFrame = () => {
+      const el = animStageRef.current;
+      if (!el) return;
+      const v = videoRef.current;
+      let liveTimelineTime = playheadRef.current;
+      const clip = activeTimelineClip;
+      if (
+        !isSpecialClockActiveRef.current &&
+        v &&
+        clip &&
+        !clip.isFreezeFrame &&
+        !clip.reversed &&
+        !v.seeking
+      ) {
+        const srcOffset = Math.max(0, v.currentTime - clip.sourceStart);
+        liveTimelineTime = clip.timelineStart + sourceOffsetToTimelineOffset(clip, srcOffset);
+      }
+
+      const anim = evaluateClipAnimation(clip, liveTimelineTime);
+      if (!anim.isActive) {
+        el.style.transform = 'translateZ(0)';
+        el.style.opacity = '';
+        el.style.filter = '';
+        el.style.clipPath = '';
+      } else {
+        const tParts: string[] = [];
+        if (Math.abs(anim.extraRotateXDeg) > 0.05 || Math.abs(anim.extraRotateYDeg) > 0.05) {
+          tParts.push('perspective(800px)');
+          if (Math.abs(anim.extraRotateXDeg) > 0.05) {
+            tParts.push(`rotateX(${anim.extraRotateXDeg.toFixed(1)}deg)`);
+          }
+          if (Math.abs(anim.extraRotateYDeg) > 0.05) {
+            tParts.push(`rotateY(${anim.extraRotateYDeg.toFixed(1)}deg)`);
+          }
+        }
+        if (
+          Math.abs(anim.extraTranslateXPct) > 0.05 ||
+          Math.abs(anim.extraTranslateYPct) > 0.05
+        ) {
+          tParts.push(
+            `translate(${anim.extraTranslateXPct.toFixed(2)}%, ${anim.extraTranslateYPct.toFixed(2)}%)`
+          );
+        }
+        if (Math.abs(anim.extraRotateDeg) > 0.05) {
+          tParts.push(`rotate(${anim.extraRotateDeg.toFixed(1)}deg)`);
+        }
+        if (Math.abs(anim.extraSkewXDeg) > 0.05) {
+          tParts.push(`skewX(${anim.extraSkewXDeg.toFixed(1)}deg)`);
+        }
+        const sx = anim.extraScale * anim.extraScaleX;
+        const sy = anim.extraScale * anim.extraScaleY;
+        if (Math.abs(sx - 1) > 0.002 || Math.abs(sy - 1) > 0.002) {
+          tParts.push(`scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`);
+        }
+        tParts.push('translateZ(0)');
+        el.style.transform = tParts.join(' ');
+        el.style.opacity = String(Math.max(0, Math.min(1, anim.opacityMultiplier)).toFixed(3));
+        const fParts: string[] = [];
+        if (anim.extraBlurPx > 0.15) fParts.push(`blur(${anim.extraBlurPx.toFixed(2)}px)`);
+        if (Math.abs(anim.extraBrightness - 1) > 0.02) {
+          fParts.push(`brightness(${anim.extraBrightness.toFixed(2)})`);
+        }
+        el.style.filter = fParts.length > 0 ? fParts.join(' ') : '';
+        el.style.clipPath = anim.clipPathInset
+          ? `inset(${anim.clipPathInset.top.toFixed(1)}% ${anim.clipPathInset.right.toFixed(1)}% ${anim.clipPathInset.bottom.toFixed(1)}% ${anim.clipPathInset.left.toFixed(1)}%)`
+          : '';
+      }
+      rafId = window.requestAnimationFrame(driveAnimFrame);
+    };
+
+    rafId = window.requestAnimationFrame(driveAnimFrame);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      const el = animStageRef.current;
+      if (el) {
+        el.style.opacity = '';
+        el.style.filter = '';
+        el.style.clipPath = '';
+      }
+    };
+  }, [isPlaying, compareOriginal, activeTimelineClip]);
+
   useEffect(() => {
     if (!isSpecialClockActive) return;
     const v = videoRef.current;
@@ -2273,6 +2398,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     let rafId = 0;
     let lastTs = performance.now();
     let lastSeekTs = 0;
+    let lastPlayheadStateSyncTs = 0;
 
     const tick = (now: number) => {
       const dt = Math.min(0.1, (now - lastTs) / 1000);
@@ -2304,6 +2430,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           }
           const targetPos = firstV1?.timelineStart ?? 0;
           playheadRef.current = targetPos;
+          lastPlayheadStateSyncTs = now;
           setPlayhead(targetPos);
           rafId = window.requestAnimationFrame(tick);
           return;
@@ -2320,7 +2447,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           }
         }
         playheadRef.current = next;
-        setPlayhead(next);
+        if (now - lastPlayheadStateSyncTs >= 55) {
+          lastPlayheadStateSyncTs = now;
+          setPlayhead(next);
+        }
         rafId = window.requestAnimationFrame(tick);
         return;
       }
@@ -2335,6 +2465,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           boomerangPhaseRef.current = 'backward';
           const targetPos = Math.max(0, totalTimelineDur - 0.01);
           playheadRef.current = targetPos;
+          lastPlayheadStateSyncTs = now;
           setPlayhead(targetPos);
           rafId = window.requestAnimationFrame(tick);
           return;
@@ -2356,6 +2487,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             }
           }
           playheadRef.current = firstClip.timelineStart;
+          lastPlayheadStateSyncTs = now;
           setPlayhead(firstClip.timelineStart);
           rafId = window.requestAnimationFrame(tick);
           return;
@@ -2377,6 +2509,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         }
         const resetPos = firstClip?.timelineStart ?? 0;
         playheadRef.current = resetPos;
+        lastPlayheadStateSyncTs = now;
         setPlayhead(resetPos);
         return;
       }
@@ -2440,7 +2573,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
 
       playheadRef.current = next;
-      setPlayhead(next);
+      if (now - lastPlayheadStateSyncTs >= 55) {
+        lastPlayheadStateSyncTs = now;
+        setPlayhead(next);
+      }
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);
@@ -5178,12 +5314,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         // overwrite their fresh edits with the restored draft.
         if (projectRef.current !== initialRefState) return;
         if (draft && draft.state && Array.isArray(draft.state.videoClips) && draft.state.videoClips.length > 0) {
+          const migratedDraft = migrateLegacyVisualFxToClips(draft.state);
           draftRestoredRef.current = true;
-          projectRef.current = draft.state;
-          setProject(draft.state);
-          setExtraTrackRows(draft.state.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
-          resetHistoryState(draft.state);
-          setSelectedClipId(draft.state.videoClips[0]?.id || 'clip-main-1');
+          projectRef.current = migratedDraft;
+          setProject(migratedDraft);
+          setExtraTrackRows(migratedDraft.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
+          resetHistoryState(migratedDraft);
+          setSelectedClipId(migratedDraft.videoClips[0]?.id || 'clip-main-1');
           setHasUnsavedChanges(true);
           notifyStatus(
             tr(
@@ -5288,14 +5425,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       ]);
       clearSecondaryMediaBlobs(keepIds);
     }
+    const migratedState = migrateLegacyVisualFxToClips(nextState);
     skipNextDraftRestoreRef.current = true;
-    setActiveDraftProjectKey(`proj:${nextState.projectId}`);
-    projectRef.current = nextState;
-    setProject(nextState);
-    setExtraTrackRows(nextState.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
-    resetHistoryState(nextState);
+    setActiveDraftProjectKey(`proj:${migratedState.projectId}`);
+    projectRef.current = migratedState;
+    setProject(migratedState);
+    setExtraTrackRows(migratedState.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
+    resetHistoryState(migratedState);
     setHasUnsavedChanges(false);
-    setSelectedClipId(nextState.videoClips[0]?.id || 'clip-main-1');
+    setSelectedClipId(migratedState.videoClips[0]?.id || 'clip-main-1');
+    setSelectedFxClipId(null);
     setShowProjectsModal(false);
     hasInitializedMetadataRef.current = true;
     if (typeof nextState.videoClips[0]?.timelineStart === 'number') {
@@ -5566,6 +5705,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           );
           return clampedStart !== a.timelineStart ? {...a, timelineStart: clampedStart} : a;
         }),
+        fxClips: shiftFxClipsAfterRemovals(prev.fxClips, result.removedTimelineRanges, prev.fps),
       }));
       if (result.clips[0]) {
         setSelectedClipId(result.clips[0].id);
@@ -6869,23 +7009,127 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     [activeTimelineClip, playhead]
   );
 
-  // Real-time CapCut Clip Animation Evaluator (In / Out / Combo)
-  const evaluatedClipAnim = useMemo(
-    () => evaluateClipAnimation(activeTimelineClip, playhead),
-    [activeTimelineClip, playhead]
+  // P2: Stackable FX Track CRUD Handlers
+  const handleAddFxClip = useCallback(
+    (effectId: VideoVisualFxPreset) => {
+      if (effectId === 'none') return;
+      const meta = VISUAL_FX_PRESETS.find((p) => p.id === effectId);
+      const label = meta ? (isTr ? meta.labelTr : meta.labelEn) : effectId.replace(/_/g, ' ');
+      const startSec = Math.max(0, playheadRef.current);
+      const remaining = Math.max(0.5, totalTimelineDur - startSec);
+      const durSec = Math.min(3, remaining);
+      let createdId: string | null = null;
+      commitProject((prev) => {
+        const res = addFxClipToTimeline(
+          prev.fxClips ?? [],
+          effectId,
+          label,
+          startSec,
+          durSec,
+          prev.fps,
+          prev.vfx.visualFxIntensity ?? 75
+        );
+        createdId = res.newClip.id;
+        return {...prev, fxClips: res.fxClips};
+      });
+      if (createdId) {
+        setSelectedFxClipId(createdId);
+      }
+      notifyStatus(
+        tr(
+          `"${label}" FX katmanına eklendi.`,
+          `"${label}" added to FX timeline lane.`
+        )
+      );
+    },
+    [commitProject, isTr, notifyStatus, totalTimelineDur, tr]
   );
 
-  // Live CSS Preview Filter String (Grading + Motion Blur + Visual FX + Transition/Animation Blur & Flash)
+  const handleMoveFxClip = useCallback(
+    (fxId: string, targetStartSec: number, targetRow?: number) => {
+      setProject((prev) => ({
+        ...prev,
+        updatedAt: Date.now(),
+        fxClips: moveFxClipOnTimeline(prev.fxClips ?? [], fxId, targetStartSec, prev.fps, targetRow),
+      }));
+      setHasUnsavedChanges(true);
+    },
+    []
+  );
+
+  const handleTrimFxClip = useCallback(
+    (fxId: string, side: 'left' | 'right', targetSec: number) => {
+      setProject((prev) => ({
+        ...prev,
+        updatedAt: Date.now(),
+        fxClips: trimFxClipHandle(
+          prev.fxClips ?? [],
+          fxId,
+          side,
+          targetSec,
+          Math.max(totalTimelineDur, canvasDuration),
+          prev.fps
+        ),
+      }));
+      setHasUnsavedChanges(true);
+    },
+    [canvasDuration, totalTimelineDur]
+  );
+
+  const handleUpdateFxClip = useCallback(
+    (fxId: string, patch: Partial<Omit<TimelineFxClip, 'id'>>) => {
+      commitProject((prev) => ({
+        ...prev,
+        fxClips: updateFxClipProps(prev.fxClips ?? [], fxId, patch),
+      }));
+    },
+    [commitProject]
+  );
+
+  const handleDeleteFxClip = useCallback(
+    (fxId: string) => {
+      commitProject((prev) => ({
+        ...prev,
+        fxClips: deleteFxClipFromTimeline(prev.fxClips ?? [], fxId),
+      }));
+      setSelectedFxClipId((cur) => (cur === fxId ? null : cur));
+      setReplacingFxClipId((cur) => (cur === fxId ? null : cur));
+    },
+    [commitProject]
+  );
+
+  const handleDuplicateFxClip = useCallback(
+    (fxId: string) => {
+      let dupId: string | null = null;
+      commitProject((prev) => {
+        const res = duplicateFxClipOnTimeline(prev.fxClips ?? [], fxId, prev.fps);
+        dupId = res.newId;
+        return {...prev, fxClips: res.fxClips};
+      });
+      if (dupId) setSelectedFxClipId(dupId);
+    },
+    [commitProject]
+  );
+
+  // Real-time CapCut Clip Animation Evaluator (paused/scrubbing only — while playing, 60fps rAF drives animStageRef imperatively)
+  const evaluatedClipAnim = useMemo(
+    () => (isPlaying ? evaluateClipAnimation(null, 0) : evaluateClipAnimation(activeTimelineClip, playhead)),
+    [isPlaying, activeTimelineClip, playhead]
+  );
+
+  // Live CSS Preview Filter String (Grading + Motion Blur + Stacked Visual FX + Transition/Animation Blur & Flash)
   const cssFilter = useMemo(() => {
     if (compareOriginal) return 'none';
     const parts: string[] = [];
     const base = buildCssFilterFromGrading(project.colorGrading, project.vfx.motionBlur);
     if (base && base !== 'none') parts.push(base);
-    const visualFxFilter = buildVisualFxCssFilter(
+    const fxStack = evaluateActiveFxStack(
+      project.fxClips,
+      playhead,
       project.vfx.visualFx,
       project.vfx.visualFxIntensity ?? 75
     );
-    if (visualFxFilter) parts.push(visualFxFilter);
+    if (fxStack.cssFilter) parts.push(fxStack.cssFilter);
     const totalExtraBlur = evaluatedTransition.extraBlurPx + evaluatedClipAnim.extraBlurPx;
     if (totalExtraBlur > 0.15) {
       parts.push(`blur(${totalExtraBlur.toFixed(2)}px)`);
@@ -6897,6 +7141,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   }, [
     project.colorGrading,
     project.vfx.motionBlur,
+    project.fxClips,
+    playhead,
     project.vfx.visualFx,
     project.vfx.visualFxIntensity,
     evaluatedTransition.extraBlurPx,
@@ -6948,15 +7194,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const parts: string[] = [];
     const base = buildCssFilterFromGrading(project.colorGrading, project.vfx.motionBlur);
     if (base && base !== 'none') parts.push(base);
-    const visualFxFilter = buildVisualFxCssFilter(
+    const fxStack = evaluateActiveFxStack(
+      project.fxClips,
+      playhead,
       project.vfx.visualFx,
       project.vfx.visualFxIntensity ?? 75
     );
-    if (visualFxFilter) parts.push(visualFxFilter);
+    if (fxStack.cssFilter) parts.push(fxStack.cssFilter);
     return parts.length > 0 ? parts.join(' ') : 'none';
   }, [
     project.colorGrading,
     project.vfx.motionBlur,
+    project.fxClips,
+    playhead,
     project.vfx.visualFx,
     project.vfx.visualFxIntensity,
     compareOriginal,
@@ -7014,9 +7264,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     [totalTimelineDur, project.exportSettings, targetDimensions]
   );
 
-  // Render a single timed Text/Caption Overlay Canvas PNG for FFmpeg burn-in
+  // Render a single timed Text/Caption Overlay Canvas PNG for FFmpeg burn-in (supports P5 EvaluatedTextAnimStyle)
   const renderSingleTextClipPng = useCallback(
-    (tItem: NleProjectState['textClips'][number], cw: number, ch: number): string => {
+    (
+      tItem: NleProjectState['textClips'][number],
+      cw: number,
+      ch: number,
+      animOverride?: EvaluatedTextAnimStyle
+    ): string => {
       const canvas = document.createElement('canvas');
       canvas.width = cw;
       canvas.height = ch;
@@ -7024,6 +7279,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       if (!ctx) return '';
 
       ctx.clearRect(0, 0, cw, ch);
+      const rawText = animOverride ? animOverride.visibleText : tItem.text;
+      if (!rawText || rawText.trim().length === 0) return '';
+      if (animOverride && animOverride.opacity <= 0.01) return '';
+
       const shortEdge = Math.min(cw, ch);
       const sizeFactor =
         tItem.fontSize === 'sm'
@@ -7034,15 +7293,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               ? 0.092
               : 0.054;
       const fontPx = Math.max(18, Math.round(shortEdge * sizeFactor));
-      // Resolve through the bundled-font registry so the burned-in captions use exactly the
-      // same face/weight as the preview (before this, the stored family name often resolved to
-      // the Android system font and the export silently disagreed with what the user saw).
       const captionFont = resolveCaptionFont(tItem.fontFamily);
       ctx.font = `${captionFont.weight} ${fontPx}px ${captionFont.id}`;
       if (captionFont.tracking) {
         ctx.letterSpacing = `${(captionFont.tracking * fontPx).toFixed(2)}px`;
       }
-      const displayText = captionFont.uppercase ? tItem.text.toUpperCase() : tItem.text;
+      const displayText = captionFont.uppercase ? rawText.toUpperCase() : rawText;
       ctx.textAlign = tItem.align;
       ctx.textBaseline = 'middle';
 
@@ -7098,6 +7354,27 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             ? cw * 0.9
             : cw * 0.5;
 
+      ctx.save();
+      if (animOverride) {
+        ctx.globalAlpha = Math.max(0, Math.min(1, animOverride.opacity));
+        const dxPx = (animOverride.translateX / 100) * Math.max(maxW, fontPx * 3);
+        const dyPx = (animOverride.translateY / 100) * Math.max(blockH, fontPx * 1.5);
+        ctx.translate(anchorX + dxPx, centerY + dyPx);
+        if (Math.abs(animOverride.rotateDeg) > 0.05) {
+          ctx.rotate((animOverride.rotateDeg * Math.PI) / 180);
+        }
+        if (
+          Math.abs(animOverride.scaleX - 1) > 0.002 ||
+          Math.abs(animOverride.scaleY - 1) > 0.002
+        ) {
+          ctx.scale(animOverride.scaleX, animOverride.scaleY);
+        }
+        if (animOverride.blurPx > 0.2) {
+          ctx.filter = `blur(${animOverride.blurPx.toFixed(1)}px)`;
+        }
+        ctx.translate(-anchorX, -centerY);
+      }
+
       if (tItem.bgEnabled) {
         const padX = Math.round(fontPx * 0.7);
         const padY = Math.round(fontPx * 0.42);
@@ -7119,7 +7396,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
       clampedLines.forEach((line, idx) => {
         const ly = centerY - ((clampedLines.length - 1) * lineHeight) / 2 + idx * lineHeight;
-        if (tItem.shadowEnabled) {
+        if (animOverride && animOverride.glowStrength > 0.05) {
+          ctx.shadowColor = tItem.textColor || '#FFFFFF';
+          ctx.shadowBlur = Math.max(6, Math.round(fontPx * 0.35 * animOverride.glowStrength));
+          ctx.shadowOffsetY = 0;
+        } else if (tItem.shadowEnabled) {
           ctx.shadowColor = 'rgba(0,0,0,0.85)';
           ctx.shadowBlur = Math.max(4, Math.round(fontPx * 0.18));
           ctx.shadowOffsetY = 2;
@@ -7132,6 +7413,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         ctx.fillStyle = tItem.textColor || '#FFFFFF';
         ctx.fillText(line, anchorX, ly);
       });
+      ctx.restore();
 
       try {
         return canvas.toDataURL('image/png');
@@ -7142,7 +7424,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     []
   );
 
-  // Render ALL timed text/caption clips with exact timeline windows & animation presets for FFmpeg export
+  // Render ALL timed text/caption clips with exact timeline windows & stepped P5 In/Out/Loop PNG frames for FFmpeg export
   const buildTimedTextOverlays = useCallback((): Array<{
     pngDataUrl: string;
     startSec: number;
@@ -7156,38 +7438,80 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const cw = Math.min(1920, Math.max(320, targetDimensions.w));
     const ch = Math.min(1920, Math.max(320, targetDimensions.h));
     const list: Array<{pngDataUrl: string; startSec: number; endSec: number; animation: string}> = [];
+
     for (const tItem of activeTexts) {
       const startSec = Math.max(0, Number(tItem.timelineStart.toFixed(3)));
-      const endSec = Number((startSec + Math.max(0.1, tItem.durationSec)).toFixed(3));
-      // Typewriter: export stepped substring frames (same timing formula as
-      // the preview). Previously export ignored the animation entirely and
-      // burned the full text from the first frame.
-      if (tItem.animation === 'typewriter' && tItem.text.length > 1) {
-        const typeDur = Math.min(
-          Math.max(0.45, tItem.text.length * 0.055),
-          Math.max(0.35, tItem.durationSec * 0.75)
-        );
-        const steps = Math.min(16, Math.max(4, Math.ceil(tItem.text.length / 3)));
-        let lastLen = 0;
-        for (let i = 1; i <= steps; i++) {
-          const visibleLen = Math.max(1, Math.ceil((i / steps) * tItem.text.length));
-          const frameStart = Number((startSec + ((i - 1) / steps) * typeDur).toFixed(3));
-          const frameEnd = i < steps ? Number((startSec + (i / steps) * typeDur).toFixed(3)) : endSec;
-          if (visibleLen === lastLen && i < steps) continue;
-          lastLen = visibleLen;
-          const pngDataUrl = renderSingleTextClipPng(
-            {...tItem, text: tItem.text.slice(0, visibleLen)},
-            cw,
-            ch
-          );
-          if (!pngDataUrl) continue;
-          list.push({pngDataUrl, startSec: frameStart, endSec: frameEnd, animation: 'none'});
+      const dur = Math.max(0.15, tItem.durationSec);
+      const endSec = Number((startSec + dur).toFixed(3));
+      const hasIn = Boolean(tItem.animation && tItem.animation !== 'none');
+      const hasOut = Boolean(tItem.animOut && tItem.animOut !== 'none');
+      const hasLoop = Boolean(tItem.loopAnimation && tItem.loopAnimation !== 'none');
+
+      if (!hasIn && !hasOut && !hasLoop) {
+        const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
+        if (pngDataUrl) {
+          list.push({pngDataUrl, startSec, endSec, animation: 'none'});
         }
         continue;
       }
-      const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
-      if (!pngDataUrl) continue;
-      list.push({pngDataUrl, startSec, endSec, animation: tItem.animation ?? 'none'});
+
+      // Compute In, Middle/Loop, and Out windows
+      const defaultInDur =
+        tItem.animation === 'typewriter' || tItem.animation === 'karaoke'
+          ? Math.min(dur * 0.85, 1.4)
+          : 0.5;
+      const inDur = hasIn
+        ? Math.max(0.12, Math.min(dur * 0.9, tItem.animInDurationSec ?? defaultInDur))
+        : 0;
+      const outDur = hasOut
+        ? Math.max(0.12, Math.min(dur * 0.85, tItem.animOutDurationSec ?? 0.45))
+        : 0;
+      const outStartLocal = Math.max(inDur, dur - outDur);
+
+      const emitSteppedWindow = (winStartLocal: number, winEndLocal: number, steps: number) => {
+        const span = winEndLocal - winStartLocal;
+        if (span <= 0.02 || steps <= 0) return;
+        const dt = span / steps;
+        for (let i = 0; i < steps; i++) {
+          const midLocal = winStartLocal + (i + 0.5) * dt;
+          const fStart = Number((startSec + winStartLocal + i * dt).toFixed(3));
+          const fEnd = Number((startSec + winStartLocal + (i + 1) * dt).toFixed(3));
+          if (fEnd <= fStart + 0.005) continue;
+          const animStyle = evaluateTextAnimation(tItem, midLocal, dur);
+          const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch, animStyle);
+          if (pngDataUrl) {
+            list.push({pngDataUrl, startSec: fStart, endSec: fEnd, animation: 'none'});
+          }
+        }
+      };
+
+      if (hasIn && inDur > 0.04) {
+        const inSteps = Math.min(16, Math.max(5, Math.round(inDur * 14)));
+        emitSteppedWindow(0, inDur, inSteps);
+      }
+
+      if (outStartLocal > inDur + 0.02) {
+        if (hasLoop) {
+          const midSpan = outStartLocal - inDur;
+          const loopSteps = Math.min(16, Math.max(6, Math.round(midSpan * 8)));
+          emitSteppedWindow(inDur, outStartLocal, loopSteps);
+        } else {
+          const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
+          if (pngDataUrl) {
+            list.push({
+              pngDataUrl,
+              startSec: Number((startSec + inDur).toFixed(3)),
+              endSec: Number((startSec + outStartLocal).toFixed(3)),
+              animation: 'none',
+            });
+          }
+        }
+      }
+
+      if (hasOut && dur - outStartLocal > 0.04) {
+        const outSteps = Math.min(12, Math.max(5, Math.round((dur - outStartLocal) * 14)));
+        emitSteppedWindow(outStartLocal, dur, outSteps);
+      }
     }
     return list;
   }, [project.textClips, renderSingleTextClipPng, targetDimensions]);
@@ -7450,6 +7774,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       allowVideoLayerOverlap: project.allowVideoLayerOverlap ? '1' : '0',
       clipsJson: JSON.stringify(effectiveVideoClips),
       audioClipsJson: JSON.stringify(effectiveAudioClips),
+      fxClipsJson: JSON.stringify(project.fxClips ?? []),
     };
     if (timedTextOverlays.length > 0) {
       if (action === 'snapshot') {
@@ -9755,6 +10080,46 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       </button>
                     </div>
                   </div>
+                  {/* P5: Text In / Out / Loop Animation Studio */}
+                  <ClipAnimationFxPanel
+                    isTr={isTr}
+                    section="text_animation"
+                    selectedClip={selectedClip ?? null}
+                    selectedTextClip={selectedTextClip}
+                    previewThumbSrc={previewThumbSrc}
+                    activeVisualFx={project.vfx.visualFx ?? 'none'}
+                    visualFxIntensity={project.vfx.visualFxIntensity ?? 75}
+                    onUpdateClipAnim={() => {}}
+                    onPreviewClipAnimation={() => {}}
+                    onUpdateTextAnim={(patch) => {
+                      commitProject((prev) => ({
+                        ...prev,
+                        textClips: prev.textClips.map((tItem) =>
+                          tItem.id === selectedTextClip.id ? {...tItem, ...patch} : tItem
+                        ),
+                      }));
+                    }}
+                    onPreviewTextAnimation={(mode) => {
+                      const tDur = Math.max(0.25, selectedTextClip.durationSec);
+                      const targetSec =
+                        mode === 'out'
+                          ? Math.max(
+                              selectedTextClip.timelineStart,
+                              selectedTextClip.timelineStart +
+                                tDur -
+                                Math.min(tDur * 0.85, (selectedTextClip.animOutDurationSec ?? 0.45) + 0.2)
+                            )
+                          : selectedTextClip.timelineStart;
+                      seekTimelineTo(targetSec);
+                      window.setTimeout(() => {
+                        const v = videoRef.current;
+                        if (v && v.paused) v.play().catch(() => {});
+                        setIsPlaying(true);
+                      }, 40);
+                    }}
+                    onSelectVisualFx={() => {}}
+                    onChangeVisualFxIntensity={() => {}}
+                  />
                 </div>
               ) : (
                 <p className="text-xs text-[var(--muted)]">
@@ -9846,9 +10211,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 isTr={isTr}
                 section={fxPanelSection}
                 selectedClip={selectedClip}
+                selectedTextClip={selectedTextClip}
                 previewThumbSrc={previewThumbSrc}
                 activeVisualFx={project.vfx.visualFx ?? 'none'}
                 visualFxIntensity={project.vfx.visualFxIntensity ?? 75}
+                fxClipCount={project.fxClips?.length ?? 0}
+                replacingFxClipLabel={
+                  replacingFxClipId
+                    ? project.fxClips?.find((f) => f.id === replacingFxClipId)?.label ?? null
+                    : null
+                }
                 onUpdateClipAnim={(patch) => {
                   if (!selectedClip) return;
                   commitProject((prev) => ({
@@ -9879,7 +10251,51 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     setIsPlaying(true);
                   }, 40);
                 }}
-                onSelectVisualFx={(fxId) =>
+                onUpdateTextAnim={(patch) => {
+                  if (!selectedTextClip) return;
+                  commitProject((prev) => ({
+                    ...prev,
+                    textClips: prev.textClips.map((tItem) =>
+                      tItem.id === selectedTextClip.id ? {...tItem, ...patch} : tItem
+                    ),
+                  }));
+                }}
+                onPreviewTextAnimation={(mode) => {
+                  if (!selectedTextClip) return;
+                  const tDur = Math.max(0.25, selectedTextClip.durationSec);
+                  const targetSec =
+                    mode === 'out'
+                      ? Math.max(
+                          selectedTextClip.timelineStart,
+                          selectedTextClip.timelineStart +
+                            tDur -
+                            Math.min(tDur * 0.85, (selectedTextClip.animOutDurationSec ?? 0.45) + 0.2)
+                        )
+                      : selectedTextClip.timelineStart;
+                  seekTimelineTo(targetSec);
+                  window.setTimeout(() => {
+                    const v = videoRef.current;
+                    if (v && v.paused) v.play().catch(() => {});
+                    setIsPlaying(true);
+                  }, 40);
+                }}
+                onAddFxClip={handleAddFxClip}
+                onSelectVisualFx={(fxId) => {
+                  if (replacingFxClipId && fxId !== 'none') {
+                    const meta = VISUAL_FX_PRESETS.find((p) => p.id === fxId);
+                    const nextLabel = meta
+                      ? isTr
+                        ? meta.labelTr
+                        : meta.labelEn
+                      : fxId.replace(/_/g, ' ');
+                    handleUpdateFxClip(replacingFxClipId, {effectId: fxId, label: nextLabel});
+                    setReplacingFxClipId(null);
+                    setIsInspectorOpen(false);
+                    notifyStatus(
+                      tr(`Efekt "${nextLabel}" olarak değiştirildi.`, `Swapped FX to "${nextLabel}".`)
+                    );
+                    return;
+                  }
                   commitProject((prev) => ({
                     ...prev,
                     vfx: {
@@ -9887,8 +10303,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       visualFx: fxId,
                       visualFxIntensity: prev.vfx.visualFxIntensity ?? 75,
                     },
-                  }))
-                }
+                  }));
+                }}
                 onChangeVisualFxIntensity={(val) =>
                   commitProject((prev) => ({
                     ...prev,
@@ -11179,6 +11595,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       v2VideoRef={v2VideoRef}
       compareVideoRef={compareVideoRef}
       previewStageRef={previewStageRef}
+      animStageRef={animStageRef}
+      fxClips={project.fxClips}
       activePreviewVideoSrc={activePreviewVideoSrc}
       activeV2VideoSrc={activeV2VideoSrc}
       blurBgVideoSrc={activePreviewVideoSrc}
@@ -11307,6 +11725,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       selectedClip={selectedClip}
       selectedTextId={selectedTextId}
       selectedAudioId={selectedAudioId}
+      fxClips={project.fxClips}
+      selectedFxClipId={selectedFxClipId}
+      onSelectFxClip={(fxId) => {
+        setSelectedFxClipId(fxId);
+        setReplacingFxClipId(null);
+      }}
+      onMoveFxClip={handleMoveFxClip}
+      onTrimFxClip={handleTrimFxClip}
       thumbnails={thumbnails}
       mediaSources={filmstripSources}
       waveformBars={waveformBars}
@@ -11497,20 +11923,95 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           ? project.textClips.find((t) => t.id === selectedTextId)?.text || tr('Metin', 'Text')
           : null;
 
+  const selectedFxClip = useMemo(
+    () => (selectedFxClipId ? (project.fxClips ?? []).find((f) => f.id === selectedFxClipId) ?? null : null),
+    [project.fxClips, selectedFxClipId]
+  );
+
+  const selectedFxMeta = useMemo(
+    () => (selectedFxClip ? VISUAL_FX_PRESETS.find((p) => p.id === selectedFxClip.effectId) ?? null : null),
+    [selectedFxClip]
+  );
+
+  const handleSelectBottomTool = useCallback(
+    (tool: StudioBottomToolId) => {
+      if (tool === 'split') {
+        handleSplitAtPlayhead();
+        return;
+      }
+      setSelectedFxClipId(null);
+      setReplacingFxClipId(null);
+
+      // Toggle closed if tapping the currently open bottom tool in portrait mode
+      if (isPortraitMode && isInspectorOpen && activeBottomTool === tool) {
+        setIsInspectorOpen(false);
+        return;
+      }
+
+      setActiveBottomTool(tool);
+      switch (tool) {
+        case 'edit':
+          setActiveTab('trim');
+          break;
+        case 'animation':
+          setActiveTab('fx');
+          setFxPanelSection('animation');
+          break;
+        case 'effects':
+          setActiveTab('fx');
+          setFxPanelSection('effects');
+          break;
+        case 'text':
+          setActiveTab('text');
+          break;
+        case 'audio':
+        case 'extract':
+          setActiveTab('audio');
+          break;
+        case 'color':
+          setActiveTab('color');
+          break;
+        case 'canvas':
+          setActiveTab('transform');
+          break;
+        case 'watermark':
+          setActiveTab('watermark');
+          break;
+        case 'cover':
+        case 'settings':
+          setActiveTab('export');
+          break;
+      }
+      if (isPortraitMode) {
+        setIsInspectorOpen(true);
+      }
+    },
+    [activeBottomTool, handleSplitAtPlayhead, isInspectorOpen, isPortraitMode]
+  );
+
+  const activeBottomToolMeta = useMemo(
+    () => STUDIO_BOTTOM_TOOLS.find((t) => t.id === activeBottomTool) ?? null,
+    [activeBottomTool]
+  );
+
   const studioDockNode = (
-    <StudioDock
+    <StudioBottomBar
       isTr={isTr}
-      activeTab={activeTab}
-      isInspectorOpen={isInspectorOpen}
-      isPortraitMode={isPortraitMode}
+      activeTool={activeBottomTool}
+      isSheetOpen={isPortraitMode ? isInspectorOpen : true}
       isCompactLandscape={isCompactLandscape}
       hasActiveWatermark={hasActiveWatermark}
+      fxClipCount={project.fxClips?.length ?? 0}
       selectedContextLabel={selectedContextLabel}
+      showWheelTrigger={Boolean(expAltLauncher)}
+      onOpenWheel={() => setExpEditorLauncherOpen(true)}
       onQuickSplit={handleSplitAtPlayhead}
-      onQuickDelete={handleNormalDelete}
-      onSelectTab={handleSelectDockTab}
+      onSelectTool={handleSelectBottomTool}
     />
   );
+
+  // Keep StudioDock reference clean for any fallback check
+  void StudioDock;
 
   // Popup state resolution for Video, Audio, and Text items
   const popupVideoClip =
@@ -11640,11 +12141,56 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       {isPortraitMode ? (
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {previewMonitorNode}
-          {/* In Portrait Mode, collapse the multi-track timeline while an Inspector drawer is open (unless in Cinema Wheel sheet mode) so both Video Preview & Tool Controls stay generous and readable */}
-          {(!isInspectorOpen || isExpandedWheelMode) && multiTrackTimelineNode}
+          {/* Keep the multi-track timeline visible above the draggable StudioBottomSheet */}
+          {multiTrackTimelineNode}
 
-          {/* Normal Mode: spacious docked inspector */}
-          {!isExpandedWheelMode && isInspectorOpen && renderInspectorPanel()}
+          {/* P2: Selected Timeline FxClip Settings Sheet */}
+          {selectedFxClip && !isInspectorOpen && (
+            <FxClipSettingsSheet
+              id={selectedFxClip.id}
+              effectLabel={selectedFxClip.label}
+              effectTag={selectedFxMeta?.tag}
+              accent={selectedFxMeta?.accent ?? '#A855F7'}
+              intensity={selectedFxClip.intensity}
+              timelineStart={selectedFxClip.timelineStart}
+              durationSec={selectedFxClip.durationSec}
+              isTr={isTr}
+              onChangeIntensity={(val) => handleUpdateFxClip(selectedFxClip.id, {intensity: val})}
+              onDuplicate={() => handleDuplicateFxClip(selectedFxClip.id)}
+              onDelete={() => handleDeleteFxClip(selectedFxClip.id)}
+              onChangeEffect={() => {
+                setReplacingFxClipId(selectedFxClip.id);
+                setActiveTab('fx');
+                setFxPanelSection('effects');
+                setActiveBottomTool('effects');
+                setIsInspectorOpen(true);
+              }}
+              onClose={() => setSelectedFxClipId(null)}
+            />
+          )}
+
+          {/* P1: Draggable 2-Detent Glass Bottom Sheet above the persistent StudioBottomBar */}
+          {!isExpandedWheelMode && (
+            <StudioBottomSheet
+              open={isInspectorOpen}
+              isTr={isTr}
+              title={
+                activeBottomToolMeta
+                  ? isTr
+                    ? activeBottomToolMeta.labelTr
+                    : activeBottomToolMeta.labelEn
+                  : activeTabTitle[activeTab]
+              }
+              subtitle={selectedContextLabel}
+              accentColor={activeBottomToolMeta?.accent ?? '#A855F7'}
+              onClose={() => {
+                setIsInspectorOpen(false);
+                setReplacingFxClipId(null);
+              }}
+            >
+              {renderInspectorPanel()}
+            </StudioBottomSheet>
+          )}
 
           {/* Expanded Near-Fullscreen Mode (Experimental Armadillo Reel): Inspector pops up as a floating bottom sheet */}
           {isExpandedWheelMode && isInspectorOpen && (
@@ -11659,7 +12205,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             </>
           )}
 
-          {/* Default ergonomic StudioDock or ArmadilloReelDock; when the rolled-up Armadillo wheel opens, it launches Cascading Launcher if expAltLauncher is ON for Video Editor */}
+          {/* Persistent CapCut StudioBottomBar or Experimental ArmadilloReelDock */}
           {effectiveArmadilloReel ? (
             <ArmadilloReelDock
               isTr={isTr}
@@ -11704,7 +12250,35 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               {previewMonitorNode}
             </div>
             <div className="col-span-6 flex min-h-0 flex-col overflow-hidden lg:col-span-5">
-              {renderInspectorPanel()}
+              {selectedFxClip ? (
+                <div className="flex min-h-0 flex-1 flex-col justify-end bg-[#0D0D10] p-2">
+                  <FxClipSettingsSheet
+                    id={selectedFxClip.id}
+                    effectLabel={selectedFxClip.label}
+                    effectTag={selectedFxMeta?.tag}
+                    accent={selectedFxMeta?.accent ?? '#A855F7'}
+                    intensity={selectedFxClip.intensity}
+                    timelineStart={selectedFxClip.timelineStart}
+                    durationSec={selectedFxClip.durationSec}
+                    isTr={isTr}
+                    onChangeIntensity={(val) =>
+                      handleUpdateFxClip(selectedFxClip.id, {intensity: val})
+                    }
+                    onDuplicate={() => handleDuplicateFxClip(selectedFxClip.id)}
+                    onDelete={() => handleDeleteFxClip(selectedFxClip.id)}
+                    onChangeEffect={() => {
+                      setReplacingFxClipId(selectedFxClip.id);
+                      setSelectedFxClipId(null);
+                      setActiveTab('fx');
+                      setFxPanelSection('effects');
+                      setActiveBottomTool('effects');
+                    }}
+                    onClose={() => setSelectedFxClipId(null)}
+                  />
+                </div>
+              ) : (
+                renderInspectorPanel()
+              )}
               {studioDockNode}
             </div>
           </div>

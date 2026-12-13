@@ -1,5 +1,18 @@
 # Sürüm Geçmişi
 
+## [1.3.79] — Beta
+- **P0 — 60fps Akıcı Önizleme & Performans (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `ClipAnimationFxPanel.tsx`):**
+  - Canlı klip animasyonları oynatma sırasında React `setState` tetiklemeden doğrudan `requestAnimationFrame` + `animStageRef` üzerinden 60fps sürülüyor (`will-change: transform`, `translateZ(0)`).
+  - Özel saat modunda `playhead` durum güncellemeleri ~18 Hz'e indirildi; `MultiTrackTimeline` ve `ClipAnimationFxPanel` `React.memo` ile sarıldı; pasif blur/ayna yardımcı videoları duraklatılıyor ve Chroma Key tuval işleme yükü oynatma/değişim anlarıyla sınırlandı.
+- **P1 — Kalıcı Alt Araç Çubuğu & Sürüklenebilir Cam Alt Panel (`StudioBottomBar.tsx`, `VideoEditor.tsx`):**
+  - Android gezinme çubuğu güvenli alanına uyumlu 12 araçlık kalıcı alt çubuk (`Düzenle`, `Böl`, `Animasyon`, `Efektler`, `Metin`, `Ses`, `Renk`, `Tuval`, `Kapak`, `Ayıkla`, `Filigran`, `Ayarlar`) ve 2 kademeli (`peek` / `half`) koyu cam alt panel eklendi; `ArmadilloReelDock` hızlı çarkı korundu.
+- **P2 — Zaman Çizelgesi FX Kanalı & Üst Üste Efekt (`videoTimelineEngine.ts`, `MultiTrackTimeline.tsx`, `FxClipSettingsSheet.tsx`, `ffmpegOps.ts`, `PreviewMonitor.tsx`):**
+  - `TimelineFxClip` modeli, mor FX zaman çizelgesi satırı (ekle, taşı, kenar kırp, çoğalt, sil, yoğunluk ayarı), eski `vfx.visualFx` projeleri için otomatik geçiş (`migrateLegacyVisualFxToClips`), sessizlik kesmede FX kaydırma (`shiftFxClipsAfterRemovals`) ve FFmpeg `between(t,s,e)` zaman pencereli birleşik dışa aktarım eklendi.
+- **P3–P6 — Genişletilmiş Klip, Metin & Efekt Katalogları (`capcutCatalog.ts`, `textAnimationEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`, `ClipAnimationFxPanel.tsx`, `index.css`):**
+  - Klip animasyonları **56 İç / 55 Dış / 53 Karma** modele çıkarıldı (`scaleX/Y`, `skewX`, 3D `rotateX/Y`, `clipPathInset`, panjur ve bölünmüş/domino/küp şablonları).
+  - Video efektleri 28 kategoride **89 efekte** çıkarıldı (yeni GPU CSS katmanları + FFmpeg filtre zincirleri; segmentasyon gerektiren gövde/fotoğraf efektleri dürüstçe işaretlendi).
+  - Metin ve çıkartmalar için **32 İç / 21 Dış / 15 Döngü** animasyon motoru (`textAnimationEngine.ts`) ve kademeli PNG dışa aktarım eklendi.
+
 ## [1.3.77] — Beta
 - **+19 Yeni Klip Animasyonu (İç 22 / Dış 23 / Karma 15) (`videoTimelineEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`):**
   - **İç (+6 → 22):** `elastic_in`, `tada_in`, `rubber_in`, `drop_in`, `rise_in`, `twist_in`

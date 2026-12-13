@@ -40,6 +40,7 @@ import {
   DEFAULT_WATERMARK,
   NleProjectState,
   TimelineAudioClip,
+  TimelineFxClip,
   TimelineTextClip,
   TimelineVideoClip,
   audioClipTimelineDuration,
@@ -278,6 +279,11 @@ interface MultiTrackTimelineProps {
   selectedClip: TimelineVideoClip | undefined;
   selectedTextId: string | null;
   selectedAudioId: string | null;
+  fxClips?: TimelineFxClip[];
+  selectedFxClipId?: string | null;
+  onSelectFxClip?: (fxId: string) => void;
+  onMoveFxClip?: (fxId: string, targetStartSec: number, targetRow?: number) => void;
+  onTrimFxClip?: (fxId: string, side: 'left' | 'right', targetSec: number) => void;
   thumbnails: string[];
   mediaSources?: Map<string, FilmstripSourceDescriptor>;
   waveformBars: number[];
@@ -349,7 +355,7 @@ interface MultiTrackTimelineProps {
  * - Independent 2D drag (left/right + up/down row swap), trim, split, duplicate, delete & cut-seam transitions
  *   across Video (V1/V2), Text (T1/T2), Watermark (W1), and Audio (A1/A2)
  */
-export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
+const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
   isTr,
   project,
   playhead,
@@ -362,6 +368,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   selectedClip,
   selectedTextId,
   selectedAudioId,
+  fxClips,
+  selectedFxClipId = null,
+  onSelectFxClip,
+  onMoveFxClip,
+  onTrimFxClip,
   thumbnails,
   mediaSources,
   waveformBars,
@@ -4278,6 +4289,141 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           })()}
           </div>
 
+          {/* DEDICATED STACKABLE FX LANE(S) (P2 — #A855F7 purple glass pills with drag & trim) */}
+          {(() => {
+            const resolvedFx = fxClips ?? project.fxClips ?? [];
+            if (resolvedFx.length === 0) return null;
+            const maxFxRow = resolvedFx.reduce((m, f) => Math.max(m, f.trackRow ?? 0), 0);
+            const fxRows = Array.from({length: maxFxRow + 1}, (_, i) => i);
+
+            const startFxPointerDrag = (
+              e: React.PointerEvent,
+              fx: TimelineFxClip,
+              dragKind: 'move' | 'trim-left' | 'trim-right'
+            ) => {
+              if (e.button !== 0 && e.pointerType === 'mouse') return;
+              e.stopPropagation();
+              const trackEl = timelineTrackRef.current;
+              if (!trackEl) return;
+              const startX = e.clientX;
+              const trackW = Math.max(120, trackEl.getBoundingClientRect().width);
+              const initStart = fx.timelineStart;
+              const initEnd = fx.timelineStart + fx.durationSec;
+              let moved = false;
+
+              const onMove = (ev: PointerEvent) => {
+                const dx = ev.clientX - startX;
+                if (Math.abs(dx) > 3) moved = true;
+                if (!moved) return;
+                const deltaSec = (dx / trackW) * safeCanvasDur;
+                if (dragKind === 'move') {
+                  onMoveFxClip?.(fx.id, Math.max(0, initStart + deltaSec), fx.trackRow ?? 0);
+                } else if (dragKind === 'trim-left') {
+                  onTrimFxClip?.(fx.id, 'left', Math.max(0, initStart + deltaSec));
+                } else {
+                  onTrimFxClip?.(fx.id, 'right', Math.max(0.25, initEnd + deltaSec));
+                }
+              };
+              const onUp = () => {
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+                window.removeEventListener('pointercancel', onUp);
+              };
+              window.addEventListener('pointermove', onMove);
+              window.addEventListener('pointerup', onUp);
+              window.addEventListener('pointercancel', onUp);
+            };
+
+            return (
+              <div className={`flex flex-col ${isCompactLandscape ? 'gap-1' : 'gap-1.5'}`}>
+                {fxRows.map((fxRowIdx) => {
+                  const rowFx = resolvedFx
+                    .filter((f) => (f.trackRow ?? 0) === fxRowIdx)
+                    .sort((a, b) => a.timelineStart - b.timelineStart);
+                  return (
+                    <div
+                      key={`fx-row-${fxRowIdx}`}
+                      className={`relative rounded-lg bg-[#1A0D2E]/75 ring-1 ring-inset ring-[#A855F7]/20 ${
+                        isCompactLandscape ? 'h-6.5' : 'h-8'
+                      }`}
+                    >
+                      <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/50 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#D8B4FE]/80">
+                        {fxRowIdx === 0 ? 'FX' : `FX${fxRowIdx + 1}`}
+                      </span>
+                      {rowFx.map((fx) => {
+                        const leftPct = Math.min(94, Math.max(0, (fx.timelineStart / safeCanvasDur) * 100));
+                        const widthPct = Math.max(6, (fx.durationSec / safeCanvasDur) * 100);
+                        const renderedWidthPct = Math.min(100 - leftPct, widthPct);
+                        const isSelected = selectedFxClipId === fx.id;
+                        return (
+                          <div
+                            key={fx.id}
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`${tr('Efekt', 'FX')}: ${fx.label} (${fx.intensity}%)`}
+                            aria-pressed={isSelected}
+                            onPointerDown={(e) => startFxPointerDrag(e, fx, 'move')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isRecentScrollPan()) return;
+                              onSelectFxClip?.(fx.id);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                onSelectFxClip?.(fx.id);
+                              }
+                            }}
+                            style={{
+                              left: `${leftPct}%`,
+                              width: `${renderedWidthPct}%`,
+                            }}
+                            className={`absolute inset-y-0.5 flex cursor-grab items-center overflow-hidden rounded-md text-[10px] font-bold backdrop-blur-md active:cursor-grabbing ${
+                              isSelected
+                                ? 'z-20 bg-[#A855F7]/40 text-white ring-[1.5px] ring-inset ring-[#D8B4FE] shadow-[0_0_12px_rgba(168,85,247,0.45)]'
+                                : 'bg-[#A855F7]/24 text-[#E9D5FF] ring-1 ring-inset ring-[#A855F7]/55 hover:bg-[#A855F7]/34'
+                            }`}
+                          >
+                            {/* Left trim handle */}
+                            <div
+                              onPointerDown={(e) => startFxPointerDrag(e, fx, 'trim-left')}
+                              title={tr('Efekt başlangıcını kırp', 'Trim FX start')}
+                              className={`absolute inset-y-0 left-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center rounded-l-md after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] ${
+                                isSelected ? 'bg-[#C084FC]' : 'bg-[#A855F7]/65 hover:bg-[#C084FC]'
+                              }`}
+                            >
+                              <span className="h-3 w-[1.5px] rounded-full bg-[#09090B]/85" />
+                            </div>
+
+                            <div className="pointer-events-none flex min-w-0 flex-1 items-center gap-1 px-3">
+                              <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#E9D5FF]" />
+                              <span className="truncate">{fx.label}</span>
+                              <span className="font-mono-num ml-auto shrink-0 rounded bg-black/45 px-1 py-0.5 text-[8.5px] font-extrabold text-[#D8B4FE]">
+                                {Math.round(fx.intensity)}%
+                              </span>
+                            </div>
+
+                            {/* Right trim handle */}
+                            <div
+                              onPointerDown={(e) => startFxPointerDrag(e, fx, 'trim-right')}
+                              title={tr('Efekt bitişini kırp', 'Trim FX end')}
+                              className={`absolute inset-y-0 right-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center rounded-r-md after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] ${
+                                isSelected ? 'bg-[#C084FC]' : 'bg-[#A855F7]/65 hover:bg-[#C084FC]'
+                              }`}
+                            >
+                              <span className="h-3 w-[1.5px] rounded-full bg-[#09090B]/85" />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
           {/* OPTIONAL ACTIVE FX / COLOR INDICATOR BAR */}
           {hasActiveLookOrFx && (
             <button
@@ -4404,3 +4550,6 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     </section>
   );
 };
+
+export const MultiTrackTimeline = React.memo(MultiTrackTimelineInner);
+MultiTrackTimeline.displayName = 'MultiTrackTimeline';
