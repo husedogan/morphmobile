@@ -6,7 +6,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.81--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.83--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,11 +46,11 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.81` (Beta)
+## What's New in `v1.3.83` (Beta)
 
-- **Solid Bottom Sheet, Dock Clearance & Smooth Scroll Fix:** Removed semi-transparent bleed-through behind the bottom dock (`bg-[#0D0D10]`), eliminated duplicate sheet headers (`hideHeader`), reserved bottom clearance above `ArmadilloReelDock`, and restored smooth vertical scrolling inside all inspector panels.
-- **Reliable Exit & Reopen Draft Persistence:** Stopped 12s autosave from wiping the active timeline draft and added a synchronous `localStorage` fallback alongside IndexedDB on `visibilitychange`/`pagehide`/`beforeunload`/unmount so reopening a video reliably restores your latest edits.
-- **Long-Video Black Preview, Stuck Transform, Filmstrip & Ruler Fixes:** Fixed stuck `animStageRef` transforms on pause, snapped frame 0 on `loadedmetadata` for 1h+ `preload="metadata"` videos, prevented caching pure-black seek-timeout filmstrip tiles on long files, and clamped ruler ticks strictly to `totalTimelineDur`.
+- **Massive Clip, Effect & Text Animation Expansion:** Expanded Video Editor to **56 In / 55 Out / 53 Combo** clip animations, **89 Video Effects** across 28 categories with a stackable **Timeline FX Track** (`TimelineFxClip`), and **32 In / 21 Out / 15 Loop** Text/Sticker animations with stepped PNG FFmpeg export — all while keeping the classic spacious `v1.3.73` bottom dock (`StudioDock` / `ArmadilloReelDock`) and full inspector layout.
+- **60fps Stutter-Free Playback & Long-Video Reliability:** Driven live clip animations via 60fps `rAF` + `animStageRef` with clean pause restore, fixed `00:00:00` black preview on 1h+ videos (`loadedmetadata` frame-0 snap), fixed black filmstrip thumbnails on long files, and clamped timeline ruler ticks strictly to total video duration.
+- **Speed Ramp, Keyframe, Silence-Cut & Exit Draft Persistence:** Unified 3-part speed-ramp time mapping, cubic keyframe easing + split/trim rebasing, silence-cut overlay/FX shifting, limiter DSP & mask/PiP parity, and dual IndexedDB + synchronous `localStorage` draft recovery on app exit/reopen.
 
 ## Development Commands
 

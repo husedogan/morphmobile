@@ -1,50 +1,19 @@
 # Sürüm Geçmişi
 
-## [1.3.81] — Beta
-- **Alt Panel Çakışma, Şeffaflık, Çift Başlık & Kaydırma Düzeltmesi (`StudioBottomBar.tsx`, `VideoEditor.tsx`):**
-  - Alt panel tamamen opak (`bg-[#0D0D10]`) hale getirildi, tekrarlayan çift başlık kaldırıldı (`hideHeader`), `ArmadilloReelDock` için `bottomClearancePx` eklendi ve iç kaydırma akıcılığı geri getirildi.
-- **Uygulamadan Çıkıp Girince Taslak/Geçmiş Koruma (`VideoEditor.tsx`):**
-  - 12 saniyelik otomatik kaydın aktif taslağı silmesi durduruldu; `visibilitychange`, `pagehide`, `beforeunload`, bileşen kapanışı ve 1.2 sn debounce anında senkron `localStorage` yedeği eklenerek geri yükleme güvenceye alındı.
-- **60fps rAF Duraklatma, `00:00:00` Siyah Kare, Film Şeridi & Cetvel Düzeltmeleri (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `filmstripEngine.ts`, `MultiTrackTimeline.tsx`):**
-  - `restorePausedTransform` ile duraklatmada takılı kalan `transform` düzeltildi; uzun (1 saat+) videolarda `loadedmetadata` ilk kare yakalama ve `p=0` görünürlük koruması eklendi; film şeridi seek zaman aşımı (1850 ms) ve saf siyah kare yeniden deneme filtresi eklendi; cetvel etiketleri toplam zaman çizelgesi süresiyle sınırlandı.
-
-## [1.3.79] — Beta
-- **P0 — 60fps Akıcı Önizleme & Performans (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `ClipAnimationFxPanel.tsx`):**
-  - Canlı klip animasyonları oynatma sırasında React `setState` tetiklemeden doğrudan `requestAnimationFrame` + `animStageRef` üzerinden 60fps sürülüyor (`will-change: transform`, `translateZ(0)`).
-  - Özel saat modunda `playhead` durum güncellemeleri ~18 Hz'e indirildi; `MultiTrackTimeline` ve `ClipAnimationFxPanel` `React.memo` ile sarıldı; pasif blur/ayna yardımcı videoları duraklatılıyor ve Chroma Key tuval işleme yükü oynatma/değişim anlarıyla sınırlandı.
-- **P1 — Kalıcı Alt Araç Çubuğu & Sürüklenebilir Cam Alt Panel (`StudioBottomBar.tsx`, `VideoEditor.tsx`):**
-  - Android gezinme çubuğu güvenli alanına uyumlu 12 araçlık kalıcı alt çubuk (`Düzenle`, `Böl`, `Animasyon`, `Efektler`, `Metin`, `Ses`, `Renk`, `Tuval`, `Kapak`, `Ayıkla`, `Filigran`, `Ayarlar`) ve 2 kademeli (`peek` / `half`) koyu cam alt panel eklendi; `ArmadilloReelDock` hızlı çarkı korundu.
-- **P2 — Zaman Çizelgesi FX Kanalı & Üst Üste Efekt (`videoTimelineEngine.ts`, `MultiTrackTimeline.tsx`, `FxClipSettingsSheet.tsx`, `ffmpegOps.ts`, `PreviewMonitor.tsx`):**
-  - `TimelineFxClip` modeli, mor FX zaman çizelgesi satırı (ekle, taşı, kenar kırp, çoğalt, sil, yoğunluk ayarı), eski `vfx.visualFx` projeleri için otomatik geçiş (`migrateLegacyVisualFxToClips`), sessizlik kesmede FX kaydırma (`shiftFxClipsAfterRemovals`) ve FFmpeg `between(t,s,e)` zaman pencereli birleşik dışa aktarım eklendi.
-- **P3–P6 — Genişletilmiş Klip, Metin & Efekt Katalogları (`capcutCatalog.ts`, `textAnimationEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`, `ClipAnimationFxPanel.tsx`, `index.css`):**
-  - Klip animasyonları **56 İç / 55 Dış / 53 Karma** modele çıkarıldı (`scaleX/Y`, `skewX`, 3D `rotateX/Y`, `clipPathInset`, panjur ve bölünmüş/domino/küp şablonları).
-  - Video efektleri 28 kategoride **89 efekte** çıkarıldı (yeni GPU CSS katmanları + FFmpeg filtre zincirleri; segmentasyon gerektiren gövde/fotoğraf efektleri dürüstçe işaretlendi).
-  - Metin ve çıkartmalar için **32 İç / 21 Dış / 15 Döngü** animasyon motoru (`textAnimationEngine.ts`) ve kademeli PNG dışa aktarım eklendi.
-
-## [1.3.77] — Beta
-- **+19 Yeni Klip Animasyonu (İç 22 / Dış 23 / Karma 15) (`videoTimelineEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`):**
-  - **İç (+6 → 22):** `elastic_in`, `tada_in`, `rubber_in`, `drop_in`, `rise_in`, `twist_in`
-  - **Dış (+7 → 23):** `elastic_out`, `tada_out`, `rubber_out`, `fall_out`, `fly_out`, `shrink_out`, `drop_out`
-  - **Karma (+6 → 15):** `tada`, `rubber_band`, `jelly`, `teeter`, `float`, `rotate_loop`
-  - Tüm yeni animasyonlar canlı 60fps önizleme ve FFmpeg dışa aktarımda birebir desteklenir.
-- **+6 Yeni Video Efekti (Toplam 31 + `none`) (`videoTimelineEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`, `PreviewMonitor.tsx`, `index.css`):**
-  - **Yağmur (`rain`)**, **Kar (`snow`)**, **Ateş Parıltısı (`fire_glow`)**, **Bokeh Işıkları (`bokeh`)**, **Vinyet (`vignette`)** ve **Keskinleştir (`sharpen`)** efektleri canlı önizleme animasyon katmanları (`.morph-fx-anim-rain`, `.morph-fx-anim-snow`, `.morph-fx-anim-fire`) ve ana/PiP FFmpeg dışa aktarım zincirleriyle eklendi.
-
-## [1.3.75] — Beta
-- **Genişletilmiş Klip Animasyonları (+12 Yeni Model, Toplam 41) (`videoTimelineEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`):**
-  - **İç (+4 → 16):** `pop_in`, `bounce_in`, `roll_in`, `swing_in`
-  - **Dış (+6 → 16):** `shake_out`, `glitch_out`, `pop_out`, `bounce_out`, `roll_out`, `swing_out`
-  - **Karma (+2 → 9):** `wave`, `squash`
-  - Tüm yeni animasyonlar canlı 60fps önizleme ve FFmpeg dışa aktarımda birebir çalışır.
-- **+8 Yeni Video Efekti (Toplam 25 + `none`) (`videoTimelineEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`):**
-  - `bw` (Siyah Beyaz), `sepia` (Sepya), `invert` (Negatif), `warm_glow` (Sıcak Parıltı), `cool_mint` (Serin Nane), `sunset` (Gün Batımı), `sparkle` (Pırıltı) ve `pixelate` (Pikselleştirme) efektleri önizleme ve dışa aktarım uyumuyla eklendi.
-- **Zamanlama, Hız Rampası, Anahtar Kare & Sessizlik Kesme Düzeltmeleri (`videoTimelineEngine.ts`, `VideoEditor.tsx`, `PreviewMonitor.tsx`, `autoCaptionEngine.ts`, `ffmpegOps.ts`):**
-  - 3 parçalı hız rampası zaman modeli (`sampleClipSpeedAtProgress`, `timelineOffsetToSourceOffset`, `sourceOffsetToTimelineOffset`) önizleme, bölme/kırpma, PiP, otomatik altyazı ve 3 segmentli dışa aktarım sesinde birleştirildi.
-  - Anahtar kareler için kübik yumuşatma (`buildPiecewiseLerpExpr`), zaman çizelgesi ekseninde değerlendirme, zoom çift sayım düzeltmesi ve klip bölme/sol-kırpma sırasında `rebaseKeyframesForSplit` eklendi.
-  - Sessizlik Kes (`autoCutSilenceIntervals`) artık kaldırılan zaman aralıklarını döndürerek PiP, metin ve harici ses kliplerini senkron kaydırıyor (`mapTimelineAfterRemovals`).
-- **Önizleme / Dışa Aktarım Eşitliği & Otomatik Kayıt Koruması (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `liveAudioDsp.ts`, `ffmpegOps.ts`):**
-  - Daktilo (`typewriter`) metin animasyonu artık dışa aktarımda kademeli PNG dilimleriyle işleniyor (`buildTimedTextOverlays`).
-  - `liveAudioDsp.ts` içinde `limiter` etkinleştiğinde DSP grafiği devreye giriyor; maske önizleme geometrisi dışa aktarım PNG'siyle eşitlendi; PiP görsel `fadeIn`/`fadeOut` önizlemeye eklendi; çıkış çözünürlüğü `resolveOutputDimensions` üzerinden birleştirildi; otomatik kayıt ve taslak geri yüklemede yarış durumu (race condition) kapatıldı.
+## [1.3.83] — Beta
+- **Genişletilmiş Klip, Efekt & Metin Animasyon Katalogları (`capcutCatalog.ts`, `textAnimationEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`, `ClipAnimationFxPanel.tsx`, `index.css`):**
+  - Klip animasyonları **56 İç / 55 Dış / 53 Karma** modele çıkarıldı (`scaleX/Y`, `skewX`, 3D `rotateX/Y`, `clipPathInset`, panjur ve bölünmüş/domino/küp şablonları — 60fps önizleme ve FFmpeg dışa aktarım uyumuyla).
+  - Video efektleri 28 kategoride **89 efekte** çıkarıldı (Yağmur, Kar, Ateş Parıltısı, Bokeh, Vinyet, Keskinleştir, Siyah Beyaz, Sepya, Negatif, Pırıltı, Pikselleştirme, Lens/Retro/Parti/Ekran/Hava Durumu vb. — GPU CSS katmanları + FFmpeg filtre zincirleriyle).
+  - Metin ve çıkartmalar için **32 İç / 21 Dış / 15 Döngü** animasyon motoru (`textAnimationEngine.ts`) ve daktilo dâhil kademeli PNG dışa aktarım eklendi.
+- **Zaman Çizelgesi FX Kanalı (`TimelineFxClip`) & Klasik Alt Dock Düzeni (`videoTimelineEngine.ts`, `MultiTrackTimeline.tsx`, `FxClipSettingsSheet.tsx`, `VideoEditor.tsx`):**
+  - Video efektleri mor **FX** zaman çizelgesi satırına eklenebilir, taşınabilir, kenardan kırpılabilir, çoğaltılabilir ve üst üste bindirilebilir; eski `vfx.visualFx` projeleri otomatik göç eder ve FFmpeg dışa aktarımda `between(t,s,e)` pencereleriyle işlenir.
+  - Alt buton düzeni (`StudioDock` / `ArmadilloReelDock`) ve tam açılan araç paneli davranışı `v1.3.73`'teki sorunsuz, çakışmasız ve akıcı kaydırmalı tasarımında korundu.
+- **60fps Akıcı Önizleme, Uzun Video & Taslak Kaydı Düzeltmeleri (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `filmstripEngine.ts`, `MultiTrackTimeline.tsx`):**
+  - Canlı klip animasyonları oynatma sırasında React `setState` olmadan 60fps `rAF` + `animStageRef` üzerinden sürülür ve duraklatmada `restorePausedTransform` ile eksiksiz sıfırlanır; `MultiTrackTimeline` ve `ClipAnimationFxPanel` `React.memo` ile sarıldı.
+  - 1 saat+ videolarda `00:00:00` siyah önizleme (`loadedmetadata` ilk kare yakalama + `p=0` görünürlük koruması), film şeridi siyah kareleri (1850 ms seek zaman aşımı + saf siyah kare yeniden deneme) ve cetvelin toplam süreyi aşması düzeltildi.
+  - Uygulamadan çıkıp girince yapılan değişikliklerin kaybolmaması için 12 sn otomatik kaydın aktif taslağı silmesi engellendi ve IndexedDB yanında senkron `localStorage` yedeği eklendi.
+- **Hız Rampası, Anahtar Kare, Sessizlik Kes & Önizleme/Dışa Aktarım Eşitliği (`videoTimelineEngine.ts`, `autoCaptionEngine.ts`, `liveAudioDsp.ts`, `ffmpegOps.ts`):**
+  - 3 parçalı hız rampası zaman modeli önizleme, bölme/kırpma, PiP, otomatik altyazı ve 3 segmentli dışa aktarım sesinde birleştirildi; kübik anahtar kare yumuşatma, bölme/sol-kırpma rebase, sessizlik kesmede PiP/metin/ses/FX senkron kaydırma, `limiter` DSP, birebir maske geometrisi ve PiP görsel geçişleri eklendi.
 
 ## [1.3.73] — Beta
 - **Video Düzenleyici Klip Animasyonları (`İç / Dış / Karma`) & 18 Kategorili Video Efekti (`ClipAnimationFxPanel.tsx`, `previewEngine.ts`, `PreviewMonitor.tsx`, `videoTimelineEngine.ts`, `ffmpegOps.ts`, `VideoEditor.tsx`):**

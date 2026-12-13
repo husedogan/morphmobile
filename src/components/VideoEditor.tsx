@@ -235,12 +235,6 @@ import {
   TimelineDragMode,
 } from './VideoEditor/MultiTrackTimeline';
 import {StudioDock} from './VideoEditor/StudioDock';
-import {
-  STUDIO_BOTTOM_TOOLS,
-  StudioBottomBar,
-  StudioBottomSheet,
-  StudioBottomToolId,
-} from './VideoEditor/StudioBottomBar';
 import {FxClipSettingsSheet} from './VideoEditor/FxClipSettingsSheet';
 import {ArmadilloReelDock} from './VideoEditor/ArmadilloReelDock';
 import {WatermarkPanel} from './VideoEditor/WatermarkPanel';
@@ -841,9 +835,6 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeTab, setActiveTab] = useState<VideoEditorTab>(initialTab);
   const [fxPanelSection, setFxPanelSection] = useState<FxPanelSection>('animation');
-  const [activeBottomTool, setActiveBottomTool] = useState<StudioBottomToolId | null>(
-    initialTab === 'trim' ? null : 'edit'
-  );
   const [selectedFxClipId, setSelectedFxClipId] = useState<string | null>(null);
   const [replacingFxClipId, setReplacingFxClipId] = useState<string | null>(null);
   const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(initialTab !== 'trim');
@@ -12011,85 +12002,20 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     [selectedFxClip]
   );
 
-  const handleSelectBottomTool = useCallback(
-    (tool: StudioBottomToolId) => {
-      if (tool === 'split') {
-        handleSplitAtPlayhead();
-        return;
-      }
-      setSelectedFxClipId(null);
-      setReplacingFxClipId(null);
-
-      // Toggle closed if tapping the currently open bottom tool in portrait mode
-      if (isPortraitMode && isInspectorOpen && activeBottomTool === tool) {
-        setIsInspectorOpen(false);
-        return;
-      }
-
-      setActiveBottomTool(tool);
-      switch (tool) {
-        case 'edit':
-          setActiveTab('trim');
-          break;
-        case 'animation':
-          setActiveTab('fx');
-          setFxPanelSection('animation');
-          break;
-        case 'effects':
-          setActiveTab('fx');
-          setFxPanelSection('effects');
-          break;
-        case 'text':
-          setActiveTab('text');
-          break;
-        case 'audio':
-        case 'extract':
-          setActiveTab('audio');
-          break;
-        case 'color':
-          setActiveTab('color');
-          break;
-        case 'canvas':
-          setActiveTab('transform');
-          break;
-        case 'watermark':
-          setActiveTab('watermark');
-          break;
-        case 'cover':
-        case 'settings':
-          setActiveTab('export');
-          break;
-      }
-      if (isPortraitMode) {
-        setIsInspectorOpen(true);
-      }
-    },
-    [activeBottomTool, handleSplitAtPlayhead, isInspectorOpen, isPortraitMode]
-  );
-
-  const activeBottomToolMeta = useMemo(
-    () => STUDIO_BOTTOM_TOOLS.find((t) => t.id === activeBottomTool) ?? null,
-    [activeBottomTool]
-  );
-
   const studioDockNode = (
-    <StudioBottomBar
+    <StudioDock
       isTr={isTr}
-      activeTool={activeBottomTool}
-      isSheetOpen={isPortraitMode ? isInspectorOpen : true}
+      activeTab={activeTab}
+      isInspectorOpen={isInspectorOpen}
+      isPortraitMode={isPortraitMode}
       isCompactLandscape={isCompactLandscape}
       hasActiveWatermark={hasActiveWatermark}
-      fxClipCount={project.fxClips?.length ?? 0}
       selectedContextLabel={selectedContextLabel}
-      showWheelTrigger={Boolean(expAltLauncher)}
-      onOpenWheel={() => setExpEditorLauncherOpen(true)}
       onQuickSplit={handleSplitAtPlayhead}
-      onSelectTool={handleSelectBottomTool}
+      onQuickDelete={handleNormalDelete}
+      onSelectTab={handleSelectDockTab}
     />
   );
-
-  // Keep StudioDock reference clean for any fallback check
-  void StudioDock;
 
   // Popup state resolution for Video, Audio, and Text items
   const popupVideoClip =
@@ -12219,8 +12145,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       {isPortraitMode ? (
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {previewMonitorNode}
-          {/* Keep the multi-track timeline visible above the draggable StudioBottomSheet */}
-          {multiTrackTimelineNode}
+          {/* In Portrait Mode, collapse the multi-track timeline while an Inspector drawer is open (unless in Cinema Wheel sheet mode) so both Video Preview & Tool Controls stay generous and readable — exact v1.3.73 layout */}
+          {(!isInspectorOpen || isExpandedWheelMode) && multiTrackTimelineNode}
 
           {/* P2: Selected Timeline FxClip Settings Sheet */}
           {selectedFxClip && !isInspectorOpen && (
@@ -12240,37 +12166,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 setReplacingFxClipId(selectedFxClip.id);
                 setActiveTab('fx');
                 setFxPanelSection('effects');
-                setActiveBottomTool('effects');
                 setIsInspectorOpen(true);
               }}
               onClose={() => setSelectedFxClipId(null)}
             />
           )}
 
-          {/* P1 + BUG 6: Draggable 2-Detent Solid Bottom Sheet cleanly above the persistent dock (zero overlap, zero double header, smooth inner scroll) */}
-          {!isExpandedWheelMode && (
-            <StudioBottomSheet
-              open={isInspectorOpen}
-              isTr={isTr}
-              hideHeader
-              bottomClearancePx={effectiveArmadilloReel ? 64 : 0}
-              title={
-                activeBottomToolMeta
-                  ? isTr
-                    ? activeBottomToolMeta.labelTr
-                    : activeBottomToolMeta.labelEn
-                  : activeTabTitle[activeTab]
-              }
-              subtitle={selectedContextLabel}
-              accentColor={activeBottomToolMeta?.accent ?? '#A855F7'}
-              onClose={() => {
-                setIsInspectorOpen(false);
-                setReplacingFxClipId(null);
-              }}
-            >
-              {renderInspectorPanel()}
-            </StudioBottomSheet>
-          )}
+          {/* Normal Mode: spacious docked inspector (exact v1.3.73 layout) */}
+          {!isExpandedWheelMode && isInspectorOpen && renderInspectorPanel()}
 
           {/* Expanded Near-Fullscreen Mode (Experimental Armadillo Reel): Inspector pops up as a floating bottom sheet */}
           {isExpandedWheelMode && isInspectorOpen && (
@@ -12285,7 +12188,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             </>
           )}
 
-          {/* Persistent CapCut StudioBottomBar or Experimental ArmadilloReelDock */}
+          {/* Default ergonomic StudioDock or ArmadilloReelDock (exact v1.3.73 layout) */}
           {effectiveArmadilloReel ? (
             <ArmadilloReelDock
               isTr={isTr}
@@ -12351,7 +12254,6 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       setSelectedFxClipId(null);
                       setActiveTab('fx');
                       setFxPanelSection('effects');
-                      setActiveBottomTool('effects');
                     }}
                     onClose={() => setSelectedFxClipId(null)}
                   />
