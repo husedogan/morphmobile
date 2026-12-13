@@ -1494,7 +1494,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 className={`absolute ${isWatermarkTabActive ? 'z-[28]' : 'z-[25]'} flex cursor-move select-none touch-none items-center justify-center rounded-md transition-shadow ${
                   isWatermarkTabActive
                     ? 'ring-1.5 ring-[#FB923C] ring-offset-2 ring-offset-black/45'
-                    : 'hover:ring-1 hover:ring-white/45'
+                    : 'hover:ring-1 hover:ring-[#FB923C]/55'
                 }`}
               >
                 <div
@@ -1635,7 +1635,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                         ? `pointer-events-auto cursor-move touch-none rounded-lg p-0.5 ${
                             isSelectedText
                               ? 'ring-1.5 ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.45)]'
-                              : 'ring-1 ring-white/40 hover:ring-[#38BDF8]'
+                              : 'ring-1 ring-[#38BDF8]/40 hover:ring-[#38BDF8]'
                           }`
                         : 'pointer-events-none'
                     }`}
@@ -1835,7 +1835,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   ? 'bg-[#A855F7]'
                   : selectedClip?.id === c.id
                     ? 'bg-[#F43F5E]'
-                    : 'bg-white/45'
+                    : 'bg-[#FB7185]/45'
               }`}
             />
           ))}
@@ -1872,7 +1872,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
         {/* Overview Playhead Needle */}
         <div
           style={{left: `calc(8px + (100% - 16px) * ${(playheadPct / 100).toFixed(4)})`}}
-          className="pointer-events-none absolute inset-y-0 w-[1.5px] -translate-x-1/2 bg-white shadow-[0_0_6px_rgba(255,255,255,0.8)]"
+          className="pointer-events-none absolute inset-y-0 w-[1.5px] -translate-x-1/2 bg-[#F43F5E] shadow-[0_0_6px_rgba(244,63,94,0.85)]"
         />
       </div>
 
@@ -2072,7 +2072,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     ? 'w-9 bg-[#34D399]'
                     : showArmadilloPill || isResizingPreview
                       ? 'w-11 bg-[#F43F5E]'
-                      : 'w-7 bg-white/20 group-hover:w-10 group-hover:bg-[#FB7185]/85'
+                      : 'w-7 bg-[#FB7185]/40 group-hover:w-10 group-hover:bg-[#FB7185]'
                 }`}
               />
               {showArmadilloPill && (
@@ -2478,7 +2478,7 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
       className={`absolute cursor-move overflow-hidden rounded-md touch-none ${
         chromaKeyEnabled ? 'bg-transparent' : 'bg-black shadow-2xl'
       } ${
-        isSelected ? 'ring-2 ring-[#A855F7]' : chromaKeyEnabled ? 'ring-1 ring-emerald-400/45' : 'ring-1 ring-white/35'
+        isSelected ? 'ring-2 ring-[#A855F7]' : chromaKeyEnabled ? 'ring-1 ring-emerald-400/45' : 'ring-1 ring-[#A855F7]/45'
       }`}
     >
       <video

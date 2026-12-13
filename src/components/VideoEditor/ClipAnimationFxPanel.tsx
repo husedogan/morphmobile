@@ -328,6 +328,9 @@ export const ClipAnimationFxPanel: React.FC<ClipAnimationFxPanelProps> = ({
                   step={0.1}
                   value={currentInDur}
                   onChange={(e) => onUpdateClipAnim({animInDurationSec: Number(e.target.value)})}
+                  style={{
+                    '--nle-pct': `${Math.max(0, Math.min(100, ((currentInDur - 0.2) / Math.max(0.1, maxAnimDur - 0.2)) * 100))}%`,
+                  } as React.CSSProperties}
                   className="morph-nle-range w-full"
                 />
               </div>
@@ -347,6 +350,9 @@ export const ClipAnimationFxPanel: React.FC<ClipAnimationFxPanelProps> = ({
                   step={0.1}
                   value={currentOutDur}
                   onChange={(e) => onUpdateClipAnim({animOutDurationSec: Number(e.target.value)})}
+                  style={{
+                    '--nle-pct': `${Math.max(0, Math.min(100, ((currentOutDur - 0.2) / Math.max(0.1, maxAnimDur - 0.2)) * 100))}%`,
+                  } as React.CSSProperties}
                   className="morph-nle-range w-full"
                 />
               </div>
@@ -366,6 +372,9 @@ export const ClipAnimationFxPanel: React.FC<ClipAnimationFxPanelProps> = ({
                   step={5}
                   value={currentComboIntensity}
                   onChange={(e) => onUpdateClipAnim({animComboIntensity: Number(e.target.value)})}
+                  style={{
+                    '--nle-pct': `${Math.max(0, Math.min(100, ((currentComboIntensity - 20) / 80) * 100))}%`,
+                  } as React.CSSProperties}
                   className="morph-nle-range w-full"
                 />
               </div>
@@ -561,7 +570,7 @@ export const ClipAnimationFxPanel: React.FC<ClipAnimationFxPanelProps> = ({
                   />
                 )}
                 {fxItem.id === 'mirror' && (
-                  <div className="pointer-events-none absolute inset-y-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-white/75" />
+                  <div className="pointer-events-none absolute inset-y-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-[#FB7185]/80" />
                 )}
                 <span
                   style={{color: fxItem.accent}}
@@ -603,6 +612,9 @@ export const ClipAnimationFxPanel: React.FC<ClipAnimationFxPanelProps> = ({
             step={5}
             value={visualFxIntensity}
             onChange={(e) => onChangeVisualFxIntensity(Number(e.target.value))}
+            style={{
+              '--nle-pct': `${Math.max(0, Math.min(100, ((visualFxIntensity - 10) / 90) * 100))}%`,
+            } as React.CSSProperties}
             className="morph-nle-range w-full"
           />
         </div>

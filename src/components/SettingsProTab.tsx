@@ -1394,17 +1394,10 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                   videoEditorHideNavBar: !prev.videoEditorHideNavBar,
                 }))
               }
-              className={`relative flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
-                prefs.videoEditorHideNavBar
-                  ? 'border-[var(--accent)] bg-[var(--accent)]'
-                  : 'border-[var(--line)] bg-[var(--surface)]'
-              }`}
+              className="morph-switch shrink-0"
+              data-checked={prefs.videoEditorHideNavBar ? 'true' : 'false'}
             >
-              <span
-                className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                  prefs.videoEditorHideNavBar ? 'translate-x-[22px]' : 'translate-x-[3px]'
-                }`}
-              />
+              <span className="morph-switch-thumb" />
             </button>
           </div>
         </div>

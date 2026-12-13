@@ -11041,6 +11041,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                             onChange={(e) =>
                               onChangeVideoEditorSizing({[key]: Number(e.target.value)})
                             }
+                            style={{
+                              '--nle-pct': `${Math.max(0, Math.min(100, ((cur - b.min) / Math.max(1, b.max - b.min)) * 100))}%`,
+                            } as React.CSSProperties}
                             className="morph-nle-range flex-1"
                           />
                           <button

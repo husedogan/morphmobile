@@ -603,7 +603,7 @@ const TransitionMiniPreview: React.FC<{id: ClipTransitionType; accent: string}> 
       <span className="absolute inset-0 bg-gradient-to-br from-[#27272F] to-[#131318]" />
       {/* Incoming Frame B animated with transition */}
       {id === 'none' ? (
-        <span className="absolute inset-y-0 right-0 w-1/2 border-l border-white/50 bg-[#F43F5E]/45" />
+        <span className="absolute inset-y-0 right-0 w-1/2 border-l border-[#FB7185]/60 bg-[#F43F5E]/45" />
       ) : (
         <span
           style={{

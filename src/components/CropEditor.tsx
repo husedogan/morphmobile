@@ -571,7 +571,10 @@ export const CropEditor: React.FC<CropEditorProps> = ({
               aria-label={lang === 'tr' ? 'Ufuk Düzeltme Açısı' : 'Straighten Angle'}
               value={straightenDeg}
               onChange={(e) => setStraightenDeg(Number(e.target.value))}
-              className="h-1.5 min-w-0 flex-1 accent-[var(--accent)]"
+              style={{
+                '--slider-pct': `${Math.max(0, Math.min(100, ((straightenDeg + 45) / 90) * 100))}%`,
+              } as React.CSSProperties}
+              className="morph-slider min-w-0 flex-1"
             />
             <span className="font-mono-num w-12 shrink-0 text-right text-[11px] font-bold text-[var(--ink)]">
               {straightenDeg > 0 ? `+${straightenDeg.toFixed(1)}°` : `${straightenDeg.toFixed(1)}°`}
