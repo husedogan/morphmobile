@@ -1,5 +1,16 @@
 # Sürüm Geçmişi
 
+## [1.3.85] — Beta
+- **Toplu 7 Sekmeli Alt Bar (`Stil & FX` + `Hız`) (`StudioDock.tsx`, `ArmadilloReelDock.tsx`, `VideoEditor.tsx`):**
+  - Dağınık duran `Renk`, `Filigran` ve `Hız/FX` sekmeleri tek ferah **`Stil & FX`** başlığı altında 4 alt sekmeye (`Efektler · Animasyon · Renk · Filigran`) toplandı; hız/rampa/akış/maske/chroma/keyframe **`Hız`** sekmesine alındı (`v1.3.73` tam panel açılış düzeni korundu, `ArmadilloReelDock` `--ve-dock-*` boyut ayarlarına bağlandı).
+- **Görsel Animasyon & Efekt Önizlemeleri, Arama & FX Ekleme Yöneticisi (`ClipAnimationFxPanel.tsx`, `VideoEditor.tsx`):**
+  - Klip (56 İç / 55 Dış / 53 Karma) ve Metin (32 İç / 21 Dış / 15 Döngü) animasyon kartlarına `16:10` görsel hareket önizleme sahnesi, ikon rozetleri ve arama/hızlı filtre eklendi.
+  - 89 Video Efekti kartının her birine kendi filtresinin üstünde karakteristik görsel katman eklendi; **`Ekleme: Seçili Klip | 3 sn | 5 sn | Tüm Video`** seçicisi ve tıklanabilir **Aktif FX Katmanları** listesi eklendi (zamanlı FX eklenince eski global `visualFx` temizlenerek çift efekt engellendi).
+- **Mobil Taşma, Cetvel, Film Şeridi & Keyframe Düzeltmeleri (`PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `filmstripEngine.ts`, `VideoEditor.tsx`, `WatermarkPanel.tsx`):**
+  - 360px–412px ekranlarda transport çubuğunda sağ kenarda yarım kesilen kamera ikonu ve uzun videolardaki zaman kodu taşması giderildi.
+  - Cetvel etiketleri gerçek `tk.ratio` konumuna alındı (kenar kesilmesi ve oynatma başlığı çakışması giderildi), mor FX şeritlerine `sticky` görünür etiket eklendi, uzun videolarda film şeridi en yakın önbellek karesi yedeğiyle iyileştirildi.
+  - Inspector alt kaydırma boşluğu güvenli alana göre genişletildi, Keyframe Stüdyosu oynatma başlığıyla senkronlanıp **Zoom** ve **Opaklık** kaydırıcıları eklendi, eski 5 seçenekli metin `<select>` kutusu kaldırıldı ve 360px'te sıkışan Filigran/Renk/Klip satırları düzeltildi.
+
 ## [1.3.83] — Beta
 - **Genişletilmiş Klip, Efekt & Metin Animasyon Katalogları (`capcutCatalog.ts`, `textAnimationEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`, `ClipAnimationFxPanel.tsx`, `index.css`):**
   - Klip animasyonları **56 İç / 55 Dış / 53 Karma** modele çıkarıldı (`scaleX/Y`, `skewX`, 3D `rotateX/Y`, `clipPathInset`, panjur ve bölünmüş/domino/küp şablonları — 60fps önizleme ve FFmpeg dışa aktarım uyumuyla).

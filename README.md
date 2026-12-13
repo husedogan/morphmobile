@@ -6,7 +6,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.83--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.85--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,11 +46,11 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.83` (Beta)
+## What's New in `v1.3.85` (Beta)
 
-- **Massive Clip, Effect & Text Animation Expansion:** Expanded Video Editor to **56 In / 55 Out / 53 Combo** clip animations, **89 Video Effects** across 28 categories with a stackable **Timeline FX Track** (`TimelineFxClip`), and **32 In / 21 Out / 15 Loop** Text/Sticker animations with stepped PNG FFmpeg export — all while keeping the classic spacious `v1.3.73` bottom dock (`StudioDock` / `ArmadilloReelDock`) and full inspector layout.
-- **60fps Stutter-Free Playback & Long-Video Reliability:** Driven live clip animations via 60fps `rAF` + `animStageRef` with clean pause restore, fixed `00:00:00` black preview on 1h+ videos (`loadedmetadata` frame-0 snap), fixed black filmstrip thumbnails on long files, and clamped timeline ruler ticks strictly to total video duration.
-- **Speed Ramp, Keyframe, Silence-Cut & Exit Draft Persistence:** Unified 3-part speed-ramp time mapping, cubic keyframe easing + split/trim rebasing, silence-cut overlay/FX shifting, limiter DSP & mask/PiP parity, and dual IndexedDB + synchronous `localStorage` draft recovery on app exit/reopen.
+- **Unified 7-Tab Bottom Bar (`Stil & FX` + `Hız`):** Consolidated scattered `Renk`, `Filigran`, and `Hız/FX` dock tabs into one spacious **Stil & FX** hub (`Efektler · Animasyon · Renk · Filigran`) + dedicated **Hız** tab (`Hız · Rampa · Akış · Maske/Chroma · Keyframe`) across both `StudioDock` and `ArmadilloReelDock` (respecting Studio Control Sizes), while keeping the full-panel `v1.3.73` layout.
+- **Rich Visual Previews, Search & FX Stack Manager:** Added `16:10` visual motion preview stages + search/quick filters to all Clip & Text Animation cards, distinct miniature visual overlays to all 89 Video Effect cards, 1-tap FX insertion duration modes (`Seçili Klip | 3 sn | 5 sn | Tüm Video`), and a clickable inline Active FX Stack manager.
+- **Mobile Overflow, Ruler, Filmstrip & Keyframe Fixes:** Fixed transport bar right-edge camera cut-off on 360px–412px phones, aligned ruler ticks by `tk.ratio` without clipping/playhead collision, added sticky labels on zoomed-in purple FX bars, improved long-video filmstrip nearest-frame fallback, added safe bottom scroll padding, synced Keyframe Studio with Zoom & Opacity sliders, and eliminated FX double-stacking.
 
 ## Development Commands
 

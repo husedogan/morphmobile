@@ -3,9 +3,9 @@ import {
   AudioLines,
   Crop,
   Gauge,
-  Palette,
   Scissors,
-  Stamp,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
   Type,
 } from 'lucide-react';
@@ -41,6 +41,8 @@ export const StudioDock: React.FC<StudioDockProps> = ({
   onSelectTab,
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
+  const normalizedActiveTab: VideoEditorTab =
+    activeTab === 'color' || activeTab === 'watermark' ? 'fx' : activeTab;
 
   const items: {
     id: VideoEditorTab;
@@ -51,19 +53,23 @@ export const StudioDock: React.FC<StudioDockProps> = ({
     {id: 'trim', label: tr('Klip', 'Clip'), icon: Scissors},
     {id: 'audio', label: tr('Ses', 'Audio'), icon: AudioLines},
     {id: 'transform', label: tr('Kadraj', 'Crop'), icon: Crop},
-    {id: 'color', label: tr('Renk', 'Color'), icon: Palette},
     {id: 'text', label: tr('Metin', 'Text'), icon: Type},
-    {id: 'watermark', label: tr('Filigran', 'Mark'), icon: Stamp, badge: hasActiveWatermark},
-    {id: 'fx', label: tr('Hız/FX', 'FX'), icon: Gauge},
+    {id: 'fx', label: tr('Stil & FX', 'Style & FX'), icon: Sparkles, badge: hasActiveWatermark},
+    {id: 'speed', label: tr('Hız', 'Speed'), icon: Gauge},
+    {id: 'export', label: tr('Aktar', 'Export'), icon: SlidersHorizontal},
   ];
 
-  const showContextStrip = Boolean(selectedContextLabel) && !isCompactLandscape && !isInspectorOpen;
+  const showContextStrip =
+    Boolean(selectedContextLabel) &&
+    Boolean(onQuickSplit || onQuickDelete) &&
+    !isCompactLandscape &&
+    !isInspectorOpen;
 
   return (
     <div className="shrink-0 bg-[#08080A]">
       {showContextStrip && (
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-white/[0.07] bg-[#0E0E11] px-2 py-1">
-          <span className="max-w-[96px] shrink-0 truncate rounded-md border border-white/[0.08] bg-[#16161B] px-2 py-1.5 text-[10.5px] font-bold text-white/85">
+        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-white/[0.07] bg-[#0E0E11] px-2 py-1">
+          <span className="max-w-[120px] shrink-0 truncate rounded-md border border-white/[0.08] bg-[#16161B] px-2 py-1.5 text-[10.5px] font-bold text-white/85">
             {selectedContextLabel}
           </span>
           {onQuickSplit && (
@@ -76,38 +82,6 @@ export const StudioDock: React.FC<StudioDockProps> = ({
               <span>{tr('Böl', 'Split')}</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => onSelectTab('transform')}
-            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2.5 text-[11px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
-          >
-            <Crop className="h-3.5 w-3.5" />
-            <span>{tr('Kırp', 'Crop')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectTab('fx')}
-            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2.5 text-[11px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
-          >
-            <Gauge className="h-3.5 w-3.5" />
-            <span>{tr('Hız', 'Speed')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectTab('audio')}
-            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2.5 text-[11px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
-          >
-            <AudioLines className="h-3.5 w-3.5" />
-            <span>{tr('Ses', 'Audio')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectTab('color')}
-            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2.5 text-[11px] font-semibold text-white/80 transition-colors hover:border-white/20 hover:text-white active:scale-95"
-          >
-            <Palette className="h-3.5 w-3.5" />
-            <span>{tr('Renk', 'Color')}</span>
-          </button>
           {onQuickDelete && (
             <button
               type="button"
@@ -122,13 +96,13 @@ export const StudioDock: React.FC<StudioDockProps> = ({
       )}
 
       <nav
-        className={`no-scrollbar flex items-center justify-between gap-0.5 overflow-x-auto bg-[#08080A] px-1.5 ${
+        className={`no-scrollbar flex items-center justify-between gap-0.5 overflow-x-auto bg-[#08080A] px-1 ${
           isPortraitMode ? 'pt-0.5 pb-[max(2px,var(--morph-safe-bottom))]' : 'py-0.5'
         }`}
       >
         {items.map((tab) => {
           const Icon = tab.icon;
-          const isHighlighted = activeTab === tab.id && (!isPortraitMode || isInspectorOpen);
+          const isHighlighted = normalizedActiveTab === tab.id && (!isPortraitMode || isInspectorOpen);
           return (
             <button
               key={tab.id}
@@ -136,7 +110,7 @@ export const StudioDock: React.FC<StudioDockProps> = ({
               title={tab.label}
               aria-label={tab.label}
               onClick={() => onSelectTab(tab.id)}
-              className={`group relative flex min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 transition-colors ${
+              className={`group relative flex min-w-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 transition-colors ${
                 isCompactLandscape
                   ? 'min-h-[36px] py-1'
                   : 'min-h-[var(--ve-dock-h,46px)] py-1.5'

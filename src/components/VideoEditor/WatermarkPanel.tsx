@@ -185,7 +185,7 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
           {(
             [
               {id: 'none', label: tr('Kapalı', 'Off'), icon: Stamp},
-              {id: 'text', label: tr('Metin Filigran', 'Text Mark'), icon: Type},
+              {id: 'text', label: tr('Metin', 'Text'), icon: Type},
               {id: 'image', label: tr('Logo / PNG', 'Logo / PNG'), icon: ImageIcon},
             ] as const
           ).map((m) => {
@@ -578,7 +578,7 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
 
           {/* Timing / Duration Control */}
           <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-bold text-[var(--muted)]">
                 {tr('Filigran Görünüm Süresi', 'Watermark Time Range')}
               </span>

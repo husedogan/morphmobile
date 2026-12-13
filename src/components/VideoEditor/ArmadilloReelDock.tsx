@@ -4,10 +4,9 @@ import {
   Crop,
   Film,
   Gauge,
-  Palette,
   Scissors,
   SlidersHorizontal,
-  Stamp,
+  Sparkles,
   Type,
   X,
 } from 'lucide-react';
@@ -47,12 +46,13 @@ const EDITOR_TOOL_SLICES: EditorToolSlice[] = [
   {id: 'trim', labelTr: 'Klip', labelEn: 'Clip', accent: '#F43F5E', icon: Scissors},
   {id: 'audio', labelTr: 'Ses', labelEn: 'Audio', accent: '#34D399', icon: AudioLines},
   {id: 'transform', labelTr: 'Kadraj', labelEn: 'Crop', accent: '#2DD4BF', icon: Crop},
-  {id: 'color', labelTr: 'Renk', labelEn: 'Color', accent: '#A78BFA', icon: Palette},
   {id: 'text', labelTr: 'Metin', labelEn: 'Text', accent: '#C084FC', icon: Type},
-  {id: 'watermark', labelTr: 'Filigran', labelEn: 'Mark', accent: '#FB923C', icon: Stamp},
-  {id: 'fx', labelTr: 'Hız/FX', labelEn: 'FX', accent: '#F472B6', icon: Gauge},
+  {id: 'fx', labelTr: 'Stil & FX', labelEn: 'Style & FX', accent: '#A78BFA', icon: Sparkles},
+  {id: 'speed', labelTr: 'Hız', labelEn: 'Speed', accent: '#F472B6', icon: Gauge},
   {id: 'export', labelTr: 'Aktar', labelEn: 'Export', accent: '#FB7185', icon: SlidersHorizontal},
 ];
+
+const SLICE_STEP_DEG = 360 / EDITOR_TOOL_SLICES.length;
 
 function polarToXY(cx: number, cy: number, r: number, angleDeg: number) {
   const rad = (angleDeg * Math.PI) / 180;
@@ -122,10 +122,10 @@ const ArmadilloWheelGlyph: React.FC<{
       {/* Outer armored shell background */}
       <circle cx="29" cy="29" r="27" fill="#0E0E13" stroke="rgba(255,255,255,0.12)" strokeWidth="1.2" />
 
-      {/* 8 Color-Coded Armadillo Armor Segments around the outer rim */}
+      {/* Color-Coded Armadillo Armor Segments around the outer rim */}
       {EDITOR_TOOL_SLICES.map((slice, idx) => {
-        const startDeg = -90 + idx * 45 + 4;
-        const endDeg = -90 + (idx + 1) * 45 - 4;
+        const startDeg = -90 + idx * SLICE_STEP_DEG + 4;
+        const endDeg = -90 + (idx + 1) * SLICE_STEP_DEG - 4;
         const collected = collectedMask[idx];
         return (
           <path
@@ -207,30 +207,46 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
 
-  // Measure the actual portrait editor container width via ResizeObserver
+  // Measure the actual portrait editor container width & --ve-dock-h preference
   const spacerRef = useRef<HTMLDivElement | null>(null);
   const [stageWidth, setStageWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 390
   );
+  const [dockPlateH, setDockPlateH] = useState<number>(46);
 
   useEffect(() => {
     const el = spacerRef.current;
-    const updateWidth = () => {
+    const updateMetrics = () => {
       const measured = el?.clientWidth || el?.parentElement?.clientWidth || window.innerWidth;
       if (measured > 0) setStageWidth(measured);
+      if (typeof window !== 'undefined') {
+        const rawH = getComputedStyle(el || document.documentElement)
+          .getPropertyValue('--ve-dock-h')
+          .trim();
+        const parsedH = Number.parseFloat(rawH);
+        if (Number.isFinite(parsedH) && parsedH >= 36 && parsedH <= 64) {
+          setDockPlateH(Math.round(parsedH));
+        }
+      }
     };
-    updateWidth();
+    updateMetrics();
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined' && el) {
-      ro = new ResizeObserver(updateWidth);
+      ro = new ResizeObserver(updateMetrics);
       ro.observe(el);
       if (el.parentElement) ro.observe(el.parentElement);
     }
-    window.addEventListener('resize', updateWidth);
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+      mo = new MutationObserver(updateMetrics);
+      mo.observe(document.documentElement, {attributes: true, attributeFilter: ['style', 'data-ve-size']});
+    }
+    window.addEventListener('resize', updateMetrics);
     return () => {
       ro?.disconnect();
-      window.removeEventListener('resize', updateWidth);
+      mo?.disconnect();
+      window.removeEventListener('resize', updateMetrics);
     };
   }, []);
 
@@ -314,17 +330,20 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
     setPreviewSnapSide(wheelSide);
   }, [wheelSide]);
 
+  const normalizedActiveTab: VideoEditorTab =
+    activeTab === 'color' || activeTab === 'watermark' ? 'fx' : activeTab;
+
   const activeSliceMeta = useMemo(
-    () => EDITOR_TOOL_SLICES.find((s) => s.id === activeTab) ?? EDITOR_TOOL_SLICES[0],
-    [activeTab]
+    () => EDITOR_TOOL_SLICES.find((s) => s.id === normalizedActiveTab) ?? EDITOR_TOOL_SLICES[0],
+    [normalizedActiveTab]
   );
 
-  // Geometry constants
-  const dockHeight = 52;
+  // Geometry constants (respects --ve-dock-h Studio Control Sizes preference)
+  const dockHeight = dockPlateH + 6;
   const fabSize = 58;
   const R = fabSize / 2; // 29px
   const sideMargin = 16;
-  const plateW = Math.max(36, (stageWidth - 12) / EDITOR_TOOL_SLICES.length);
+  const plateW = Math.max(44, (stageWidth - 12) / EDITOR_TOOL_SLICES.length);
 
   // Resting target center X of the finished wheel
   const targetCx =
@@ -508,8 +527,8 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
     const radius = rect.width / 2;
     if (dist < radius * 0.28 || dist > radius * 1.12) return null;
     const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
-    const normalized = (angle + 90 + 22.5 + 360) % 360;
-    return Math.floor(normalized / 45) % EDITOR_TOOL_SLICES.length;
+    const normalized = (angle + 90 + SLICE_STEP_DEG / 2 + 360) % 360;
+    return Math.floor(normalized / SLICE_STEP_DEG) % EDITOR_TOOL_SLICES.length;
   }, []);
 
   const stageTransition = isResizingPreview
@@ -585,12 +604,12 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
           />
         )}
 
-        {/* 8 TOOL SEGMENTS — Stay 100% flat until the rolling wheel reaches them, then wrap smoothly around its rim! */}
+        {/* 7 TOOL SEGMENTS — Stay 100% flat until the rolling wheel reaches them, then wrap smoothly around its rim! */}
         {fold < 0.96 &&
           plateStates.map(({tab, flatCx, dir, u}) => {
             if (u >= 0.99) return null;
             const Icon = tab.icon;
-            const isHighlighted = activeTab === tab.id && isInspectorOpen;
+            const isHighlighted = normalizedActiveTab === tab.id && isInspectorOpen;
             const isHoveredDock = isFlat && hoveredDockTab === tab.id;
             const isTinted = isHighlighted || isHoveredDock;
 
@@ -601,7 +620,7 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
 
             const posBlend = smoothstep(u / 0.34);
             const curX = lerp(flatCx, rimPt.x, posBlend);
-            const curY = lerp(dockHeight - 24, rimPt.y, posBlend);
+            const curY = lerp(dockHeight - dockPlateH / 2 - 1, rimPt.y, posBlend);
             const curRotate = dir * wrapEase * 170;
             const curScale = lerp(1, 0.42, wrapEase);
             const labelOpacity = Math.max(0, 1 - u * 4.2);
@@ -633,9 +652,9 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
                   left: 0,
                   top: 0,
                   width: `${(plateW - 2).toFixed(1)}px`,
-                  height: '46px',
+                  height: `${dockPlateH}px`,
                   opacity: itemOpacity,
-                  transform: `translate3d(${(curX - (plateW - 2) / 2).toFixed(1)}px, ${(curY - 23).toFixed(1)}px, 0) rotate(${curRotate.toFixed(1)}deg) scale(${curScale.toFixed(3)})`,
+                  transform: `translate3d(${(curX - (plateW - 2) / 2).toFixed(1)}px, ${(curY - dockPlateH / 2).toFixed(1)}px, 0) rotate(${curRotate.toFixed(1)}deg) scale(${curScale.toFixed(3)})`,
                   borderRadius: '11px',
                   borderColor:
                     isFlat && isHighlighted
@@ -659,12 +678,12 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
                 } ${isTinted ? '' : 'text-white/75'}`}
               >
                 <Icon
-                  className="h-[17px] w-[17px] shrink-0 transition-transform group-active:scale-90"
+                  className="h-[var(--ve-dock-icon,17px)] w-[var(--ve-dock-icon,17px)] shrink-0 transition-transform group-active:scale-90"
                   style={isTinted || u > 0.08 ? {color: tab.accent} : undefined}
                 />
                 <span
-                  style={{opacity: labelOpacity}}
-                  className="max-w-full truncate py-[1px] text-[9px] font-semibold leading-[1.3] tracking-tight"
+                  style={{opacity: labelOpacity, fontSize: 'var(--ve-dock-font, 10px)'}}
+                  className="max-w-full truncate py-[1px] font-semibold leading-[1.3] tracking-tight"
                 >
                   {isTr ? tab.labelTr : tab.labelEn}
                 </span>
@@ -674,7 +693,7 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
                     className="absolute bottom-0.5 h-[2px] w-4 rounded-full"
                   />
                 )}
-                {tab.id === 'watermark' && hasActiveWatermark && !isHighlighted && isFlat && (
+                {tab.id === 'fx' && hasActiveWatermark && !isHighlighted && isFlat && (
                   <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#34D399]" />
                 )}
               </button>
@@ -900,12 +919,12 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
                 );
               })}
 
-              {/* 8 Precision NLE Tool Wedges */}
+              {/* Precision NLE Tool Wedges */}
               {EDITOR_TOOL_SLICES.map((slice, idx) => {
-                const startDeg = -112.5 + idx * 45 + 1.4;
-                const endDeg = -112.5 + (idx + 1) * 45 - 1.4;
+                const startDeg = -90 - SLICE_STEP_DEG / 2 + idx * SLICE_STEP_DEG + 1.4;
+                const endDeg = -90 - SLICE_STEP_DEG / 2 + (idx + 1) * SLICE_STEP_DEG - 1.4;
                 const isHover = hoveredIdx === idx;
-                const isCurrent = activeTab === slice.id;
+                const isCurrent = normalizedActiveTab === slice.id;
                 const path = describeSectorPath(180, 180, 62, 156, startDeg, endDeg);
 
                 return (
@@ -952,11 +971,11 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
 
             {/* Slice Icons & Labels Overlay */}
             {EDITOR_TOOL_SLICES.map((slice, idx) => {
-              const midDeg = -90 + idx * 45;
+              const midDeg = -90 + idx * SLICE_STEP_DEG;
               const pos = polarToXY(180, 180, 108, midDeg);
               const Icon = slice.icon;
               const isHover = hoveredIdx === idx;
-              const isCurrent = activeTab === slice.id;
+              const isCurrent = normalizedActiveTab === slice.id;
               return (
                 <div
                   key={slice.id}

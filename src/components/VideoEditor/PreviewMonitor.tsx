@@ -2148,161 +2148,175 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
       </div>
 
       {/* Minimalist Matte Transport Bar — Safe 360px-412px Fit & Compact Landscape Mode */}
-      <div
-        className={`no-scrollbar relative z-30 flex shrink-0 flex-nowrap items-center justify-between gap-0.5 overflow-x-auto bg-[#09090B] sm:overflow-visible ${
-          isCompactLandscape
-            ? 'h-8 border-y border-white/[0.08] px-1.5'
-            : isPortraitMode && !isFullscreenPreview && !(isInspectorOpen && !isExpandedWheelMode)
-              ? 'h-10 border-t border-white/[0.08] px-1.5 pt-0.5 sm:gap-1.5 sm:px-3.5'
-              : 'h-11 border-y border-white/[0.08] px-1.5 sm:h-12 sm:gap-1.5 sm:px-3.5'
-        }`}
-      >
-        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-          <StudioTooltipBtn
-            tooltip={isPlaying ? tr('Duraklat', 'Pause') : tr('Oynat', 'Play')}
-            align="left"
-            onClick={onTogglePlay}
-            className={`flex items-center justify-center rounded-lg border border-white/[0.12] bg-[#16161A] text-white transition-colors hover:bg-white/[0.14] active:scale-95 ${
-              isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
-            }`}
-          >
-            {isPlaying ? (
-              <Pause className={isCompactLandscape ? 'h-3.5 w-3.5 fill-current' : 'h-4 w-4 fill-current'} />
-            ) : (
-              <Play className={isCompactLandscape ? 'h-3.5 w-3.5 translate-x-[1px] fill-current' : 'h-4 w-4 translate-x-[1px] fill-current'} />
-            )}
-          </StudioTooltipBtn>
+      {(() => {
+        const showTransportHours = safeTotalDur >= 3600 || playhead >= 3600;
+        const formatCompactHourTimecode = (sec: number): string => {
+          const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+          const totalSec = Math.floor(safe);
+          const h = Math.floor(totalSec / 3600);
+          const m = Math.floor((totalSec % 3600) / 60);
+          const s = totalSec % 60;
+          const pad = (n: number) => String(n).padStart(2, '0');
+          return `${h}:${pad(m)}:${pad(s)}`;
+        };
+        const fullPlayheadTc = formatSmpteTimecode(playhead, project.fps);
+        const fullTotalTc = formatSmpteTimecode(safeTotalDur, project.fps);
+        const transportBtnSizeClass = isCompactLandscape
+          ? 'h-7 w-7'
+          : "relative h-9 w-7 min-[390px]:w-[30px] sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)] sm:rounded-xl after:absolute after:-inset-x-1 after:inset-y-0 after:content-['']";
+        const transportIconSizeClass = isCompactLandscape
+          ? 'h-3.5 w-3.5'
+          : 'h-3.5 w-3.5 min-[390px]:h-4 min-[390px]:w-4';
 
-          <StudioTooltipBtn
-            tooltip={tr('1 Kare Geri', 'Step Back 1 Frame')}
-            onClick={() => onStepFrame(-1)}
-            className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${
+        return (
+          <div
+            className={`no-scrollbar relative z-30 flex w-full min-w-0 shrink-0 flex-nowrap items-center justify-between gap-0.5 overflow-x-auto bg-[#09090B] sm:overflow-visible ${
               isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
+                ? 'h-8 border-y border-white/[0.08] px-1.5'
+                : isPortraitMode && !isFullscreenPreview && !(isInspectorOpen && !isExpandedWheelMode)
+                  ? 'h-10 border-t border-white/[0.08] px-1 pt-0.5 min-[390px]:px-1.5 sm:gap-1.5 sm:px-3.5'
+                  : 'h-11 border-y border-white/[0.08] px-1 min-[390px]:px-1.5 sm:h-12 sm:gap-1.5 sm:px-3.5'
             }`}
           >
-            <ChevronLeft className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-          </StudioTooltipBtn>
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+              <StudioTooltipBtn
+                tooltip={isPlaying ? tr('Duraklat', 'Pause') : tr('Oynat', 'Play')}
+                align="left"
+                onClick={onTogglePlay}
+                className={`flex items-center justify-center rounded-lg border border-white/[0.12] bg-[#16161A] text-white transition-colors hover:bg-white/[0.14] active:scale-95 ${transportBtnSizeClass}`}
+              >
+                {isPlaying ? (
+                  <Pause className={`${transportIconSizeClass} fill-current`} />
+                ) : (
+                  <Play className={`${transportIconSizeClass} translate-x-[1px] fill-current`} />
+                )}
+              </StudioTooltipBtn>
 
-          <StudioTooltipBtn
-            tooltip={tr('1 Kare İleri', 'Step Forward 1 Frame')}
-            onClick={() => onStepFrame(1)}
-            className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${
-              isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
-            }`}
-          >
-            <ChevronRight className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-          </StudioTooltipBtn>
-        </div>
+              <StudioTooltipBtn
+                tooltip={tr('1 Kare Geri', 'Step Back 1 Frame')}
+                onClick={() => onStepFrame(-1)}
+                className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${transportBtnSizeClass}`}
+              >
+                <ChevronLeft className={transportIconSizeClass} />
+              </StudioTooltipBtn>
 
-        {/* Center: Crisp Tabular Timecode */}
-        <div
-          className={`font-mono-num flex min-w-0 shrink-0 items-baseline gap-0.5 whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111114] px-1.5 py-0.5 font-bold tracking-tight sm:px-2 ${
-            isCompactLandscape ? 'text-[10.5px]' : 'text-[10.5px] min-[420px]:text-[11px] sm:gap-1 sm:text-xs'
-          }`}
-        >
-          <span className="text-white">{formatSmpteTimecode(playhead, project.fps)}</span>
-          <span className="text-white/40">/</span>
-          <span
-            className={`font-medium text-white/65 ${
-              isCompactLandscape ? 'text-[10.5px]' : 'text-[10.5px] sm:text-[11px]'
-            }`}
-          >
-            {formatSmpteTimecode(safeTotalDur, project.fps)}
-          </span>
-        </div>
+              <StudioTooltipBtn
+                tooltip={tr('1 Kare İleri', 'Step Forward 1 Frame')}
+                onClick={() => onStepFrame(1)}
+                className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${transportBtnSizeClass}`}
+              >
+                <ChevronRight className={transportIconSizeClass} />
+              </StudioTooltipBtn>
+            </div>
 
-        {/* Right: Undo/Redo + Keyframe Diamond + Mute + Snapshot */}
-        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-          <StudioTooltipBtn
-            tooltip={tr('Geri Al', 'Undo')}
-            onClick={onUndo}
-            disabled={!canUndo}
-            className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
-              isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
-            }`}
-          >
-            <Undo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-          </StudioTooltipBtn>
+            {/* Center: Crisp Tabular Timecode (compact H:MM:SS on narrow screens when >= 1h) */}
+            <div
+              title={`${fullPlayheadTc} / ${fullTotalTc}`}
+              className={`font-mono-num flex min-w-0 shrink items-baseline gap-[2px] overflow-hidden whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111114] px-1 py-0.5 font-bold tracking-tight min-[390px]:gap-0.5 min-[390px]:px-1.5 sm:gap-1 sm:px-2 ${
+                isCompactLandscape
+                  ? 'text-[10px]'
+                  : 'text-[9.5px] min-[390px]:text-[10.5px] sm:text-xs'
+              }`}
+            >
+              {showTransportHours ? (
+                <>
+                  <span className="truncate text-white sm:hidden">
+                    {formatCompactHourTimecode(playhead)}
+                  </span>
+                  <span className="hidden text-white sm:inline">{fullPlayheadTc}</span>
+                  <span className="shrink-0 text-white/40">/</span>
+                  <span
+                    className={`truncate font-medium text-white/65 sm:hidden ${
+                      isCompactLandscape ? 'text-[10px]' : 'text-[9.5px] min-[390px]:text-[10px]'
+                    }`}
+                  >
+                    {formatCompactHourTimecode(safeTotalDur)}
+                  </span>
+                  <span className="hidden font-medium text-white/65 sm:inline sm:text-[11px]">
+                    {fullTotalTc}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="truncate text-white">{fullPlayheadTc}</span>
+                  <span className="shrink-0 text-white/40">/</span>
+                  <span
+                    className={`truncate font-medium text-white/65 ${
+                      isCompactLandscape ? 'text-[10px]' : 'text-[9.5px] min-[390px]:text-[10px] sm:text-[11px]'
+                    }`}
+                  >
+                    {fullTotalTc}
+                  </span>
+                </>
+              )}
+            </div>
 
-          <StudioTooltipBtn
-            tooltip={tr('İleri Al', 'Redo')}
-            onClick={onRedo}
-            disabled={!canRedo}
-            className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${
-              isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
-            }`}
-          >
-            <Redo2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-          </StudioTooltipBtn>
+            {/* Right: Undo/Redo + Keyframe Diamond + Mute + Snapshot */}
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+              <StudioTooltipBtn
+                tooltip={tr('Geri Al', 'Undo')}
+                onClick={onUndo}
+                disabled={!canUndo}
+                className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${transportBtnSizeClass}`}
+              >
+                <Undo2 className={transportIconSizeClass} />
+              </StudioTooltipBtn>
 
-          <StudioTooltipBtn
-            tooltip={
-              hasKeyframeAtPlayhead
-                ? tr('Bu Kareden Keyframe Kaldır', 'Remove Keyframe at Playhead')
-                : tr('Bu Kareye Keyframe Ekle (◆)', 'Add Keyframe at Playhead (◆)')
-            }
-            onClick={onQuickToggleKeyframe}
-            className={`flex items-center justify-center rounded-lg transition-colors ${
-              isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
-            } ${
-              hasKeyframeAtPlayhead
-                ? 'bg-[#F43F5E]/20 text-[#FB7185]'
-                : 'text-white/70 hover:bg-white/[0.06] hover:text-[#FB7185]'
-            }`}
-          >
-            <Diamond
-              className={`${
-                isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'
-              } ${hasKeyframeAtPlayhead ? 'fill-current' : ''}`}
-            />
-          </StudioTooltipBtn>
+              <StudioTooltipBtn
+                tooltip={tr('İleri Al', 'Redo')}
+                onClick={onRedo}
+                disabled={!canRedo}
+                className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-25 ${transportBtnSizeClass}`}
+              >
+                <Redo2 className={transportIconSizeClass} />
+              </StudioTooltipBtn>
 
-          <StudioTooltipBtn
-            tooltip={project.masterMuted ? tr('Sesi Aç', 'Unmute') : tr('Sesi Kapat', 'Mute')}
-            onClick={onToggleMute}
-            className={`${showMobileMuteBtn ? 'flex' : 'hidden sm:flex'} items-center justify-center rounded-lg transition-colors ${
-              isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
-            } ${
-              project.masterMuted
-                ? 'text-rose-400'
-                : 'text-white/70 hover:bg-white/[0.06] hover:text-white'
-            }`}
-          >
-            {project.masterMuted ? (
-              <VolumeX className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-            ) : (
-              <Volume2 className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-            )}
-          </StudioTooltipBtn>
+              <StudioTooltipBtn
+                tooltip={
+                  hasKeyframeAtPlayhead
+                    ? tr('Bu Kareden Keyframe Kaldır', 'Remove Keyframe at Playhead')
+                    : tr('Bu Kareye Keyframe Ekle (◆)', 'Add Keyframe at Playhead (◆)')
+                }
+                onClick={onQuickToggleKeyframe}
+                className={`flex items-center justify-center rounded-lg transition-colors ${transportBtnSizeClass} ${
+                  hasKeyframeAtPlayhead
+                    ? 'bg-[#F43F5E]/20 text-[#FB7185]'
+                    : 'text-white/70 hover:bg-white/[0.06] hover:text-[#FB7185]'
+                }`}
+              >
+                <Diamond
+                  className={`${transportIconSizeClass} ${hasKeyframeAtPlayhead ? 'fill-current' : ''}`}
+                />
+              </StudioTooltipBtn>
 
-          <StudioTooltipBtn
-            tooltip={tr('Kare Yakala (Fotoğraf)', 'Capture Frame Snapshot')}
-            align="right"
-            onClick={onCaptureSnapshot}
-            className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${
-              isCompactLandscape
-                ? 'h-7 w-7'
-                : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,34px)] sm:w-[var(--ve-btn-size,34px)] sm:rounded-xl'
-            }`}
-          >
-            <Camera className={isCompactLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-          </StudioTooltipBtn>
-        </div>
-      </div>
+              <StudioTooltipBtn
+                tooltip={project.masterMuted ? tr('Sesi Aç', 'Unmute') : tr('Sesi Kapat', 'Mute')}
+                onClick={onToggleMute}
+                className={`${showMobileMuteBtn ? 'flex' : 'hidden sm:flex'} items-center justify-center rounded-lg transition-colors ${transportBtnSizeClass} ${
+                  project.masterMuted
+                    ? 'text-rose-400'
+                    : 'text-white/70 hover:bg-white/[0.06] hover:text-white'
+                }`}
+              >
+                {project.masterMuted ? (
+                  <VolumeX className={transportIconSizeClass} />
+                ) : (
+                  <Volume2 className={transportIconSizeClass} />
+                )}
+              </StudioTooltipBtn>
+
+              <StudioTooltipBtn
+                tooltip={tr('Kare Yakala (Fotoğraf)', 'Capture Frame Snapshot')}
+                align="right"
+                onClick={onCaptureSnapshot}
+                className={`flex items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white ${transportBtnSizeClass}`}
+              >
+                <Camera className={transportIconSizeClass} />
+              </StudioTooltipBtn>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Sleek Integrated Monitor Height Handle in Portrait Mode (Timeline view) */}
       {isPortraitMode &&

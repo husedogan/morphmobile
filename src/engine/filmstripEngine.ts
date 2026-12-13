@@ -48,7 +48,8 @@ export interface FilmstripClipSpan {
 const MAX_CACHE_ENTRIES = 120;
 const THUMB_BASE_HEIGHT_PX = 56;
 const NOTIFY_DEBOUNCE_MS = 65;
-const MAX_RETRY_ATTEMPTS = 2;
+const MAX_RETRY_ATTEMPTS = 3;
+const FAILED_RETRY_COOLDOWN_MS = 8000;
 
 let cachedEncodeMime: 'image/webp' | 'image/jpeg' | null = null;
 
@@ -111,6 +112,7 @@ function drawVideoCoverSharp(
 const frameCache = new Map<string, string>(); // cacheKey -> JPEG dataUrl (LRU order)
 const pendingKeys = new Set<string>();
 const failedAttempts = new Map<string, number>();
+const failedAt = new Map<string, number>();
 const listeners = new Set<() => void>();
 
 interface DecodeJob {
@@ -321,7 +323,9 @@ export function getCachedFilmstripFrame(cacheKey: string): string | undefined {
 export function getNearestCachedFilmstripFrame(
   versionKey: string,
   quantizedMs: number,
-  maxDeltaMs = 1500
+  maxDeltaMs = 1500,
+  minMs?: number,
+  maxMs?: number
 ): string | undefined {
   const prefix = `${versionKey}::`;
   let bestDist = Infinity;
@@ -330,6 +334,8 @@ export function getNearestCachedFilmstripFrame(
     if (!k.startsWith(prefix)) continue;
     const ts = parseInt(k.slice(prefix.length), 10);
     if (!Number.isFinite(ts)) continue;
+    if (minMs !== undefined && ts < minMs) continue;
+    if (maxMs !== undefined && ts > maxMs) continue;
     const dist = Math.abs(ts - quantizedMs);
     if (dist < bestDist && dist <= maxDeltaMs) {
       bestDist = dist;
@@ -354,7 +360,8 @@ function setCachedFrame(cacheKey: string, dataUrl: string): void {
 export function requestFilmstripFrames(
   source: FilmstripSourceDescriptor,
   slots: ReadonlyArray<FilmstripFrameSlot>,
-  priorityBase = 10
+  priorityBase = 10,
+  viewportCenterPx?: number
 ): void {
   if (typeof document === 'undefined' || !source.url || slots.length === 0) return;
   const aspectRatio =
@@ -362,32 +369,58 @@ export function requestFilmstripFrames(
       ? Math.max(0.5, Math.min(1.85, source.width / source.height))
       : 16 / 9;
 
-  // Keep queue bounded & responsive during rapid scroll/zoom
+  const now = Date.now();
   const activeKeySet = new Set(slots.map((s) => s.cacheKey));
-  if (jobQueue.length > 90) {
-    for (let i = jobQueue.length - 1; i >= 0; i--) {
-      if (jobQueue[i].versionKey === source.versionKey && !activeKeySet.has(jobQueue[i].cacheKey)) {
-        pendingKeys.delete(jobQueue[i].cacheKey);
-        jobQueue.splice(i, 1);
-      }
+  const centerIdx = (slots.length - 1) / 2;
+
+  const computeSlotPriority = (slot: FilmstripFrameSlot, idx: number): number => {
+    const distSlots =
+      viewportCenterPx !== undefined && Number.isFinite(viewportCenterPx)
+        ? Math.abs(slot.leftPx + slot.widthPx * 0.5 - viewportCenterPx) / Math.max(1, slot.widthPx)
+        : Math.abs(idx - centerIdx);
+    const centerBoost = Math.max(0, 20 - Math.round(distSlots * 2));
+    return priorityBase + centerBoost + (idx === 0 || idx === slots.length - 1 ? 2 : 0);
+  };
+
+  const slotPriorityByKey = new Map<string, number>();
+  for (let i = 0; i < slots.length; i++) {
+    slotPriorityByKey.set(slots[i].cacheKey, computeSlotPriority(slots[i], i));
+  }
+
+  // Re-prioritize already-queued jobs for this asset so viewport-center slots always decode first,
+  // and prune stale off-screen jobs when the queue grows.
+  const shouldPruneStale = jobQueue.length > 48;
+  for (let i = jobQueue.length - 1; i >= 0; i--) {
+    const qJob = jobQueue[i];
+    if (qJob.versionKey !== source.versionKey) continue;
+    const nextPrio = slotPriorityByKey.get(qJob.cacheKey);
+    if (nextPrio !== undefined) {
+      qJob.priority = Math.max(qJob.priority, nextPrio);
+    } else if (shouldPruneStale && !activeKeySet.has(qJob.cacheKey)) {
+      pendingKeys.delete(qJob.cacheKey);
+      jobQueue.splice(i, 1);
+    } else {
+      // Demote off-screen queued jobs so newly visible center tiles never wait behind them
+      qJob.priority = Math.min(qJob.priority, Math.max(1, priorityBase - 4));
     }
   }
 
-  const centerIdx = (slots.length - 1) / 2;
   let added = false;
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
-    if (
-      frameCache.has(slot.cacheKey) ||
-      pendingKeys.has(slot.cacheKey) ||
-      (failedAttempts.get(slot.cacheKey) || 0) >= MAX_RETRY_ATTEMPTS
-    ) {
+    if (frameCache.has(slot.cacheKey) || pendingKeys.has(slot.cacheKey)) {
       continue;
     }
+    const attempts = failedAttempts.get(slot.cacheKey) || 0;
+    if (attempts >= MAX_RETRY_ATTEMPTS) {
+      const lastFail = failedAt.get(slot.cacheKey) || 0;
+      if (now - lastFail < FAILED_RETRY_COOLDOWN_MS) {
+        continue;
+      }
+      // Cooldown elapsed for a still-visible slot: allow fresh retry so tiles never stay permanently black
+      failedAttempts.set(slot.cacheKey, Math.max(0, MAX_RETRY_ATTEMPTS - 1));
+    }
     pendingKeys.add(slot.cacheKey);
-    // Prioritize center-of-viewport tiles + anchor edge tiles first
-    const distFromCenter = Math.abs(i - centerIdx);
-    const centerBoost = Math.max(0, 8 - Math.round(distFromCenter));
     jobQueue.push({
       cacheKey: slot.cacheKey,
       mediaId: source.mediaId,
@@ -395,7 +428,7 @@ export function requestFilmstripFrames(
       versionKey: source.versionKey,
       timeSec: slot.quantizedMs / 1000,
       aspectRatio,
-      priority: priorityBase + centerBoost + (i === 0 || i === slots.length - 1 ? 3 : 0),
+      priority: slotPriorityByKey.get(slot.cacheKey) ?? priorityBase,
     });
     added = true;
   }
@@ -508,7 +541,9 @@ async function processAssetQueue(versionKey: string): Promise<void> {
       );
       const attemptCount = failedAttempts.get(job.cacheKey) || 0;
       // Long (1h+) videos take significantly longer to seek on mobile WebView decoders
-      const seekTimeoutMs = vid.duration > 600 ? 1850 : vid.duration > 120 ? 1100 : 650;
+      const seekTimeoutMs =
+        vid.duration > 1800 ? 2200 : vid.duration > 600 ? 1850 : vid.duration > 120 ? 1100 : 650;
+      let requeued = false;
 
       try {
         vid.currentTime = attemptCount > 0 ? Math.min(vid.duration - 0.02, safeTarget + 0.12 * attemptCount) : safeTarget;
@@ -556,7 +591,7 @@ async function processAssetQueue(versionKey: string): Promise<void> {
           drawVideoCoverSharp(ctx, vid, canvas.width, canvas.height);
           // BUG 7: Guard against committing a pure-black decoder glitch frame on long files
           let isPureBlack = false;
-          if (job.timeSec > 0.5 && attemptCount < MAX_RETRY_ATTEMPTS) {
+          if (job.timeSec > 0.5 && attemptCount < MAX_RETRY_ATTEMPTS - 1) {
             try {
               const sample = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
               const step = Math.max(4, Math.floor(sample.length / 64)) * 4;
@@ -572,22 +607,38 @@ async function processAssetQueue(versionKey: string): Promise<void> {
             }
           }
           if (isPureBlack) {
-            failedAttempts.set(job.cacheKey, attemptCount + 1);
-            // Re-queue with lower priority for a retry at slight offset
-            jobQueue.push({...job, priority: job.priority - 10});
+            const nextAttempts = attemptCount + 1;
+            failedAttempts.set(job.cacheKey, nextAttempts);
+            failedAt.set(job.cacheKey, Date.now());
+            // Re-queue with modest penalty so retries don't starve behind off-screen tiles
+            if (nextAttempts < MAX_RETRY_ATTEMPTS) {
+              jobQueue.push({...job, priority: Math.max(1, job.priority - 3)});
+              requeued = true;
+            }
           } else {
             const dataUrl = canvas.toDataURL(getBestThumbMime(), 0.82);
             setCachedFrame(job.cacheKey, dataUrl);
             failedAttempts.delete(job.cacheKey);
+            failedAt.delete(job.cacheKey);
             scheduleNotify();
           }
         } else {
-          failedAttempts.set(job.cacheKey, attemptCount + 1);
+          const nextAttempts = attemptCount + 1;
+          failedAttempts.set(job.cacheKey, nextAttempts);
+          failedAt.set(job.cacheKey, Date.now());
+          if (nextAttempts < MAX_RETRY_ATTEMPTS) {
+            jobQueue.push({...job, priority: Math.max(1, job.priority - 3)});
+            requeued = true;
+          }
         }
       } catch {
-        failedAttempts.set(job.cacheKey, (failedAttempts.get(job.cacheKey) || 0) + 1);
+        const nextAttempts = (failedAttempts.get(job.cacheKey) || 0) + 1;
+        failedAttempts.set(job.cacheKey, nextAttempts);
+        failedAt.set(job.cacheKey, Date.now());
       } finally {
-        pendingKeys.delete(job.cacheKey);
+        if (!requeued) {
+          pendingKeys.delete(job.cacheKey);
+        }
       }
 
       // Yield cleanly back to browser main thread between frame seeks
@@ -630,6 +681,9 @@ export function invalidateFilmstripAsset(versionKey?: string): void {
   for (const k of Array.from(failedAttempts.keys())) {
     if (k.startsWith(prefix)) failedAttempts.delete(k);
   }
+  for (const k of Array.from(failedAt.keys())) {
+    if (k.startsWith(prefix)) failedAt.delete(k);
+  }
   for (let i = jobQueue.length - 1; i >= 0; i--) {
     if (jobQueue[i].versionKey === versionKey) {
       jobQueue.splice(i, 1);
@@ -643,6 +697,7 @@ export function clearFilmstripCache(): void {
   jobQueue.length = 0;
   pendingKeys.clear();
   failedAttempts.clear();
+  failedAt.clear();
   frameCache.clear();
   if (notifyTimer !== null) {
     clearTimeout(notifyTimer);

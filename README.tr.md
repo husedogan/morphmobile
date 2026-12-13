@@ -6,7 +6,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.83--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.85--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,11 +46,11 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.83` (Beta) Yenilikleri
+## `v1.3.85` (Beta) Yenilikleri
 
-- **Genişletilmiş Klip, Efekt & Metin Animasyon Katalogları + FX Kanalı:** Video Düzenleyici'ye **56 İç / 55 Dış / 53 Karma** klip animasyonu, 28 kategoride **89 Video Efekti**, üst üste eklenebilir **Zaman Çizelgesi FX Kanalı** (`TimelineFxClip`) ve kademeli PNG dışa aktarım destekli **32 İç / 21 Dış / 15 Döngü** Metin/Çıkartma animasyonları eklendi; alt çubuk ve araç paneli açılışı `v1.3.73`'teki sorunsuz tam düzeninde korundu.
-- **60fps Akıcı Önizleme & Uzun Video Kararlılığı:** Canlı klip animasyonları React yeniden çizimi olmadan 60fps `rAF` ile çalışır ve duraklatmada eksiksiz sıfırlanır; 1 saat+ videolarda `00:00:00` siyah önizleme ve film şeridi siyah kare sorunları giderildi, cetvel etiketleri toplam video süresiyle sınırlandı.
-- **Hız Rampası, Anahtar Kare, Sessizlik Kes & Çıkış/Giriş Taslak Koruması:** 3 parçalı hız rampası, kübik anahtar kare + bölme/kırpma koruması, sessizlik kesmede PiP/metin/ses/FX kaydırma, limiter DSP & maske/PiP eşitliği ve uygulamadan çıkıp girince senkron + IndexedDB taslak geri yükleme eklendi.
+- **Toplu 7 Sekmeli Alt Bar (`Stil & FX` + `Hız`):** Dağınık duran `Renk`, `Filigran` ve `Hız/FX` butonları tek ferah **`Stil & FX`** başlığı altında 4 alt sekmeye (`Efektler · Animasyon · Renk · Filigran`) toplandı; hız/rampa/maske/keyframe **`Hız`** sekmesine alındı (`StudioDock` ve `ArmadilloReelDock` birebir eşitlendi).
+- **Görsel Animasyon & Efekt Önizlemeleri, Arama & FX Yöneticisi:** Tüm Klip ve Metin animasyon kartlarına `16:10` görsel hareket önizleme sahnesi + arama/hızlı filtre, 89 efekt kartına birbirinden net ayrılan görsel efekt katmanları, **`Seçili Klip | 3 sn | 5 sn | Tüm Video`** FX ekleme seçenekleri ve tıklanabilir **Aktif FX Katmanları** yöneticisi eklendi.
+- **Mobil Taşma, Cetvel, Film Şeridi & Keyframe Düzeltmeleri:** 360px–412px ekranlarda sağ kenarda yarım kesilen kamera ikonu, cetvel etiket çakışması, yakınlaştırmada kaybolan mor FX şerit etiketleri, uzun video siyah film şeridi boşlukları, alt kenarda kesilen Keyframe butonları, Keyframe Zoom/Opaklık senkronu ve çift FX uygulanması düzeltildi.
 
 ## Geliştirme Komutları
 

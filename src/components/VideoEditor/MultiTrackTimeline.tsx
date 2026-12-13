@@ -919,7 +919,11 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         if (plan.visibleSlots.length === 0) continue;
 
         const isSelected = selectedLayerType === 'video' && selectedClip?.id === clip.id;
-        requestFilmstripFrames(source, plan.visibleSlots, isSelected ? 20 : 10);
+        const localVisCenter = Math.max(
+          0,
+          Math.min(clipWidthPx, viewportWindow.scrollLeft + viewportWindow.width * 0.5 - clipLeftPx)
+        );
+        requestFilmstripFrames(source, plan.visibleSlots, isSelected ? 20 : 10, localVisCenter);
       }
     };
 
@@ -967,10 +971,30 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         localVisEnd,
         240
       );
+      const clipMinMs = Math.max(0, Math.floor((clip.sourceStart || 0) * 1000) - 500);
+      const clipMaxMs = Math.ceil((clip.sourceEnd || source.durationSec || 1) * 1000) + 500;
+      const totalSlots = Math.max(1, plan.totalSlots);
       return plan.visibleSlots.map((slot) => {
-        const frameSrc =
-          getCachedFilmstripFrame(slot.cacheKey) ??
-          getNearestCachedFilmstripFrame(source.versionKey, slot.quantizedMs, 1500);
+        const exactFrame = getCachedFilmstripFrame(slot.cacheKey);
+        const nearestFrame = exactFrame
+          ? undefined
+          : getNearestCachedFilmstripFrame(
+              source.versionKey,
+              slot.quantizedMs,
+              Infinity,
+              clipMinMs,
+              clipMaxMs
+            );
+        const thumbFallback =
+          !exactFrame && !nearestFrame && !isPip && thumbnails.length > 0
+            ? thumbnails[
+                Math.min(
+                  thumbnails.length - 1,
+                  Math.max(0, Math.floor((slot.slotIndex / totalSlots) * thumbnails.length))
+                )
+              ]
+            : undefined;
+        const resolvedFallback = nearestFrame ?? fallbackImgSrc ?? thumbFallback;
         return (
           <div
             key={slot.slotIndex}
@@ -978,24 +1002,38 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               left: `${slot.leftPx}px`,
               width: `${slot.widthPx}px`,
             }}
-            className="absolute inset-y-0 overflow-hidden border-r border-black/45"
+            className="absolute inset-y-0 overflow-hidden border-r border-slate-950/60"
           >
-            {frameSrc ? (
+            {exactFrame ? (
               <img
-                src={frameSrc}
+                src={exactFrame}
                 alt=""
                 draggable={false}
                 className={`h-full w-full object-cover ${isPip ? 'opacity-78' : 'opacity-92'}`}
               />
-            ) : fallbackImgSrc ? (
+            ) : resolvedFallback ? (
               <img
-                src={fallbackImgSrc}
+                src={resolvedFallback}
                 alt=""
                 draggable={false}
-                className="h-full w-full object-cover opacity-55"
+                className={`h-full w-full object-cover ${
+                  nearestFrame ? (isPip ? 'opacity-68' : 'opacity-80') : 'opacity-55'
+                }`}
               />
             ) : (
-              <div className="h-full w-full animate-pulse bg-white/[0.04]" />
+              <div className="relative flex h-full w-full items-center justify-center bg-gradient-to-b from-[#1E202B] via-[#171923] to-[#13151D]">
+                <div className="pointer-events-none absolute inset-x-1 top-1 flex justify-between opacity-35">
+                  <span className="h-[2px] w-1 rounded-full bg-slate-400/60" />
+                  <span className="h-[2px] w-1 rounded-full bg-slate-400/60" />
+                  <span className="h-[2px] w-1 rounded-full bg-slate-400/60" />
+                </div>
+                <div className="h-3.5 w-5 animate-pulse rounded-[2px] border border-slate-500/25 bg-slate-400/10" />
+                <div className="pointer-events-none absolute inset-x-1 bottom-1 flex justify-between opacity-35">
+                  <span className="h-[2px] w-1 rounded-full bg-slate-400/60" />
+                  <span className="h-[2px] w-1 rounded-full bg-slate-400/60" />
+                  <span className="h-[2px] w-1 rounded-full bg-slate-400/60" />
+                </div>
+              </div>
             )}
           </div>
         );
@@ -1069,9 +1107,17 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
   const showHours = safeCanvasDur >= 3600;
   const approxTickCount = Math.min(48, Math.max(6, Math.round(trackWidthPx / 76)));
   const approxTickStepSec = safeCanvasDur / Math.max(1, approxTickCount - 1);
-  const showMilliseconds = approxTickStepSec < 0.5 || timelineZoom >= 4;
-  const showCentiseconds = !showMilliseconds && (approxTickStepSec < 1.5 || timelineZoom >= 2);
-  const minPxPerTick = showHours ? 90 : showMilliseconds ? 84 : 74;
+  // Never append .270 milliseconds on 1h+ timelines unless zoomed in extremely close (<0.25s/tick)
+  const showMilliseconds = showHours ? approxTickStepSec < 0.25 : approxTickStepSec < 0.5;
+  const showCentiseconds =
+    !showMilliseconds && (showHours ? approxTickStepSec < 1.0 : approxTickStepSec < 1.5);
+  const minPxPerTick = showHours
+    ? showMilliseconds
+      ? 104
+      : 88
+    : showMilliseconds
+      ? 86
+      : 74;
   const rulerTickCount = Math.min(48, Math.max(5, Math.round(trackWidthPx / minPxPerTick)));
   const formatRulerTime = (sec: number): string => {
     const clamped = Math.max(0, sec);
@@ -1080,7 +1126,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     const mins = Math.floor((totalWholeSec % 3600) / 60);
     const secs = totalWholeSec % 60;
     const base = showHours
-      ? `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+      ? `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
       : `${String(Math.floor(totalWholeSec / 60)).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
     if (showMilliseconds) {
       const ms = Math.floor((clamped - totalWholeSec) * 1000);
@@ -3208,21 +3254,42 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
           <div
             onPointerDown={beginPlayheadScrubWithPopup}
             title={tr('Zamanı kaydırmak için cetveli sürükleyin', 'Drag ruler to scrub playhead')}
-            className={`font-mono-num sticky top-0 z-30 flex cursor-ew-resize touch-none items-end justify-between border-b border-white/[0.08] bg-[#0B0B0E]/95 px-1 pb-1 text-[9.5px] font-medium text-white/65 backdrop-blur-xs hover:bg-white/[0.04] ${
+            className={`font-mono-num sticky top-0 z-30 cursor-ew-resize touch-none overflow-hidden border-b border-white/[0.08] bg-[#0B0B0E]/95 text-[9.5px] font-medium text-white/65 backdrop-blur-xs hover:bg-white/[0.04] ${
               isCompactLandscape ? 'h-5' : 'h-6'
             }`}
           >
-            {rulerTicks.map((tk, idx) => (
-              <span
-                key={idx}
-                className={`pointer-events-none flex flex-col items-center gap-0.5 whitespace-nowrap ${
-                  idx === 0 ? 'pl-3' : ''
-                }`}
-              >
-                <span>{tk.label}</span>
-                <span className="h-1 w-px bg-[#F43F5E]/35" />
-              </span>
-            ))}
+            {rulerTicks.map((tk, idx) => {
+              const isFirst = idx === 0;
+              const isLast = idx === rulerTicks.length - 1;
+              const tkPx = tk.ratio * trackWidthPx;
+              const playheadPx = (playheadPct / 100) * trackWidthPx;
+              const collidesWithPlayhead = Math.abs(tkPx - playheadPx) < (showHours ? 36 : 28);
+              return (
+                <span
+                  key={idx}
+                  style={{
+                    left: `${(tk.ratio * 100).toFixed(4)}%`,
+                    transform: isFirst
+                      ? 'translateX(0)'
+                      : isLast
+                        ? 'translateX(-100%)'
+                        : 'translateX(-50%)',
+                  }}
+                  className={`pointer-events-none absolute bottom-0.5 flex flex-col gap-0.5 leading-none whitespace-nowrap ${
+                    isFirst ? 'items-start pl-0.5' : isLast ? 'items-end pr-0.5' : 'items-center'
+                  }`}
+                >
+                  <span
+                    className={`transition-opacity duration-100 ${
+                      collidesWithPlayhead ? 'opacity-0' : 'opacity-100'
+                    }`}
+                  >
+                    {tk.label}
+                  </span>
+                  <span className="h-1 w-px bg-[#F43F5E]/35" />
+                </span>
+              );
+            })}
           </div>
 
           {/* LANE V1: PRIMARY VIDEO FILMSTRIP (Full Width, Inner-Left Film Icon, 2D Drag & Expandable Trimming) */}
@@ -4349,9 +4416,11 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         isCompactLandscape ? 'h-6.5' : 'h-8'
                       }`}
                     >
-                      <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/50 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#D8B4FE]/80">
-                        {fxRowIdx === 0 ? 'FX' : `FX${fxRowIdx + 1}`}
-                      </span>
+                      <div className="pointer-events-none sticky left-1.5 z-10 inline-flex h-full items-center">
+                        <span className="rounded bg-[#120820]/85 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#D8B4FE]/85 ring-1 ring-[#A855F7]/25">
+                          {fxRowIdx === 0 ? 'FX' : `FX${fxRowIdx + 1}`}
+                        </span>
+                      </div>
                       {rowFx.map((fx) => {
                         const leftPct = Math.min(94, Math.max(0, (fx.timelineStart / safeCanvasDur) * 100));
                         const widthPct = Math.max(6, (fx.durationSec / safeCanvasDur) * 100);
@@ -4381,10 +4450,10 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                               left: `${leftPct}%`,
                               width: `${renderedWidthPct}%`,
                             }}
-                            className={`absolute inset-y-0.5 flex cursor-grab items-center overflow-hidden rounded-md text-[10px] font-bold backdrop-blur-md active:cursor-grabbing ${
+                            className={`absolute inset-y-0.5 flex cursor-grab items-center overflow-clip rounded-md text-[10px] font-bold backdrop-blur-md active:cursor-grabbing ${
                               isSelected
                                 ? 'z-20 bg-[#A855F7]/40 text-white ring-[1.5px] ring-inset ring-[#D8B4FE] shadow-[0_0_12px_rgba(168,85,247,0.45)]'
-                                : 'bg-[#A855F7]/24 text-[#E9D5FF] ring-1 ring-inset ring-[#A855F7]/55 hover:bg-[#A855F7]/34'
+                                : 'z-15 bg-[#A855F7]/24 text-[#E9D5FF] ring-1 ring-inset ring-[#A855F7]/55 hover:bg-[#A855F7]/34'
                             }`}
                           >
                             {/* Left trim handle */}
@@ -4398,12 +4467,15 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                               <span className="h-3 w-[1.5px] rounded-full bg-[#09090B]/85" />
                             </div>
 
-                            <div className="pointer-events-none flex min-w-0 flex-1 items-center gap-1 px-3">
-                              <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#E9D5FF]" />
-                              <span className="truncate">{fx.label}</span>
-                              <span className="font-mono-num ml-auto shrink-0 rounded bg-black/45 px-1 py-0.5 text-[8.5px] font-extrabold text-[#D8B4FE]">
-                                {Math.round(fx.intensity)}%
-                              </span>
+                            <div className="pointer-events-none flex h-full w-full min-w-0 items-center px-3">
+                              <div className="sticky left-1.5 inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-[#120820]/85 px-2 py-0.5 text-[10px] font-bold text-[#F3E8FF] shadow-[0_1px_4px_rgba(0,0,0,0.45)] ring-1 ring-[#C084FC]/35">
+                                <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#E9D5FF]" />
+                                <span className="truncate">{fx.label}</span>
+                                <span className="shrink-0 text-[#D8B4FE]/70">·</span>
+                                <span className="font-mono-num shrink-0 text-[9px] font-extrabold text-[#D8B4FE]">
+                                  {Math.round(fx.intensity)}%
+                                </span>
+                              </div>
                             </div>
 
                             {/* Right trim handle */}
