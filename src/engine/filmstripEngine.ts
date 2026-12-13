@@ -506,17 +506,27 @@ async function processAssetQueue(versionKey: string): Promise<void> {
         Math.max(0.015, vid.duration - 0.02),
         Math.max(0.015, job.timeSec)
       );
+      const attemptCount = failedAttempts.get(job.cacheKey) || 0;
+      // Long (1h+) videos take significantly longer to seek on mobile WebView decoders
+      const seekTimeoutMs = vid.duration > 600 ? 1850 : vid.duration > 120 ? 1100 : 650;
 
       try {
-        vid.currentTime = safeTarget;
+        vid.currentTime = attemptCount > 0 ? Math.min(vid.duration - 0.02, safeTarget + 0.12 * attemptCount) : safeTarget;
+        let didSeek = false;
         await new Promise<void>((resolve) => {
           if (!vid) {
             resolve();
             return;
           }
-          const onSeeked = () => resolve();
+          const onSeeked = () => {
+            didSeek = true;
+            resolve();
+          };
           vid.addEventListener('seeked', onSeeked, {once: true});
-          setTimeout(onSeeked, 420);
+          setTimeout(() => {
+            vid?.removeEventListener('seeked', onSeeked);
+            resolve();
+          }, seekTimeoutMs);
         });
 
         // Wait one decoded video/render frame after seeked so Android WebView/Chrome
@@ -534,22 +544,45 @@ async function processAssetQueue(versionKey: string): Promise<void> {
             } catch {
               finish();
             }
-            setTimeout(finish, 90);
+            setTimeout(finish, 120);
           });
         } else if (typeof requestAnimationFrame === 'function') {
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         }
 
         if (sessionGeneration !== myGen) break;
-        const ctx = canvas.getContext('2d');
-        if (ctx && vid.readyState >= 2) {
+        const ctx = canvas.getContext('2d', {willReadFrequently: true});
+        if (ctx && didSeek && !vid.seeking && vid.readyState >= 2) {
           drawVideoCoverSharp(ctx, vid, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL(getBestThumbMime(), 0.82);
-          setCachedFrame(job.cacheKey, dataUrl);
-          failedAttempts.delete(job.cacheKey);
-          scheduleNotify();
+          // BUG 7: Guard against committing a pure-black decoder glitch frame on long files
+          let isPureBlack = false;
+          if (job.timeSec > 0.5 && attemptCount < MAX_RETRY_ATTEMPTS) {
+            try {
+              const sample = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+              const step = Math.max(4, Math.floor(sample.length / 64)) * 4;
+              let maxLuma = 0;
+              for (let p = 0; p < sample.length; p += step) {
+                const luma = sample[p] + sample[p + 1] + sample[p + 2];
+                if (luma > maxLuma) maxLuma = luma;
+                if (maxLuma > 18) break;
+              }
+              isPureBlack = maxLuma <= 12;
+            } catch {
+              isPureBlack = false;
+            }
+          }
+          if (isPureBlack) {
+            failedAttempts.set(job.cacheKey, attemptCount + 1);
+            // Re-queue with lower priority for a retry at slight offset
+            jobQueue.push({...job, priority: job.priority - 10});
+          } else {
+            const dataUrl = canvas.toDataURL(getBestThumbMime(), 0.82);
+            setCachedFrame(job.cacheKey, dataUrl);
+            failedAttempts.delete(job.cacheKey);
+            scheduleNotify();
+          }
         } else {
-          failedAttempts.set(job.cacheKey, (failedAttempts.get(job.cacheKey) || 0) + 1);
+          failedAttempts.set(job.cacheKey, attemptCount + 1);
         }
       } catch {
         failedAttempts.set(job.cacheKey, (failedAttempts.get(job.cacheKey) || 0) + 1);

@@ -1,5 +1,13 @@
 # Sürüm Geçmişi
 
+## [1.3.81] — Beta
+- **Alt Panel Çakışma, Şeffaflık, Çift Başlık & Kaydırma Düzeltmesi (`StudioBottomBar.tsx`, `VideoEditor.tsx`):**
+  - Alt panel tamamen opak (`bg-[#0D0D10]`) hale getirildi, tekrarlayan çift başlık kaldırıldı (`hideHeader`), `ArmadilloReelDock` için `bottomClearancePx` eklendi ve iç kaydırma akıcılığı geri getirildi.
+- **Uygulamadan Çıkıp Girince Taslak/Geçmiş Koruma (`VideoEditor.tsx`):**
+  - 12 saniyelik otomatik kaydın aktif taslağı silmesi durduruldu; `visibilitychange`, `pagehide`, `beforeunload`, bileşen kapanışı ve 1.2 sn debounce anında senkron `localStorage` yedeği eklenerek geri yükleme güvenceye alındı.
+- **60fps rAF Duraklatma, `00:00:00` Siyah Kare, Film Şeridi & Cetvel Düzeltmeleri (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `filmstripEngine.ts`, `MultiTrackTimeline.tsx`):**
+  - `restorePausedTransform` ile duraklatmada takılı kalan `transform` düzeltildi; uzun (1 saat+) videolarda `loadedmetadata` ilk kare yakalama ve `p=0` görünürlük koruması eklendi; film şeridi seek zaman aşımı (1850 ms) ve saf siyah kare yeniden deneme filtresi eklendi; cetvel etiketleri toplam zaman çizelgesi süresiyle sınırlandı.
+
 ## [1.3.79] — Beta
 - **P0 — 60fps Akıcı Önizleme & Performans (`VideoEditor.tsx`, `PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `ClipAnimationFxPanel.tsx`):**
   - Canlı klip animasyonları oynatma sırasında React `setState` tetiklemeden doğrudan `requestAnimationFrame` + `animStageRef` üzerinden 60fps sürülüyor (`will-change: transform`, `translateZ(0)`).

@@ -248,15 +248,19 @@ export interface StudioBottomSheetProps {
   headerRight?: React.ReactNode;
   /** Optional height offset in px if rendered as an overlay above the bottom bar (default: 0 for flex-stacked layouts) */
   bottomOffsetPx?: number;
+  /** Extra bottom padding in px so sheet content never hides behind a fixed dock (e.g. ArmadilloReelDock) */
+  bottomClearancePx?: number;
+  /** Hide the sheet's own title header when the child inspector already renders its own sticky header */
+  hideHeader?: boolean;
   zIndex?: number;
   children: React.ReactNode;
   className?: string;
 }
 
-const PEEK_DVH = 34;
-const HALF_DVH = 52;
-const MIN_DRAG_DVH = 14;
-const MAX_DRAG_DVH = 66;
+const PEEK_DVH = 46;
+const HALF_DVH = 68;
+const MIN_DRAG_DVH = 18;
+const MAX_DRAG_DVH = 78;
 
 /**
  * Draggable 2-detent (peek ~34dvh / half ~52dvh) dark glass bottom sheet anchored above
@@ -274,6 +278,8 @@ export const StudioBottomSheet: React.FC<StudioBottomSheetProps> = ({
   onClose,
   headerRight,
   bottomOffsetPx,
+  bottomClearancePx = 0,
+  hideHeader = false,
   zIndex = 48,
   children,
   className = '',
@@ -424,12 +430,13 @@ export const StudioBottomSheet: React.FC<StudioBottomSheetProps> = ({
       style={{
         ...positionStyle,
         height: `${targetHeightDvh.toFixed(1)}dvh`,
+        paddingBottom: bottomClearancePx > 0 ? `calc(${bottomClearancePx}px + var(--morph-safe-bottom, 0px))` : undefined,
         transition:
           dragHeightDvh !== null
             ? 'none'
             : 'height 220ms cubic-bezier(0.22, 1, 0.36, 1)',
       }}
-      className={`flex w-full shrink-0 flex-col overflow-hidden rounded-t-3xl border-t border-white/10 bg-[#121216]/92 shadow-[0_-12px_32px_rgba(0,0,0,0.65)] backdrop-blur-xl ${className}`}
+      className={`flex w-full shrink-0 flex-col overflow-hidden rounded-t-3xl border-t border-white/[0.14] bg-[#0D0D10] shadow-[0_-14px_36px_rgba(0,0,0,0.82)] ${className}`}
     >
       {/* Top draggable pill handle */}
       <div
@@ -449,46 +456,54 @@ export const StudioBottomSheet: React.FC<StudioBottomSheetProps> = ({
             setDetent(activeDetent === 'peek' ? 'half' : 'peek');
           }
         }}
-        className="flex shrink-0 cursor-grab touch-none select-none items-center justify-center pb-1 pt-2.5 active:cursor-grabbing"
+        className="flex shrink-0 cursor-grab touch-none select-none items-center justify-center pb-1.5 pt-2 active:cursor-grabbing"
       >
-        <span className="h-1 w-10 rounded-full bg-white/25 transition-colors hover:bg-white/40" />
+        <span className="h-1 w-11 rounded-full bg-white/30 transition-colors hover:bg-white/45" />
       </div>
 
-      {/* Sheet Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3.5 pb-2 pt-0.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            style={{backgroundColor: accentColor}}
-            className="h-2 w-2 shrink-0 rounded-full shadow-[0_0_8px_rgba(168,85,247,0.6)]"
-          />
-          <h3 className="truncate text-[13px] font-extrabold tracking-tight text-white">
-            {title}
-          </h3>
-          {subtitle && (
-            <span className="truncate rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-semibold text-white/65">
-              {subtitle}
-            </span>
-          )}
+      {/* Sheet Header (hidden when child inspector renders its own header to avoid double headers) */}
+      {!hideHeader && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3.5 pb-2 pt-0.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              style={{backgroundColor: accentColor}}
+              className="h-2 w-2 shrink-0 rounded-full shadow-[0_0_8px_rgba(168,85,247,0.6)]"
+            />
+            <h3 className="truncate text-[13px] font-extrabold tracking-tight text-white">
+              {title}
+            </h3>
+            {subtitle && (
+              <span className="truncate rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-semibold text-white/65">
+                {subtitle}
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {headerRight}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={tr('Kapat', 'Close')}
+              title={tr('Kapat', 'Close')}
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-white/75 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white active:scale-95"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
+      )}
 
-        <div className="flex shrink-0 items-center gap-1">
-          {headerRight}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={tr('Kapat', 'Close')}
-            title={tr('Kapat', 'Close')}
-            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-white/75 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white active:scale-95"
-          >
-            <X className="h-4 w-4" />
-          </button>
+      {/* Sheet Content: when hideHeader is true, let child inspector manage its own sticky header & inner scroll cleanly */}
+      {hideHeader ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {children}
         </div>
-      </div>
-
-      {/* Scrollable Sheet Content */}
-      <div className="morph-nle-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2.5">
-        {children}
-      </div>
+      ) : (
+        <div className="morph-nle-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2.5">
+          {children}
+        </div>
+      )}
     </section>
   );
 };

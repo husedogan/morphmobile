@@ -6,7 +6,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.79--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.81--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,12 +46,11 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.79` (Beta)
+## What's New in `v1.3.81` (Beta)
 
-- **60fps Stutter-Free Playback (P0):** Driven live clip animations directly via `requestAnimationFrame` + imperative `animStageRef` (zero per-frame React `setState`), throttled special-clock playhead state (~18 Hz), memoized `MultiTrackTimeline` & `ClipAnimationFxPanel`, paused inactive mirror/blur aux videos, and throttled Chroma Key canvas processing.
-- **CapCut-Style Persistent Bottom Bar & Draggable Glass Sheets (P1):** Added a safe-area-aware persistent 12-tool bottom bar (`Düzenle`, `Böl`, `Animasyon`, `Efektler`, `Metin`, `Ses`, `Renk`, `Tuval`, `Kapak`, `Ayıkla`, `Filigran`, `Ayarlar`) with 2-detent (`peek`/`half`) draggable dark glass sheets while keeping the timeline visible above and preserving the `ArmadilloReelDock` quick wheel.
-- **Stackable Timeline FX Track (`TimelineFxClip`, P2):** Effects are now addable, movable, trimmable, stackable timeline clips on a dedicated purple FX lane with per-clip intensity/duplicate/delete controls (`FxClipSettingsSheet`), automatic legacy `vfx.visualFx` migration, and synchronized FFmpeg export windows (`between(t,s,e)`).
-- **Massive CapCut-Class Animation, Effect & Text Catalogs (P3–P6):** Expanded to **56 In / 55 Out / 53 Combo** clip animations (with non-uniform `scaleX/Y`, `skewX`, 3D `rotateX/Y`, `clipPathInset`, `blindSlats`, and split/domino/cube/checker templates), **89 Video Effects** across 28 categories (with animated CSS + FFmpeg overlays), and **32 In / 21 Out / 15 Loop** Text & Sticker animations with stepped PNG export.
+- **Solid Bottom Sheet, Dock Clearance & Smooth Scroll Fix:** Removed semi-transparent bleed-through behind the bottom dock (`bg-[#0D0D10]`), eliminated duplicate sheet headers (`hideHeader`), reserved bottom clearance above `ArmadilloReelDock`, and restored smooth vertical scrolling inside all inspector panels.
+- **Reliable Exit & Reopen Draft Persistence:** Stopped 12s autosave from wiping the active timeline draft and added a synchronous `localStorage` fallback alongside IndexedDB on `visibilitychange`/`pagehide`/`beforeunload`/unmount so reopening a video reliably restores your latest edits.
+- **Long-Video Black Preview, Stuck Transform, Filmstrip & Ruler Fixes:** Fixed stuck `animStageRef` transforms on pause, snapped frame 0 on `loadedmetadata` for 1h+ `preload="metadata"` videos, prevented caching pure-black seek-timeout filmstrip tiles on long files, and clamped ruler ticks strictly to `totalTimelineDur`.
 
 ## Development Commands
 

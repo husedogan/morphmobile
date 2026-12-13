@@ -1092,11 +1092,13 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     }
     return base;
   };
+  // BUG 8: Clamp ruler tick labels strictly to `totalTimelineDur` so labels never run past media end
+  const rulerSpanSec = Math.max(0.1, Math.min(safeCanvasDur, totalTimelineDur));
   const rulerTicks = Array.from({length: rulerTickCount}, (_, i) => {
-    const ratio = i / Math.max(1, rulerTickCount - 1);
+    const tickSec = (i / Math.max(1, rulerTickCount - 1)) * rulerSpanSec;
     return {
-      ratio,
-      label: formatRulerTime(ratio * safeCanvasDur),
+      ratio: Math.min(1, tickSec / safeCanvasDur),
+      label: formatRulerTime(tickSec),
     };
   });
 

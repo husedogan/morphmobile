@@ -885,17 +885,24 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 preload={isLargeVideo ? 'metadata' : 'auto'}
                 poster={TRANSPARENT_POSTER}
                 onLoadStart={() => {
-                  // FIRST FRAME: the element shows `poster` (a transparent GIF) until decode reaches
-                  // readyState >= HAVE_CURRENT_DATA. On Android WebView, a recreated <video> (same
-                  // element identity across trackVisibility / project switches) can sit at
-                  // readyState 1 - 2 with a valid frame and stay blank until a seek lands. Snap to
-                  // the first frame once decode completes.
+                  // FIRST FRAME (BUG 5): with preload="metadata" on large (1h+) videos,
+                  // Android WebView may never fire `loadeddata` until a seek occurs, leaving
+                  // the transparent poster (black) stuck at 00:00:00. Snap to 0.001s on
+                  // `loadedmetadata` AND `loadeddata` so frame 0 paints immediately.
                   const el = videoRef.current;
                   if (!el) return;
                   const reveal = () => {
+                    el.removeEventListener('loadedmetadata', reveal);
                     el.removeEventListener('loadeddata', reveal);
-                    if (el.currentTime < 0.05 && !el.seeking) el.currentTime = 0.001;
+                    if (el.currentTime < 0.05 && !el.seeking) {
+                      try {
+                        el.currentTime = 0.001;
+                      } catch {
+                        // Ignore seek error before metadata ready
+                      }
+                    }
                   };
+                  el.addEventListener('loadedmetadata', reveal);
                   el.addEventListener('loadeddata', reveal);
                 }}
                 onError={(e) => {

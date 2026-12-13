@@ -2294,19 +2294,76 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     };
   }, [isPlaying, isSpecialClockActive, activeTimelineClip]);
 
-  // P0: Imperative 60fps clip animation driver — writes transform/opacity/filter/clipPath directly
-  // to animStageRef.current.style during playback without triggering React setState per frame.
+  // P0 + BUG 1/2/5: Imperative 60fps clip animation driver — writes transform/opacity/filter/clipPath
+  // directly to animStageRef.current.style during playback without triggering React setState per frame.
+  // On pause or cleanup, `restorePausedTransform` resets all inline styles back to the exact paused state.
   useEffect(() => {
     const stageEl = animStageRef.current;
     if (!stageEl) return;
+
+    const composeAnimTransform = (anim: ReturnType<typeof evaluateClipAnimation>): string => {
+      if (!anim.isActive) return 'translateZ(0)';
+      const tParts: string[] = [];
+      if (Math.abs(anim.extraRotateXDeg) > 0.05 || Math.abs(anim.extraRotateYDeg) > 0.05) {
+        tParts.push('perspective(800px)');
+        if (Math.abs(anim.extraRotateXDeg) > 0.05) {
+          tParts.push(`rotateX(${anim.extraRotateXDeg.toFixed(1)}deg)`);
+        }
+        if (Math.abs(anim.extraRotateYDeg) > 0.05) {
+          tParts.push(`rotateY(${anim.extraRotateYDeg.toFixed(1)}deg)`);
+        }
+      }
+      if (
+        Math.abs(anim.extraTranslateXPct) > 0.05 ||
+        Math.abs(anim.extraTranslateYPct) > 0.05
+      ) {
+        tParts.push(
+          `translate(${anim.extraTranslateXPct.toFixed(2)}%, ${anim.extraTranslateYPct.toFixed(2)}%)`
+        );
+      }
+      if (Math.abs(anim.extraRotateDeg) > 0.05) {
+        tParts.push(`rotate(${anim.extraRotateDeg.toFixed(1)}deg)`);
+      }
+      if (Math.abs(anim.extraSkewXDeg) > 0.05) {
+        tParts.push(`skewX(${anim.extraSkewXDeg.toFixed(1)}deg)`);
+      }
+      const sx = anim.extraScale * anim.extraScaleX;
+      const sy = anim.extraScale * anim.extraScaleY;
+      if (Math.abs(sx - 1) > 0.002 || Math.abs(sy - 1) > 0.002) {
+        tParts.push(`scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`);
+      }
+      tParts.push('translateZ(0)');
+      return tParts.join(' ');
+    };
+
+    const restorePausedTransform = () => {
+      const el = animStageRef.current;
+      if (!el) return;
+      el.style.opacity = '';
+      el.style.filter = '';
+      el.style.clipPath = '';
+      if (compareOriginal || !activeTimelineClip) {
+        el.style.transform = 'translateZ(0)';
+        return;
+      }
+      const pausedTime = playheadRef.current;
+      const localOffset = Math.max(0, pausedTime - activeTimelineClip.timelineStart);
+      // BUG 5a: At exact clip start (p=0) while paused, keep frame visible rather than stuck at 0 opacity/wipe
+      if (localOffset < 0.02) {
+        el.style.transform = 'translateZ(0)';
+        return;
+      }
+      const pausedAnim = evaluateClipAnimation(activeTimelineClip, pausedTime);
+      el.style.transform = composeAnimTransform(pausedAnim);
+    };
+
     if (!isPlaying || compareOriginal) {
-      stageEl.style.opacity = '';
-      stageEl.style.filter = '';
-      stageEl.style.clipPath = '';
+      restorePausedTransform();
       return;
     }
 
     let rafId = 0;
+    let wasActive = false;
     const driveAnimFrame = () => {
       const el = animStageRef.current;
       if (!el) return;
@@ -2327,42 +2384,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
       const anim = evaluateClipAnimation(clip, liveTimelineTime);
       if (!anim.isActive) {
-        el.style.transform = 'translateZ(0)';
-        el.style.opacity = '';
-        el.style.filter = '';
-        el.style.clipPath = '';
+        if (wasActive) {
+          wasActive = false;
+          el.style.transform = 'translateZ(0)';
+          el.style.opacity = '';
+          el.style.filter = '';
+          el.style.clipPath = '';
+        }
       } else {
-        const tParts: string[] = [];
-        if (Math.abs(anim.extraRotateXDeg) > 0.05 || Math.abs(anim.extraRotateYDeg) > 0.05) {
-          tParts.push('perspective(800px)');
-          if (Math.abs(anim.extraRotateXDeg) > 0.05) {
-            tParts.push(`rotateX(${anim.extraRotateXDeg.toFixed(1)}deg)`);
-          }
-          if (Math.abs(anim.extraRotateYDeg) > 0.05) {
-            tParts.push(`rotateY(${anim.extraRotateYDeg.toFixed(1)}deg)`);
-          }
-        }
-        if (
-          Math.abs(anim.extraTranslateXPct) > 0.05 ||
-          Math.abs(anim.extraTranslateYPct) > 0.05
-        ) {
-          tParts.push(
-            `translate(${anim.extraTranslateXPct.toFixed(2)}%, ${anim.extraTranslateYPct.toFixed(2)}%)`
-          );
-        }
-        if (Math.abs(anim.extraRotateDeg) > 0.05) {
-          tParts.push(`rotate(${anim.extraRotateDeg.toFixed(1)}deg)`);
-        }
-        if (Math.abs(anim.extraSkewXDeg) > 0.05) {
-          tParts.push(`skewX(${anim.extraSkewXDeg.toFixed(1)}deg)`);
-        }
-        const sx = anim.extraScale * anim.extraScaleX;
-        const sy = anim.extraScale * anim.extraScaleY;
-        if (Math.abs(sx - 1) > 0.002 || Math.abs(sy - 1) > 0.002) {
-          tParts.push(`scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`);
-        }
-        tParts.push('translateZ(0)');
-        el.style.transform = tParts.join(' ');
+        wasActive = true;
+        el.style.transform = composeAnimTransform(anim);
         el.style.opacity = String(Math.max(0, Math.min(1, anim.opacityMultiplier)).toFixed(3));
         const fParts: string[] = [];
         if (anim.extraBlurPx > 0.15) fParts.push(`blur(${anim.extraBlurPx.toFixed(2)}px)`);
@@ -2380,12 +2411,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     rafId = window.requestAnimationFrame(driveAnimFrame);
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      const el = animStageRef.current;
-      if (el) {
-        el.style.opacity = '';
-        el.style.filter = '';
-        el.style.clipPath = '';
-      }
+      restorePausedTransform();
     };
   }, [isPlaying, compareOriginal, activeTimelineClip]);
 
@@ -5296,7 +5322,27 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const draftRestoredRef = useRef(false);
   const skipNextDraftRestoreRef = useRef(Boolean(initialImportedProject));
 
-  // Restore active NLE timeline draft on cold restart (C-1)
+  const syncDraftStorageKey = `morph_nle_draft_sync_v1::${nleDraftKey}`;
+
+  const writeSyncDraftFallback = useCallback(
+    (stateToSave: NleProjectState) => {
+      try {
+        const payload = JSON.stringify({
+          draftKey: nleDraftKey,
+          savedAt: Date.now(),
+          state: stateToSave,
+        });
+        if (payload.length <= 450_000) {
+          window.localStorage.setItem(syncDraftStorageKey, payload);
+        }
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+    [nleDraftKey, syncDraftStorageKey]
+  );
+
+  // Restore active NLE timeline draft on cold restart / app exit & reopen (C-1)
   useEffect(() => {
     if (skipNextDraftRestoreRef.current) {
       skipNextDraftRestoreRef.current = false;
@@ -5307,25 +5353,49 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     draftRestoredRef.current = false;
     const initialRefState = projectRef.current;
     loadActiveNleDraft(nleDraftKey)
-      .then((draft) => {
+      .then((idbDraft) => {
         if (cancelled) return;
         nleDraftHydratedRef.current = true;
         // User already edited before the draft finished loading: never
         // overwrite their fresh edits with the restored draft.
         if (projectRef.current !== initialRefState) return;
-        if (draft && draft.state && Array.isArray(draft.state.videoClips) && draft.state.videoClips.length > 0) {
-          const migratedDraft = migrateLegacyVisualFxToClips(draft.state);
+
+        // Also check fast synchronous localStorage fallback (survives instant Android app kill)
+        let syncDraft: {savedAt?: number; state?: NleProjectState} | null = null;
+        try {
+          const raw = window.localStorage.getItem(syncDraftStorageKey);
+          if (raw) syncDraft = JSON.parse(raw);
+        } catch {
+          syncDraft = null;
+        }
+
+        const idbState =
+          idbDraft?.state && Array.isArray(idbDraft.state.videoClips) && idbDraft.state.videoClips.length > 0
+            ? idbDraft.state
+            : null;
+        const syncState =
+          syncDraft?.state && Array.isArray(syncDraft.state.videoClips) && syncDraft.state.videoClips.length > 0
+            ? syncDraft.state
+            : null;
+
+        let chosenState: NleProjectState | null = idbState;
+        if (syncState && (!idbState || (syncState.updatedAt || 0) >= (idbState.updatedAt || 0))) {
+          chosenState = syncState;
+        }
+
+        if (chosenState) {
+          const migratedDraft = migrateLegacyVisualFxToClips(chosenState);
           draftRestoredRef.current = true;
           projectRef.current = migratedDraft;
           setProject(migratedDraft);
           setExtraTrackRows(migratedDraft.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
           resetHistoryState(migratedDraft);
           setSelectedClipId(migratedDraft.videoClips[0]?.id || 'clip-main-1');
-          setHasUnsavedChanges(true);
+          setHasUnsavedChanges(false);
           notifyStatus(
             tr(
-              'Kurtarılan zaman çizelgesi taslağı yüklendi.',
-              'Recovered timeline draft restored.'
+              'Kaldığınız zaman çizelgesi kaydı geri yüklendi.',
+              'Previous timeline session restored.'
             )
           );
         }
@@ -5336,21 +5406,23 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [nleDraftKey]);
+  }, [nleDraftKey, syncDraftStorageKey]);
 
-  // Fast 1.5s debounced NLE timeline draft persistence
+  // Fast 1.2s debounced NLE timeline draft persistence (IDB + sync localStorage)
   useEffect(() => {
     if (!nleDraftHydratedRef.current || !hasUnsavedChanges) return;
     const timer = window.setTimeout(() => {
+      writeSyncDraftFallback(project);
       void saveActiveNleDraft(nleDraftKey, project);
-    }, 1500);
+    }, 1200);
     return () => window.clearTimeout(timer);
-  }, [hasUnsavedChanges, project, nleDraftKey]);
+  }, [hasUnsavedChanges, project, nleDraftKey, writeSyncDraftFallback]);
 
-  // Immediate flush when app goes to background or is evicted by OEM fast-kill
+  // Immediate flush when app goes to background, unmounts, or is evicted by OEM fast-kill
   useEffect(() => {
     const flushNleDraft = () => {
       if (!nleDraftHydratedRef.current) return;
+      writeSyncDraftFallback(projectRef.current);
       void saveActiveNleDraft(nleDraftKey, projectRef.current);
     };
     const onVis = () => {
@@ -5358,33 +5430,35 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pagehide', flushNleDraft);
+    window.addEventListener('beforeunload', flushNleDraft);
     return () => {
+      flushNleDraft();
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', flushNleDraft);
+      window.removeEventListener('beforeunload', flushNleDraft);
     };
-  }, [nleDraftKey]);
+  }, [nleDraftKey, writeSyncDraftFallback]);
 
   useEffect(() => {
     if (!hasUnsavedChanges) return;
     const savedUpdatedAt = project.updatedAt;
     const timer = window.setTimeout(() => {
+      writeSyncDraftFallback(project);
+      void saveActiveNleDraft(nleDraftKey, project);
       void saveNleProjectIdb(project, getActiveSourceFile())
         .then((res) => {
           if (res.savedInIdb) {
             setSavedProjects(res.projects);
-            // Only mark clean / drop the crash draft if nothing changed
-            // while this save was in flight; otherwise the edits made
-            // during the (possibly multi-second) IDB write would be lost.
+            // Keep active draft intact so exiting and reopening the app still restores the latest edits!
             if (projectRef.current.updatedAt === savedUpdatedAt) {
               setHasUnsavedChanges(false);
-              void clearActiveNleDraft();
             }
           }
         })
         .catch(() => {});
     }, 12000);
     return () => window.clearTimeout(timer);
-  }, [hasUnsavedChanges, project, file.file]);
+  }, [hasUnsavedChanges, project, file.file, nleDraftKey, writeSyncDraftFallback]);
 
   const handleRequestExit = () => {
     if (hasUnsavedChanges) {
@@ -7112,10 +7186,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   );
 
   // Real-time CapCut Clip Animation Evaluator (paused/scrubbing only — while playing, 60fps rAF drives animStageRef imperatively)
-  const evaluatedClipAnim = useMemo(
-    () => (isPlaying ? evaluateClipAnimation(null, 0) : evaluateClipAnimation(activeTimelineClip, playhead)),
-    [isPlaying, activeTimelineClip, playhead]
-  );
+  // BUG 5a: At exact clip start (localOffset < 0.02) while paused, keep the first frame visible instead of blanking on fade/wipe-in p=0.
+  const evaluatedClipAnim = useMemo(() => {
+    if (isPlaying || !activeTimelineClip) return evaluateClipAnimation(null, 0);
+    if (Math.abs(playhead - activeTimelineClip.timelineStart) < 0.02) {
+      return evaluateClipAnimation(null, 0);
+    }
+    return evaluateClipAnimation(activeTimelineClip, playhead);
+  }, [isPlaying, activeTimelineClip, playhead]);
 
   // Live CSS Preview Filter String (Grading + Motion Blur + Stacked Visual FX + Transition/Animation Blur & Flash)
   const cssFilter = useMemo(() => {
@@ -12169,11 +12247,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             />
           )}
 
-          {/* P1: Draggable 2-Detent Glass Bottom Sheet above the persistent StudioBottomBar */}
+          {/* P1 + BUG 6: Draggable 2-Detent Solid Bottom Sheet cleanly above the persistent dock (zero overlap, zero double header, smooth inner scroll) */}
           {!isExpandedWheelMode && (
             <StudioBottomSheet
               open={isInspectorOpen}
               isTr={isTr}
+              hideHeader
+              bottomClearancePx={effectiveArmadilloReel ? 64 : 0}
               title={
                 activeBottomToolMeta
                   ? isTr
