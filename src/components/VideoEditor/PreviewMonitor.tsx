@@ -237,6 +237,9 @@ interface PreviewMonitorProps {
   onStartWatermarkDrag: (e: React.PointerEvent) => void;
   onStartWatermarkScale?: (e: React.PointerEvent) => void;
   onChangeWatermarkScale?: (scale: number, commit?: boolean) => void;
+  onResetWatermarkTransform?: () => void;
+  expFxHoldCompare?: boolean;
+  expFxWatermarkSafeZone?: boolean;
   onChangeSplitComparePct: (pct: number) => void;
   onStartPreviewResize: (e: React.PointerEvent) => void;
   onCyclePreviewHeight: () => void;
@@ -285,7 +288,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   onUnlockPreviewFloor,
   onLockPreviewFloor,
   onStartUnlockedResize,
-  compareOriginal,
+  compareOriginal: compareOriginalProp,
   splitCompareEnabled,
   splitComparePct,
   showGrid,
@@ -336,8 +339,11 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   onStartCropDrag,
   onStartPipDrag,
   onStartWatermarkDrag,
-  onStartWatermarkScale,
+  onStartWatermarkScale: _onStartWatermarkScale,
   onChangeWatermarkScale,
+  onResetWatermarkTransform,
+  expFxHoldCompare = false,
+  expFxWatermarkSafeZone = false,
   onChangeSplitComparePct,
   onStartPreviewResize,
   onCyclePreviewHeight,
@@ -351,6 +357,64 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   onCaptureSnapshot,
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
+  const [holdCompareActive, setHoldCompareActive] = React.useState(false);
+  const holdCompareTimerRef = React.useRef<number | null>(null);
+  const suppressNextVideoClickRef = React.useRef(false);
+  const compareOriginal = compareOriginalProp || holdCompareActive;
+  const effectiveCssFilter = holdCompareActive ? 'none' : cssFilter;
+
+  React.useEffect(() => {
+    if (!expFxHoldCompare && holdCompareActive) {
+      setHoldCompareActive(false);
+    }
+  }, [expFxHoldCompare, holdCompareActive]);
+
+  React.useEffect(() => {
+    return () => {
+      if (holdCompareTimerRef.current !== null) {
+        window.clearTimeout(holdCompareTimerRef.current);
+      }
+    };
+  }, []);
+
+  const startHoldCompare = (e: React.PointerEvent) => {
+    if (!expFxHoldCompare || freePositionMode || e.button !== 0) return;
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    if (holdCompareTimerRef.current !== null) {
+      window.clearTimeout(holdCompareTimerRef.current);
+      holdCompareTimerRef.current = null;
+    }
+    const cleanup = () => {
+      if (holdCompareTimerRef.current !== null) {
+        window.clearTimeout(holdCompareTimerRef.current);
+        holdCompareTimerRef.current = null;
+      }
+      setHoldCompareActive(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 12 && holdCompareTimerRef.current !== null) {
+        cleanup();
+      }
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+    };
+    holdCompareTimerRef.current = window.setTimeout(() => {
+      holdCompareTimerRef.current = null;
+      suppressNextVideoClickRef.current = true;
+      setHoldCompareActive(true);
+    }, 220);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
   const safeTotalDur = Math.max(0.2, totalTimelineDur);
   const playheadPct = Math.min(100, Math.max(0, (playhead / safeTotalDur) * 100));
   const resolvedPipList =
@@ -676,6 +740,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   };
 
   const wmPinchRef = React.useRef<{startDist: number; initScale: number; moved: boolean} | null>(null);
+  const wmLastTapRef = React.useRef<number>(0);
+  const [isResizingWatermark, setIsResizingWatermark] = React.useState(false);
+  const [isDraggingWatermark, setIsDraggingWatermark] = React.useState(false);
 
   const renderWatermarkMarkContent = (forTile = false) => {
     const effectiveShortEdge = stageShortEdge > 20 ? stageShortEdge : 280;
@@ -842,7 +909,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             aria-hidden="true"
             style={{
               opacity: showTransitionUnderlay ? 1 : 0,
-              filter: outgoingCssFilter ?? cssFilter,
+              filter: holdCompareActive ? 'none' : (outgoingCssFilter ?? effectiveCssFilter),
               transform: outgoingTransform ?? 'none',
               clipPath: customCropClipPath,
             }}
@@ -857,7 +924,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
               onPointerDown={(e) => {
                 if (freePositionMode && onStartVideoCanvasDrag) {
                   onStartVideoCanvasDrag(e);
+                  return;
                 }
+                startHoldCompare(e);
               }}
               style={{
                 clipPath: stageMaskClipPath,
@@ -923,6 +992,10 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   onVideoError?.(detail);
                 }}
                 onClick={() => {
+                  if (suppressNextVideoClickRef.current) {
+                    suppressNextVideoClickRef.current = false;
+                    return;
+                  }
                   if (!freePositionMode) onTogglePlay();
                 }}
                 onLoadedMetadata={onLoadedMetadata}
@@ -934,7 +1007,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 onPause={() => onSetPlaying(false)}
                 style={{
                   opacity: chromaOnMain ? 0 : v1Opacity,
-                  filter: cssFilter,
+                  filter: effectiveCssFilter,
                   transform: previewTransform,
                   clipPath: customCropClipPath,
                 }}
@@ -1718,85 +1791,135 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 )}
               </div>
             ) : (
-              <div
-                onPointerDown={(e) => {
-                  if (wmPinchRef.current) return;
-                  onStartWatermarkDrag(e);
-                }}
-                onTouchStart={(e) => {
-                  if (e.touches.length === 2 && onChangeWatermarkScale) {
-                    const t0 = e.touches[0];
-                    const t1 = e.touches[1];
-                    const dist = Math.max(16, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
-                    wmPinchRef.current = {
-                      startDist: dist,
-                      initScale: Math.min(2.5, Math.max(0.2, watermark.scale || 1)),
-                      moved: false,
-                    };
-                  }
-                }}
-                onTouchMove={(e) => {
-                  if (e.touches.length === 2 && wmPinchRef.current && onChangeWatermarkScale) {
-                    e.stopPropagation();
-                    const t0 = e.touches[0];
-                    const t1 = e.touches[1];
-                    const dist = Math.max(8, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
-                    wmPinchRef.current.moved = true;
-                    onChangeWatermarkScale(wmPinchRef.current.initScale * (dist / wmPinchRef.current.startDist), false);
-                  }
-                }}
-                onTouchEnd={(e) => {
-                  if (wmPinchRef.current && e.touches.length < 2) {
-                    const didMove = wmPinchRef.current.moved;
-                    wmPinchRef.current = null;
-                    if (didMove && onChangeWatermarkScale) {
-                      onChangeWatermarkScale(watermark.scale, true);
-                    }
-                  }
-                }}
-                title={tr('Filigranı taşımak için sürükleyin', 'Drag to reposition watermark')}
-                style={{
-                  left: `${watermark.posX * 100}%`,
-                  top: `${watermark.posY * 100}%`,
-                  transform: `translate(-50%, -50%) rotate(${watermark.rotation}deg)`,
-                }}
-                className={`absolute ${isWatermarkTabActive ? 'z-[28]' : 'z-[25]'} flex cursor-move select-none touch-none items-center justify-center rounded-md transition-shadow ${
-                  isWatermarkTabActive
-                    ? 'ring-1.5 ring-[#FB923C] ring-offset-2 ring-offset-black/45'
-                    : 'hover:ring-1 hover:ring-[#FB923C]/55'
-                }`}
-              >
-                <div
-                  style={{opacity: Math.max(0.1, Math.min(1, watermark.opacity / 100))}}
-                  className="pointer-events-none flex items-center justify-center"
-                >
-                  {renderWatermarkMarkContent(false)}
-                </div>
-                {isWatermarkTabActive && onStartWatermarkScale && (
-                  <>
-                    <span
-                      style={{transform: `rotate(${-watermark.rotation}deg)`}}
-                      className="font-mono-num pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md border border-[#FB923C]/50 bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-[#FDBA74] shadow-sm"
-                    >
-                      {Math.round(watermark.scale * 100)}%
+              <>
+                {expFxWatermarkSafeZone && isDraggingWatermark && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-[23]"
+                  >
+                    {/* Top 10% subtle status/header margin */}
+                    <div className="absolute inset-x-0 top-0 h-[10%] border-b border-dashed border-amber-300/45 bg-amber-500/[0.06]" />
+                    {/* Bottom 18% Reels/TikTok/Shorts caption & progress safe margin */}
+                    <div className="absolute inset-x-0 bottom-0 h-[18%] border-t border-dashed border-amber-300/55 bg-amber-500/[0.09]" />
+                    {/* Right 14% action icons margin */}
+                    <div className="absolute bottom-[18%] right-0 top-[10%] w-[14%] border-l border-dashed border-amber-300/50 bg-amber-500/[0.08]" />
+                    <span className="absolute left-2 top-[11%] rounded border border-amber-300/45 bg-black/75 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-amber-200">
+                      {tr('Güvenli Alan', 'Safe Zone')}
                     </span>
-                    <button
-                      type="button"
-                      aria-label={tr('Filigranı köşeden büyüt veya küçült', 'Drag corner to resize watermark')}
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        onStartWatermarkScale(e);
-                      }}
-                      className="absolute -bottom-4 -right-4 flex h-9 w-9 cursor-nwse-resize touch-none items-center justify-center rounded-full"
-                    >
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-[#FB923C] shadow-[0_2px_8px_rgba(0,0,0,0.75)]">
-                        <span className="h-1.5 w-1.5 rounded-xs bg-white" />
-                      </span>
-                    </button>
-                  </>
+                  </div>
                 )}
-              </div>
+                <div
+                  onPointerDown={(e) => {
+                    if (wmPinchRef.current) return;
+                    const now = Date.now();
+                    if (isWatermarkTabActive && onResetWatermarkTransform && now - wmLastTapRef.current < 280) {
+                      wmLastTapRef.current = 0;
+                      e.stopPropagation();
+                      onResetWatermarkTransform();
+                      return;
+                    }
+                    wmLastTapRef.current = now;
+                    setIsDraggingWatermark(true);
+                    const clearDrag = () => {
+                      setIsDraggingWatermark(false);
+                      window.removeEventListener('pointerup', clearDrag);
+                      window.removeEventListener('pointercancel', clearDrag);
+                    };
+                    window.addEventListener('pointerup', clearDrag);
+                    window.addEventListener('pointercancel', clearDrag);
+                    onStartWatermarkDrag(e);
+                  }}
+                  onTouchStart={(e) => {
+                    if (e.touches.length === 2 && onChangeWatermarkScale) {
+                      const t0 = e.touches[0];
+                      const t1 = e.touches[1];
+                      const dist = Math.max(16, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+                      wmPinchRef.current = {
+                        startDist: dist,
+                        initScale: Math.min(2.5, Math.max(0.2, watermark.scale || 1)),
+                        moved: false,
+                      };
+                    }
+                  }}
+                  onTouchMove={(e) => {
+                    if (e.touches.length === 2 && wmPinchRef.current && onChangeWatermarkScale) {
+                      e.stopPropagation();
+                      const t0 = e.touches[0];
+                      const t1 = e.touches[1];
+                      const dist = Math.max(8, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+                      wmPinchRef.current.moved = true;
+                      setIsResizingWatermark(true);
+                      onChangeWatermarkScale(wmPinchRef.current.initScale * (dist / wmPinchRef.current.startDist), false);
+                    }
+                  }}
+                  onTouchEnd={(e) => {
+                    if (wmPinchRef.current && e.touches.length < 2) {
+                      const didMove = wmPinchRef.current.moved;
+                      wmPinchRef.current = null;
+                      setIsResizingWatermark(false);
+                      if (didMove && onChangeWatermarkScale) {
+                        onChangeWatermarkScale(watermark.scale, true);
+                      }
+                    }
+                  }}
+                  title={tr(
+                    'Sürükle: Taşı · İki parmak: Ölçekle · Çift dokun: Ortala',
+                    'Drag: Move · Pinch: Scale · Double-tap: Center'
+                  )}
+                  style={{
+                    left: `${watermark.posX * 100}%`,
+                    top: `${watermark.posY * 100}%`,
+                    transform: `translate(-50%, -50%) rotate(${watermark.rotation}deg)`,
+                  }}
+                  className={`absolute ${isWatermarkTabActive ? 'z-[28]' : 'z-[25]'} flex cursor-move select-none touch-none items-center justify-center rounded-sm ${
+                    isWatermarkTabActive ? 'p-1.5' : ''
+                  }`}
+                >
+                  <div
+                    style={{opacity: Math.max(0.1, Math.min(1, watermark.opacity / 100))}}
+                    className="pointer-events-none flex items-center justify-center"
+                  >
+                    {renderWatermarkMarkContent(false)}
+                  </div>
+                  {isWatermarkTabActive && (
+                    <>
+                      {/* Razor-thin 4-corner camera viewfinder frame (zero floating buttons/circles) */}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-0 top-0 h-2 w-2 border-l-[1.5px] border-t-[1.5px] border-white/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute right-0 top-0 h-2 w-2 border-r-[1.5px] border-t-[1.5px] border-white/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute bottom-0 left-0 h-2 w-2 border-b-[1.5px] border-l-[1.5px] border-white/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute bottom-0 right-0 h-2 w-2 border-b-[1.5px] border-r-[1.5px] border-white/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+                      />
+                      {isResizingWatermark && (
+                        <span
+                          style={{transform: `rotate(${-watermark.rotation}deg)`}}
+                          className="font-mono-num pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-white/20 bg-[#121216]/90 px-1.5 py-0.5 text-[9.5px] font-bold text-white/90 shadow-sm backdrop-blur-sm"
+                        >
+                          {Math.round(watermark.scale * 100)}%
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+              </>
             )
+          )}
+
+          {/* Hold-to-Compare Original Badge (Diğer 3) */}
+          {holdCompareActive && (
+            <div className="pointer-events-none absolute left-1/2 top-2 z-30 -translate-x-1/2 rounded-md border border-white/25 bg-black/80 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-white shadow-md backdrop-blur-sm">
+              {tr('Orijinal (Basılı Tut)', 'Original (Hold)')}
+            </div>
           )}
 
           {/* Synchronized Text & SRT Overlays (Supports BOTH Preset Alignment AND Free 2D Drag!) */}

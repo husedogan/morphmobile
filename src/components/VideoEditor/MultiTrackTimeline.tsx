@@ -73,6 +73,12 @@ import {
 } from '../../data/models';
 import {TimelineAudioLayoutIcon} from './TimelineAudioLayoutIcon';
 import {TimelineWaveformPreviewIcon, TimelineWaveformSvg} from './TimelineWaveformSvg';
+import {
+  CLIP_ANIM_COMBO_PRESETS,
+  CLIP_ANIM_IN_PRESETS,
+  CLIP_ANIM_OUT_PRESETS,
+  VISUAL_FX_PRESETS,
+} from '../../engine/previewEngine';
 
 /** Custom-designed Detach Audio icon (video frame + split down-chevron + emerald waveform) */
 const DetachAudioCustomIcon: React.FC<{className?: string}> = ({className = 'h-[20px] w-[20px]'}) => (
@@ -284,6 +290,15 @@ interface MultiTrackTimelineProps {
   onSelectFxClip?: (fxId: string) => void;
   onMoveFxClip?: (fxId: string, targetStartSec: number, targetRow?: number) => void;
   onTrimFxClip?: (fxId: string, side: 'left' | 'right', targetSec: number) => void;
+  onCommitFxDrag?: () => void;
+  onDeleteFxClip?: (fxId: string) => void;
+  onResizeClipAnimDuration?: (
+    clipId: string,
+    kind: 'in' | 'out',
+    nextDurSec: number,
+    commit?: boolean
+  ) => void;
+  onOpenClipAnimation?: (clipId: string) => void;
   thumbnails: string[];
   mediaSources?: Map<string, FilmstripSourceDescriptor>;
   waveformBars: number[];
@@ -373,6 +388,10 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
   onSelectFxClip,
   onMoveFxClip,
   onTrimFxClip,
+  onCommitFxDrag,
+  onDeleteFxClip,
+  onResizeClipAnimDuration,
+  onOpenClipAnimation,
   thumbnails,
   mediaSources,
   waveformBars,
@@ -755,9 +774,14 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         : canSplitVideo;
 
   const nonPipVideoCount = project.videoClips.filter((c) => !isClipPipOverlay(c)).length;
+  const resolvedFxClips = fxClips ?? project.fxClips ?? [];
+  const hasSelectedFxClip = Boolean(
+    selectedFxClipId && resolvedFxClips.some((f) => f.id === selectedFxClipId)
+  );
 
-  const canDeleteActive =
-    selectedLayerType === 'text'
+  const canDeleteActive = hasSelectedFxClip
+    ? true
+    : selectedLayerType === 'text'
       ? Boolean(selectedTextId && project.textClips.some((t) => t.id === selectedTextId))
       : selectedLayerType === 'audio'
         ? Boolean(selectedAudioId)
@@ -767,8 +791,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               selectedClip && (isClipPipOverlay(selectedClip) || nonPipVideoCount > 1)
             );
 
-  const activeLayerMeta =
-    selectedLayerType === 'audio'
+  const activeLayerMeta = hasSelectedFxClip
+    ? {label: tr('Efekt', 'FX'), color: '#C084FC', icon: Sparkles}
+    : selectedLayerType === 'audio'
       ? {label: tr('Ses', 'Audio'), color: '#34D399', icon: AudioLines}
       : selectedLayerType === 'text'
         ? {label: tr('Metin', 'Text'), color: '#38BDF8', icon: Type}
@@ -1076,29 +1101,137 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     );
   };
 
+  const hasCustomColorGrade =
+    project.colorGrading.brightness !== 0 ||
+    project.colorGrading.contrast !== 0 ||
+    project.colorGrading.saturation !== 0 ||
+    project.colorGrading.exposure !== 0 ||
+    project.colorGrading.temperature !== 0 ||
+    project.colorGrading.tint !== 0 ||
+    project.colorGrading.highlights !== 0 ||
+    project.colorGrading.shadows !== 0 ||
+    project.colorGrading.sharpness !== 0 ||
+    project.colorGrading.vignette !== 0 ||
+    (project.colorGrading.lift ?? 0) !== 0 ||
+    (project.colorGrading.gamma ?? 0) !== 0 ||
+    (project.colorGrading.gain ?? 0) !== 0;
+
   const hasActiveLookOrFx =
     project.colorFilter !== 'orig' ||
     project.effectMode !== 'none' ||
     Boolean(project.vfx.visualFx && project.vfx.visualFx !== 'none') ||
     project.vfx.chromaKeyEnabled ||
     project.vfx.maskShape !== 'none' ||
-    project.colorGrading.brightness !== 0 ||
-    project.colorGrading.contrast !== 0 ||
-    project.colorGrading.saturation !== 0;
+    hasCustomColorGrade;
+
+  const colorFilterDisplayLabel = (id: NleProjectState['colorFilter']): string => {
+    switch (id) {
+      case 'cinema':
+        return tr('Sinema', 'Cinema');
+      case 'vintage':
+        return tr('Nostaljik', 'Vintage');
+      case 'bw':
+        return tr('Siyah & Beyaz', 'B&W');
+      case 'warm':
+        return tr('Sıcak', 'Warm');
+      case 'cold':
+        return tr('Soğuk', 'Cold');
+      case 'film':
+        return 'Film';
+      case 'retro':
+        return 'Retro';
+      default:
+        return tr('Orijinal', 'Original');
+    }
+  };
+
+  const effectModeDisplayLabel = (mode: NleProjectState['effectMode']): string => {
+    switch (mode) {
+      case 'reverse':
+        return tr('Ters', 'Reverse');
+      case 'boomerang':
+        return tr('Bumerang', 'Boomerang');
+      case 'loop':
+        return tr('Döngü', 'Loop');
+      default:
+        return '';
+    }
+  };
+
+  const resolveVisualFxLabel = (fxId: string | undefined): string | null => {
+    if (!fxId || fxId === 'none') return null;
+    const found = VISUAL_FX_PRESETS.find((p) => p.id === fxId);
+    if (found) return isTr ? found.labelTr : found.labelEn;
+    return fxId.replace(/_/g, ' ');
+  };
+
+  const resolveClipAnimLabel = (
+    kind: 'in' | 'out' | 'combo',
+    animId: string | undefined
+  ): string | null => {
+    if (!animId || animId === 'none') return null;
+    const list =
+      kind === 'in'
+        ? CLIP_ANIM_IN_PRESETS
+        : kind === 'out'
+          ? CLIP_ANIM_OUT_PRESETS
+          : CLIP_ANIM_COMBO_PRESETS;
+    const found = list.find((p) => p.id === animId);
+    return found ? (isTr ? found.labelTr : found.labelEn) : animId;
+  };
+
+  const startClipAnimEdgeDrag = (
+    e: React.PointerEvent,
+    clip: TimelineVideoClip,
+    kind: 'in' | 'out',
+    clipDur: number,
+    clipRenderedPx: number
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const initDur =
+      kind === 'in'
+        ? Math.max(0.15, clip.animInDurationSec ?? 0.6)
+        : Math.max(0.15, clip.animOutDurationSec ?? 0.6);
+    const maxAllowed = Math.max(0.25, Math.min(4.0, clipDur * 0.92));
+    const safePx = Math.max(36, clipRenderedPx);
+    let latestDur = initDur;
+    let moved = false;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (Math.abs(dx) > 2) moved = true;
+      if (!moved) return;
+      const deltaSec = (dx / safePx) * clipDur;
+      const rawNext = kind === 'in' ? initDur + deltaSec : initDur - deltaSec;
+      latestDur = Math.round(Math.min(maxAllowed, Math.max(0.15, rawNext)) * 20) / 20;
+      onResizeClipAnimDuration?.(clip.id, kind, latestDur, false);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (moved) {
+        onResizeClipAnimDuration?.(clip.id, kind, latestDur, true);
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
 
   const activeFxLabel = [
     project.vfx.visualFx && project.vfx.visualFx !== 'none'
-      ? `FX: ${project.vfx.visualFx.replace('_', ' ').toUpperCase()}`
+      ? `${tr('Efekt', 'FX')}: ${resolveVisualFxLabel(project.vfx.visualFx)}`
       : null,
-    project.colorFilter !== 'orig' ? project.colorFilter.toUpperCase() : null,
-    project.effectMode !== 'none' ? project.effectMode.toUpperCase() : null,
-    project.vfx.chromaKeyEnabled ? 'CHROMA' : null,
-    project.vfx.maskShape !== 'none' ? tr('MASKE', 'MASK') : null,
-    project.colorFilter === 'orig' &&
-    (project.colorGrading.brightness !== 0 ||
-      project.colorGrading.contrast !== 0 ||
-      project.colorGrading.saturation !== 0)
-      ? tr('RENK AYARI', 'COLOR GRADE')
+    project.colorFilter !== 'orig' ? colorFilterDisplayLabel(project.colorFilter) : null,
+    project.effectMode !== 'none' ? effectModeDisplayLabel(project.effectMode) : null,
+    project.vfx.chromaKeyEnabled ? tr('Yeşil Perde', 'Chroma Key') : null,
+    project.vfx.maskShape !== 'none' ? tr('Maske', 'Mask') : null,
+    project.colorFilter === 'orig' && hasCustomColorGrade
+      ? tr('Renk Ayarı', 'Color Grade')
       : null,
   ]
     .filter(Boolean)
@@ -1792,7 +1925,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       shortEn: 'Duplicate',
       icon: Copy,
       accentClass: 'text-white/80',
-      disabled: selectedLayerType === 'watermark',
+      disabled: !hasSelectedFxClip && selectedLayerType === 'watermark',
       onRun: () => {
         onDuplicate();
         setTrayAnchor(null);
@@ -3292,6 +3425,165 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             })}
           </div>
 
+          {/* DEDICATED STACKABLE FX LANE(S) DIRECTLY ABOVE V1 (Draggable, trimmable & 1-tap delete) */}
+          {(() => {
+            const resolvedFx = fxClips ?? project.fxClips ?? [];
+            if (resolvedFx.length === 0) return null;
+            const maxFxRow = resolvedFx.reduce((m, f) => Math.max(m, f.trackRow ?? 0), 0);
+            const fxRows = Array.from({length: maxFxRow + 1}, (_, i) => i);
+
+            const startFxPointerDrag = (
+              e: React.PointerEvent,
+              fx: TimelineFxClip,
+              dragKind: 'move' | 'trim-left' | 'trim-right'
+            ) => {
+              if (e.button !== 0 && e.pointerType === 'mouse') return;
+              e.stopPropagation();
+              const trackEl = timelineTrackRef.current;
+              if (!trackEl) return;
+              const startX = e.clientX;
+              const trackW = Math.max(120, trackEl.getBoundingClientRect().width);
+              const initStart = fx.timelineStart;
+              const initEnd = fx.timelineStart + fx.durationSec;
+              let moved = false;
+
+              const onMove = (ev: PointerEvent) => {
+                const dx = ev.clientX - startX;
+                if (Math.abs(dx) > 3) moved = true;
+                if (!moved) return;
+                const deltaSec = (dx / trackW) * safeCanvasDur;
+                if (dragKind === 'move') {
+                  onMoveFxClip?.(fx.id, Math.max(0, initStart + deltaSec), fx.trackRow ?? 0);
+                } else if (dragKind === 'trim-left') {
+                  onTrimFxClip?.(fx.id, 'left', Math.max(0, initStart + deltaSec));
+                } else {
+                  onTrimFxClip?.(fx.id, 'right', Math.max(0.25, initEnd + deltaSec));
+                }
+              };
+              const onUp = () => {
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+                window.removeEventListener('pointercancel', onUp);
+                if (moved) onCommitFxDrag?.();
+              };
+              window.addEventListener('pointermove', onMove);
+              window.addEventListener('pointerup', onUp);
+              window.addEventListener('pointercancel', onUp);
+            };
+
+            return (
+              <div className={`flex flex-col ${isCompactLandscape ? 'gap-1' : 'gap-1'}`}>
+                {fxRows.map((fxRowIdx) => {
+                  const rowFx = resolvedFx
+                    .filter((f) => (f.trackRow ?? 0) === fxRowIdx)
+                    .sort((a, b) => a.timelineStart - b.timelineStart);
+                  return (
+                    <div
+                      key={`fx-row-${fxRowIdx}`}
+                      className={`relative rounded-lg bg-[#1A0D2E]/80 ring-1 ring-inset ring-[#A855F7]/25 ${
+                        isCompactLandscape ? 'h-6.5' : 'h-7.5'
+                      }`}
+                    >
+                      <div className="pointer-events-none sticky left-1.5 z-10 inline-flex h-full items-center">
+                        <span className="rounded bg-[#120820]/85 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#D8B4FE]/85 ring-1 ring-[#A855F7]/25">
+                          {fxRowIdx === 0 ? 'FX' : `FX${fxRowIdx + 1}`}
+                        </span>
+                      </div>
+                      {rowFx.map((fx) => {
+                        const leftPct = Math.min(94, Math.max(0, (fx.timelineStart / safeCanvasDur) * 100));
+                        const widthPct = Math.max(6, (fx.durationSec / safeCanvasDur) * 100);
+                        const renderedWidthPct = Math.min(100 - leftPct, widthPct);
+                        const isSelected = selectedFxClipId === fx.id;
+                        const displayFxName = resolveVisualFxLabel(fx.effectId) || fx.label;
+                        return (
+                          <div
+                            key={fx.id}
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`${tr('Efekt', 'FX')}: ${displayFxName} (${fx.intensity}%)`}
+                            aria-pressed={isSelected}
+                            onPointerDown={(e) => startFxPointerDrag(e, fx, 'move')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isRecentScrollPan()) return;
+                              onSelectFxClip?.(fx.id);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                onSelectFxClip?.(fx.id);
+                              }
+                            }}
+                            style={{
+                              left: `${leftPct}%`,
+                              width: `${renderedWidthPct}%`,
+                            }}
+                            className={`absolute inset-y-0.5 flex cursor-grab items-center overflow-clip rounded-md text-[10px] font-bold backdrop-blur-md active:cursor-grabbing ${
+                              isSelected
+                                ? 'z-20 bg-[#A855F7]/42 text-white ring-[1.5px] ring-inset ring-[#D8B4FE] shadow-[0_0_12px_rgba(168,85,247,0.45)]'
+                                : 'z-15 bg-[#A855F7]/26 text-[#E9D5FF] ring-1 ring-inset ring-[#A855F7]/55 hover:bg-[#A855F7]/36'
+                            }`}
+                          >
+                            {/* Left trim handle */}
+                            <div
+                              onPointerDown={(e) => startFxPointerDrag(e, fx, 'trim-left')}
+                              title={tr('Efekt başlangıcını kırp', 'Trim FX start')}
+                              className={`absolute inset-y-0 left-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center rounded-l-md after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] ${
+                                isSelected ? 'bg-[#C084FC]' : 'bg-[#A855F7]/65 hover:bg-[#C084FC]'
+                              }`}
+                            >
+                              <span className="h-3 w-[1.5px] rounded-full bg-[#09090B]/85" />
+                            </div>
+
+                            <div className="pointer-events-none flex h-full w-full min-w-0 items-center px-3">
+                              <div className="sticky left-1.5 inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-[#120820]/85 px-2 py-0.5 text-[10px] font-bold text-[#F3E8FF] shadow-[0_1px_4px_rgba(0,0,0,0.45)] ring-1 ring-[#C084FC]/35">
+                                <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#E9D5FF]" />
+                                <span className="truncate">{displayFxName}</span>
+                                <span className="shrink-0 text-[#D8B4FE]/70">·</span>
+                                <span className="font-mono-num shrink-0 text-[9px] font-extrabold text-[#D8B4FE]">
+                                  {Math.round(fx.intensity)}%
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Quick inline delete button when selected */}
+                            {isSelected && onDeleteFxClip && renderedWidthPct >= 10 && (
+                              <button
+                                type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteFxClip(fx.id);
+                                }}
+                                title={tr('Efekti sil', 'Remove FX')}
+                                aria-label={tr('Efekti sil', 'Remove FX')}
+                                className="absolute right-3 top-1/2 z-30 flex h-4.5 w-4.5 -translate-y-1/2 items-center justify-center rounded-full border border-rose-300/60 bg-rose-600/90 text-white shadow-sm hover:bg-rose-500 active:scale-90 after:absolute after:-inset-1.5 after:content-['']"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            )}
+
+                            {/* Right trim handle */}
+                            <div
+                              onPointerDown={(e) => startFxPointerDrag(e, fx, 'trim-right')}
+                              title={tr('Efekt bitişini kırp', 'Trim FX end')}
+                              className={`absolute inset-y-0 right-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center rounded-r-md after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] ${
+                                isSelected ? 'bg-[#C084FC]' : 'bg-[#A855F7]/65 hover:bg-[#C084FC]'
+                              }`}
+                            >
+                              <span className="h-3 w-[1.5px] rounded-full bg-[#09090B]/85" />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
           {/* LANE V1: PRIMARY VIDEO FILMSTRIP (Full Width, Inner-Left Film Icon, 2D Drag & Expandable Trimming) */}
           <div
             style={
@@ -3435,11 +3727,112 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         secThumb ?? thumbnails[0]
                       )}
 
+                      {/* Interactive Top-Edge Clip Animation Bars (Draggable duration handles directly on the video bar) */}
+                      {(() => {
+                        const hasAnimIn = Boolean(clip.animIn && clip.animIn !== 'none');
+                        const hasAnimOut = Boolean(clip.animOut && clip.animOut !== 'none');
+                        const hasAnimCombo = Boolean(clip.animCombo && clip.animCombo !== 'none');
+                        if (!hasAnimIn && !hasAnimOut && !hasAnimCombo) return null;
+
+                        const safeDur = Math.max(0.15, dur);
+                        const animInDur = Math.min(safeDur, Math.max(0.15, clip.animInDurationSec ?? 0.6));
+                        const animOutDur = Math.min(safeDur, Math.max(0.15, clip.animOutDurationSec ?? 0.6));
+                        const inPct = Math.min(100, Math.max(12, (animInDur / safeDur) * 100));
+                        const outPct = Math.min(100, Math.max(12, (animOutDur / safeDur) * 100));
+                        const inLabel = resolveClipAnimLabel('in', clip.animIn);
+                        const outLabel = resolveClipAnimLabel('out', clip.animOut);
+                        const comboLabel = resolveClipAnimLabel('combo', clip.animCombo);
+
+                        return (
+                          <div className="pointer-events-none absolute inset-x-0 top-0 z-25 h-3.5">
+                            {hasAnimCombo ? (
+                              <button
+                                type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectClip(clip.id);
+                                  onOpenClipAnimation?.(clip.id);
+                                }}
+                                title={tr('Karma animasyonu düzenle', 'Edit combo animation')}
+                                className="pointer-events-auto flex h-3.5 w-full items-center gap-1 border-b border-amber-300/60 bg-amber-500/80 px-2 text-[8px] font-extrabold text-black backdrop-blur-xs hover:bg-amber-400/90"
+                              >
+                                <Sparkles className="h-2.5 w-2.5 shrink-0" />
+                                <span className="truncate">
+                                  {tr('Karma', 'Combo')}: {comboLabel}
+                                </span>
+                              </button>
+                            ) : (
+                              <>
+                                {hasAnimIn && (
+                                  <div
+                                    style={{width: `${inPct}%`}}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onSelectClip(clip.id);
+                                      onOpenClipAnimation?.(clip.id);
+                                    }}
+                                    title={tr(
+                                      'Giriş animasyonu · Sağ kenardan çekerek süreyi ayarla',
+                                      'In animation · Drag right edge to adjust duration'
+                                    )}
+                                    className="pointer-events-auto absolute bottom-0 left-0 top-0 flex cursor-pointer items-center justify-between overflow-hidden rounded-br border-b border-r border-sky-200/75 bg-sky-500/85 pl-1.5 pr-2 text-[8px] font-extrabold text-white shadow-xs"
+                                  >
+                                    <span className="truncate">
+                                      {inLabel} · {animInDur.toFixed(1)}s
+                                    </span>
+                                    <div
+                                      onPointerDown={(e) =>
+                                        startClipAnimEdgeDrag(e, clip, 'in', safeDur, renderedWidthPx)
+                                      }
+                                      className="absolute inset-y-0 right-0 flex w-2.5 cursor-ew-resize touch-none items-center justify-center bg-sky-200/90 after:absolute after:-inset-x-2 after:-inset-y-1 after:content-['']"
+                                    >
+                                      <span className="h-2 w-[1.5px] rounded-full bg-slate-900" />
+                                    </div>
+                                  </div>
+                                )}
+                                {hasAnimOut && (
+                                  <div
+                                    style={{width: `${outPct}%`}}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onSelectClip(clip.id);
+                                      onOpenClipAnimation?.(clip.id);
+                                    }}
+                                    title={tr(
+                                      'Çıkış animasyonu · Sol kenardan çekerek süreyi ayarla',
+                                      'Out animation · Drag left edge to adjust duration'
+                                    )}
+                                    className="pointer-events-auto absolute bottom-0 right-0 top-0 flex cursor-pointer items-center justify-end overflow-hidden rounded-bl border-b border-l border-violet-200/75 bg-violet-500/85 pl-2.5 pr-1.5 text-[8px] font-extrabold text-white shadow-xs"
+                                  >
+                                    <div
+                                      onPointerDown={(e) =>
+                                        startClipAnimEdgeDrag(e, clip, 'out', safeDur, renderedWidthPx)
+                                      }
+                                      className="absolute inset-y-0 left-0 flex w-2.5 cursor-ew-resize touch-none items-center justify-center bg-violet-200/90 after:absolute after:-inset-x-2 after:-inset-y-1 after:content-['']"
+                                    >
+                                      <span className="h-2 w-[1.5px] rounded-full bg-slate-900" />
+                                    </div>
+                                    <span className="truncate">
+                                      {outLabel} · {animOutDur.toFixed(1)}s
+                                    </span>
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       {/* Inner-Left Video Badge Icon + Clip Name + Duration */}
                       <div
-                        className={`pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-1 overflow-hidden bg-gradient-to-b from-black/82 via-black/35 to-transparent py-0.5 text-[9px] font-bold text-white/95 ${
-                          isSelected ? 'pl-4 pr-4' : 'pl-2 pr-2'
-                        }`}
+                        className={`pointer-events-none absolute inset-x-0 flex items-center justify-between gap-1 overflow-hidden bg-gradient-to-b from-black/82 via-black/35 to-transparent py-0.5 text-[9px] font-bold text-white/95 ${
+                          (clip.animIn && clip.animIn !== 'none') ||
+                          (clip.animOut && clip.animOut !== 'none') ||
+                          (clip.animCombo && clip.animCombo !== 'none')
+                            ? 'top-3.5'
+                            : 'top-0'
+                        } ${isSelected ? 'pl-4 pr-4' : 'pl-2 pr-2'}`}
                       >
                         <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
                           <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded bg-[#F43F5E]/25 text-[#FB7185]">
@@ -3457,13 +3850,6 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                           )}
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
-                          {Boolean(
-                            (clip.animIn && clip.animIn !== 'none') ||
-                              (clip.animOut && clip.animOut !== 'none') ||
-                              (clip.animCombo && clip.animCombo !== 'none')
-                          ) && (
-                            <Sparkles className="h-2.5 w-2.5 text-[#38BDF8] drop-shadow-[0_0_4px_rgba(56,189,248,0.8)]" />
-                          )}
                           {clip.speed !== 1 && (
                             <span className="font-mono-num text-[#FB7185]">{clip.speed}×</span>
                           )}
@@ -4358,151 +4744,18 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
           })()}
           </div>
 
-          {/* DEDICATED STACKABLE FX LANE(S) (P2 — #A855F7 purple glass pills with drag & trim) */}
-          {(() => {
-            const resolvedFx = fxClips ?? project.fxClips ?? [];
-            if (resolvedFx.length === 0) return null;
-            const maxFxRow = resolvedFx.reduce((m, f) => Math.max(m, f.trackRow ?? 0), 0);
-            const fxRows = Array.from({length: maxFxRow + 1}, (_, i) => i);
-
-            const startFxPointerDrag = (
-              e: React.PointerEvent,
-              fx: TimelineFxClip,
-              dragKind: 'move' | 'trim-left' | 'trim-right'
-            ) => {
-              if (e.button !== 0 && e.pointerType === 'mouse') return;
-              e.stopPropagation();
-              const trackEl = timelineTrackRef.current;
-              if (!trackEl) return;
-              const startX = e.clientX;
-              const trackW = Math.max(120, trackEl.getBoundingClientRect().width);
-              const initStart = fx.timelineStart;
-              const initEnd = fx.timelineStart + fx.durationSec;
-              let moved = false;
-
-              const onMove = (ev: PointerEvent) => {
-                const dx = ev.clientX - startX;
-                if (Math.abs(dx) > 3) moved = true;
-                if (!moved) return;
-                const deltaSec = (dx / trackW) * safeCanvasDur;
-                if (dragKind === 'move') {
-                  onMoveFxClip?.(fx.id, Math.max(0, initStart + deltaSec), fx.trackRow ?? 0);
-                } else if (dragKind === 'trim-left') {
-                  onTrimFxClip?.(fx.id, 'left', Math.max(0, initStart + deltaSec));
-                } else {
-                  onTrimFxClip?.(fx.id, 'right', Math.max(0.25, initEnd + deltaSec));
-                }
-              };
-              const onUp = () => {
-                window.removeEventListener('pointermove', onMove);
-                window.removeEventListener('pointerup', onUp);
-                window.removeEventListener('pointercancel', onUp);
-              };
-              window.addEventListener('pointermove', onMove);
-              window.addEventListener('pointerup', onUp);
-              window.addEventListener('pointercancel', onUp);
-            };
-
-            return (
-              <div className={`flex flex-col ${isCompactLandscape ? 'gap-1' : 'gap-1.5'}`}>
-                {fxRows.map((fxRowIdx) => {
-                  const rowFx = resolvedFx
-                    .filter((f) => (f.trackRow ?? 0) === fxRowIdx)
-                    .sort((a, b) => a.timelineStart - b.timelineStart);
-                  return (
-                    <div
-                      key={`fx-row-${fxRowIdx}`}
-                      className={`relative rounded-lg bg-[#1A0D2E]/75 ring-1 ring-inset ring-[#A855F7]/20 ${
-                        isCompactLandscape ? 'h-6.5' : 'h-8'
-                      }`}
-                    >
-                      <div className="pointer-events-none sticky left-1.5 z-10 inline-flex h-full items-center">
-                        <span className="rounded bg-[#120820]/85 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#D8B4FE]/85 ring-1 ring-[#A855F7]/25">
-                          {fxRowIdx === 0 ? 'FX' : `FX${fxRowIdx + 1}`}
-                        </span>
-                      </div>
-                      {rowFx.map((fx) => {
-                        const leftPct = Math.min(94, Math.max(0, (fx.timelineStart / safeCanvasDur) * 100));
-                        const widthPct = Math.max(6, (fx.durationSec / safeCanvasDur) * 100);
-                        const renderedWidthPct = Math.min(100 - leftPct, widthPct);
-                        const isSelected = selectedFxClipId === fx.id;
-                        return (
-                          <div
-                            key={fx.id}
-                            role="button"
-                            tabIndex={0}
-                            aria-label={`${tr('Efekt', 'FX')}: ${fx.label} (${fx.intensity}%)`}
-                            aria-pressed={isSelected}
-                            onPointerDown={(e) => startFxPointerDrag(e, fx, 'move')}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (isRecentScrollPan()) return;
-                              onSelectFxClip?.(fx.id);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                onSelectFxClip?.(fx.id);
-                              }
-                            }}
-                            style={{
-                              left: `${leftPct}%`,
-                              width: `${renderedWidthPct}%`,
-                            }}
-                            className={`absolute inset-y-0.5 flex cursor-grab items-center overflow-clip rounded-md text-[10px] font-bold backdrop-blur-md active:cursor-grabbing ${
-                              isSelected
-                                ? 'z-20 bg-[#A855F7]/40 text-white ring-[1.5px] ring-inset ring-[#D8B4FE] shadow-[0_0_12px_rgba(168,85,247,0.45)]'
-                                : 'z-15 bg-[#A855F7]/24 text-[#E9D5FF] ring-1 ring-inset ring-[#A855F7]/55 hover:bg-[#A855F7]/34'
-                            }`}
-                          >
-                            {/* Left trim handle */}
-                            <div
-                              onPointerDown={(e) => startFxPointerDrag(e, fx, 'trim-left')}
-                              title={tr('Efekt başlangıcını kırp', 'Trim FX start')}
-                              className={`absolute inset-y-0 left-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center rounded-l-md after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] ${
-                                isSelected ? 'bg-[#C084FC]' : 'bg-[#A855F7]/65 hover:bg-[#C084FC]'
-                              }`}
-                            >
-                              <span className="h-3 w-[1.5px] rounded-full bg-[#09090B]/85" />
-                            </div>
-
-                            <div className="pointer-events-none flex h-full w-full min-w-0 items-center px-3">
-                              <div className="sticky left-1.5 inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-[#120820]/85 px-2 py-0.5 text-[10px] font-bold text-[#F3E8FF] shadow-[0_1px_4px_rgba(0,0,0,0.45)] ring-1 ring-[#C084FC]/35">
-                                <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#E9D5FF]" />
-                                <span className="truncate">{fx.label}</span>
-                                <span className="shrink-0 text-[#D8B4FE]/70">·</span>
-                                <span className="font-mono-num shrink-0 text-[9px] font-extrabold text-[#D8B4FE]">
-                                  {Math.round(fx.intensity)}%
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Right trim handle */}
-                            <div
-                              onPointerDown={(e) => startFxPointerDrag(e, fx, 'trim-right')}
-                              title={tr('Efekt bitişini kırp', 'Trim FX end')}
-                              className={`absolute inset-y-0 right-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center rounded-r-md after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] ${
-                                isSelected ? 'bg-[#C084FC]' : 'bg-[#A855F7]/65 hover:bg-[#C084FC]'
-                              }`}
-                            >
-                              <span className="h-3 w-[1.5px] rounded-full bg-[#09090B]/85" />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })()}
-
           {/* OPTIONAL ACTIVE FX / COLOR INDICATOR BAR */}
           {hasActiveLookOrFx && (
             <button
               type="button"
-              onClick={() => onOpenFxOrColor(project.colorFilter !== 'orig' ? 'color' : 'fx')}
+              onClick={() =>
+                onOpenFxOrColor(
+                  project.colorFilter !== 'orig' ||
+                    (hasCustomColorGrade && (!project.vfx.visualFx || project.vfx.visualFx === 'none'))
+                    ? 'color'
+                    : 'fx'
+                )
+              }
               title={tr('Efekt ve rengi düzenle', 'Edit FX & color')}
               className="flex h-6 w-full items-center justify-between rounded-md bg-[#2DD4BF]/12 px-2.5 text-[9.5px] font-bold text-[#5EEAD4] ring-1 ring-[#2DD4BF]/25 hover:bg-[#2DD4BF]/18"
             >
@@ -4571,7 +4824,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
 
           {/* SLEEK ICON-FIRST INLINE QUICK-ADD STRIP (Toggleable from ^ Hidden Tools tray) */}
           {showQuickAddBar && (
-            <div className="no-scrollbar morph-scroll-fade-x flex items-center gap-1.5 overflow-x-auto pt-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
               <button
                 type="button"
                 title={tr('Video Ekle', 'Add Video')}

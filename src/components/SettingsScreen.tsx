@@ -554,6 +554,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   // Experimental tab visibility (persisted until user taps Lock/Hide) + password gate
   const EXP_UNLOCK_KEY = 'morph_exp_unlocked_v1';
   const EXP_TAB_VISIBLE_KEY = 'morph_exp_tab_visible_v1';
+  const EXP_OTHER_UNLOCK_KEY = 'morph_exp_other_unlocked_v1';
   const [expUnlocked, setExpUnlocked] = useState<boolean>(() => {
     try {
       return typeof window !== 'undefined' && window.localStorage.getItem(EXP_UNLOCK_KEY) === '1';
@@ -561,6 +562,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       return false;
     }
   });
+  const [expOtherUnlocked, setExpOtherUnlocked] = useState<boolean>(() => {
+    try {
+      return (
+        typeof window !== 'undefined' && window.localStorage.getItem(EXP_OTHER_UNLOCK_KEY) === '1'
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [expOtherPinInput, setExpOtherPinInput] = useState('');
+  const [expOtherPinError, setExpOtherPinError] = useState(false);
   const [expTabVisible, setExpTabVisible] = useState<boolean>(() => {
     try {
       return (
@@ -923,6 +935,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const handleExpLock = () => {
     setExpUnlocked(false);
     setExpTabVisible(false);
+    setExpOtherUnlocked(false);
+    setExpOtherPinInput('');
+    setExpOtherPinError(false);
     setExpGateOpen(false);
     setExpPassInput('');
     setExpPassError(false);
@@ -930,11 +945,46 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     try {
       window.localStorage.removeItem(EXP_UNLOCK_KEY);
       window.localStorage.removeItem(EXP_TAB_VISIBLE_KEY);
+      window.localStorage.removeItem(EXP_OTHER_UNLOCK_KEY);
     } catch {
       // Ignore storage restrictions
     }
     onShowToast?.(
       lang === 'tr' ? 'Deneysel sekmesi kilitlendi ve gizlendi.' : 'Experimental tab locked and hidden.'
+    );
+  };
+
+  const handleExpOtherPinChange = (nextVal: string) => {
+    setExpOtherPinInput(nextVal);
+    const trimmed = nextVal.trim();
+    if (trimmed === '12345') {
+      setExpOtherUnlocked(true);
+      setExpOtherPinInput('');
+      setExpOtherPinError(false);
+      try {
+        window.localStorage.setItem(EXP_OTHER_UNLOCK_KEY, '1');
+      } catch {
+        // Ignore storage restrictions
+      }
+      onShowToast?.(
+        lang === 'tr' ? 'Diğer bölümü açıldı.' : 'Other section unlocked.'
+      );
+      return;
+    }
+    setExpOtherPinError(trimmed.length >= 5);
+  };
+
+  const handleExpOtherLock = () => {
+    setExpOtherUnlocked(false);
+    setExpOtherPinInput('');
+    setExpOtherPinError(false);
+    try {
+      window.localStorage.removeItem(EXP_OTHER_UNLOCK_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+    onShowToast?.(
+      lang === 'tr' ? 'Diğer bölümü kilitlendi.' : 'Other section locked.'
     );
   };
 
@@ -4722,7 +4772,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expTimelineAudioLayoutEnabled ||
                 (prefs.expTimelineAudioLayoutMode && prefs.expTimelineAudioLayoutMode !== 'classic') ||
                 prefs.expTimelineWaveformStyleEnabled ||
-                (prefs.expTimelineWaveformStyle && prefs.expTimelineWaveformStyle !== 'mountain')) && (
+                (prefs.expTimelineWaveformStyle && prefs.expTimelineWaveformStyle !== 'mountain') ||
+                prefs.expFxStickySlider ||
+                prefs.expFxFavRecent ||
+                prefs.expFxHoldCompare ||
+                prefs.expFxApplyAllClips ||
+                prefs.expFxStyleRecipes ||
+                prefs.expFxWatermarkSafeZone) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -4795,6 +4851,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expTimelineAudioLayoutMode: 'classic',
                       expTimelineWaveformStyleEnabled: false,
                       expTimelineWaveformStyle: 'mountain',
+                      expFxStickySlider: false,
+                      expFxFavRecent: false,
+                      expFxHoldCompare: false,
+                      expFxApplyAllClips: false,
+                      expFxStyleRecipes: false,
+                      expFxWatermarkSafeZone: false,
                     }));
                     onShowToast?.(
                       lang === 'tr'
@@ -7597,6 +7659,191 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     </div>
                   )}
                 </div>
+              </SettingsAccordionCard>
+            );
+          })()}
+
+          {/* OTHER (PIN-LOCKED LAB — 6 STYLE & FX FEATURES) */}
+          {(() => {
+            const otherFeatures = [
+              {
+                slot: 1,
+                key: 'expFxStickySlider' as const,
+                Icon: SlidersHorizontal,
+                titleTr: '1 · Sabit Yoğunluk / Süre Çubuğu',
+                titleEn: '1 · Sticky Intensity / Duration Bar',
+                descTr:
+                  'Efekt veya animasyon seçiliyken yoğunluk ve süre kaydırıcısını panelin üstünde sabit tutar.',
+                descEn:
+                  'Pins the active intensity and duration slider to the top of the Style & FX panel while scrolling.',
+              },
+              {
+                slot: 2,
+                key: 'expFxFavRecent' as const,
+                Icon: Sparkles,
+                titleTr: '2 · Favori & Son Kullanılan Efektler',
+                titleEn: '2 · Favorite & Recent Effects',
+                descTr:
+                  'Efekt ve animasyon kartlarına favori yıldızı ile üstte hızlı erişim şeridi ekler.',
+                descEn:
+                  'Adds favorite stars to FX & animation cards plus a quick-pick favorites/recents strip.',
+              },
+              {
+                slot: 3,
+                key: 'expFxHoldCompare' as const,
+                Icon: Eye,
+                titleTr: '3 · Basılı Tut Önce/Sonra Kıyaslama',
+                titleEn: '3 · Hold-to-Compare Before/After',
+                descTr:
+                  'Önizleme videosuna basılı tutunca efekt, renk ve filigranı geçici gizleyip orijinali gösterir.',
+                descEn:
+                  'Press and hold the preview video to temporarily hide FX, color and watermark and view original.',
+              },
+              {
+                slot: 4,
+                key: 'expFxApplyAllClips' as const,
+                Icon: Layers,
+                titleTr: '4 · Tüm Kliplere Animasyon Uygula',
+                titleEn: '4 · Apply Animation to All Clips',
+                descTr:
+                  'Seçili klibin giriş/çıkış/karma animasyonunu tek dokunuşla tüm video kliplerine kopyalar.',
+                descEn:
+                  'Copies the selected clip’s In/Out/Combo animation to every video clip in one undoable tap.',
+              },
+              {
+                slot: 5,
+                key: 'expFxStyleRecipes' as const,
+                Icon: Wand2,
+                titleTr: '5 · Tek Tık Stil Tarifleri',
+                titleEn: '5 · One-Tap Style Recipes',
+                descTr:
+                  'Renk, efekt ve animasyon kombinasyonlarını (Sinematik Gece, Dinamik Reels, Retro VHS vb.) tek tıkla uygular.',
+                descEn:
+                  'Applies curated Color + FX + Animation presets (Cinematic Night, Dynamic Reels, Retro VHS) in one tap.',
+              },
+              {
+                slot: 6,
+                key: 'expFxWatermarkSafeZone' as const,
+                Icon: ShieldCheck,
+                titleTr: '6 · Filigran Güvenli Alan Rehberi',
+                titleEn: '6 · Watermark Safe-Zone Guide',
+                descTr:
+                  'Filigranı sürüklerken Reels/TikTok/Shorts arayüz sınırlarını gösterir ve kenara yumuşak hizalar.',
+                descEn:
+                  'Shows Reels/TikTok/Shorts UI safe-margin guides with gentle magnetic snap while dragging watermark.',
+              },
+            ] as const;
+
+            const activeOtherCount = otherFeatures.filter((item) => Boolean(prefs[item.key])).length;
+
+            return (
+              <SettingsAccordionCard
+                settingId="experimental-other"
+                forceOpenSignal={accordionSignals['experimental-other'] || 0}
+                icon={<KeyRound className="h-4.5 w-4.5" />}
+                title={lang === 'tr' ? 'Diğer' : 'Other'}
+                subtitle={
+                  expOtherUnlocked
+                    ? lang === 'tr'
+                      ? 'Stil & FX kademeli deneme özellikleri (1–6)'
+                      : 'Staged Style & FX test features (1–6)'
+                    : lang === 'tr'
+                      ? 'Şifre korumalı deneme bölümü'
+                      : 'PIN-protected test section'
+                }
+                badge={
+                  expOtherUnlocked
+                    ? `${activeOtherCount}/6 ${lang === 'tr' ? 'açık' : 'on'}`
+                    : lang === 'tr'
+                      ? 'Kilitli'
+                      : 'Locked'
+                }
+                defaultOpen={false}
+              >
+                {!expOtherUnlocked ? (
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={5}
+                    autoComplete="off"
+                    value={expOtherPinInput}
+                    onChange={(e) => handleExpOtherPinChange(e.target.value)}
+                    placeholder={lang === 'tr' ? 'Şifre girin' : 'Enter PIN'}
+                    aria-label={lang === 'tr' ? 'Diğer bölümü şifresi' : 'Other section PIN'}
+                    className={`min-h-[46px] w-full rounded-xl border bg-[var(--inset)] px-4 text-center text-sm font-bold tracking-[0.35em] text-[var(--ink)] outline-none transition-colors placeholder:tracking-normal placeholder:text-[var(--muted)] ${
+                      expOtherPinError
+                        ? 'border-rose-500/85'
+                        : 'border-[var(--line)] focus:border-[var(--accent)]'
+                    }`}
+                  />
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
+                      <p className="break-normal text-[11px] text-[var(--muted)]">
+                        {lang === 'tr'
+                          ? 'Beğendiğin özelliği (ör. 1) daha sonra kalıcı yerine taşıyabilirsin.'
+                          : 'Test each slot (e.g. 1) and promote favorites to their permanent spot later.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleExpOtherLock}
+                        className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+                      >
+                        <Lock className="h-3.5 w-3.5 text-[var(--accent)]" />
+                        <span>{lang === 'tr' ? 'Kilitle' : 'Lock'}</span>
+                      </button>
+                    </div>
+
+                    <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                      {otherFeatures.map((item) => {
+                        const checked = Boolean(prefs[item.key]);
+                        const ItemIcon = item.Icon;
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            role="switch"
+                            aria-checked={checked}
+                            data-active={checked ? 'true' : 'false'}
+                            onClick={() =>
+                              onChangePrefs((p) => ({
+                                ...p,
+                                [item.key]: !Boolean(p[item.key]),
+                              }))
+                            }
+                            className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
+                          >
+                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                              <span
+                                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                                  checked
+                                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                    : 'bg-[var(--surface)] text-[var(--muted)]'
+                                }`}
+                              >
+                                <ItemIcon className="h-4 w-4" />
+                              </span>
+                              <div className="min-w-0">
+                                <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                                  {lang === 'tr' ? item.titleTr : item.titleEn}
+                                </p>
+                                <p className="mt-0.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
+                                  {lang === 'tr' ? item.descTr : item.descEn}
+                                </p>
+                              </div>
+                            </div>
+                            <span
+                              className="morph-switch shrink-0"
+                              data-checked={checked ? 'true' : 'false'}
+                            >
+                              <span className="morph-switch-thumb" />
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </SettingsAccordionCard>
             );
           })()}

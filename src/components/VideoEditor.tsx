@@ -60,12 +60,14 @@ import {
   LauncherCategoryNode,
   resolveLauncherLabelPrefs,
 } from './ExperimentalToolLauncher';
+import {MorphTabBar, MorphTabItem} from './MorphTabBar';
 import {isNativeApp, saveOrDownloadBlob} from '../engine/nativeBridge';
 import {CAPTION_FONTS, resolveCaptionFont} from '../engine/textFonts';
 import {applyScreenOrientationPref} from '../engine/morphEnginesBridge';
 import {loadPrefs} from '../engine/libraryDb';
 import {
   AspectRatioPreset,
+  ClipAnimInPreset,
   ClipTransitionType,
   ColorFilterPreset,
   ColorGradingSettings,
@@ -318,6 +320,12 @@ interface VideoEditorProps {
   expTimelineWaveformStyleEnabled?: boolean;
   expTimelineWaveformStyle?: ExpTimelineWaveformStyle;
   onChangeTimelineWaveformStyle?: (style: ExpTimelineWaveformStyle) => void;
+  expFxStickySlider?: boolean;
+  expFxFavRecent?: boolean;
+  expFxHoldCompare?: boolean;
+  expFxApplyAllClips?: boolean;
+  expFxStyleRecipes?: boolean;
+  expFxWatermarkSafeZone?: boolean;
   expAltLauncher?: boolean;
   expAltLauncherStyle?: ExpLauncherStyle;
   expAltLauncherLabelsEnabled?: boolean;
@@ -371,10 +379,13 @@ const COLOR_PRESET_VALUES: Record<
       shadows: 0,
       sharpness: 0,
       vignette: 0,
+      lift: 0,
+      gamma: 0,
+      gain: 0,
     },
   },
   cinema: {
-    labelTr: 'Cinema',
+    labelTr: 'Sinema',
     labelEn: 'Cinema',
     grading: {
       brightness: -4,
@@ -387,10 +398,13 @@ const COLOR_PRESET_VALUES: Record<
       shadows: 12,
       sharpness: 18,
       vignette: 28,
+      lift: 0,
+      gamma: 0,
+      gain: 0,
     },
   },
   vintage: {
-    labelTr: 'Vintage',
+    labelTr: 'Nostaljik',
     labelEn: 'Vintage',
     grading: {
       brightness: 4,
@@ -403,10 +417,13 @@ const COLOR_PRESET_VALUES: Record<
       shadows: 14,
       sharpness: 0,
       vignette: 35,
+      lift: 0,
+      gamma: 0,
+      gain: 0,
     },
   },
   warm: {
-    labelTr: 'Warm',
+    labelTr: 'Sıcak',
     labelEn: 'Warm',
     grading: {
       brightness: 4,
@@ -419,10 +436,13 @@ const COLOR_PRESET_VALUES: Record<
       shadows: 4,
       sharpness: 10,
       vignette: 10,
+      lift: 0,
+      gamma: 0,
+      gain: 0,
     },
   },
   cold: {
-    labelTr: 'Cold',
+    labelTr: 'Soğuk',
     labelEn: 'Cold',
     grading: {
       brightness: 0,
@@ -435,6 +455,9 @@ const COLOR_PRESET_VALUES: Record<
       shadows: -4,
       sharpness: 14,
       vignette: 12,
+      lift: 0,
+      gamma: 0,
+      gain: 0,
     },
   },
   bw: {
@@ -451,6 +474,9 @@ const COLOR_PRESET_VALUES: Record<
       shadows: -10,
       sharpness: 22,
       vignette: 24,
+      lift: 0,
+      gamma: 0,
+      gain: 0,
     },
   },
   film: {
@@ -467,6 +493,9 @@ const COLOR_PRESET_VALUES: Record<
       shadows: 16,
       sharpness: 15,
       vignette: 22,
+      lift: 0,
+      gamma: 0,
+      gain: 0,
     },
   },
   retro: {
@@ -483,6 +512,9 @@ const COLOR_PRESET_VALUES: Record<
       shadows: 18,
       sharpness: 0,
       vignette: 40,
+      lift: 0,
+      gamma: 0,
+      gain: 0,
     },
   },
 };
@@ -541,12 +573,12 @@ function buildCssFilterFromGrading(
 
 const TRANSITION_OPTIONS: {id: ClipTransitionType; labelTr: string; labelEn: string}[] = [
   {id: 'none', labelTr: 'Yok', labelEn: 'None'},
-  {id: 'fade', labelTr: 'Fade', labelEn: 'Fade'},
-  {id: 'dissolve', labelTr: 'Dissolve', labelEn: 'Dissolve'},
-  {id: 'slide', labelTr: 'Slide', labelEn: 'Slide'},
-  {id: 'zoom', labelTr: 'Zoom', labelEn: 'Zoom'},
-  {id: 'blur', labelTr: 'Blur', labelEn: 'Blur'},
-  {id: 'wipe', labelTr: 'Wipe', labelEn: 'Wipe'},
+  {id: 'fade', labelTr: 'Solma', labelEn: 'Fade'},
+  {id: 'dissolve', labelTr: 'Eritme', labelEn: 'Dissolve'},
+  {id: 'slide', labelTr: 'Kaydır', labelEn: 'Slide'},
+  {id: 'zoom', labelTr: 'Yakınlaş', labelEn: 'Zoom'},
+  {id: 'blur', labelTr: 'Bulanık', labelEn: 'Blur'},
+  {id: 'wipe', labelTr: 'Süpür', labelEn: 'Wipe'},
 ];
 
 const TEXT_FONTS = CAPTION_FONTS.map((f) => ({id: f.id, label: f.label}));
@@ -634,6 +666,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   expTimelineWaveformStyleEnabled = false,
   expTimelineWaveformStyle = 'mountain',
   onChangeTimelineWaveformStyle,
+  expFxStickySlider = false,
+  expFxFavRecent = false,
+  expFxHoldCompare = false,
+  expFxApplyAllClips = false,
+  expFxStyleRecipes = false,
+  expFxWatermarkSafeZone = false,
   expAltLauncher = false,
   expAltLauncherStyle = 'cascade_sheet',
   expAltLauncherLabelsEnabled,
@@ -1317,15 +1355,35 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
   }, [detachPromptClipId, project.videoClips]);
 
+  const lastHistoryMetaRef = useRef<{key: string | null; at: number}>({key: null, at: 0});
+
   const resetHistoryState = useCallback((entry: NleProjectState) => {
     const next = {entries: [entry], index: 0};
     historyStateRef.current = next;
+    lastHistoryMetaRef.current = {key: null, at: 0};
     setHistoryState(next);
   }, []);
 
   const pushHistoryEntry = useCallback(
-    (entry: NleProjectState, seedPrevIfEmpty?: NleProjectState) => {
+    (entry: NleProjectState, seedPrevIfEmpty?: NleProjectState, coalesceKey?: string) => {
+      const now = Date.now();
+      const canCoalesce =
+        Boolean(coalesceKey) &&
+        lastHistoryMetaRef.current.key === coalesceKey &&
+        now - lastHistoryMetaRef.current.at < 900;
+      lastHistoryMetaRef.current = {key: coalesceKey ?? null, at: now};
+
       setHistoryState((prev) => {
+        if (
+          canCoalesce &&
+          prev.entries.length >= 2 &&
+          prev.index === prev.entries.length - 1
+        ) {
+          const nextEntries = [...prev.entries.slice(0, -1), entry];
+          const nextState = {entries: nextEntries, index: nextEntries.length - 1};
+          historyStateRef.current = nextState;
+          return nextState;
+        }
         const baseEntries =
           prev.entries.length === 0 && seedPrevIfEmpty
             ? [seedPrevIfEmpty]
@@ -1340,13 +1398,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   );
 
   const commitProject = useCallback(
-    (updater: NleProjectState | ((prev: NleProjectState) => NleProjectState)) => {
+    (
+      updater: NleProjectState | ((prev: NleProjectState) => NleProjectState),
+      coalesceKey?: string
+    ) => {
       const prev = projectRef.current;
       const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (next === prev) return;
       const updated = {...next, updatedAt: Date.now()};
       projectRef.current = updated;
       setProject(updated);
-      pushHistoryEntry(updated, prev);
+      pushHistoryEntry(updated, prev, coalesceKey);
       setHasUnsavedChanges(true);
     },
     [pushHistoryEntry]
@@ -1355,6 +1417,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const commitDragSnapshot = useCallback(() => {
     const snap = {...projectRef.current, updatedAt: Date.now()};
     projectRef.current = snap;
+    lastHistoryMetaRef.current = {key: null, at: 0};
     pushHistoryEntry(snap);
     setHasUnsavedChanges(true);
   }, [pushHistoryEntry]);
@@ -3014,6 +3077,35 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         }
       }
     }
+    if (selectedTextId && !snap.textClips.some((t) => t.id === selectedTextId)) {
+      const fallbackText = snap.textClips[0]?.id ?? null;
+      setSelectedTextId(fallbackText);
+      if (selectedLayerType === 'text' && !fallbackText) {
+        setSelectedLayerType('video');
+      }
+    }
+    if (selectedLayerType === 'watermark' && (snap.watermark?.mode ?? 'none') === 'none') {
+      setSelectedLayerType('video');
+    }
+    if (selectedFxClipId && !(snap.fxClips ?? []).some((f) => f.id === selectedFxClipId)) {
+      setSelectedFxClipId(null);
+    }
+    if (replacingFxClipId && !(snap.fxClips ?? []).some((f) => f.id === replacingFxClipId)) {
+      setReplacingFxClipId(null);
+    }
+    if (activeCustomPresetId) {
+      const matchedPreset = customColorPresets.find((cp) => cp.id === activeCustomPresetId);
+      const stillMatches =
+        Boolean(matchedPreset) &&
+        snap.colorFilter === 'orig' &&
+        matchedPreset &&
+        matchedPreset.grading.brightness === snap.colorGrading.brightness &&
+        matchedPreset.grading.contrast === snap.colorGrading.contrast &&
+        matchedPreset.grading.saturation === snap.colorGrading.saturation;
+      if (!stillMatches) {
+        setActiveCustomPresetId(null);
+      }
+    }
     if (selectedClipId && !snap.videoClips.some((c) => c.id === selectedClipId)) {
       if (snap.videoClips[0]) setSelectedClipId(snap.videoClips[0].id);
     }
@@ -3027,6 +3119,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (!snap) return;
     const nextHist = {entries: cur.entries, index: nextIdx};
     historyStateRef.current = nextHist;
+    lastHistoryMetaRef.current = {key: null, at: 0};
     projectRef.current = snap;
     setHistoryState(nextHist);
     setProject(snap);
@@ -3043,6 +3136,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (!snap) return;
     const nextHist = {entries: cur.entries, index: nextIdx};
     historyStateRef.current = nextHist;
+    lastHistoryMetaRef.current = {key: null, at: 0};
     projectRef.current = snap;
     setHistoryState(nextHist);
     setProject(snap);
@@ -3821,6 +3915,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   };
 
   const handleNormalDelete = () => {
+    if (selectedFxClipId && (project.fxClips ?? []).some((f) => f.id === selectedFxClipId)) {
+      commitProject((prev) => ({
+        ...prev,
+        fxClips: deleteFxClipFromTimeline(prev.fxClips ?? [], selectedFxClipId),
+      }));
+      setSelectedFxClipId(null);
+      setReplacingFxClipId((cur) => (cur === selectedFxClipId ? null : cur));
+      notifyStatus(tr('Efekt katmanı silindi.', 'FX clip deleted.'));
+      return;
+    }
+
     if (selectedLayerType === 'text' && selectedTextId) {
       commitProject((prev) => ({
         ...prev,
@@ -3885,6 +3990,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   };
 
   const handleRippleDelete = () => {
+    if (selectedFxClipId && (project.fxClips ?? []).some((f) => f.id === selectedFxClipId)) {
+      commitProject((prev) => ({
+        ...prev,
+        fxClips: deleteFxClipFromTimeline(prev.fxClips ?? [], selectedFxClipId),
+      }));
+      setSelectedFxClipId(null);
+      setReplacingFxClipId((cur) => (cur === selectedFxClipId ? null : cur));
+      notifyStatus(tr('Efekt katmanı silindi.', 'FX clip deleted.'));
+      return;
+    }
+
     if (selectedLayerType === 'text' && selectedTextId) {
       const target = project.textClips.find((t) => t.id === selectedTextId);
       if (!target) return;
@@ -3973,6 +4089,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   };
 
   const handleDuplicateClip = () => {
+    if (selectedFxClipId && (project.fxClips ?? []).some((f) => f.id === selectedFxClipId)) {
+      let dupId: string | null = null;
+      commitProject((prev) => {
+        const res = duplicateFxClipOnTimeline(prev.fxClips ?? [], selectedFxClipId, prev.fps);
+        dupId = res.newId;
+        return {...prev, fxClips: res.fxClips};
+      });
+      if (dupId) setSelectedFxClipId(dupId);
+      notifyStatus(tr('Seçili efekt çoğaltıldı.', 'Selected FX duplicated.'));
+      return;
+    }
+
     if (selectedLayerType === 'text' && selectedTextId) {
       const res = duplicateTextClip(project.textClips, selectedTextId, project.fps);
       commitProject((prev) => ({...prev, textClips: res.textClips}));
@@ -6675,24 +6803,43 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   // Watermark updates & direct on-preview drag placement
   const updateWatermark = useCallback(
     (patch: Partial<WatermarkSettings>) => {
-      commitProject((prev) => ({
-        ...prev,
-        watermark: {
-          ...(prev.watermark ?? DEFAULT_WATERMARK),
-          ...patch,
-        },
-      }));
+      const keys = Object.keys(patch);
+      const isContinuousKey =
+        keys.length === 1 &&
+        (keys[0] === 'text' ||
+          keys[0] === 'opacity' ||
+          keys[0] === 'scale' ||
+          keys[0] === 'rotation' ||
+          keys[0] === 'startSec' ||
+          keys[0] === 'endSec');
+      const coalesceKey = isContinuousKey ? `watermark:${keys[0]}` : undefined;
+      commitProject(
+        (prev) => ({
+          ...prev,
+          watermark: {
+            ...(prev.watermark ?? DEFAULT_WATERMARK),
+            ...patch,
+          },
+        }),
+        coalesceKey
+      );
     },
     [commitProject]
   );
 
   const resetWatermark = useCallback(() => {
-    commitProject((prev) => ({
-      ...prev,
-      watermark: {...DEFAULT_WATERMARK},
-    }));
-    notifyStatus(tr('Filigran sıfırlandı.', 'Watermark reset.'));
-  }, [commitProject, notifyStatus, tr]);
+    commitProject((prev) => {
+      if ((prev.watermark?.mode ?? 'none') === 'none') return prev;
+      return {
+        ...prev,
+        watermark: {...DEFAULT_WATERMARK},
+      };
+    });
+    if (selectedLayerType === 'watermark') {
+      setSelectedLayerType('video');
+    }
+    notifyStatus(tr('Filigran kaldırıldı.', 'Watermark removed.'));
+  }, [commitProject, notifyStatus, selectedLayerType, tr]);
 
   const handleToggleFreeTimelineMode = useCallback(() => {
     setFreeTimelineMode((prev) => {
@@ -6889,6 +7036,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const dy = (ev.clientY - startY) / Math.max(1, rect.height);
       let nextX = Math.max(minX, Math.min(maxX, initX + dx));
       let nextY = Math.max(minY, Math.min(maxY, initY + dy));
+      if (expFxWatermarkSafeZone) {
+        const safeRight = Math.max(minX, Math.min(maxX, 0.86 - halfWFrac));
+        const safeTop = Math.max(minY, Math.min(maxY, 0.1 + halfHFrac));
+        const safeBottom = Math.max(minY, Math.min(maxY, 0.82 - halfHFrac));
+        if (Math.abs(nextX - safeRight) < 0.028) nextX = safeRight;
+        if (Math.abs(nextY - safeTop) < 0.028) nextY = safeTop;
+        if (Math.abs(nextY - safeBottom) < 0.028) nextY = safeBottom;
+      }
       const snapX = Math.abs(nextX - 0.5) < 0.025;
       const snapY = Math.abs(nextY - 0.5) < 0.025;
       if (snapX) nextX = 0.5;
@@ -7211,11 +7366,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   const handleMoveFxClip = useCallback(
     (fxId: string, targetStartSec: number, targetRow?: number) => {
-      setProject((prev) => ({
-        ...prev,
-        updatedAt: Date.now(),
-        fxClips: moveFxClipOnTimeline(prev.fxClips ?? [], fxId, targetStartSec, prev.fps, targetRow),
-      }));
+      setProject((prev) => {
+        const updated: NleProjectState = {
+          ...prev,
+          updatedAt: Date.now(),
+          fxClips: moveFxClipOnTimeline(prev.fxClips ?? [], fxId, targetStartSec, prev.fps, targetRow),
+        };
+        projectRef.current = updated;
+        return updated;
+      });
       setHasUnsavedChanges(true);
     },
     []
@@ -7223,44 +7382,71 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   const handleTrimFxClip = useCallback(
     (fxId: string, side: 'left' | 'right', targetSec: number) => {
-      setProject((prev) => ({
-        ...prev,
-        updatedAt: Date.now(),
-        fxClips: trimFxClipHandle(
-          prev.fxClips ?? [],
-          fxId,
-          side,
-          targetSec,
-          Math.max(totalTimelineDur, canvasDuration),
-          prev.fps
-        ),
-      }));
+      setProject((prev) => {
+        const updated: NleProjectState = {
+          ...prev,
+          updatedAt: Date.now(),
+          fxClips: trimFxClipHandle(
+            prev.fxClips ?? [],
+            fxId,
+            side,
+            targetSec,
+            Math.max(totalTimelineDur, canvasDuration),
+            prev.fps
+          ),
+        };
+        projectRef.current = updated;
+        return updated;
+      });
       setHasUnsavedChanges(true);
     },
     [canvasDuration, totalTimelineDur]
   );
 
   const handleUpdateFxClip = useCallback(
-    (fxId: string, patch: Partial<Omit<TimelineFxClip, 'id'>>) => {
-      commitProject((prev) => ({
-        ...prev,
-        fxClips: updateFxClipProps(prev.fxClips ?? [], fxId, patch),
-      }));
+    (fxId: string, patch: Partial<Omit<TimelineFxClip, 'id'>>, coalesceKey?: string) => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          fxClips: updateFxClipProps(prev.fxClips ?? [], fxId, patch),
+        }),
+        coalesceKey
+      );
     },
     [commitProject]
   );
 
   const handleDeleteFxClip = useCallback(
     (fxId: string) => {
-      commitProject((prev) => ({
-        ...prev,
-        fxClips: deleteFxClipFromTimeline(prev.fxClips ?? [], fxId),
-      }));
+      commitProject((prev) => {
+        const cur = prev.fxClips ?? [];
+        if (!cur.some((f) => f.id === fxId)) return prev;
+        return {
+          ...prev,
+          fxClips: deleteFxClipFromTimeline(cur, fxId),
+        };
+      });
       setSelectedFxClipId((cur) => (cur === fxId ? null : cur));
       setReplacingFxClipId((cur) => (cur === fxId ? null : cur));
+      notifyStatus(tr('Efekt katmanı silindi.', 'FX clip deleted.'));
     },
-    [commitProject]
+    [commitProject, notifyStatus, tr]
   );
+
+  const handleClearAllFx = useCallback(() => {
+    const cur = projectRef.current;
+    const hasLegacy = (cur.vfx.visualFx ?? 'none') !== 'none';
+    const hasClips = (cur.fxClips?.length ?? 0) > 0;
+    if (!hasLegacy && !hasClips) return;
+    commitProject((prev) => ({
+      ...prev,
+      vfx: {...prev.vfx, visualFx: 'none'},
+      fxClips: [],
+    }));
+    setSelectedFxClipId(null);
+    setReplacingFxClipId(null);
+    notifyStatus(tr('Tüm video efektleri kaldırıldı.', 'All video effects cleared.'));
+  }, [commitProject, notifyStatus, tr]);
 
   const handleDuplicateFxClip = useCallback(
     (fxId: string) => {
@@ -7271,8 +7457,136 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         return {...prev, fxClips: res.fxClips};
       });
       if (dupId) setSelectedFxClipId(dupId);
+      notifyStatus(tr('Efekt katmanı çoğaltıldı.', 'FX clip duplicated.'));
     },
-    [commitProject]
+    [commitProject, notifyStatus, tr]
+  );
+
+  const handleResetWatermarkTransform = useCallback(() => {
+    commitProject((prev) => ({
+      ...prev,
+      watermark: {
+        ...(prev.watermark ?? DEFAULT_WATERMARK),
+        positionPreset: 'center',
+        posX: 0.5,
+        posY: 0.5,
+        scale: 1,
+        rotation: 0,
+      },
+    }));
+    notifyStatus(tr('Filigran ortalandı (%100).', 'Watermark centered (100%).'));
+  }, [commitProject, notifyStatus, tr]);
+
+  const handleResizeClipAnimDuration = useCallback(
+    (clipId: string, kind: 'in' | 'out', nextDurSec: number, commit = false) => {
+      const clamped = Number(Math.max(0.15, Math.min(4.0, nextDurSec)).toFixed(2));
+      setProject((prev) => {
+        const updated: NleProjectState = {
+          ...prev,
+          updatedAt: Date.now(),
+          videoClips: prev.videoClips.map((c) =>
+            c.id === clipId
+              ? kind === 'in'
+                ? {...c, animInDurationSec: clamped}
+                : {...c, animOutDurationSec: clamped}
+              : c
+          ),
+        };
+        projectRef.current = updated;
+        return updated;
+      });
+      setHasUnsavedChanges(true);
+      if (commit) {
+        commitDragSnapshot();
+      }
+    },
+    [commitDragSnapshot]
+  );
+
+  const handleApplyClipAnimToAll = useCallback(() => {
+    if (!selectedClip) return;
+    const count = projectRef.current.videoClips.length;
+    if (count <= 1) return;
+    commitProject((prev) => ({
+      ...prev,
+      videoClips: prev.videoClips.map((c) => ({
+        ...c,
+        animIn: selectedClip.animIn ?? 'none',
+        animInDurationSec: selectedClip.animInDurationSec ?? 0.6,
+        animOut: selectedClip.animOut ?? 'none',
+        animOutDurationSec: selectedClip.animOutDurationSec ?? 0.6,
+        animCombo: selectedClip.animCombo ?? 'none',
+        animComboIntensity: selectedClip.animComboIntensity ?? 75,
+      })),
+    }));
+    notifyStatus(
+      tr(
+        `Animasyon tüm kliplere uygulandı (${count} klip).`,
+        `Animation applied to all ${count} clips.`
+      )
+    );
+  }, [commitProject, notifyStatus, selectedClip, tr]);
+
+  const handleApplyStyleRecipe = useCallback(
+    (recipe: {
+      id: string;
+      labelTr: string;
+      labelEn: string;
+      colorFilter: ColorFilterPreset;
+      fxId: VideoVisualFxPreset;
+      fxIntensity: number;
+      animIn: ClipAnimInPreset;
+    }) => {
+      const meta = VISUAL_FX_PRESETS.find((p) => p.id === recipe.fxId);
+      const fxLabel = meta ? (isTr ? meta.labelTr : meta.labelEn) : recipe.fxId;
+      const presetGrading = COLOR_PRESET_VALUES[recipe.colorFilter].grading;
+      const targetDur = Math.max(0.5, totalTimelineDur);
+      let createdFxId: string | null = null;
+      setActiveCustomPresetId(null);
+      commitProject((prev) => {
+        const res = addFxClipToTimeline(
+          [],
+          recipe.fxId,
+          fxLabel,
+          0,
+          targetDur,
+          prev.fps,
+          recipe.fxIntensity
+        );
+        createdFxId = res.newClip.id;
+        return {
+          ...prev,
+          colorFilter: recipe.colorFilter,
+          colorGrading: {
+            ...prev.colorGrading,
+            ...presetGrading,
+          },
+          vfx: {
+            ...prev.vfx,
+            visualFx: 'none',
+          },
+          fxClips: res.fxClips,
+          videoClips: prev.videoClips.map((c) =>
+            c.id === (selectedClip?.id ?? prev.videoClips[0]?.id)
+              ? {
+                  ...c,
+                  animIn: recipe.animIn,
+                  animInDurationSec: 0.6,
+                  animCombo: 'none',
+                }
+              : c
+          ),
+        };
+      });
+      if (createdFxId) setSelectedFxClipId(createdFxId);
+      notifyStatus(
+        tr(
+          `"${recipe.labelTr}" tarifi uygulandı.`,
+          `"${recipe.labelEn}" recipe applied.`
+        )
+      );
+    },
+    [commitProject, isTr, notifyStatus, selectedClip, totalTimelineDur, tr]
   );
 
   // Real-time CapCut Clip Animation Evaluator (paused/scrubbing only — while playing, 60fps rAF drives animStageRef imperatively)
@@ -8135,19 +8449,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsInspectorOpen(false)}
-                  className="flex min-h-[34px] items-center gap-1 rounded-md border border-white/[0.09] bg-white/[0.04] px-2.5 py-1 text-[10.5px] font-semibold text-white/75 transition-colors hover:bg-white/[0.1] hover:text-white"
+                  className="relative flex h-[26px] items-center gap-1 rounded-md border border-white/[0.11] bg-white/[0.04] px-2 text-[10px] font-semibold leading-none text-white/80 transition-colors hover:bg-white/[0.1] hover:text-white active:scale-[0.97] after:absolute after:-inset-y-2 after:-inset-x-0.5 after:content-['']"
                 >
-                  <SlidersHorizontal className="h-3 w-3 text-[#38BDF8]" />
-                  <span>{tr('Katmanlar', 'Tracks')}</span>
+                  <SlidersHorizontal className="h-2.5 w-2.5 shrink-0 text-[#38BDF8]" />
+                  <span className="whitespace-nowrap break-normal">{tr('Katmanlar', 'Tracks')}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setIsInspectorOpen(false)}
-                className="flex min-h-[34px] items-center gap-1 rounded-md border border-[#FB7185]/35 bg-white/[0.08] px-3 py-1 text-[11px] font-bold text-[#FB7185] transition-colors hover:bg-white/[0.14]"
+                className="relative flex h-[26px] items-center gap-1 rounded-md border border-[#FB7185]/40 bg-[#FB7185]/12 px-2.5 text-[10px] font-bold leading-none text-[#FB7185] transition-colors hover:bg-[#FB7185]/20 active:scale-[0.97] after:absolute after:-inset-y-2 after:-inset-x-0.5 after:content-['']"
               >
-                <Check className="h-3 w-3" />
-                <span>{tr('Tamam', 'Done')}</span>
+                <Check className="h-2.5 w-2.5 shrink-0" />
+                <span className="whitespace-nowrap break-normal">{tr('Tamam', 'Done')}</span>
               </button>
             </div>
           )}
@@ -8160,69 +8474,152 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               : 'p-3 pb-[max(1.75rem,calc(var(--morph-safe-bottom,0px)+1.25rem))]'
           }`}
         >
-        {/* UNIFIED STİL & FX 4-PILL SUB-TAB SWITCHER (Efektler | Animasyon | Renk | Filigran) */}
-        {activeTab === 'fx' && (
-          <div className="mb-3 grid grid-cols-4 gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-1">
-            {(
-              [
-                {
-                  id: 'effects' as const,
-                  labelTr: 'Efektler',
-                  labelEn: 'Effects',
-                  activeDot:
-                    (project.vfx.visualFx ?? 'none') !== 'none' ||
-                    (project.fxClips?.length ?? 0) > 0,
-                  dotClass: 'bg-[#F43F5E]',
-                },
-                {
-                  id: 'animation' as const,
-                  labelTr: 'Animasyon',
-                  labelEn: 'Anim',
-                  activeDot: Boolean(
-                    selectedClip &&
-                      ((selectedClip.animIn && selectedClip.animIn !== 'none') ||
-                        (selectedClip.animOut && selectedClip.animOut !== 'none') ||
-                        (selectedClip.animCombo && selectedClip.animCombo !== 'none'))
-                  ),
-                  dotClass: 'bg-[#F43F5E]',
-                },
-                {
-                  id: 'color' as const,
-                  labelTr: 'Renk',
-                  labelEn: 'Color',
-                  activeDot: project.colorFilter !== 'orig' || activeCustomPresetId !== null,
-                  dotClass: 'bg-[#A78BFA]',
-                },
-                {
-                  id: 'watermark' as const,
-                  labelTr: 'Filigran',
-                  labelEn: 'Mark',
-                  activeDot: hasActiveWatermark,
-                  dotClass: 'bg-[#34D399]',
-                },
-              ] as const
-            ).map((sub) => {
-              const isSubActive = fxPanelSection === sub.id;
-              return (
-                <button
-                  key={sub.id}
-                  type="button"
-                  onClick={() => setFxPanelSection(sub.id)}
-                  className={`flex min-h-[38px] min-w-0 items-center justify-center gap-1 rounded-lg border px-1.5 text-[11px] font-extrabold transition-colors ${
-                    isSubActive
-                      ? 'border-[#A78BFA]/70 bg-[#A78BFA]/18 text-white'
-                      : 'border-transparent bg-transparent text-[var(--muted)] hover:border-white/10 hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <span className="truncate">{tr(sub.labelTr, sub.labelEn)}</span>
-                  {sub.activeDot && (
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${sub.dotClass}`} />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        {/* UNIFIED STİL & FX TAP-TO-EXPAND ICON TAB BAR (Efektler | Animasyon | Renk | Filigran) */}
+        {activeTab === 'fx' && (() => {
+          const hasFxActive =
+            (project.vfx.visualFx ?? 'none') !== 'none' ||
+            (project.fxClips?.length ?? 0) > 0;
+          const hasAnimActive = Boolean(
+            (selectedClip &&
+              ((selectedClip.animIn && selectedClip.animIn !== 'none') ||
+                (selectedClip.animOut && selectedClip.animOut !== 'none') ||
+                (selectedClip.animCombo && selectedClip.animCombo !== 'none'))) ||
+              (selectedTextClip &&
+                ((selectedTextClip.animation && selectedTextClip.animation !== 'none') ||
+                  (selectedTextClip.animOut && selectedTextClip.animOut !== 'none') ||
+                  (selectedTextClip.loopAnimation && selectedTextClip.loopAnimation !== 'none')))
+          );
+          const hasColorActive =
+            project.colorFilter !== 'orig' ||
+            activeCustomPresetId !== null ||
+            project.colorGrading.brightness !== 0 ||
+            project.colorGrading.contrast !== 0 ||
+            project.colorGrading.saturation !== 0 ||
+            project.colorGrading.exposure !== 0 ||
+            project.colorGrading.temperature !== 0 ||
+            project.colorGrading.tint !== 0 ||
+            project.colorGrading.highlights !== 0 ||
+            project.colorGrading.shadows !== 0 ||
+            project.colorGrading.sharpness !== 0 ||
+            project.colorGrading.vignette !== 0 ||
+            (project.colorGrading.lift ?? 0) !== 0 ||
+            (project.colorGrading.gamma ?? 0) !== 0 ||
+            (project.colorGrading.gain ?? 0) !== 0;
+
+          const styleFxTabItems: MorphTabItem<StyleFxSubTab>[] = [
+            {
+              id: 'effects',
+              label: tr('Efektler', 'Effects'),
+              Icon: Sparkles,
+              dotColor: hasFxActive ? '#F43F5E' : undefined,
+            },
+            {
+              id: 'animation',
+              label: tr('Animasyon', 'Animation'),
+              Icon: Wand2,
+              dotColor: hasAnimActive ? '#38BDF8' : undefined,
+            },
+            {
+              id: 'color',
+              label: tr('Renk', 'Color'),
+              Icon: Palette,
+              dotColor: hasColorActive ? '#A78BFA' : undefined,
+            },
+            {
+              id: 'watermark',
+              label: tr('Filigran', 'Watermark'),
+              Icon: Stamp,
+              dotColor: hasActiveWatermark ? '#34D399' : undefined,
+            },
+          ];
+
+          return (
+            <div className="mb-3 space-y-2">
+              <MorphTabBar
+                items={styleFxTabItems}
+                activeId={fxPanelSection}
+                onChange={(nextSub) => setFxPanelSection(nextSub)}
+                ariaLabel={tr('Stil ve FX bölümleri', 'Style and FX sections')}
+                dense
+                expandAllOnWide
+                fullWidthOnDesktop
+                customTheme={{
+                  trackBg: '#121216',
+                  trackBorder: 'rgba(255,255,255,0.09)',
+                  accent: '#C084FC',
+                  accentGlow: 'rgba(168,85,247,0.22)',
+                  muted: 'rgba(255,255,255,0.62)',
+                }}
+              />
+              {expFxStyleRecipes && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#A855F7]/30 bg-[#120D1B]/80 px-2.5 py-2">
+                  <span className="flex items-center gap-1 text-[10px] font-extrabold text-[#D8B4FE]">
+                    <Wand2 className="h-3 w-3" />
+                    <span>{tr('Stil Tarifleri:', 'Style Recipes:')}</span>
+                  </span>
+                  {(
+                    [
+                      {
+                        id: 'cinema_night',
+                        labelTr: 'Sinematik Gece',
+                        labelEn: 'Cinematic Night',
+                        colorFilter: 'cinema' as ColorFilterPreset,
+                        fxId: 'cinema_grain' as VideoVisualFxPreset,
+                        fxIntensity: 65,
+                        animIn: 'fade_in' as ClipAnimInPreset,
+                      },
+                      {
+                        id: 'dynamic_reels',
+                        labelTr: 'Dinamik Reels',
+                        labelEn: 'Dynamic Reels',
+                        colorFilter: 'warm' as ColorFilterPreset,
+                        fxId: 'zoom_pulse' as VideoVisualFxPreset,
+                        fxIntensity: 55,
+                        animIn: 'zoom_in' as ClipAnimInPreset,
+                      },
+                      {
+                        id: 'retro_vhs',
+                        labelTr: 'Retro VHS',
+                        labelEn: 'Retro VHS',
+                        colorFilter: 'vintage' as ColorFilterPreset,
+                        fxId: 'vhs' as VideoVisualFxPreset,
+                        fxIntensity: 70,
+                        animIn: 'blur_in' as ClipAnimInPreset,
+                      },
+                      {
+                        id: 'clean_vlog',
+                        labelTr: 'Temiz Vlog',
+                        labelEn: 'Clean Vlog',
+                        colorFilter: 'film' as ColorFilterPreset,
+                        fxId: 'vlog_fresh' as VideoVisualFxPreset,
+                        fxIntensity: 55,
+                        animIn: 'slide_up' as ClipAnimInPreset,
+                      },
+                      {
+                        id: 'neon_stage',
+                        labelTr: 'Neon Sahne',
+                        labelEn: 'Neon Stage',
+                        colorFilter: 'cold' as ColorFilterPreset,
+                        fxId: 'neon_glow' as VideoVisualFxPreset,
+                        fxIntensity: 75,
+                        animIn: 'bounce_in' as ClipAnimInPreset,
+                      },
+                    ] as const
+                  ).map((recipe) => (
+                    <button
+                      key={recipe.id}
+                      type="button"
+                      onClick={() => handleApplyStyleRecipe(recipe)}
+                      className="min-h-[30px] shrink-0 whitespace-nowrap break-normal rounded-lg border border-white/15 bg-white/[0.05] px-2.5 text-[10.5px] font-bold text-white/90 transition-colors hover:border-[#C084FC] hover:bg-[#A855F7]/25 active:scale-95"
+                    >
+                      {tr(recipe.labelTr, recipe.labelEn)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
         {/* TAB 1: MULTI-SOURCE MEDIA BIN, V2 PIP, CLIP TRANSITIONS, OPACITY & SILENCE CUT */}
         {activeTab === 'trim' && (
           <div className="space-y-3">
@@ -8292,9 +8689,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         onClick={() => {
                           const nextHist = {entries: historyStateRef.current.entries, index: realIdx};
                           historyStateRef.current = nextHist;
+                          lastHistoryMetaRef.current = {key: null, at: 0};
                           projectRef.current = snap;
                           setHistoryState(nextHist);
                           setProject(snap);
+                          setExtraTrackRows(snap.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
+                          syncSelectionAfterSnapshot(snap);
                           notifyStatus(tr(`Geçmiş adım #${realIdx + 1} yüklendi.`, `Restored step #${realIdx + 1}.`));
                         }}
                         className={`font-mono-num shrink-0 rounded-md border px-2 py-1 text-[10px] font-bold transition-colors ${
@@ -9527,6 +9927,24 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     type="button"
                     onClick={() => {
                       setActiveCustomPresetId(null);
+                      const cur = projectRef.current;
+                      const g = cur.colorGrading;
+                      const isAlreadyDefault =
+                        cur.colorFilter === 'orig' &&
+                        g.brightness === 0 &&
+                        g.contrast === 0 &&
+                        g.saturation === 0 &&
+                        g.exposure === 0 &&
+                        g.temperature === 0 &&
+                        g.tint === 0 &&
+                        g.highlights === 0 &&
+                        g.shadows === 0 &&
+                        g.sharpness === 0 &&
+                        g.vignette === 0 &&
+                        (g.lift ?? 0) === 0 &&
+                        (g.gamma ?? 0) === 0 &&
+                        (g.gain ?? 0) === 0;
+                      if (isAlreadyDefault) return;
                       commitProject((prev) => ({
                         ...prev,
                         colorFilter: 'orig',
@@ -9538,8 +9956,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                           gain: 0,
                         },
                       }));
+                      notifyStatus(tr('Renk ayarları sıfırlandı.', 'Color adjustments reset.'));
                     }}
-                    className="min-h-[36px] shrink-0 rounded-md px-2 text-[11px] font-bold text-[var(--muted)] hover:bg-white/[0.05] hover:text-[var(--accent)]"
+                    className="min-h-[34px] shrink-0 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 text-[11px] font-bold text-[var(--muted)] transition-colors hover:border-rose-400/50 hover:bg-rose-500/10 hover:text-rose-300"
                   >
                     {tr('Sıfırla', 'Reset')}
                   </button>
@@ -9755,13 +10174,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       defaultValue={0}
                       valueText={val > 0 ? `+${val}` : String(val)}
                       onChange={(next) =>
-                        commitProject((prev) => ({
-                          ...prev,
-                          colorGrading: {
-                            ...prev.colorGrading,
-                            [wheel.key]: next,
-                          },
-                        }))
+                        commitProject(
+                          (prev) => ({
+                            ...prev,
+                            colorGrading: {
+                              ...prev.colorGrading,
+                              [wheel.key]: next,
+                            },
+                          }),
+                          `color:${wheel.key}`
+                        )
                       }
                     />
                   );
@@ -9800,13 +10222,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       defaultValue={0}
                       valueText={val > 0 ? `+${val}` : String(val)}
                       onChange={(nextVal) =>
-                        commitProject((prev) => ({
-                          ...prev,
-                          colorGrading: {
-                            ...prev.colorGrading,
-                            [ctrl.key]: nextVal,
-                          },
-                        }))
+                        commitProject(
+                          (prev) => ({
+                            ...prev,
+                            colorGrading: {
+                              ...prev.colorGrading,
+                              [ctrl.key]: nextVal,
+                            },
+                          }),
+                          `color:${ctrl.key}`
+                        )
                       }
                     />
                   );
@@ -10304,12 +10729,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     onUpdateClipAnim={() => {}}
                     onPreviewClipAnimation={() => {}}
                     onUpdateTextAnim={(patch) => {
-                      commitProject((prev) => ({
-                        ...prev,
-                        textClips: prev.textClips.map((tItem) =>
-                          tItem.id === selectedTextClip.id ? {...tItem, ...patch} : tItem
-                        ),
-                      }));
+                      const keys = Object.keys(patch);
+                      const isSlider =
+                        keys.length === 1 &&
+                        (keys[0] === 'animInDurationSec' ||
+                          keys[0] === 'animOutDurationSec' ||
+                          keys[0] === 'loopAnimationSpeed');
+                      commitProject(
+                        (prev) => ({
+                          ...prev,
+                          textClips: prev.textClips.map((tItem) =>
+                            tItem.id === selectedTextClip.id ? {...tItem, ...patch} : tItem
+                          ),
+                        }),
+                        isSlider ? `textAnim:${selectedTextClip.id}:${keys[0]}` : undefined
+                      );
                     }}
                     onPreviewTextAnimation={(mode) => {
                       const tDur = Math.max(0.25, selectedTextClip.durationSec);
@@ -10371,6 +10805,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               visualFxIntensity={project.vfx.visualFxIntensity ?? 75}
               fxClipCount={project.fxClips?.length ?? 0}
               fxClips={project.fxClips ?? []}
+              selectedFxClipId={selectedFxClipId}
+              expFxStickySlider={expFxStickySlider}
+              expFxFavRecent={expFxFavRecent}
+              expFxApplyAllClips={expFxApplyAllClips}
+              canApplyAnimToAll={project.videoClips.length > 1}
+              onApplyAnimToAllClips={handleApplyClipAnimToAll}
               replacingFxClipLabel={
                 replacingFxClipId
                   ? project.fxClips?.find((f) => f.id === replacingFxClipId)?.label ?? null
@@ -10378,12 +10818,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               }
               onUpdateClipAnim={(patch) => {
                 if (!selectedClip) return;
-                commitProject((prev) => ({
-                  ...prev,
-                  videoClips: prev.videoClips.map((c) =>
-                    c.id === selectedClip.id ? {...c, ...patch} : c
-                  ),
-                }));
+                const keys = Object.keys(patch);
+                const isSlider =
+                  keys.length === 1 &&
+                  (keys[0] === 'animInDurationSec' ||
+                    keys[0] === 'animOutDurationSec' ||
+                    keys[0] === 'animComboIntensity');
+                commitProject(
+                  (prev) => ({
+                    ...prev,
+                    videoClips: prev.videoClips.map((c) =>
+                      c.id === selectedClip.id ? {...c, ...patch} : c
+                    ),
+                  }),
+                  isSlider ? `clipAnim:${selectedClip.id}:${keys[0]}` : undefined
+                );
               }}
               onPreviewClipAnimation={(mode) => {
                 if (!selectedClip) return;
@@ -10408,12 +10857,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               }}
               onUpdateTextAnim={(patch) => {
                 if (!selectedTextClip) return;
-                commitProject((prev) => ({
-                  ...prev,
-                  textClips: prev.textClips.map((tItem) =>
-                    tItem.id === selectedTextClip.id ? {...tItem, ...patch} : tItem
-                  ),
-                }));
+                const keys = Object.keys(patch);
+                const isSlider =
+                  keys.length === 1 &&
+                  (keys[0] === 'animInDurationSec' ||
+                    keys[0] === 'animOutDurationSec' ||
+                    keys[0] === 'loopAnimationSpeed');
+                commitProject(
+                  (prev) => ({
+                    ...prev,
+                    textClips: prev.textClips.map((tItem) =>
+                      tItem.id === selectedTextClip.id ? {...tItem, ...patch} : tItem
+                    ),
+                  }),
+                  isSlider ? `textAnim:${selectedTextClip.id}:${keys[0]}` : undefined
+                );
               }}
               onPreviewTextAnimation={(mode) => {
                 if (!selectedTextClip) return;
@@ -10441,14 +10899,22 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 setIsInspectorOpen(false);
               }}
               onDeleteFxClip={handleDeleteFxClip}
-              onSelectVisualFx={(fxId) => {
-                if (replacingFxClipId && fxId !== 'none') {
-                  const meta = VISUAL_FX_PRESETS.find((p) => p.id === fxId);
-                  const nextLabel = meta
-                    ? isTr
-                      ? meta.labelTr
-                      : meta.labelEn
-                    : fxId.replace(/_/g, ' ');
+              onClearAllFx={handleClearAllFx}
+              onCancelReplaceFx={() => setReplacingFxClipId(null)}
+              onSelectVisualFx={(fxId, insertMode = 'clip') => {
+                const meta = VISUAL_FX_PRESETS.find((p) => p.id === fxId);
+                const nextLabel = meta
+                  ? isTr
+                    ? meta.labelTr
+                    : meta.labelEn
+                  : fxId.replace(/_/g, ' ');
+                if (replacingFxClipId) {
+                  if (fxId === 'none') {
+                    handleDeleteFxClip(replacingFxClipId);
+                    setReplacingFxClipId(null);
+                    setIsInspectorOpen(false);
+                    return;
+                  }
                   handleUpdateFxClip(replacingFxClipId, {effectId: fxId, label: nextLabel});
                   setReplacingFxClipId(null);
                   setIsInspectorOpen(false);
@@ -10457,20 +10923,45 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   );
                   return;
                 }
-                commitProject((prev) => ({
-                  ...prev,
-                  vfx: {
-                    ...prev.vfx,
-                    visualFx: fxId,
-                    visualFxIntensity: prev.vfx.visualFxIntensity ?? 75,
-                  },
-                }));
+                if (fxId === 'none') {
+                  handleClearAllFx();
+                  return;
+                }
+                // Place or update a real draggable/trimmable FX bar directly above V1
+                const existingClips = projectRef.current.fxClips ?? [];
+                const targetFx =
+                  (selectedFxClipId
+                    ? existingClips.find((f) => f.id === selectedFxClipId)
+                    : null) ?? existingClips[existingClips.length - 1];
+                if (targetFx) {
+                  if (targetFx.effectId === fxId) {
+                    setSelectedFxClipId(targetFx.id);
+                    return;
+                  }
+                  commitProject((prev) => ({
+                    ...prev,
+                    vfx: {...prev.vfx, visualFx: 'none'},
+                    fxClips: updateFxClipProps(prev.fxClips ?? [], targetFx.id, {
+                      effectId: fxId,
+                      label: nextLabel,
+                    }),
+                  }));
+                  setSelectedFxClipId(targetFx.id);
+                  return;
+                }
+                handleAddFxClipWithDuration(fxId, insertMode);
               }}
+              onChangeFxClipIntensity={(fxId, val) =>
+                handleUpdateFxClip(fxId, {intensity: val}, `fxClip:intensity:${fxId}`)
+              }
               onChangeVisualFxIntensity={(val) =>
-                commitProject((prev) => ({
-                  ...prev,
-                  vfx: {...prev.vfx, visualFxIntensity: val},
-                }))
+                commitProject(
+                  (prev) => ({
+                    ...prev,
+                    vfx: {...prev.vfx, visualFxIntensity: val},
+                  }),
+                  'fx:intensity'
+                )
               }
             />
           </div>
@@ -11928,6 +12419,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       onStartWatermarkDrag={startWatermarkDrag}
       onStartWatermarkScale={startWatermarkScale}
       onChangeWatermarkScale={handleWatermarkScaleChange}
+      onResetWatermarkTransform={handleResetWatermarkTransform}
+      expFxHoldCompare={expFxHoldCompare}
+      expFxWatermarkSafeZone={expFxWatermarkSafeZone}
       onChangeSplitComparePct={setSplitComparePct}
       onStartPreviewResize={startPreviewResize}
       onCyclePreviewHeight={cyclePreviewHeight}
@@ -11964,6 +12458,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }}
       onMoveFxClip={handleMoveFxClip}
       onTrimFxClip={handleTrimFxClip}
+      onCommitFxDrag={commitDragSnapshot}
+      onDeleteFxClip={handleDeleteFxClip}
+      onResizeClipAnimDuration={handleResizeClipAnimDuration}
+      onOpenClipAnimation={(clipId) => {
+        setSelectedClipId(clipId);
+        setSelectedLayerType('video');
+        openEditorTab('fx', 'animation', true);
+      }}
       thumbnails={thumbnails}
       mediaSources={filmstripSources}
       waveformBars={waveformBars}
@@ -12004,10 +12506,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       timelineScrollRef={timelineScrollRef}
       timelineTrackRef={timelineTrackRef}
       onSelectClip={(id) => {
+        setSelectedFxClipId(null);
+        setReplacingFxClipId(null);
         setSelectedClipId(id);
         setSelectedLayerType('video');
       }}
       onSelectTextClip={(id, openInspector = false) => {
+        setSelectedFxClipId(null);
+        setReplacingFxClipId(null);
         setSelectedTextId(id);
         setSelectedLayerType('text');
         if (openInspector) {
@@ -12016,10 +12522,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         }
       }}
       onSelectAudioClip={(id) => {
+        setSelectedFxClipId(null);
+        setReplacingFxClipId(null);
         setSelectedAudioId(id);
         setSelectedLayerType('audio');
       }}
       onSelectWatermark={() => {
+        setSelectedFxClipId(null);
+        setReplacingFxClipId(null);
         setSelectedLayerType('watermark');
       }}
       onOpenItemPopup={(type, id) => {
@@ -12319,7 +12829,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               timelineStart={selectedFxClip.timelineStart}
               durationSec={selectedFxClip.durationSec}
               isTr={isTr}
-              onChangeIntensity={(val) => handleUpdateFxClip(selectedFxClip.id, {intensity: val})}
+              onChangeIntensity={(val) =>
+                handleUpdateFxClip(
+                  selectedFxClip.id,
+                  {intensity: val},
+                  `fxClip:intensity:${selectedFxClip.id}`
+                )
+              }
               onDuplicate={() => handleDuplicateFxClip(selectedFxClip.id)}
               onDelete={() => handleDeleteFxClip(selectedFxClip.id)}
               onChangeEffect={() => {
@@ -12404,7 +12920,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     durationSec={selectedFxClip.durationSec}
                     isTr={isTr}
                     onChangeIntensity={(val) =>
-                      handleUpdateFxClip(selectedFxClip.id, {intensity: val})
+                      handleUpdateFxClip(
+                        selectedFxClip.id,
+                        {intensity: val},
+                        `fxClip:intensity:${selectedFxClip.id}`
+                      )
                     }
                     onDuplicate={() => handleDuplicateFxClip(selectedFxClip.id)}
                     onDelete={() => handleDeleteFxClip(selectedFxClip.id)}

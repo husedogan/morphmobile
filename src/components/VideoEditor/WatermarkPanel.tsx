@@ -173,7 +173,7 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
             <button
               type="button"
               onClick={onReset}
-              className="flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold text-[var(--muted)] hover:bg-white/[0.06] hover:text-rose-400"
+              className="flex min-h-[36px] items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 text-[11px] font-bold text-[var(--muted)] transition-colors hover:border-rose-400/50 hover:bg-rose-500/10 hover:text-rose-300"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>{tr('Kaldır', 'Clear')}</span>

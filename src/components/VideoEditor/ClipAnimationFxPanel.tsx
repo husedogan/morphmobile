@@ -26,6 +26,7 @@ import {
   RotateCw,
   Search,
   Sparkles,
+  Star,
   StretchHorizontal,
   Sun,
   Trash2,
@@ -78,7 +79,13 @@ export interface ClipAnimationFxPanelProps {
   visualFxIntensity: number;
   fxClipCount?: number;
   fxClips?: TimelineFxClip[];
+  selectedFxClipId?: string | null;
   replacingFxClipLabel?: string | null;
+  expFxStickySlider?: boolean;
+  expFxFavRecent?: boolean;
+  expFxApplyAllClips?: boolean;
+  canApplyAnimToAll?: boolean;
+  onApplyAnimToAllClips?: () => void;
   onUpdateClipAnim: (
     patch: Partial<
       Pick<
@@ -107,12 +114,41 @@ export interface ClipAnimationFxPanelProps {
     >
   ) => void;
   onPreviewTextAnimation?: (mode: 'in' | 'out' | 'loop') => void;
-  onSelectVisualFx: (fx: VideoVisualFxPreset) => void;
+  onSelectVisualFx: (fx: VideoVisualFxPreset, insertMode?: FxInsertDurationMode) => void;
   onAddFxClip?: (fx: VideoVisualFxPreset) => void;
   onAddFxClipWithDuration?: (fx: VideoVisualFxPreset, mode: FxInsertDurationMode) => void;
   onSelectFxClip?: (id: string) => void;
   onDeleteFxClip?: (id: string) => void;
+  onClearAllFx?: () => void;
+  onCancelReplaceFx?: () => void;
   onChangeVisualFxIntensity: (intensity: number) => void;
+  onChangeFxClipIntensity?: (fxId: string, intensity: number) => void;
+}
+
+const FX_FAV_STORAGE_KEY = 'morph_fx_favorites_v1';
+const FX_RECENT_STORAGE_KEY = 'morph_fx_recents_v1';
+const ANIM_FAV_STORAGE_KEY = 'morph_anim_favorites_v1';
+const ANIM_RECENT_STORAGE_KEY = 'morph_anim_recents_v1';
+
+function readStoredStringList(key: string): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredStringList(key: string, items: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota restrictions
+  }
 }
 
 type AnimFilterGroup =
@@ -1451,7 +1487,13 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
   visualFxIntensity,
   fxClipCount = 0,
   fxClips,
+  selectedFxClipId = null,
   replacingFxClipLabel = null,
+  expFxStickySlider = false,
+  expFxFavRecent = false,
+  expFxApplyAllClips = false,
+  canApplyAnimToAll = false,
+  onApplyAnimToAllClips,
   onUpdateClipAnim,
   onPreviewClipAnimation,
   onUpdateTextAnim,
@@ -1461,7 +1503,10 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
   onAddFxClipWithDuration,
   onSelectFxClip,
   onDeleteFxClip,
+  onClearAllFx,
+  onCancelReplaceFx,
   onChangeVisualFxIntensity,
+  onChangeFxClipIntensity,
 }) => {
   const tr = (trText: string, enText: string) => (isTr ? trText : enText);
   const [animTarget, setAnimTarget] = useState<'clip' | 'text'>('clip');
@@ -1475,6 +1520,56 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
   const [fxQuery, setFxQuery] = useState('');
   const [fxInsertMode, setFxInsertMode] = useState<FxInsertDurationMode>('clip');
   const [showFxStack, setShowFxStack] = useState(false);
+  const [showAllFxCategories, setShowAllFxCategories] = useState(false);
+  const [fxFavs, setFxFavs] = useState<string[]>(() => readStoredStringList(FX_FAV_STORAGE_KEY));
+  const [fxRecents, setFxRecents] = useState<string[]>(() => readStoredStringList(FX_RECENT_STORAGE_KEY));
+  const [animFavs, setAnimFavs] = useState<string[]>(() => readStoredStringList(ANIM_FAV_STORAGE_KEY));
+  const [animRecents, setAnimRecents] = useState<string[]>(() => readStoredStringList(ANIM_RECENT_STORAGE_KEY));
+
+  const toggleFxFav = (id: string) => {
+    setFxFavs((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev].slice(0, 16);
+      writeStoredStringList(FX_FAV_STORAGE_KEY, next);
+      return next;
+    });
+  };
+  const pushFxRecent = (id: string) => {
+    if (id === 'none') return;
+    setFxRecents((prev) => {
+      const next = [id, ...prev.filter((x) => x !== id)].slice(0, 8);
+      writeStoredStringList(FX_RECENT_STORAGE_KEY, next);
+      return next;
+    });
+  };
+  const toggleAnimFav = (key: string) => {
+    setAnimFavs((prev) => {
+      const next = prev.includes(key) ? prev.filter((x) => x !== key) : [key, ...prev].slice(0, 16);
+      writeStoredStringList(ANIM_FAV_STORAGE_KEY, next);
+      return next;
+    });
+  };
+  const pushAnimRecent = (key: string) => {
+    if (key.endsWith(':none')) return;
+    setAnimRecents((prev) => {
+      const next = [key, ...prev.filter((x) => x !== key)].slice(0, 8);
+      writeStoredStringList(ANIM_RECENT_STORAGE_KEY, next);
+      return next;
+    });
+  };
+
+  const activeTimelineFxClip = useMemo(() => {
+    if (!fxClips || fxClips.length === 0) return null;
+    if (selectedFxClipId) {
+      const exact = fxClips.find((f) => f.id === selectedFxClipId);
+      if (exact) return exact;
+    }
+    return fxClips[fxClips.length - 1] ?? null;
+  }, [fxClips, selectedFxClipId]);
+
+  const activeFxEffectIds = useMemo(
+    () => new Set((fxClips ?? []).map((f) => f.effectId)),
+    [fxClips]
+  );
 
   const normalizedFxQuery = fxQuery.trim().toLowerCase();
   const filteredVisualFx = useMemo(() => {
@@ -1809,7 +1904,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                       </button>
                     )}
                   </div>
-                  <div className="no-scrollbar morph-scroll-fade-x flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {TEXT_ANIM_FILTER_CHIPS.map((chip) => {
                       const active = textAnimFilter === chip.id;
                       return (
@@ -1817,7 +1912,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                           key={chip.id}
                           type="button"
                           onClick={() => setTextAnimFilter(chip.id)}
-                          className={`min-h-[28px] shrink-0 whitespace-nowrap rounded-lg border px-2 text-[10.5px] font-bold transition-colors ${
+                          className={`min-h-[30px] shrink-0 whitespace-nowrap break-normal rounded-lg border px-2.5 text-[10.5px] font-bold transition-colors ${
                             active
                               ? 'border-[#A855F7] bg-[#A855F7]/22 text-white'
                               : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-white/20 hover:text-[var(--ink)]'
@@ -2084,7 +2179,21 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {expFxApplyAllClips &&
+                  canApplyAnimToAll &&
+                  selectedClip &&
+                  hasAnyClipAnim &&
+                  onApplyAnimToAllClips && (
+                    <button
+                      type="button"
+                      onClick={onApplyAnimToAllClips}
+                      className="flex min-h-[36px] items-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-2.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 active:scale-95"
+                    >
+                      <Layers className="h-3 w-3" />
+                      <span>{tr('Tüm Kliplere Uygula', 'Apply All Clips')}</span>
+                    </button>
+                  )}
                 {selectedClip && hasAnyClipAnim && (
                   <button
                     type="button"
@@ -2192,7 +2301,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                       </button>
                     )}
                   </div>
-                  <div className="no-scrollbar morph-scroll-fade-x flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {CLIP_ANIM_FILTER_CHIPS.map((chip) => {
                       const active = clipAnimFilter === chip.id;
                       return (
@@ -2200,7 +2309,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                           key={chip.id}
                           type="button"
                           onClick={() => setClipAnimFilter(chip.id)}
-                          className={`min-h-[28px] shrink-0 whitespace-nowrap rounded-lg border px-2 text-[10.5px] font-bold transition-colors ${
+                          className={`min-h-[30px] shrink-0 whitespace-nowrap break-normal rounded-lg border px-2.5 text-[10.5px] font-bold transition-colors ${
                             active
                               ? 'border-[#38BDF8] bg-[#38BDF8]/20 text-white'
                               : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-white/20 hover:text-[var(--ink)]'
@@ -2212,6 +2321,168 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                     })}
                   </div>
                 </div>
+
+                {/* Diğer 1: Sticky Top Duration / Intensity Bar for Clip Animations */}
+                {expFxStickySlider &&
+                  ((animMode === 'in' && currentAnimIn !== 'none') ||
+                    (animMode === 'out' && currentAnimOut !== 'none') ||
+                    (animMode === 'combo' && currentAnimCombo !== 'none')) && (
+                    <div className="sticky top-0 z-20 space-y-1 rounded-xl border border-[#38BDF8]/40 bg-[#0D1119]/95 px-3 py-2 shadow-md backdrop-blur-md">
+                      {animMode === 'in' && currentAnimIn !== 'none' && (
+                        <>
+                          <div className="flex items-center justify-between text-[11px] font-bold">
+                            <span className="text-[#BAE6FD]">
+                              {tr('Giriş Süresi', 'In Duration')}
+                            </span>
+                            <span className="font-mono-num text-[#38BDF8]">
+                              {currentInDur.toFixed(1)}s
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label={tr('Giriş Süresi', 'In Duration')}
+                            min={0.2}
+                            max={maxAnimDur}
+                            step={0.1}
+                            value={currentInDur}
+                            onChange={(e) =>
+                              onUpdateClipAnim({animInDurationSec: Number(e.target.value)})
+                            }
+                            style={{
+                              '--nle-pct': `${Math.max(0, Math.min(100, ((currentInDur - 0.2) / Math.max(0.1, maxAnimDur - 0.2)) * 100))}%`,
+                            } as React.CSSProperties}
+                            className="morph-nle-range w-full"
+                          />
+                        </>
+                      )}
+                      {animMode === 'out' && currentAnimOut !== 'none' && (
+                        <>
+                          <div className="flex items-center justify-between text-[11px] font-bold">
+                            <span className="text-[#BAE6FD]">
+                              {tr('Çıkış Süresi', 'Out Duration')}
+                            </span>
+                            <span className="font-mono-num text-[#38BDF8]">
+                              {currentOutDur.toFixed(1)}s
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label={tr('Çıkış Süresi', 'Out Duration')}
+                            min={0.2}
+                            max={maxAnimDur}
+                            step={0.1}
+                            value={currentOutDur}
+                            onChange={(e) =>
+                              onUpdateClipAnim({animOutDurationSec: Number(e.target.value)})
+                            }
+                            style={{
+                              '--nle-pct': `${Math.max(0, Math.min(100, ((currentOutDur - 0.2) / Math.max(0.1, maxAnimDur - 0.2)) * 100))}%`,
+                            } as React.CSSProperties}
+                            className="morph-nle-range w-full"
+                          />
+                        </>
+                      )}
+                      {animMode === 'combo' && currentAnimCombo !== 'none' && (
+                        <>
+                          <div className="flex items-center justify-between text-[11px] font-bold">
+                            <span className="text-[#BAE6FD]">
+                              {tr('Karma Yoğunluğu', 'Combo Intensity')}
+                            </span>
+                            <span className="font-mono-num text-[#38BDF8]">
+                              {currentComboIntensity}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label={tr('Karma Yoğunluğu', 'Combo Intensity')}
+                            min={20}
+                            max={100}
+                            step={5}
+                            value={currentComboIntensity}
+                            onChange={(e) =>
+                              onUpdateClipAnim({animComboIntensity: Number(e.target.value)})
+                            }
+                            style={{
+                              '--nle-pct': `${Math.max(0, Math.min(100, ((currentComboIntensity - 20) / 80) * 100))}%`,
+                            } as React.CSSProperties}
+                            className="morph-nle-range w-full"
+                          />
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                {/* Diğer 2: Favorite & Recent Clip Animations Quick Strip */}
+                {expFxFavRecent && (() => {
+                  const prefix = `${animMode}:`;
+                  const modeFavIds = animFavs
+                    .filter((k) => k.startsWith(prefix))
+                    .map((k) => k.slice(prefix.length));
+                  const modeRecIds = animRecents
+                    .filter((k) => k.startsWith(prefix))
+                    .map((k) => k.slice(prefix.length))
+                    .filter((id) => !modeFavIds.includes(id));
+                  const combinedIds = [...modeFavIds, ...modeRecIds].slice(0, 8);
+                  if (combinedIds.length === 0) return null;
+                  const catalog =
+                    animMode === 'in'
+                      ? CLIP_ANIM_IN_PRESETS
+                      : animMode === 'out'
+                        ? CLIP_ANIM_OUT_PRESETS
+                        : CLIP_ANIM_COMBO_PRESETS;
+                  return (
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-400/25 bg-amber-500/[0.06] px-2.5 py-2">
+                      <span className="flex items-center gap-1 text-[10px] font-extrabold text-amber-300">
+                        <Star className="h-3 w-3 fill-amber-300" />
+                        <span>{tr('Hızlı Seçim:', 'Quick:')}</span>
+                      </span>
+                      {combinedIds.map((pid) => {
+                        const preset = catalog.find((p) => p.id === pid);
+                        if (!preset) return null;
+                        const isFav = modeFavIds.includes(pid);
+                        const isCurrent =
+                          (animMode === 'in' && currentAnimIn === pid) ||
+                          (animMode === 'out' && currentAnimOut === pid) ||
+                          (animMode === 'combo' && currentAnimCombo === pid);
+                        return (
+                          <button
+                            key={pid}
+                            type="button"
+                            onClick={() => {
+                              if (animMode === 'in') {
+                                onUpdateClipAnim({
+                                  animIn: pid as ClipAnimInPreset,
+                                  animInDurationSec: currentInDur,
+                                });
+                                onPreviewClipAnimation('in');
+                              } else if (animMode === 'out') {
+                                onUpdateClipAnim({
+                                  animOut: pid as ClipAnimOutPreset,
+                                  animOutDurationSec: currentOutDur,
+                                });
+                                onPreviewClipAnimation('out');
+                              } else {
+                                onUpdateClipAnim({
+                                  animCombo: pid as ClipAnimComboPreset,
+                                  animComboIntensity: currentComboIntensity,
+                                });
+                                onPreviewClipAnimation('combo');
+                              }
+                            }}
+                            className={`flex min-h-[28px] items-center gap-1 rounded-lg border px-2 text-[10.5px] font-bold transition-colors ${
+                              isCurrent
+                                ? 'border-[#38BDF8] bg-[#38BDF8]/25 text-white'
+                                : 'border-white/15 bg-black/35 text-white/85 hover:border-amber-300/60'
+                            }`}
+                          >
+                            {isFav && <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" />}
+                            <span>{tr(preset.labelTr, preset.labelEn)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {/* Visual Preset Cards Grid */}
                 {activeClipListCount === 0 ? (
@@ -2233,135 +2504,201 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                     {animMode === 'in' &&
                       filteredClipIn.map((preset) => {
                         const active = currentAnimIn === preset.id;
+                        const favKey = `in:${preset.id}`;
+                        const isFav = animFavs.includes(favKey);
                         return (
-                          <button
+                          <div
                             key={preset.id}
-                            type="button"
-                            onClick={() => {
-                              onUpdateClipAnim({
-                                animIn: preset.id,
-                                animInDurationSec: currentInDur,
-                              });
-                              if (preset.id !== 'none') onPreviewClipAnimation('in');
-                            }}
-                            className={`group flex flex-col gap-1.5 rounded-xl border p-1.5 text-center transition-all ${
+                            className={`group relative flex flex-col rounded-xl border p-1.5 text-center transition-all ${
                               active
                                 ? 'border-[#38BDF8] bg-[#38BDF8]/16 ring-1 ring-[#38BDF8]'
                                 : 'border-[var(--line)] bg-[var(--inset)] hover:border-white/20'
                             }`}
                           >
-                            <div className="relative w-full">
-                              {renderClipAnimStage(preset.id, preset.accent, previewThumbSrc)}
-                              <span
-                                style={{color: preset.accent}}
-                                className="font-mono-num absolute left-1 top-1 rounded bg-black/75 px-1 py-0.5 text-[7.5px] font-black tracking-wider backdrop-blur-sm"
-                              >
-                                {preset.tag}
-                              </span>
-                              {active && (
-                                <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#38BDF8] text-[#08080A] shadow">
-                                  <Check className="h-2.5 w-2.5 stroke-[3]" />
-                                </span>
-                              )}
-                            </div>
-                            <span
-                              className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
-                                active ? 'text-white' : 'text-[var(--muted)]'
-                              }`}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateClipAnim({
+                                  animIn: preset.id,
+                                  animInDurationSec: currentInDur,
+                                });
+                                pushAnimRecent(favKey);
+                                if (preset.id !== 'none') onPreviewClipAnimation('in');
+                              }}
+                              className="flex flex-1 flex-col gap-1.5 text-center"
                             >
-                              {tr(preset.labelTr, preset.labelEn)}
-                            </span>
-                          </button>
+                              <div className="relative w-full">
+                                {renderClipAnimStage(preset.id, preset.accent, previewThumbSrc)}
+                                <span
+                                  style={{color: preset.accent}}
+                                  className="font-mono-num absolute left-1 top-1 rounded bg-black/75 px-1 py-0.5 text-[7.5px] font-black tracking-wider backdrop-blur-sm"
+                                >
+                                  {preset.tag}
+                                </span>
+                                {active && (
+                                  <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#38BDF8] text-[#08080A] shadow">
+                                    <Check className="h-2.5 w-2.5 stroke-[3]" />
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
+                                  active ? 'text-white' : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {tr(preset.labelTr, preset.labelEn)}
+                              </span>
+                            </button>
+                            {expFxFavRecent && preset.id !== 'none' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleAnimFav(favKey);
+                                }}
+                                aria-label={tr('Favoriye ekle', 'Toggle favorite')}
+                                className="absolute bottom-6 left-2 flex h-5 w-5 items-center justify-center rounded-full border border-white/15 bg-black/75 text-white/75 hover:text-amber-300"
+                              >
+                                <Star
+                                  className={`h-2.5 w-2.5 ${isFav ? 'fill-amber-300 text-amber-300' : ''}`}
+                                />
+                              </button>
+                            )}
+                          </div>
                         );
                       })}
 
                     {animMode === 'out' &&
                       filteredClipOut.map((preset) => {
                         const active = currentAnimOut === preset.id;
+                        const favKey = `out:${preset.id}`;
+                        const isFav = animFavs.includes(favKey);
                         return (
-                          <button
+                          <div
                             key={preset.id}
-                            type="button"
-                            onClick={() => {
-                              onUpdateClipAnim({
-                                animOut: preset.id,
-                                animOutDurationSec: currentOutDur,
-                              });
-                              if (preset.id !== 'none') onPreviewClipAnimation('out');
-                            }}
-                            className={`group flex flex-col gap-1.5 rounded-xl border p-1.5 text-center transition-all ${
+                            className={`group relative flex flex-col rounded-xl border p-1.5 text-center transition-all ${
                               active
                                 ? 'border-[#38BDF8] bg-[#38BDF8]/16 ring-1 ring-[#38BDF8]'
                                 : 'border-[var(--line)] bg-[var(--inset)] hover:border-white/20'
                             }`}
                           >
-                            <div className="relative w-full">
-                              {renderClipAnimStage(preset.id, preset.accent, previewThumbSrc)}
-                              <span
-                                style={{color: preset.accent}}
-                                className="font-mono-num absolute left-1 top-1 rounded bg-black/75 px-1 py-0.5 text-[7.5px] font-black tracking-wider backdrop-blur-sm"
-                              >
-                                {preset.tag}
-                              </span>
-                              {active && (
-                                <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#38BDF8] text-[#08080A] shadow">
-                                  <Check className="h-2.5 w-2.5 stroke-[3]" />
-                                </span>
-                              )}
-                            </div>
-                            <span
-                              className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
-                                active ? 'text-white' : 'text-[var(--muted)]'
-                              }`}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateClipAnim({
+                                  animOut: preset.id,
+                                  animOutDurationSec: currentOutDur,
+                                });
+                                pushAnimRecent(favKey);
+                                if (preset.id !== 'none') onPreviewClipAnimation('out');
+                              }}
+                              className="flex flex-1 flex-col gap-1.5 text-center"
                             >
-                              {tr(preset.labelTr, preset.labelEn)}
-                            </span>
-                          </button>
+                              <div className="relative w-full">
+                                {renderClipAnimStage(preset.id, preset.accent, previewThumbSrc)}
+                                <span
+                                  style={{color: preset.accent}}
+                                  className="font-mono-num absolute left-1 top-1 rounded bg-black/75 px-1 py-0.5 text-[7.5px] font-black tracking-wider backdrop-blur-sm"
+                                >
+                                  {preset.tag}
+                                </span>
+                                {active && (
+                                  <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#38BDF8] text-[#08080A] shadow">
+                                    <Check className="h-2.5 w-2.5 stroke-[3]" />
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
+                                  active ? 'text-white' : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {tr(preset.labelTr, preset.labelEn)}
+                              </span>
+                            </button>
+                            {expFxFavRecent && preset.id !== 'none' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleAnimFav(favKey);
+                                }}
+                                aria-label={tr('Favoriye ekle', 'Toggle favorite')}
+                                className="absolute bottom-6 left-2 flex h-5 w-5 items-center justify-center rounded-full border border-white/15 bg-black/75 text-white/75 hover:text-amber-300"
+                              >
+                                <Star
+                                  className={`h-2.5 w-2.5 ${isFav ? 'fill-amber-300 text-amber-300' : ''}`}
+                                />
+                              </button>
+                            )}
+                          </div>
                         );
                       })}
 
                     {animMode === 'combo' &&
                       filteredClipCombo.map((preset) => {
                         const active = currentAnimCombo === preset.id;
+                        const favKey = `combo:${preset.id}`;
+                        const isFav = animFavs.includes(favKey);
                         return (
-                          <button
+                          <div
                             key={preset.id}
-                            type="button"
-                            onClick={() => {
-                              onUpdateClipAnim({
-                                animCombo: preset.id,
-                                animComboIntensity: currentComboIntensity,
-                              });
-                              if (preset.id !== 'none') onPreviewClipAnimation('combo');
-                            }}
-                            className={`group flex flex-col gap-1.5 rounded-xl border p-1.5 text-center transition-all ${
+                            className={`group relative flex flex-col rounded-xl border p-1.5 text-center transition-all ${
                               active
                                 ? 'border-[#38BDF8] bg-[#38BDF8]/16 ring-1 ring-[#38BDF8]'
                                 : 'border-[var(--line)] bg-[var(--inset)] hover:border-white/20'
                             }`}
                           >
-                            <div className="relative w-full">
-                              {renderClipAnimStage(preset.id, preset.accent, previewThumbSrc)}
-                              <span
-                                style={{color: preset.accent}}
-                                className="font-mono-num absolute left-1 top-1 rounded bg-black/75 px-1 py-0.5 text-[7.5px] font-black tracking-wider backdrop-blur-sm"
-                              >
-                                {preset.tag}
-                              </span>
-                              {active && (
-                                <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#38BDF8] text-[#08080A] shadow">
-                                  <Check className="h-2.5 w-2.5 stroke-[3]" />
-                                </span>
-                              )}
-                            </div>
-                            <span
-                              className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
-                                active ? 'text-white' : 'text-[var(--muted)]'
-                              }`}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateClipAnim({
+                                  animCombo: preset.id,
+                                  animComboIntensity: currentComboIntensity,
+                                });
+                                pushAnimRecent(favKey);
+                                if (preset.id !== 'none') onPreviewClipAnimation('combo');
+                              }}
+                              className="flex flex-1 flex-col gap-1.5 text-center"
                             >
-                              {tr(preset.labelTr, preset.labelEn)}
-                            </span>
-                          </button>
+                              <div className="relative w-full">
+                                {renderClipAnimStage(preset.id, preset.accent, previewThumbSrc)}
+                                <span
+                                  style={{color: preset.accent}}
+                                  className="font-mono-num absolute left-1 top-1 rounded bg-black/75 px-1 py-0.5 text-[7.5px] font-black tracking-wider backdrop-blur-sm"
+                                >
+                                  {preset.tag}
+                                </span>
+                                {active && (
+                                  <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#38BDF8] text-[#08080A] shadow">
+                                    <Check className="h-2.5 w-2.5 stroke-[3]" />
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
+                                  active ? 'text-white' : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {tr(preset.labelTr, preset.labelEn)}
+                              </span>
+                            </button>
+                            {expFxFavRecent && preset.id !== 'none' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleAnimFav(favKey);
+                                }}
+                                aria-label={tr('Favoriye ekle', 'Toggle favorite')}
+                                className="absolute bottom-6 left-2 flex h-5 w-5 items-center justify-center rounded-full border border-white/15 bg-black/75 text-white/75 hover:text-amber-300"
+                              >
+                                <Star
+                                  className={`h-2.5 w-2.5 ${isFav ? 'fill-amber-300 text-amber-300' : ''}`}
+                                />
+                              </button>
+                            )}
+                          </div>
                         );
                       })}
                   </div>
@@ -2496,29 +2833,96 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
             </button>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {replacingFxClipLabel && onCancelReplaceFx && (
+            <button
+              type="button"
+              onClick={onCancelReplaceFx}
+              className="flex min-h-[32px] items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] px-2.5 text-[11px] font-bold text-white/80 transition-colors hover:border-white/30 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>{tr('İptal', 'Cancel')}</span>
+            </button>
+          )}
           {canInsertFx && activeVisualFx !== 'none' && !replacingFxClipLabel && (
             <button
               type="button"
               onClick={() => handleInsertFx(activeVisualFx)}
-              className="flex min-h-[34px] items-center gap-1 rounded-lg border border-[#A855F7]/55 bg-[#A855F7]/20 px-2.5 text-[11px] font-extrabold text-[#E9D5FF] transition-colors hover:bg-[#A855F7]/30 active:scale-95"
+              className="flex min-h-[32px] items-center gap-1 rounded-lg border border-[#A855F7]/55 bg-[#A855F7]/20 px-2.5 text-[11px] font-extrabold text-[#E9D5FF] transition-colors hover:bg-[#A855F7]/30 active:scale-95"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{tr('Efekt Ekle', 'Add FX')}</span>
             </button>
           )}
-          {activeVisualFx !== 'none' && (
+          {(activeVisualFx !== 'none' || resolvedFxCount > 0) && !replacingFxClipLabel && (
             <button
               type="button"
-              onClick={() => onSelectVisualFx('none')}
-              className="flex min-h-[34px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:border-rose-400/50 hover:text-rose-300"
+              onClick={() => {
+                if (onClearAllFx) {
+                  onClearAllFx();
+                } else {
+                  onSelectVisualFx('none');
+                }
+              }}
+              className="flex min-h-[32px] items-center gap-1 rounded-lg border border-rose-400/35 bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-300 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>{tr('Kaldır', 'Clear')}</span>
+              <span>
+                {resolvedFxCount > 1 || (resolvedFxCount > 0 && activeVisualFx !== 'none')
+                  ? tr('Tümünü Kaldır', 'Clear All')
+                  : tr('Kaldır', 'Clear')}
+              </span>
             </button>
           )}
         </div>
       </div>
+
+      {/* Inline Quick Active FX Strip so added FX clips are immediately editable & deletable in 1 tap */}
+      {fxClips && fxClips.length > 0 && !showFxStack && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#A855F7]/25 bg-[#0B0A12]/80 px-2 py-1.5">
+          {fxClips.map((clip) => {
+            const meta = VISUAL_FX_META_LOOKUP.get(clip.effectId);
+            const displayLabel =
+              clip.label || (meta ? tr(meta.labelTr, meta.labelEn) : clip.effectId);
+            return (
+              <div
+                key={clip.id}
+                className="flex items-center overflow-hidden rounded-lg border border-[#A855F7]/35 bg-[#A855F7]/12 text-[10.5px] font-bold text-[#F3E8FF]"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectFxClip?.(clip.id)}
+                  title={tr('Efekti düzenle', 'Edit FX')}
+                  className="flex min-h-[28px] items-center gap-1.5 px-2 py-0.5 hover:bg-[#A855F7]/20"
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{backgroundColor: meta?.accent ?? '#A855F7'}}
+                  />
+                  <span className="max-w-[110px] truncate">{displayLabel}</span>
+                  <span className="font-mono-num text-[9.5px] text-[#D8B4FE]">
+                    {Math.round(clip.intensity)}%
+                  </span>
+                </button>
+                {onDeleteFxClip && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteFxClip(clip.id);
+                    }}
+                    aria-label={tr(`${displayLabel} efektini sil`, `Delete ${displayLabel} FX`)}
+                    title={tr('Efekti sil', 'Delete FX')}
+                    className="flex min-h-[28px] min-w-[28px] items-center justify-center border-l border-[#A855F7]/30 text-white/70 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Expandable Active FX Stack Manager */}
       {showFxStack && resolvedFxCount > 0 && (
@@ -2595,13 +2999,13 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
         </div>
       )}
 
-      {/* 1-Row FX Insertion Mode Selector */}
+      {/* Wrapped FX Insertion Mode Selector (Zero Right-Edge Clipping) */}
       {canInsertFx && !replacingFxClipLabel && (
         <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-black/25 px-2 py-1.5">
           <span className="shrink-0 text-[10.5px] font-extrabold text-[var(--muted)]">
             {tr('Ekleme:', 'Insert:')}
           </span>
-          <div className="no-scrollbar flex flex-1 flex-nowrap items-center gap-1 overflow-x-auto">
+          <div className="flex flex-1 flex-wrap items-center gap-1">
             {FX_INSERT_MODES.map((m) => {
               const active = fxInsertMode === m.id;
               return (
@@ -2609,7 +3013,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                   key={m.id}
                   type="button"
                   onClick={() => setFxInsertMode(m.id)}
-                  className={`min-h-[26px] shrink-0 whitespace-nowrap rounded-md border px-2 text-[10.5px] font-bold transition-colors ${
+                  className={`min-h-[28px] shrink-0 whitespace-nowrap break-normal rounded-md border px-2 text-[10.5px] font-bold transition-colors ${
                     active
                       ? 'border-[#A855F7] bg-[#A855F7]/25 text-white'
                       : 'border-white/10 bg-white/[0.03] text-[var(--muted)] hover:border-white/20 hover:text-white'
@@ -2623,7 +3027,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
         </div>
       )}
 
-      {/* Compact Search Input + 28 Scrollable Category Chips */}
+      {/* Compact Search Input + Clean Wrapped Category Chips (Zero Left/Right Clipping) */}
       <div className="space-y-1.5">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
@@ -2646,26 +3050,139 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
           )}
         </div>
 
-        <div className="no-scrollbar morph-scroll-fade-x flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5">
-          {VISUAL_FX_CATEGORIES.map((cat) => {
-            const active = fxCategory === cat.id;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setFxCategory(cat.id)}
-                className={`min-h-[32px] shrink-0 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${
-                  active
-                    ? 'border-[#A855F7] bg-[#A855F7]/20 text-white'
-                    : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-white/20 hover:text-[var(--ink)]'
-                }`}
-              >
-                {tr(cat.labelTr, cat.labelEn)}
-              </button>
-            );
-          })}
-        </div>
+        {(() => {
+          const COMPACT_CAT_COUNT = 8;
+          const visibleCategories = showAllFxCategories
+            ? VISUAL_FX_CATEGORIES
+            : VISUAL_FX_CATEGORIES.filter(
+                (cat, idx) => idx < COMPACT_CAT_COUNT || cat.id === fxCategory
+              );
+          const hiddenCount = Math.max(0, VISUAL_FX_CATEGORIES.length - visibleCategories.length);
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {visibleCategories.map((cat) => {
+                const active = fxCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setFxCategory(cat.id)}
+                    className={`min-h-[32px] shrink-0 whitespace-nowrap break-normal rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${
+                      active
+                        ? 'border-[#A855F7] bg-[#A855F7]/20 text-white'
+                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-white/20 hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {tr(cat.labelTr, cat.labelEn)}
+                  </button>
+                );
+              })}
+              {VISUAL_FX_CATEGORIES.length > COMPACT_CAT_COUNT && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllFxCategories((prev) => !prev)}
+                  aria-expanded={showAllFxCategories}
+                  className="flex min-h-[32px] shrink-0 items-center gap-1 whitespace-nowrap break-normal rounded-lg border border-[#A855F7]/40 bg-[#A855F7]/12 px-2.5 text-[11px] font-bold text-[#E9D5FF] transition-colors hover:bg-[#A855F7]/22"
+                >
+                  <span>
+                    {showAllFxCategories
+                      ? tr('Daha Az', 'Less')
+                      : `+${hiddenCount} ${tr('Kategori', 'More')}`}
+                  </span>
+                  {showAllFxCategories ? (
+                    <ChevronUp className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </div>
+
+      {/* Diğer 1: Sticky Top FX Intensity Control Bar */}
+      {expFxStickySlider && (activeVisualFx !== 'none' || Boolean(activeTimelineFxClip)) && (
+        <div className="sticky top-0 z-20 space-y-1 rounded-xl border border-[#A855F7]/45 bg-[#120D1B]/95 px-3 py-2 shadow-md backdrop-blur-md">
+          <div className="flex items-center justify-between text-[11px] font-bold">
+            <span className="truncate text-[#E9D5FF]">
+              {activeTimelineFxClip
+                ? `${activeTimelineFxClip.label} · ${tr('Yoğunluk', 'Intensity')}`
+                : tr('Efekt Yoğunluğu', 'FX Intensity')}
+            </span>
+            <span className="font-mono-num text-[#C084FC]">
+              {Math.round(activeTimelineFxClip ? activeTimelineFxClip.intensity : visualFxIntensity)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label={tr('Efekt Yoğunluğu', 'FX Intensity')}
+            min={10}
+            max={100}
+            step={5}
+            value={activeTimelineFxClip ? activeTimelineFxClip.intensity : visualFxIntensity}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              if (activeTimelineFxClip && onChangeFxClipIntensity) {
+                onChangeFxClipIntensity(activeTimelineFxClip.id, val);
+              } else {
+                onChangeVisualFxIntensity(val);
+              }
+            }}
+            style={{
+              '--nle-pct': `${Math.max(
+                0,
+                Math.min(
+                  100,
+                  (((activeTimelineFxClip ? activeTimelineFxClip.intensity : visualFxIntensity) - 10) /
+                    90) *
+                    100
+                )
+              )}%`,
+            } as React.CSSProperties}
+            className="morph-nle-range w-full"
+          />
+        </div>
+      )}
+
+      {/* Diğer 2: Favorite & Recent Video Effects Quick Strip */}
+      {expFxFavRecent && (() => {
+        const combined = [...fxFavs, ...fxRecents.filter((id) => !fxFavs.includes(id))].slice(0, 8);
+        if (combined.length === 0) return null;
+        return (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-400/25 bg-amber-500/[0.06] px-2.5 py-2">
+            <span className="flex items-center gap-1 text-[10px] font-extrabold text-amber-300">
+              <Star className="h-3 w-3 fill-amber-300" />
+              <span>{tr('Favori / Son:', 'Fav / Recent:')}</span>
+            </span>
+            {combined.map((fid) => {
+              const meta = VISUAL_FX_META_LOOKUP.get(fid as VideoVisualFxPreset);
+              if (!meta || meta.id === 'none') return null;
+              const isFav = fxFavs.includes(fid);
+              const isActive =
+                activeVisualFx === meta.id || activeFxEffectIds.has(meta.id);
+              return (
+                <button
+                  key={meta.id}
+                  type="button"
+                  onClick={() => {
+                    pushFxRecent(meta.id);
+                    onSelectVisualFx(meta.id, fxInsertMode);
+                  }}
+                  className={`flex min-h-[28px] items-center gap-1 rounded-lg border px-2 text-[10.5px] font-bold transition-colors ${
+                    isActive
+                      ? 'border-[#A855F7] bg-[#A855F7]/28 text-white'
+                      : 'border-white/15 bg-black/35 text-white/85 hover:border-amber-300/60'
+                  }`}
+                >
+                  {isFav && <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" />}
+                  <span>{tr(meta.labelTr, meta.labelEn)}</span>
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* 89 Visual FX Live Preview Cards with Distinct Overlays */}
       {filteredVisualFx.length === 0 ? (
@@ -2685,7 +3202,11 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
       ) : (
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
           {filteredVisualFx.map((fxItem) => {
-            const active = activeVisualFx === fxItem.id;
+            const active =
+              fxItem.id === 'none'
+                ? activeVisualFx === 'none' && resolvedFxCount === 0
+                : activeVisualFx === fxItem.id || activeFxEffectIds.has(fxItem.id);
+            const isFav = fxFavs.includes(fxItem.id);
             const approxTooltip = fxItem.approximationNote
               ? fxItem.approximationNote
               : fxItem.requiresSegmentation
@@ -2703,7 +3224,14 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                 <button
                   type="button"
                   title={approxTooltip}
-                  onClick={() => onSelectVisualFx(fxItem.id)}
+                  onClick={() => {
+                    if (fxItem.id === 'none' && !replacingFxClipLabel && onClearAllFx) {
+                      onClearAllFx();
+                    } else {
+                      pushFxRecent(fxItem.id);
+                      onSelectVisualFx(fxItem.id, fxInsertMode);
+                    }
+                  }}
                   className="flex flex-1 flex-col text-left"
                 >
                   <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-black">
@@ -2744,15 +3272,32 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                   </span>
                 </button>
 
-                {/* 1-tap Add to FX Timeline Lane pill (respects fxInsertMode) */}
+                {/* Diğer 2: Favorite Star Button */}
+                {expFxFavRecent && fxItem.id !== 'none' && !replacingFxClipLabel && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleFxFav(fxItem.id);
+                    }}
+                    aria-label={tr('Favoriye ekle', 'Toggle favorite')}
+                    title={tr('Favoriye ekle', 'Toggle favorite')}
+                    className="absolute left-1 top-1 flex h-5.5 w-5.5 items-center justify-center rounded-full border border-white/15 bg-black/75 text-white/75 backdrop-blur-sm hover:text-amber-300"
+                  >
+                    <Star className={`h-3 w-3 ${isFav ? 'fill-amber-300 text-amber-300' : ''}`} />
+                  </button>
+                )}
+
+                {/* 1-tap Stack Additional FX Clip onto Timeline Lane */}
                 {canInsertFx && fxItem.id !== 'none' && !replacingFxClipLabel && (
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      pushFxRecent(fxItem.id);
                       handleInsertFx(fxItem.id);
                     }}
-                    title={tr('Zaman çizelgesine efekt ekle', 'Add FX clip to timeline')}
+                    title={tr('Zaman çizelgesine katman olarak ekle', 'Stack FX layer on timeline')}
                     aria-label={tr(
                       `${fxItem.labelTr} efektini zaman çizelgesine ekle`,
                       `Add ${fxItem.labelEn} to FX timeline`
@@ -2768,13 +3313,17 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
         </div>
       )}
 
-      {activeVisualFx !== 'none' && (
+      {!expFxStickySlider && (activeVisualFx !== 'none' || Boolean(activeTimelineFxClip)) && (
         <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/25 px-3 py-2.5">
           <div className="flex items-center justify-between text-[11px] font-bold">
-            <span className="text-[var(--muted)]">
-              {tr('Efekt Yoğunluğu', 'FX Intensity')}
+            <span className="truncate text-[var(--muted)]">
+              {activeTimelineFxClip
+                ? `${activeTimelineFxClip.label} · ${tr('Yoğunluk', 'Intensity')}`
+                : tr('Efekt Yoğunluğu', 'FX Intensity')}
             </span>
-            <span className="font-mono-num text-[#C084FC]">{visualFxIntensity}%</span>
+            <span className="font-mono-num text-[#C084FC]">
+              {Math.round(activeTimelineFxClip ? activeTimelineFxClip.intensity : visualFxIntensity)}%
+            </span>
           </div>
           <input
             type="range"
@@ -2782,10 +3331,25 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
             min={10}
             max={100}
             step={5}
-            value={visualFxIntensity}
-            onChange={(e) => onChangeVisualFxIntensity(Number(e.target.value))}
+            value={activeTimelineFxClip ? activeTimelineFxClip.intensity : visualFxIntensity}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              if (activeTimelineFxClip && onChangeFxClipIntensity) {
+                onChangeFxClipIntensity(activeTimelineFxClip.id, val);
+              } else {
+                onChangeVisualFxIntensity(val);
+              }
+            }}
             style={{
-              '--nle-pct': `${Math.max(0, Math.min(100, ((visualFxIntensity - 10) / 90) * 100))}%`,
+              '--nle-pct': `${Math.max(
+                0,
+                Math.min(
+                  100,
+                  (((activeTimelineFxClip ? activeTimelineFxClip.intensity : visualFxIntensity) - 10) /
+                    90) *
+                    100
+                )
+              )}%`,
             } as React.CSSProperties}
             className="morph-nle-range w-full"
           />

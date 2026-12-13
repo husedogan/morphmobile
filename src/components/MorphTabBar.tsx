@@ -6,6 +6,7 @@ export interface MorphTabItem<T extends string = string> {
   label: string;
   Icon: React.ComponentType<{className?: string}>;
   badge?: string | number | null;
+  dotColor?: string;
 }
 
 export interface MorphTabCustomTheme {
@@ -252,11 +253,20 @@ export function MorphTabBar<T extends string = string>({
                 : 'border border-transparent text-[var(--muted)] hover:bg-[var(--surface)]/45 hover:text-[var(--ink)]'
             }`}
           >
-            <Icon
-              className={`h-4 w-4 shrink-0 ${
-                active && !customTheme ? 'text-[var(--accent-text)]' : ''
-              }`}
-            />
+            <span className="relative inline-flex shrink-0 items-center justify-center">
+              <Icon
+                className={`h-4 w-4 shrink-0 ${
+                  active && !customTheme ? 'text-[var(--accent-text)]' : ''
+                }`}
+              />
+              {item.dotColor && (
+                <span
+                  aria-hidden="true"
+                  style={{backgroundColor: item.dotColor}}
+                  className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full ring-1 ring-black/60"
+                />
+              )}
+            </span>
 
             <span
               className={`grid items-center [grid-template-columns:var(--tab-cols)] ml-[var(--tab-ml)] opacity-[var(--tab-op)] ${

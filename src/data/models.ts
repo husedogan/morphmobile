@@ -930,6 +930,18 @@ export interface Prefs {
   expTimelineWaveformStyleEnabled?: boolean;
   /** Experimental: Active timeline audio waveform rendering style */
   expTimelineWaveformStyle?: ExpTimelineWaveformStyle;
+  /** Experimental (Diğer 1): Sticky top intensity/duration slider in Video Editor Style & FX */
+  expFxStickySlider?: boolean;
+  /** Experimental (Diğer 2): Favorite star & recent picks strip in Video Editor FX & Animation */
+  expFxFavRecent?: boolean;
+  /** Experimental (Diğer 3): Press-and-hold on preview video to temporarily compare original vs styled */
+  expFxHoldCompare?: boolean;
+  /** Experimental (Diğer 4): 1-tap button to apply active clip animations to all clips */
+  expFxApplyAllClips?: boolean;
+  /** Experimental (Diğer 5): Curated 1-tap Style & FX combo recipes strip */
+  expFxStyleRecipes?: boolean;
+  /** Experimental (Diğer 6): Safe-zone guide lines + magnetic snap while dragging watermark */
+  expFxWatermarkSafeZone?: boolean;
   /** Optional extra timecode badges in Video Editor experimental bars & wheel top strip (wheel center timecode always stays ON) */
   expVideoExtraTimecodes?: boolean;
   expWheelCenterHoldCustomize?: boolean;
