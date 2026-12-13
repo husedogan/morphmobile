@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
+  ArrowUp,
   ArrowUpDown,
   AudioLines,
   Bookmark,
@@ -15,6 +16,7 @@ import {
   Gauge,
   Grid,
   Image as ImageIcon,
+  Magnet,
   Mic,
   Minus,
   Move,
@@ -335,6 +337,8 @@ interface VideoEditorProps {
   expFxMiniTimelineBar?: boolean;
   expFxDragToTimeline?: boolean;
   expFxRangePainter?: boolean;
+  expVeUnlimitedPanelTop?: boolean;
+  expVeSkipLookDeleteConfirm?: boolean;
   expAltLauncher?: boolean;
   expAltLauncherStyle?: ExpLauncherStyle;
   expAltLauncherLabelsEnabled?: boolean;
@@ -663,7 +667,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   initialTab = 'trim',
   initialPreset,
   initialImportedProject = null,
-  expArmadilloReel = true,
+  expArmadilloReel = false,
   expArmadilloHideOnFullPreview = true,
   expArmadilloHideOnPlay = true,
   expVideoExtraTimecodes = false,
@@ -684,6 +688,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   expFxMiniTimelineBar = false,
   expFxDragToTimeline = false,
   expFxRangePainter = false,
+  expVeUnlimitedPanelTop = false,
+  expVeSkipLookDeleteConfirm = false,
   expAltLauncher = false,
   expAltLauncherStyle = 'cascade_sheet',
   expAltLauncherLabelsEnabled,
@@ -894,8 +900,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [selectedFxClipId, setSelectedFxClipId] = useState<string | null>(null);
   const [replacingFxClipId, setReplacingFxClipId] = useState<string | null>(null);
   const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(initialTab !== 'trim');
+  const minPreviewFloorVh = expVeUnlimitedPanelTop ? 18 : 34;
   const [previewHeightVh, setPreviewHeightVh] = useState<number>(50);
   const [isResizingPreview, setIsResizingPreview] = useState<boolean>(false);
+  const portraitWorkspaceRef = useRef<HTMLDivElement | null>(null);
+  const [inspectorRevealPx, setInspectorRevealPx] = useState<number>(0);
+  const [inspectorTopLiftVh, setInspectorTopLiftVh] = useState<number>(36);
+  const [isResizingInspector, setIsResizingInspector] = useState<boolean>(false);
+  const [inspectorDismissArmed, setInspectorDismissArmed] = useState<boolean>(false);
+  const inspectorRevealPxRef = useRef<number>(0);
+  inspectorRevealPxRef.current = inspectorRevealPx;
+  const inspectorTopLiftVhRef = useRef<number>(36);
+  inspectorTopLiftVhRef.current = inspectorTopLiftVh;
   const [isSnappingPreview, setIsSnappingPreview] = useState<boolean>(false);
   const [filterPreviewMode, setFilterPreviewMode] = useState<'sample' | 'video'>('sample');
   const [showGrid, setShowGrid] = useState(false);
@@ -923,7 +939,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     y: number;
     hoverTimeSec: number | null;
     hoverClipId: string | null;
+    snapped: boolean;
   } | null>(null);
+  const lastCardDragScrubRef = useRef<number>(-1);
+  const lastCardDragSnapRef = useRef<number | null>(null);
   const [realWaveformBars, setRealWaveformBars] = useState<number[] | null>(null);
   const [waveformStatus, setWaveformStatus] = useState<'loading' | 'ready' | 'silent'>('loading');
   const [trackVisibility, setTrackVisibility] = useState({
@@ -1122,7 +1141,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       if (effectiveArmadilloReel && foldNow > 0.005 && foldNow < 0.99) {
         const {rollStartVh, maxFitVh} = armadilloFoldRangeRef.current;
         animatePreviewHeightTo(
-          foldNow >= 0.4 ? maxFitVh : Math.max(22, Number((rollStartVh - 0.8).toFixed(1)))
+          foldNow >= 0.4 ? maxFitVh : Math.max(minPreviewFloorVh, Number((rollStartVh - 0.8).toFixed(1)))
         );
         return;
       }
@@ -1144,7 +1163,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const previewRootEl = rootEl?.querySelector<HTMLElement>('[data-preview-monitor-root="true"]');
       if (previewRootEl) {
         const actualPreviewPx = previewRootEl.getBoundingClientRect().height;
-        const expectedPreviewPx = Math.max(170, Math.min(dvhBasePx * 0.85, (currentVh / 100) * dvhBasePx));
+        const minExpectedPx = expVeUnlimitedPanelTop ? 132 : 220;
+        const expectedPreviewPx = Math.max(
+          minExpectedPx,
+          Math.min(dvhBasePx * 0.85, (currentVh / 100) * dvhBasePx)
+        );
         if (Math.abs(actualPreviewPx - expectedPreviewPx) > 3.5) {
           if (retryTimer !== null) window.clearTimeout(retryTimer);
           retryTimer = window.setTimeout(measure, 160);
@@ -3917,7 +3940,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const onMove = (ev: PointerEvent) => {
       if (activePointerId !== undefined && ev.pointerId !== activePointerId) return;
       const deltaVh = ((ev.clientY - startY) / Math.max(320, window.innerHeight)) * 100;
-      const rawTargetVh = Math.min(85, Math.max(22, Number((startVh + deltaVh).toFixed(1))));
+      const rawTargetVh = Math.min(85, Math.max(minPreviewFloorVh, Number((startVh + deltaVh).toFixed(1))));
       const curMaxFit = armadilloFoldRangeRef.current.maxFitVh;
 
       // Once user pulls back up above the track-fit limit, re-engage the floor lock automatically
@@ -3987,7 +4010,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           const snapTarget =
             ratio >= 0.36
               ? maxFitVh
-              : Math.max(22, Number((rollStartVh - 0.8).toFixed(1)));
+              : Math.max(minPreviewFloorVh, Number((rollStartVh - 0.8).toFixed(1)));
           animatePreviewHeightTo(snapTarget);
         }
       }
@@ -4004,6 +4027,166 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     startPreviewResizeFromY(e.clientY, false, e.pointerId, e.currentTarget as HTMLElement);
   };
 
+  useEffect(() => {
+    if (!isInspectorOpen) {
+      setInspectorRevealPx(0);
+      setInspectorTopLiftVh(36);
+      setInspectorDismissArmed(false);
+    }
+  }, [isInspectorOpen]);
+
+  useEffect(() => {
+    if (!expVeUnlimitedPanelTop) {
+      setInspectorTopLiftVh(36);
+      setPreviewHeightVh((prev) => (prev < 34 ? 34 : prev));
+    }
+  }, [expVeUnlimitedPanelTop]);
+
+  const startInspectorResize = (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const captureEl = e.currentTarget as HTMLElement | null;
+    const pointerId = e.pointerId;
+    if (captureEl) {
+      try {
+        captureEl.setPointerCapture(pointerId);
+      } catch {
+        // Ignore capture error
+      }
+    }
+
+    const viewportH = Math.max(
+      360,
+      window.visualViewport?.height || document.documentElement.clientHeight || window.innerHeight
+    );
+    const workspaceH = Math.max(
+      200,
+      portraitWorkspaceRef.current?.getBoundingClientRect().height || viewportH * 0.56
+    );
+    const maxRevealPx = Math.max(120, workspaceH - 64);
+    const dismissPx = Math.max(110, workspaceH * 0.68);
+    const startY = e.clientY;
+    const startPx = inspectorRevealPxRef.current;
+    const startLiftVh = inspectorTopLiftVhRef.current;
+    const baseOffsetPx = expVeUnlimitedPanelTop
+      ? startPx - ((36 - startLiftVh) / 100) * viewportH
+      : startPx;
+    const startTime = performance.now();
+    let latestPx = startPx;
+    let lastClientY = startY;
+    let armedNotified = false;
+    setIsResizingInspector(true);
+
+    const preventTouchScroll = (ev: TouchEvent) => {
+      if (ev.cancelable) ev.preventDefault();
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      lastClientY = ev.clientY;
+      const dy = ev.clientY - startY;
+
+      let nextPx: number;
+      if (expVeUnlimitedPanelTop) {
+        const totalOffsetPx = baseOffsetPx + dy;
+        if (totalOffsetPx < 0) {
+          nextPx = 0;
+          const nextLiftVh = Math.max(
+            18,
+            Math.min(36, Number((36 + (totalOffsetPx / viewportH) * 100).toFixed(1)))
+          );
+          setInspectorTopLiftVh(nextLiftVh);
+        } else {
+          if (inspectorTopLiftVhRef.current !== 36) {
+            setInspectorTopLiftVh(36);
+          }
+          nextPx = Math.min(maxRevealPx, Math.round(totalOffsetPx));
+        }
+      } else {
+        nextPx = Math.min(maxRevealPx, Math.max(0, Math.round(startPx + dy)));
+      }
+
+      latestPx = nextPx;
+      setInspectorRevealPx(nextPx);
+
+      const isArmed = nextPx >= dismissPx;
+      setInspectorDismissArmed(isArmed);
+      if (isArmed && !armedNotified) {
+        armedNotified = true;
+        try {
+          if (document.documentElement.dataset.haptics !== 'off') navigator.vibrate?.(10);
+        } catch {
+          // Ignore vibrate restrictions
+        }
+      } else if (!isArmed) {
+        armedNotified = false;
+      }
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      window.removeEventListener('touchmove', preventTouchScroll);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (captureEl) {
+        try {
+          if (captureEl.hasPointerCapture?.(pointerId)) {
+            captureEl.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Ignore release error
+        }
+      }
+
+      setIsResizingInspector(false);
+      setInspectorDismissArmed(false);
+
+      const dy = lastClientY - startY;
+      const elapsedMs = Math.max(16, performance.now() - startTime);
+      const velocityPxPerMs = dy / elapsedMs;
+
+      // Pull down past dismiss threshold OR fast downward flick while revealing -> close inspector to show full Timeline Layers
+      if (latestPx >= dismissPx || (velocityPxPerMs > 0.55 && dy > 65 && latestPx > 24)) {
+        try {
+          if (document.documentElement.dataset.haptics !== 'off') navigator.vibrate?.(12);
+        } catch {
+          // Ignore vibrate restrictions
+        }
+        setIsInspectorOpen(false);
+        setInspectorRevealPx(0);
+        setInspectorTopLiftVh(36);
+      } else if (latestPx < 24) {
+        // Snap cleanly back to full inspector when near top
+        setInspectorRevealPx(0);
+        if (inspectorTopLiftVhRef.current > 34.5) {
+          setInspectorTopLiftVh(36);
+        }
+      }
+    };
+
+    window.addEventListener('touchmove', preventTouchScroll, {passive: false});
+    window.addEventListener('pointermove', onMove, {passive: true});
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const cycleInspectorHeight = () => {
+    if (expVeUnlimitedPanelTop && inspectorTopLiftVhRef.current < 35.5) {
+      setInspectorTopLiftVh(36);
+      setInspectorRevealPx(0);
+      return;
+    }
+    const workspaceH = Math.max(
+      220,
+      portraitWorkspaceRef.current?.getBoundingClientRect().height || window.innerHeight * 0.56
+    );
+    const splitPx = Math.round(workspaceH * 0.48);
+    setInspectorRevealPx((prev) => (prev < 24 ? splitPx : 0));
+  };
+
   const cyclePreviewHeight = () => {
     const {rollStartVh, wheelEndVh, maxFitVh} = armadilloFoldRangeRef.current;
     const expandedTarget = maxFitVh;
@@ -4013,13 +4196,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (effectiveArmadilloReel && isPortraitMode && !isFullscreenPreview) {
       const target =
         cur >= wheelEndVh - 0.5
-          ? Math.min(46, Math.max(30, Number((rollStartVh - 2).toFixed(1))))
+          ? Math.min(46, Math.max(minPreviewFloorVh, Number((rollStartVh - 2).toFixed(1))))
           : expandedTarget;
       setFloorLockVisible(false);
       animatePreviewHeightTo(target);
       return;
     }
-    setPreviewHeightVh((prev) => (prev < 34 ? 46 : prev < maxFitVh - 1 ? expandedTarget : 28));
+    setPreviewHeightVh((prev) =>
+      prev < Math.max(36, minPreviewFloorVh + 2)
+        ? 46
+        : prev < maxFitVh - 1
+          ? expandedTarget
+          : minPreviewFloorVh
+    );
   };
 
   const handleNormalDelete = () => {
@@ -7771,29 +7960,82 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     [commitProject, isTr, lastPickedFxForPaint, notifyStatus, seekTimelineTo, selectedFxClipId, tr]
   );
 
+  const handleMiniTimelineFitFxToSelected = useCallback(
+    (fxId: string) => {
+      if (!selectedClip) return;
+      const clipStart = selectedClip.timelineStart;
+      const clipDur = Math.max(0.25, clipTimelineDuration(selectedClip));
+      commitProject((prev) => ({
+        ...prev,
+        fxClips: (prev.fxClips ?? []).map((f) =>
+          f.id === fxId
+            ? {
+                ...f,
+                timelineStart: clipStart,
+                durationSec: clipDur,
+              }
+            : f
+        ),
+      }));
+      seekTimelineTo(clipStart);
+      notifyStatus(
+        tr(
+          `Efekt "${selectedClip.label}" süresine hizalandı (${clipDur.toFixed(1)}s).`,
+          `Fitted FX to "${selectedClip.label}" (${clipDur.toFixed(1)}s).`
+        )
+      );
+    },
+    [commitProject, notifyStatus, seekTimelineTo, selectedClip, tr]
+  );
+
   const resolveMiniRailHit = useCallback(
-    (clientX: number, clientY: number): {timeSec: number | null; clipId: string | null} => {
+    (
+      clientX: number,
+      clientY: number
+    ): {timeSec: number | null; clipId: string | null; snapped: boolean} => {
       const rail = miniTimelineRailRef.current;
-      if (!rail) return {timeSec: null, clipId: null};
+      if (!rail) return {timeSec: null, clipId: null, snapped: false};
       const rect = rail.getBoundingClientRect();
-      if (clientY < rect.top - 56 || clientY > rect.bottom + 56) {
-        return {timeSec: null, clipId: null};
+      if (clientY < rect.top - 64 || clientY > rect.bottom + 64) {
+        return {timeSec: null, clipId: null, snapped: false};
       }
       const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
       const safeDur = Math.max(0.5, totalTimelineDur);
-      const timeSec = Math.round(ratio * safeDur * 20) / 20;
+      const rawTime = ratio * safeDur;
       const mainClips = projectRef.current.videoClips.filter((c) => getClipTrackIndex(c) === 0);
+
+      // Magnetic snap to playhead, clip boundaries & rail edges
+      const snapTargets = [0, safeDur, playheadRef.current];
+      for (const c of mainClips) {
+        snapTargets.push(c.timelineStart, c.timelineStart + clipTimelineDuration(c));
+      }
+      const snapThreshold = Math.max(0.14, safeDur * 0.025);
+      let bestTime = rawTime;
+      let bestDist = snapThreshold;
+      let snapped = false;
+      for (const pt of snapTargets) {
+        const d = Math.abs(rawTime - pt);
+        if (d < bestDist) {
+          bestDist = d;
+          bestTime = pt;
+          snapped = true;
+        }
+      }
+
+      const timeSec = Math.round(bestTime * 20) / 20;
       const hitClip =
         mainClips.find(
           (c) => timeSec >= c.timelineStart && timeSec <= c.timelineStart + clipTimelineDuration(c)
         ) ?? mainClips[mainClips.length - 1];
-      return {timeSec, clipId: hitClip?.id ?? null};
+      return {timeSec, clipId: hitClip?.id ?? null, snapped};
     },
     [totalTimelineDur]
   );
 
   const handleStartStyleFxCardDrag = useCallback(
     (payload: StyleFxCardDragPayload, clientX: number, clientY: number) => {
+      lastCardDragScrubRef.current = -1;
+      lastCardDragSnapRef.current = null;
       const hit = resolveMiniRailHit(clientX, clientY);
       setStyleFxCardDrag({
         payload,
@@ -7801,6 +8043,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         y: clientY,
         hoverTimeSec: hit.timeSec,
         hoverClipId: hit.clipId,
+        snapped: hit.snapped,
       });
     },
     [resolveMiniRailHit]
@@ -7810,8 +8053,38 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (!styleFxCardDrag) return;
     const payload = styleFxCardDrag.payload;
 
+    // Prevent mobile WebView/browser vertical scroll from hijacking upward card drag
+    const preventTouchScroll = (ev: TouchEvent) => {
+      if (ev.cancelable) ev.preventDefault();
+    };
+
     const onMove = (ev: PointerEvent) => {
       const hit = resolveMiniRailHit(ev.clientX, ev.clientY);
+      if (hit.snapped && hit.timeSec !== null) {
+        if (
+          lastCardDragSnapRef.current === null ||
+          Math.abs(lastCardDragSnapRef.current - hit.timeSec) > 0.02
+        ) {
+          lastCardDragSnapRef.current = hit.timeSec;
+          try {
+            if (document.documentElement.dataset.haptics !== 'off') navigator.vibrate?.(6);
+          } catch {
+            // Ignore vibrate restrictions
+          }
+        }
+      } else {
+        lastCardDragSnapRef.current = null;
+      }
+
+      // Live scrub preview monitor to exact frame while hovering the mini timeline rail
+      if (
+        hit.timeSec !== null &&
+        Math.abs(hit.timeSec - lastCardDragScrubRef.current) >= 0.08
+      ) {
+        lastCardDragScrubRef.current = hit.timeSec;
+        seekTimelineTo(hit.timeSec);
+      }
+
       setStyleFxCardDrag((prev) =>
         prev
           ? {
@@ -7820,6 +8093,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               y: ev.clientY,
               hoverTimeSec: hit.timeSec,
               hoverClipId: hit.clipId,
+              snapped: hit.snapped,
             }
           : null
       );
@@ -7828,7 +8102,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const onUp = (ev: PointerEvent) => {
       const hit = resolveMiniRailHit(ev.clientX, ev.clientY);
       setStyleFxCardDrag(null);
+      lastCardDragScrubRef.current = -1;
+      lastCardDragSnapRef.current = null;
       if (hit.timeSec === null) return;
+
+      try {
+        if (document.documentElement.dataset.haptics !== 'off') navigator.vibrate?.(14);
+      } catch {
+        // Ignore vibrate restrictions
+      }
 
       if (payload.kind === 'fx') {
         const safeDur = Math.max(0.5, totalTimelineDur);
@@ -7901,12 +8183,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
     };
 
-    const onCancel = () => setStyleFxCardDrag(null);
+    const onCancel = () => {
+      setStyleFxCardDrag(null);
+      lastCardDragScrubRef.current = -1;
+      lastCardDragSnapRef.current = null;
+    };
 
+    window.addEventListener('touchmove', preventTouchScroll, {passive: false});
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     return () => {
+      window.removeEventListener('touchmove', preventTouchScroll);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
@@ -8756,15 +9044,60 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       <div
         className={`flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D10] ${
           isPortraitMode
-            ? 'border-t border-white/[0.08] shadow-[0_-10px_30px_rgba(0,0,0,0.65)]'
+            ? 'border-t border-white/[0.1] shadow-[0_-10px_30px_rgba(0,0,0,0.65)]'
             : ''
         }`}
       >
-        {/* Clean Contextual Drawer Header */}
+        {/* Sleek Top Grab Handle Bar in Portrait Mode: drag down to reveal Timeline Layers behind panel */}
+        {isPortraitMode && !isExpandedWheelMode && (
+          <div
+            onPointerDown={startInspectorResize}
+            onDoubleClick={cycleInspectorHeight}
+            title={
+              expVeUnlimitedPanelTop
+                ? tr(
+                    'Katmanları görmek için aşağı, paneli büyütmek için yukarı çekin',
+                    'Drag down to reveal timeline layers, drag up to expand panel'
+                  )
+                : tr(
+                    'Katmanları görmek için aşağı çekin, kapatmak için tamamen aşağı sürükleyin',
+                    'Drag down to reveal timeline layers behind panel, drag further to close'
+                  )
+            }
+            className={`group relative z-20 flex h-4 shrink-0 cursor-ns-resize touch-none select-none items-center justify-center border-b border-white/[0.06] transition-colors duration-150 after:absolute after:-top-3 after:-bottom-2 after:inset-x-4 after:content-[''] ${
+              inspectorDismissArmed
+                ? 'bg-[#F43F5E]/15'
+                : isResizingInspector
+                  ? 'bg-white/[0.05]'
+                  : 'bg-[#121216] hover:bg-white/[0.04]'
+            }`}
+          >
+            <span
+              className={`h-[2.5px] rounded-full transition-all duration-150 ${
+                inspectorDismissArmed
+                  ? 'w-12 bg-[#F43F5E] shadow-[0_0_8px_rgba(244,63,94,0.6)]'
+                  : isResizingInspector
+                    ? 'w-11 bg-[#FB7185]'
+                    : 'w-8 bg-[#FB7185]/45 group-hover:w-10 group-hover:bg-[#FB7185]'
+              }`}
+            />
+          </div>
+        )}
+
+        {/* Clean Contextual Drawer Header (also draggable down on portrait blank area) */}
         <div
+          onPointerDown={
+            isPortraitMode && !isExpandedWheelMode
+              ? (e) => {
+                  const target = e.target as HTMLElement | null;
+                  if (target?.closest('button, input, select, a')) return;
+                  startInspectorResize(e);
+                }
+              : undefined
+          }
           className={`flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] bg-[#121216] ${
-            isCompactLandscape ? 'h-7 px-2' : 'h-9 px-2.5 sm:px-3'
-          }`}
+            isPortraitMode && !isExpandedWheelMode ? 'cursor-ns-resize touch-none' : ''
+          } ${isCompactLandscape ? 'h-7 px-2' : 'h-9 px-2.5 sm:px-3'}`}
         >
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-xs font-bold tracking-tight text-white">
@@ -8818,6 +9151,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 isTr={isTr}
                 totalDuration={totalTimelineDur}
                 playhead={playhead}
+                isPlaying={isPlaying}
+                onTogglePlay={togglePlay}
+                thumbnails={thumbnails}
                 videoClips={project.videoClips}
                 fxClips={project.fxClips ?? []}
                 selectedClipId={selectedClipId}
@@ -8826,9 +9162,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 paintActive={styleFxPaintActive}
                 onTogglePaintActive={() => setStyleFxPaintActive((p) => !p)}
                 activePaintFxLabel={paintFxLabel}
+                activePaintFxAccent={paintMeta?.accent ?? null}
                 dragPayload={styleFxCardDrag?.payload ?? null}
                 dragHoverTimeSec={styleFxCardDrag?.hoverTimeSec ?? null}
                 dragHoverClipId={styleFxCardDrag?.hoverClipId ?? null}
+                dragSnapped={Boolean(styleFxCardDrag?.snapped)}
                 railRef={miniTimelineRailRef}
                 onSeek={(sec) => seekTimelineTo(sec)}
                 onSelectVideoClip={(id) => {
@@ -8838,6 +9176,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 onSelectFxClip={(id) => setSelectedFxClipId(id)}
                 onMoveFxClip={handleMiniTimelineMoveFx}
                 onTrimFxClip={handleMiniTimelineTrimFx}
+                onDuplicateFxClip={handleDuplicateFxClip}
+                onFitFxClipToSelected={handleMiniTimelineFitFxToSelected}
                 onDeleteFxClip={handleDeleteFxClip}
                 onPaintRangeComplete={handleMiniTimelinePaintRange}
               />
@@ -9018,7 +9358,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleSlipSelectedClip(-0.25)}
-                      className="font-mono-num min-h-[32px] rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       -0.25s
                     </button>
@@ -9026,7 +9366,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleSlipSelectedClip(0.25)}
-                      className="font-mono-num min-h-[32px] rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       +0.25s
                     </button>
@@ -9039,7 +9379,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleRollSelectedClipSeam(-0.25)}
-                      className="font-mono-num min-h-[32px] rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       -0.25s
                     </button>
@@ -9047,7 +9387,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleRollSelectedClipSeam(0.25)}
-                      className="font-mono-num min-h-[32px] rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       +0.25s
                     </button>
@@ -12582,7 +12922,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       {key: 'dockTabHeight', label: tr('Alt Stüdyo Simgeleri', 'Bottom Dock Icons')},
                       {key: 'controlBtnSize', label: tr('Butonlar (FPS / Kapat / Araç)', 'Buttons (FPS / Close / Bar)')},
                       {key: 'colorSwatchSize', label: tr('Renk Seçim Noktaları', 'Color Swatch Dots')},
-                      {key: 'watermarkGridHeight', label: tr('Filigran 9-Nokta Izgarası', 'Watermark 9-Point Grid')},
+                      {key: 'watermarkGridHeight', label: tr('Filigran Konum Izgarası', 'Watermark Position Grid')},
                     ] as const
                   ).map(({key, label}) => {
                     const b = VE_SIZING_BOUNDS[key];
@@ -12721,6 +13061,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       isFullscreenPreview={isFullscreenPreview}
       previewHeightVh={previewHeightVh}
       isResizingPreview={isResizingPreview || isSnappingPreview}
+      expVeUnlimitedPanelTop={expVeUnlimitedPanelTop}
+      inspectorTopLiftVh={inspectorTopLiftVh}
+      isResizingInspector={isResizingInspector}
       showFloorLock={
         isPortraitMode &&
         !isFullscreenPreview &&
@@ -12977,6 +13320,29 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       onOpenFxOrColor={(tab) => {
         openEditorTab(tab);
       }}
+      skipLookDeleteConfirm={expVeSkipLookDeleteConfirm}
+      onClearActiveLookOrFx={() => {
+        setActiveCustomPresetId(null);
+        commitProject((prev) => ({
+          ...prev,
+          colorFilter: 'orig',
+          effectMode: 'none',
+          colorGrading: {
+            ...prev.colorGrading,
+            ...COLOR_PRESET_VALUES.orig.grading,
+            lift: 0,
+            gamma: 0,
+            gain: 0,
+          },
+          vfx: {
+            ...prev.vfx,
+            visualFx: 'none',
+            chromaKeyEnabled: false,
+            maskShape: 'none',
+          },
+        }));
+        notifyStatus(tr('Filtre ve efekt katmanı silindi.', 'Filter & FX layer removed.'));
+      }}
       onStartTimelineDrag={startTimelineDrag}
       onTouchStart={handleTimelineTouchStart}
       onTouchMove={handleTimelineTouchMove}
@@ -13191,6 +13557,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     showUnsavedExitDialog ||
     Boolean(itemPopup) ||
     Boolean(seamTransition) ||
+    Boolean(selectedFxClip) ||
     (!isFullscreenPreview && expArmadilloHideOnFullPreview && previewHeightVh >= fullPreviewHideThresholdVh) ||
     (expArmadilloHideOnPlay && isPlaying);
 
@@ -13201,41 +13568,70 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       {isPortraitMode ? (
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {previewMonitorNode}
-          {/* In Portrait Mode, collapse the multi-track timeline while an Inspector drawer is open (unless in Cinema Wheel sheet mode) so both Video Preview & Tool Controls stay generous and readable — exact v1.3.73 layout */}
-          {(!isInspectorOpen || isExpandedWheelMode) && multiTrackTimelineNode}
+          {/* Workspace below PreviewMonitor: Timeline Layers stay isolated underneath (z-0) so sticky ruler/playhead can NEVER bleed over docked Inspector */}
+          <div
+            ref={portraitWorkspaceRef}
+            className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+          >
+            <div
+              className={`relative z-0 isolate flex min-h-0 flex-1 flex-col overflow-hidden ${
+                !isExpandedWheelMode && isInspectorOpen && inspectorRevealPx === 0 && !isResizingInspector
+                  ? 'invisible pointer-events-none'
+                  : 'visible'
+              }`}
+            >
+              {multiTrackTimelineNode}
+            </div>
 
-          {/* P2: Selected Timeline FxClip Settings Sheet */}
-          {selectedFxClip && !isInspectorOpen && (
-            <FxClipSettingsSheet
-              id={selectedFxClip.id}
-              effectLabel={selectedFxClip.label}
-              effectTag={selectedFxMeta?.tag}
-              accent={selectedFxMeta?.accent ?? '#A855F7'}
-              intensity={selectedFxClip.intensity}
-              timelineStart={selectedFxClip.timelineStart}
-              durationSec={selectedFxClip.durationSec}
-              isTr={isTr}
-              onChangeIntensity={(val) =>
-                handleUpdateFxClip(
-                  selectedFxClip.id,
-                  {intensity: val},
-                  `fxClip:intensity:${selectedFxClip.id}`
-                )
-              }
-              onDuplicate={() => handleDuplicateFxClip(selectedFxClip.id)}
-              onDelete={() => handleDeleteFxClip(selectedFxClip.id)}
-              onChangeEffect={() => {
-                setReplacingFxClipId(selectedFxClip.id);
-                setActiveTab('fx');
-                setFxPanelSection('effects');
-                setIsInspectorOpen(true);
-              }}
-              onClose={() => setSelectedFxClipId(null)}
-            />
-          )}
+            {/* P2: Selected Timeline FxClip Settings Sheet */}
+            {selectedFxClip && !isInspectorOpen && (
+              <FxClipSettingsSheet
+                id={selectedFxClip.id}
+                effectLabel={selectedFxClip.label}
+                effectTag={selectedFxMeta?.tag}
+                accent={selectedFxMeta?.accent ?? '#A855F7'}
+                intensity={selectedFxClip.intensity}
+                timelineStart={selectedFxClip.timelineStart}
+                durationSec={selectedFxClip.durationSec}
+                isTr={isTr}
+                onChangeIntensity={(val) =>
+                  handleUpdateFxClip(
+                    selectedFxClip.id,
+                    {intensity: val},
+                    `fxClip:intensity:${selectedFxClip.id}`
+                  )
+                }
+                onDuplicate={() => handleDuplicateFxClip(selectedFxClip.id)}
+                onDelete={() => handleDeleteFxClip(selectedFxClip.id)}
+                onChangeEffect={() => {
+                  setReplacingFxClipId(selectedFxClip.id);
+                  setActiveTab('fx');
+                  setFxPanelSection('effects');
+                  setIsInspectorOpen(true);
+                }}
+                onClose={() => setSelectedFxClipId(null)}
+              />
+            )}
 
-          {/* Normal Mode: spacious docked inspector (exact v1.3.73 layout) */}
-          {!isExpandedWheelMode && isInspectorOpen && renderInspectorPanel()}
+            {/* Normal Mode: docked inspector overlays Timeline Layers — pulling its top handle down reveals Timeline Layers without stretching Video Preview */}
+            {!isExpandedWheelMode && isInspectorOpen && (
+              <div
+                style={{
+                  top:
+                    inspectorRevealPx > 0
+                      ? `min(${inspectorRevealPx}px, calc(100% - 64px))`
+                      : '0px',
+                }}
+                className={`absolute inset-x-0 bottom-0 z-[35] isolate flex flex-col overflow-hidden bg-[#0D0D10] ${
+                  inspectorRevealPx > 0
+                    ? 'rounded-t-2xl shadow-[0_-12px_32px_rgba(0,0,0,0.82)]'
+                    : ''
+                } ${isResizingInspector ? '' : 'transition-[top] duration-200 ease-out'}`}
+              >
+                {renderInspectorPanel()}
+              </div>
+            )}
+          </div>
 
           {/* Expanded Near-Fullscreen Mode (Experimental Armadillo Reel): Inspector pops up as a floating bottom sheet */}
           {isExpandedWheelMode && isInspectorOpen && (
@@ -13244,7 +13640,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 onClick={() => setIsInspectorOpen(false)}
                 className="fixed inset-0 z-[76] bg-black/45 backdrop-blur-[1px]"
               />
-              <div className="fixed inset-x-0 bottom-0 z-[78] flex max-h-[68dvh] flex-col overflow-hidden rounded-t-2xl border-t border-white/[0.14] bg-[#0D0D10] pb-[calc(var(--morph-safe-bottom)+0.35rem)] shadow-[0_-16px_48px_rgba(0,0,0,0.85)]">
+              <div
+                className={`fixed inset-x-0 bottom-0 z-[78] flex flex-col overflow-hidden rounded-t-2xl border-t border-white/[0.14] bg-[#0D0D10] pb-[calc(var(--morph-safe-bottom)+0.35rem)] shadow-[0_-16px_48px_rgba(0,0,0,0.85)] ${
+                  expVeUnlimitedPanelTop ? 'max-h-[82dvh]' : 'max-h-[60dvh]'
+                }`}
+              >
                 {renderInspectorPanel()}
               </div>
             </>
@@ -13995,29 +14395,85 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           </div>
         </div>
       )}
-      {/* Floating Card Drag Ghost (Diğer 8: Tut-Sürükle Bara Bırak) */}
-      {styleFxCardDrag && (
-        <div
-          style={{
-            left: `${styleFxCardDrag.x}px`,
-            top: `${Math.max(24, styleFxCardDrag.y - 44)}px`,
-            borderColor: styleFxCardDrag.payload.accent,
-          }}
-          className="pointer-events-none fixed z-[140] -translate-x-1/2 -translate-y-1/2 flex items-center gap-1.5 rounded-xl border bg-[#120D1B]/95 px-3 py-1.5 text-xs font-extrabold text-white shadow-[0_8px_24px_rgba(0,0,0,0.65)] backdrop-blur-md"
-        >
-          {styleFxCardDrag.payload.kind === 'fx' ? (
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#D8B4FE]" />
-          ) : (
-            <Wand2 className="h-3.5 w-3.5 shrink-0 text-[#7DD3FC]" />
-          )}
-          <span className="whitespace-nowrap">{styleFxCardDrag.payload.label}</span>
-          {styleFxCardDrag.hoverTimeSec !== null && (
-            <span className="font-mono-num rounded bg-white/15 px-1.5 py-0.5 text-[10px] text-[#E9D5FF]">
-              {styleFxCardDrag.hoverTimeSec.toFixed(1)}s
+      {/* Floating Glass Studio Drag Token (Diğer 8: Tut-Sürükle Bara Bırak) */}
+      {styleFxCardDrag && (() => {
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
+        const clampedX = Math.min(vw - 84, Math.max(84, styleFxCardDrag.x));
+        const isOverRail = styleFxCardDrag.hoverTimeSec !== null;
+        const hoverClip = styleFxCardDrag.hoverClipId
+          ? project.videoClips.find((c) => c.id === styleFxCardDrag.hoverClipId) ?? null
+          : null;
+        const animGroupLabel =
+          styleFxCardDrag.payload.kind === 'anim'
+            ? styleFxCardDrag.payload.animGroup === 'in'
+              ? tr('Giriş', 'In')
+              : styleFxCardDrag.payload.animGroup === 'out'
+                ? tr('Çıkış', 'Out')
+                : tr('Kombo', 'Combo')
+            : null;
+        return (
+          <div
+            style={{
+              left: `${clampedX}px`,
+              top: `${Math.max(36, styleFxCardDrag.y - 54)}px`,
+              borderColor: isOverRail ? styleFxCardDrag.payload.accent : 'rgba(255,255,255,0.22)',
+              boxShadow: isOverRail
+                ? `0 12px 32px rgba(0,0,0,0.75), 0 0 18px ${styleFxCardDrag.payload.accent}55`
+                : '0 10px 28px rgba(0,0,0,0.7)',
+            }}
+            className="pointer-events-none fixed z-[140] -translate-x-1/2 -translate-y-1/2 flex items-center gap-2 rounded-2xl border bg-[#0E0D16]/95 px-2.5 py-2 text-white backdrop-blur-xl transition-[border-color,box-shadow] duration-150"
+          >
+            <span
+              style={{
+                backgroundColor: `${styleFxCardDrag.payload.accent}28`,
+                borderColor: `${styleFxCardDrag.payload.accent}80`,
+              }}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border"
+            >
+              {styleFxCardDrag.payload.kind === 'fx' ? (
+                <Sparkles className="h-3.5 w-3.5" style={{color: styleFxCardDrag.payload.accent}} />
+              ) : (
+                <Wand2 className="h-3.5 w-3.5" style={{color: styleFxCardDrag.payload.accent}} />
+              )}
             </span>
-          )}
-        </div>
-      )}
+            <div className="flex min-w-0 flex-col leading-tight">
+              <span className="max-w-[140px] truncate text-[11px] font-extrabold text-white">
+                {styleFxCardDrag.payload.label}
+              </span>
+              <span className="font-mono-num mt-0.5 flex items-center gap-1 whitespace-nowrap text-[9.5px] font-semibold">
+                {isOverRail ? (
+                  styleFxCardDrag.payload.kind === 'fx' ? (
+                    <>
+                      <span style={{color: styleFxCardDrag.payload.accent}}>
+                        {tr('Bırak', 'Drop')} · {styleFxCardDrag.hoverTimeSec!.toFixed(1)}s
+                      </span>
+                      {styleFxCardDrag.snapped && (
+                        <Magnet className="h-2.5 w-2.5 shrink-0 text-[#38BDF8]" />
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-[#7DD3FC]">
+                      {hoverClip ? hoverClip.label : tr('Klip', 'Clip')} · {animGroupLabel}
+                    </span>
+                  )
+                ) : (
+                  <span className="flex items-center gap-0.5 text-white/60">
+                    <ArrowUp className="h-2.5 w-2.5 shrink-0" />
+                    <span>{tr('Yukarı bara bırak', 'Drag up to rail')}</span>
+                  </span>
+                )}
+              </span>
+            </div>
+            {/* Subtle directional anchor dot pointing toward drop target */}
+            <span
+              style={{
+                backgroundColor: isOverRail ? styleFxCardDrag.payload.accent : 'rgba(255,255,255,0.45)',
+              }}
+              className="absolute -bottom-[4px] left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 rounded-[1px]"
+            />
+          </div>
+        );
+      })()}
     </div>
   );
 };

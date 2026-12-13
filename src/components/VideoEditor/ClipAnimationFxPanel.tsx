@@ -1530,11 +1530,13 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
   const [fxRecents, setFxRecents] = useState<string[]>(() => readStoredStringList(FX_RECENT_STORAGE_KEY));
   const [animFavs, setAnimFavs] = useState<string[]>(() => readStoredStringList(ANIM_FAV_STORAGE_KEY));
   const [animRecents, setAnimRecents] = useState<string[]>(() => readStoredStringList(ANIM_RECENT_STORAGE_KEY));
+  const [holdingCardKey, setHoldingCardKey] = useState<string | null>(null);
   const suppressCardClickRef = React.useRef(false);
 
   const beginCardHoldDrag = (
     e: React.PointerEvent,
-    payload: StyleFxCardDragPayload
+    payload: StyleFxCardDragPayload,
+    cardKey: string
   ) => {
     if (!expFxDragToTimeline || !onStartCardDrag) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -1543,10 +1545,12 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
     let curX = startX;
     let curY = startY;
     let settled = false;
+    setHoldingCardKey(cardKey);
 
     const cleanup = () => {
       if (settled) return;
       settled = true;
+      setHoldingCardKey((prev) => (prev === cardKey ? null : prev));
       window.clearTimeout(timer);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', cleanup);
@@ -1566,7 +1570,9 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
       cleanup();
       suppressCardClickRef.current = true;
       try {
-        navigator.vibrate?.(12);
+        if (document.documentElement.dataset.haptics !== 'off') {
+          navigator.vibrate?.(12);
+        }
       } catch {
         // Ignore vibrate restrictions
       }
@@ -1574,7 +1580,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
       window.setTimeout(() => {
         suppressCardClickRef.current = false;
       }, 450);
-    }, 185);
+    }, 165);
 
     window.addEventListener('pointermove', onMove, {passive: true});
     window.addEventListener('pointerup', cleanup, {passive: true});
@@ -2565,22 +2571,28 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                           <div
                             key={preset.id}
                             className={`group relative flex flex-col rounded-xl border p-1.5 text-center transition-all ${
-                              active
-                                ? 'border-[#38BDF8] bg-[#38BDF8]/16 ring-1 ring-[#38BDF8]'
-                                : 'border-[var(--line)] bg-[var(--inset)] hover:border-white/20'
+                              holdingCardKey === favKey
+                                ? 'scale-[0.96] border-[#7DD3FC] bg-[#38BDF8]/22 ring-2 ring-[#38BDF8]/70'
+                                : active
+                                  ? 'border-[#38BDF8] bg-[#38BDF8]/16 ring-1 ring-[#38BDF8]'
+                                  : 'border-[var(--line)] bg-[var(--inset)] hover:border-white/20'
                             }`}
                           >
                             <button
                               type="button"
                               onPointerDown={(e) => {
                                 if (preset.id === 'none') return;
-                                beginCardHoldDrag(e, {
-                                  kind: 'anim',
-                                  animGroup: 'in',
-                                  animId: preset.id,
-                                  label: tr(preset.labelTr, preset.labelEn),
-                                  accent: preset.accent,
-                                });
+                                beginCardHoldDrag(
+                                  e,
+                                  {
+                                    kind: 'anim',
+                                    animGroup: 'in',
+                                    animId: preset.id,
+                                    label: tr(preset.labelTr, preset.labelEn),
+                                    accent: preset.accent,
+                                  },
+                                  favKey
+                                );
                               }}
                               onClick={() => {
                                 if (suppressCardClickRef.current) return;
@@ -2643,22 +2655,28 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                           <div
                             key={preset.id}
                             className={`group relative flex flex-col rounded-xl border p-1.5 text-center transition-all ${
-                              active
-                                ? 'border-[#38BDF8] bg-[#38BDF8]/16 ring-1 ring-[#38BDF8]'
-                                : 'border-[var(--line)] bg-[var(--inset)] hover:border-white/20'
+                              holdingCardKey === favKey
+                                ? 'scale-[0.96] border-[#7DD3FC] bg-[#38BDF8]/22 ring-2 ring-[#38BDF8]/70'
+                                : active
+                                  ? 'border-[#38BDF8] bg-[#38BDF8]/16 ring-1 ring-[#38BDF8]'
+                                  : 'border-[var(--line)] bg-[var(--inset)] hover:border-white/20'
                             }`}
                           >
                             <button
                               type="button"
                               onPointerDown={(e) => {
                                 if (preset.id === 'none') return;
-                                beginCardHoldDrag(e, {
-                                  kind: 'anim',
-                                  animGroup: 'out',
-                                  animId: preset.id,
-                                  label: tr(preset.labelTr, preset.labelEn),
-                                  accent: preset.accent,
-                                });
+                                beginCardHoldDrag(
+                                  e,
+                                  {
+                                    kind: 'anim',
+                                    animGroup: 'out',
+                                    animId: preset.id,
+                                    label: tr(preset.labelTr, preset.labelEn),
+                                    accent: preset.accent,
+                                  },
+                                  favKey
+                                );
                               }}
                               onClick={() => {
                                 if (suppressCardClickRef.current) return;
@@ -2721,22 +2739,28 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                           <div
                             key={preset.id}
                             className={`group relative flex flex-col rounded-xl border p-1.5 text-center transition-all ${
-                              active
-                                ? 'border-[#38BDF8] bg-[#38BDF8]/16 ring-1 ring-[#38BDF8]'
-                                : 'border-[var(--line)] bg-[var(--inset)] hover:border-white/20'
+                              holdingCardKey === favKey
+                                ? 'scale-[0.96] border-[#7DD3FC] bg-[#38BDF8]/22 ring-2 ring-[#38BDF8]/70'
+                                : active
+                                  ? 'border-[#38BDF8] bg-[#38BDF8]/16 ring-1 ring-[#38BDF8]'
+                                  : 'border-[var(--line)] bg-[var(--inset)] hover:border-white/20'
                             }`}
                           >
                             <button
                               type="button"
                               onPointerDown={(e) => {
                                 if (preset.id === 'none') return;
-                                beginCardHoldDrag(e, {
-                                  kind: 'anim',
-                                  animGroup: 'combo',
-                                  animId: preset.id,
-                                  label: tr(preset.labelTr, preset.labelEn),
-                                  accent: preset.accent,
-                                });
+                                beginCardHoldDrag(
+                                  e,
+                                  {
+                                    kind: 'anim',
+                                    animGroup: 'combo',
+                                    animId: preset.id,
+                                    label: tr(preset.labelTr, preset.labelEn),
+                                    accent: preset.accent,
+                                  },
+                                  favKey
+                                );
                               }}
                               onClick={() => {
                                 if (suppressCardClickRef.current) return;
@@ -3304,9 +3328,11 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
               <div
                 key={fxItem.id}
                 className={`group relative flex flex-col overflow-hidden rounded-xl border transition-all ${
-                  active
-                    ? 'border-[#A855F7] bg-[#A855F7]/15 ring-1 ring-[#A855F7]'
-                    : 'border-[var(--line)] bg-[var(--inset)] hover:border-white/20'
+                  holdingCardKey === `fx:${fxItem.id}`
+                    ? 'scale-[0.96] border-[#D8B4FE] bg-[#A855F7]/24 ring-2 ring-[#C084FC]/80'
+                    : active
+                      ? 'border-[#A855F7] bg-[#A855F7]/15 ring-1 ring-[#A855F7]'
+                      : 'border-[var(--line)] bg-[var(--inset)] hover:border-white/20'
                 }`}
               >
                 <button
@@ -3314,12 +3340,16 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                   title={approxTooltip}
                   onPointerDown={(e) => {
                     if (fxItem.id === 'none' || replacingFxClipLabel) return;
-                    beginCardHoldDrag(e, {
-                      kind: 'fx',
-                      fxId: fxItem.id,
-                      label: tr(fxItem.labelTr, fxItem.labelEn),
-                      accent: fxItem.accent,
-                    });
+                    beginCardHoldDrag(
+                      e,
+                      {
+                        kind: 'fx',
+                        fxId: fxItem.id,
+                        label: tr(fxItem.labelTr, fxItem.labelEn),
+                        accent: fxItem.accent,
+                      },
+                      `fx:${fxItem.id}`
+                    );
                   }}
                   onClick={() => {
                     if (suppressCardClickRef.current) return;

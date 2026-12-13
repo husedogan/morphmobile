@@ -4784,7 +4784,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expSettingsSearch === false ||
                 prefs.expDlSmartDetect === false ||
                 prefs.expDlErrorAdvisor === false ||
-                prefs.expArmadilloReel === false ||
+                prefs.expArmadilloReel ||
                 prefs.expArmadilloHideOnFullPreview === false ||
                 prefs.expArmadilloHideOnPlay === false ||
                 prefs.expVideoMobileGridInHeader === false ||
@@ -4801,7 +4801,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expFxWatermarkSafeZone ||
                 prefs.expFxMiniTimelineBar ||
                 prefs.expFxDragToTimeline ||
-                prefs.expFxRangePainter) && (
+                prefs.expFxRangePainter ||
+                prefs.expVeUnlimitedPanelTop ||
+                prefs.expVeSkipLookDeleteConfirm) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -4865,7 +4867,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expAudioLiveDspPreview: true,
                       expAudioMultiFormatExport: true,
                       expSettingsSearch: true,
-                      expArmadilloReel: true,
+                      expArmadilloReel: false,
                       expArmadilloHideOnFullPreview: true,
                       expArmadilloHideOnPlay: true,
                       expVideoMobileGridInHeader: true,
@@ -4883,6 +4885,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expFxMiniTimelineBar: false,
                       expFxDragToTimeline: false,
                       expFxRangePainter: false,
+                      expVeUnlimitedPanelTop: false,
+                      expVeSkipLookDeleteConfirm: false,
                     }));
                     onShowToast?.(
                       lang === 'tr'
@@ -6066,13 +6070,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               {
                 key: 'expArmadilloReel' as const,
                 Icon: Film,
-                defaultOn: true,
                 titleTr: 'Katlanan Armadillo Sinema Çarkı',
                 titleEn: 'Armadillo Fold Cinema Wheel',
                 descTr:
-                  'Dikey mobil video düzenleyicide 3B katlanan sinema çarkı kullanır; kapatıldığında sabit alt çubuk gelir.',
+                  'Dikey mobil video düzenleyicide 3B katlanan sinema çarkı kullanır; varsayılan olarak kapalıdır ve sabit alt çubuk gösterilir.',
                 descEn:
-                  'Uses the 3D folding cinema reel in portrait video editor; turn off for a flat bottom dock.',
+                  'Uses the 3D folding cinema reel in portrait video editor; off by default in favor of the flat bottom dock.',
               },
               {
                 key: 'expArmadilloHideOnFullPreview' as const,
@@ -7791,6 +7794,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Adds a Paint Range mode on the mini timeline bar: drag across the video strip from start to end to place the active effect.',
               },
+              {
+                slot: 10,
+                key: 'expVeUnlimitedPanelTop' as const,
+                Icon: PanelBottom,
+                titleTr: '10 · Alt Panel Sınırsız Üst Çekim',
+                titleEn: '10 · Unlimited Bottom Panel Top Drag',
+                descTr:
+                  'Video düzenleyicide zaman çizelgesi ve alt panellerin varsayılan üst sınırını kaldırarak ekranın en üstüne kadar çekilebilmesini sağlar.',
+                descEn:
+                  'Removes the default upper ceiling on timeline and bottom panels in Video Editor so they can be pulled higher toward the top.',
+              },
+              {
+                slot: 11,
+                key: 'expVeSkipLookDeleteConfirm' as const,
+                Icon: Trash2,
+                titleTr: '11 · Filtre Silmede Onay Sorma',
+                titleEn: '11 · Skip Filter Delete Confirmation',
+                descTr:
+                  'Zaman çizelgesindeki aktif renk/efekt çubuğuna basılı tutup silerken çıkan onay uyarısını kapatarak doğrudan siler.',
+                descEn:
+                  'Skips the confirmation warning when press-and-holding the active color/FX bar in the timeline, deleting it immediately.',
+              },
             ] as const;
 
             const activeOtherCount = otherFeatures.filter((item) => Boolean(prefs[item.key])).length;
@@ -7804,8 +7829,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 subtitle={
                   expOtherUnlocked
                     ? lang === 'tr'
-                      ? 'Stil & FX kademeli deneme özellikleri (1–9)'
-                      : 'Staged Style & FX test features (1–9)'
+                      ? 'Video Düzenleyici kademeli deneme özellikleri (1–11)'
+                      : 'Video Editor staged test features (1–11)'
                     : lang === 'tr'
                       ? 'Şifre korumalı deneme bölümü'
                       : 'PIN-protected test section'

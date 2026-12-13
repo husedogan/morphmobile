@@ -166,7 +166,7 @@ export const FxClipSettingsSheet: React.FC<FxClipSettingsSheetProps> = React.mem
             className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#A855F7]/45 bg-[#A855F7]/16 px-2.5 text-[11.5px] font-bold text-[#D8B4FE] transition-colors hover:bg-[#A855F7]/26 active:scale-95"
           >
             <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{tr('Efekti Değiştir', 'Change FX')}</span>
+            <span>{tr('Değiştir', 'Change')}</span>
           </button>
 
           <button

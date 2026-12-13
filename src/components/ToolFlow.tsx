@@ -1081,7 +1081,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           lang={lang}
           initialTab={initVeTab}
           initialPreset={initVePreset}
-          expArmadilloReel={prefs?.expArmadilloReel !== false}
+          expArmadilloReel={!simpleMode && Boolean(prefs?.expArmadilloReel)}
           expArmadilloHideOnFullPreview={prefs?.expArmadilloHideOnFullPreview !== false}
           expArmadilloHideOnPlay={prefs?.expArmadilloHideOnPlay !== false}
           expVideoMobileGridInHeader={prefs?.expVideoMobileGridInHeader !== false}
@@ -1122,6 +1122,8 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           expFxMiniTimelineBar={!simpleMode && Boolean(prefs?.expFxMiniTimelineBar)}
           expFxDragToTimeline={!simpleMode && Boolean(prefs?.expFxDragToTimeline)}
           expFxRangePainter={!simpleMode && Boolean(prefs?.expFxRangePainter)}
+          expVeUnlimitedPanelTop={!simpleMode && Boolean(prefs?.expVeUnlimitedPanelTop)}
+          expVeSkipLookDeleteConfirm={!simpleMode && Boolean(prefs?.expVeSkipLookDeleteConfirm)}
           expAltLauncher={!simpleMode && Boolean(prefs?.expAltLauncher) && prefs?.expAltLauncherForVideo !== false}
           expAltLauncherStyle={prefs?.expAltLauncherStyle ?? 'cascade_sheet'}
           expAltLauncherLabelsEnabled={prefs?.expAltLauncherLabelsEnabled}

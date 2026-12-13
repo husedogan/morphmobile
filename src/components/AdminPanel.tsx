@@ -344,6 +344,8 @@ function validateImportedPrefsPatch(raw: unknown): Partial<Prefs> | null {
     'expFxMiniTimelineBar',
     'expFxDragToTimeline',
     'expFxRangePainter',
+    'expVeUnlimitedPanelTop',
+    'expVeSkipLookDeleteConfirm',
     'expVideoExtraTimecodes',
     'expWheelCenterHoldCustomize',
     'expTouchTooltips',

@@ -1318,7 +1318,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                   {key: 'dockTabHeight', labelTr: 'Alt Stüdyo Simgeleri', labelEn: 'Bottom Dock Icons'},
                   {key: 'controlBtnSize', labelTr: 'Editör & Pencere Butonları', labelEn: 'Editor & Popup Buttons'},
                   {key: 'colorSwatchSize', labelTr: 'Renk Seçim Noktaları', labelEn: 'Color Swatch Dots'},
-                  {key: 'watermarkGridHeight', labelTr: 'Filigran 9-Nokta Izgarası', labelEn: 'Watermark 9-Point Grid'},
+                  {key: 'watermarkGridHeight', labelTr: 'Filigran Konum Izgarası', labelEn: 'Watermark Position Grid'},
                 ] as const
               ).map(({key, labelTr, labelEn}) => {
                 const b = VE_SIZING_BOUNDS[key];

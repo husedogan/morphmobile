@@ -912,7 +912,7 @@ export interface Prefs {
   expWheelSpinMode?: WheelSpinModePref;
   /** When dual-layer spin runs: 'always' (continuous) or 'press' (only on press/hover) */
   expWheelSpinTrigger?: WheelSpinTriggerPref;
-  /** Defaults to true (Armadillo Reel ON); set false to use flat StudioDock in portrait */
+  /** Defaults to false (flat StudioDock); set true to enable Armadillo folding cinema reel in portrait */
   expArmadilloReel?: boolean;
   /** Defaults to true: auto-hide the rolled Cinema Wheel when preview is dragged to full height */
   expArmadilloHideOnFullPreview?: boolean;
@@ -948,6 +948,10 @@ export interface Prefs {
   expFxDragToTimeline?: boolean;
   /** Experimental (Diğer 9): Touch-and-drag across the mini timeline bar to paint an exact FX time range */
   expFxRangePainter?: boolean;
+  /** Experimental (Diğer 10): Remove default upper ceiling on Video Editor timeline & bottom panels */
+  expVeUnlimitedPanelTop?: boolean;
+  /** Experimental (Diğer 11): Skip confirmation modal when press-and-holding active filter/FX bar to delete */
+  expVeSkipLookDeleteConfirm?: boolean;
   /** Optional extra timecode badges in Video Editor experimental bars & wheel top strip (wheel center timecode always stays ON) */
   expVideoExtraTimecodes?: boolean;
   expWheelCenterHoldCustomize?: boolean;

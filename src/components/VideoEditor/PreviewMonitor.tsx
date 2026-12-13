@@ -175,6 +175,9 @@ interface PreviewMonitorProps {
   isFullscreenPreview: boolean;
   previewHeightVh: number;
   isResizingPreview: boolean;
+  expVeUnlimitedPanelTop?: boolean;
+  inspectorTopLiftVh?: number;
+  isResizingInspector?: boolean;
   showFloorLock?: boolean;
   floorLockUnlocked?: boolean;
   floorLockBumpTick?: number;
@@ -282,6 +285,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   isFullscreenPreview,
   previewHeightVh,
   isResizingPreview,
+  expVeUnlimitedPanelTop = false,
+  inspectorTopLiftVh = 36,
+  isResizingInspector = false,
   showFloorLock = false,
   floorLockUnlocked = false,
   floorLockBumpTick = 0,
@@ -852,12 +858,18 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
       style={
         !isFullscreenPreview && isPortraitMode
           ? isInspectorOpen && !isExpandedWheelMode
-            ? {height: 'clamp(192px, 34dvh, 285px)', minHeight: '192px', maxHeight: '285px'}
-            : {height: `${previewHeightVh}dvh`, minHeight: '170px', maxHeight: '85dvh'}
+            ? expVeUnlimitedPanelTop
+              ? {height: `${inspectorTopLiftVh}dvh`, minHeight: '132px', maxHeight: '290px'}
+              : {height: 'clamp(216px, 36dvh, 290px)', minHeight: '216px', maxHeight: '290px'}
+            : {
+                height: `${previewHeightVh}dvh`,
+                minHeight: expVeUnlimitedPanelTop ? '132px' : '220px',
+                maxHeight: '85dvh',
+              }
           : undefined
       }
       className={`flex flex-col bg-[#08080A] ${
-        isResizingPreview ? '' : 'transition-[height] duration-150'
+        isResizingPreview || isResizingInspector ? '' : 'transition-[height] duration-150'
       } ${
         isFullscreenPreview
           ? 'fixed inset-0 z-50 p-3'

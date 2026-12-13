@@ -6,7 +6,6 @@ import {
   Scissors,
   SlidersHorizontal,
   Sparkles,
-  Trash2,
   Type,
 } from 'lucide-react';
 import type {VideoEditorTab} from '../VideoEditor';
@@ -25,8 +24,8 @@ interface StudioDockProps {
 }
 
 /**
- * Matte Studio Bottom Dock with single-accent active highlight, readable micro-labels,
- * and a contextual quick-action strip whenever a clip/layer is actively selected.
+ * Clean flat Matte Studio Bottom Dock matching ArmadilloReelDock flat layout:
+ * borderless transparent inactive tabs, per-tab accent glow on hover/active, and bottom active indicator.
  */
 export const StudioDock: React.FC<StudioDockProps> = ({
   isTr,
@@ -35,9 +34,6 @@ export const StudioDock: React.FC<StudioDockProps> = ({
   isPortraitMode,
   isCompactLandscape = false,
   hasActiveWatermark = false,
-  selectedContextLabel = null,
-  onQuickSplit,
-  onQuickDelete,
   onSelectTab,
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
@@ -47,54 +43,21 @@ export const StudioDock: React.FC<StudioDockProps> = ({
   const items: {
     id: VideoEditorTab;
     label: string;
-    icon: React.ComponentType<{className?: string}>;
+    accent: string;
+    icon: React.ComponentType<{className?: string; style?: React.CSSProperties}>;
     badge?: boolean;
   }[] = [
-    {id: 'trim', label: tr('Klip', 'Clip'), icon: Scissors},
-    {id: 'audio', label: tr('Ses', 'Audio'), icon: AudioLines},
-    {id: 'transform', label: tr('Kadraj', 'Crop'), icon: Crop},
-    {id: 'text', label: tr('Metin', 'Text'), icon: Type},
-    {id: 'fx', label: tr('Stil & FX', 'Style & FX'), icon: Sparkles, badge: hasActiveWatermark},
-    {id: 'speed', label: tr('Hız', 'Speed'), icon: Gauge},
-    {id: 'export', label: tr('Aktar', 'Export'), icon: SlidersHorizontal},
+    {id: 'trim', label: tr('Klip', 'Clip'), accent: '#FB7185', icon: Scissors},
+    {id: 'audio', label: tr('Ses', 'Audio'), accent: '#34D399', icon: AudioLines},
+    {id: 'transform', label: tr('Kadraj', 'Crop'), accent: '#A78BFA', icon: Crop},
+    {id: 'text', label: tr('Metin', 'Text'), accent: '#38BDF8', icon: Type},
+    {id: 'fx', label: tr('Stil & FX', 'Style & FX'), accent: '#E879F9', icon: Sparkles, badge: hasActiveWatermark},
+    {id: 'speed', label: tr('Hız', 'Speed'), accent: '#FBBF24', icon: Gauge},
+    {id: 'export', label: tr('Aktar', 'Export'), accent: '#F43F5E', icon: SlidersHorizontal},
   ];
-
-  const showContextStrip =
-    Boolean(selectedContextLabel) &&
-    Boolean(onQuickSplit || onQuickDelete) &&
-    !isCompactLandscape &&
-    !isInspectorOpen;
 
   return (
     <div className="shrink-0 bg-[#08080A]">
-      {showContextStrip && (
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-white/[0.07] bg-[#0E0E11] px-2 py-1">
-          <span className="max-w-[120px] shrink-0 truncate rounded-md border border-white/[0.08] bg-[#16161B] px-2 py-1.5 text-[10.5px] font-bold text-white/85">
-            {selectedContextLabel}
-          </span>
-          {onQuickSplit && (
-            <button
-              type="button"
-              onClick={onQuickSplit}
-              className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-[#141418] px-2.5 text-[11px] font-semibold text-white/85 transition-colors hover:border-[var(--accent)]/50 hover:text-white active:scale-95"
-            >
-              <Scissors className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>{tr('Böl', 'Split')}</span>
-            </button>
-          )}
-          {onQuickDelete && (
-            <button
-              type="button"
-              onClick={onQuickDelete}
-              className="ml-auto flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-rose-500/25 bg-rose-500/10 px-2.5 text-[11px] font-semibold text-rose-300 transition-colors hover:bg-rose-500/20 active:scale-95"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>{tr('Sil', 'Delete')}</span>
-            </button>
-          )}
-        </div>
-      )}
-
       <nav
         className={`flex w-full items-stretch gap-0.5 bg-[#08080A] px-1 ${
           isPortraitMode ? 'pt-0.5 pb-[max(2px,var(--morph-safe-bottom))]' : 'py-0.5'
@@ -110,17 +73,24 @@ export const StudioDock: React.FC<StudioDockProps> = ({
               title={tab.label}
               aria-label={tab.label}
               onClick={() => onSelectTab(tab.id)}
-              className={`group relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border px-0.5 transition-colors sm:px-1 ${
+              style={{
+                borderRadius: '11px',
+                borderColor: isHighlighted ? `${tab.accent}66` : 'transparent',
+                backgroundColor: isHighlighted ? `${tab.accent}24` : 'transparent',
+                color: isHighlighted ? tab.accent : undefined,
+              }}
+              className={`group relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 border px-0.5 transition-colors sm:px-1 ${
                 isCompactLandscape
                   ? 'min-h-[36px] py-1'
                   : 'min-h-[var(--ve-dock-h,46px)] py-1.5'
               } ${
                 isHighlighted
-                  ? 'border-[var(--accent)]/45 bg-[var(--accent)]/14 text-[var(--accent)]'
-                  : 'border-white/[0.08] bg-white/[0.02] text-white/70 hover:border-white/[0.16] hover:bg-white/[0.05] hover:text-white/95'
+                  ? ''
+                  : 'text-white/75 hover:bg-white/[0.04] hover:text-white'
               }`}
             >
               <Icon
+                style={isHighlighted ? {color: tab.accent} : undefined}
                 className={`shrink-0 transition-transform group-active:scale-90 ${
                   isCompactLandscape
                     ? 'h-3.5 w-3.5'
@@ -134,6 +104,12 @@ export const StudioDock: React.FC<StudioDockProps> = ({
                 >
                   {tab.label}
                 </span>
+              )}
+              {isHighlighted && !isCompactLandscape && (
+                <span
+                  style={{backgroundColor: tab.accent}}
+                  className="absolute bottom-0.5 h-[2px] w-4 rounded-full"
+                />
               )}
               {tab.badge && !isHighlighted && (
                 <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#34D399]" />

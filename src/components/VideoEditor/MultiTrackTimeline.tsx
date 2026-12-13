@@ -329,6 +329,8 @@ interface MultiTrackTimelineProps {
   onRemoveEmptyTrackRow?: (kind: 'audio' | 'text' | 'pip', rowIdx?: number) => void;
   onToggleSelectedLayerRow: () => void;
   onOpenFxOrColor: (tab: 'color' | 'fx') => void;
+  skipLookDeleteConfirm?: boolean;
+  onClearActiveLookOrFx?: () => void;
   onStartTimelineDrag: (
     e: React.PointerEvent,
     mode: TimelineDragMode,
@@ -422,6 +424,8 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
   onRemoveEmptyTrackRow,
   onToggleSelectedLayerRow,
   onOpenFxOrColor,
+  skipLookDeleteConfirm = false,
+  onClearActiveLookOrFx,
   onStartTimelineDrag,
   onTouchStart,
   onTouchMove,
@@ -822,6 +826,93 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
   );
   const [, setFilmstripRevision] = useState<number>(0);
   const [scrubPopupPos, setScrubPopupPos] = useState<{x: number; y: number} | null>(null);
+  const [lookHoldProgress, setLookHoldProgress] = useState<number>(0);
+  const [showLookDeleteConfirm, setShowLookDeleteConfirm] = useState<boolean>(false);
+  const lookHoldRafRef = useRef<number | null>(null);
+  const lookHoldSuppressedClickRef = useRef<boolean>(false);
+  const lookHoldStartRef = useRef<{
+    x: number;
+    y: number;
+    startedAt: number;
+    pointerId: number;
+  } | null>(null);
+
+  const cancelLookHold = (suppressIfHeld = false) => {
+    if (lookHoldRafRef.current !== null) {
+      window.cancelAnimationFrame(lookHoldRafRef.current);
+      lookHoldRafRef.current = null;
+    }
+    if (
+      suppressIfHeld &&
+      lookHoldStartRef.current &&
+      performance.now() - lookHoldStartRef.current.startedAt > 240
+    ) {
+      lookHoldSuppressedClickRef.current = true;
+    }
+    lookHoldStartRef.current = null;
+    setLookHoldProgress(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (lookHoldRafRef.current !== null) {
+        window.cancelAnimationFrame(lookHoldRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleLookBarPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!onClearActiveLookOrFx) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    cancelLookHold(false);
+    lookHoldSuppressedClickRef.current = false;
+    const startedAt = performance.now();
+    lookHoldStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      startedAt,
+      pointerId: e.pointerId,
+    };
+    const HOLD_DELETE_MS = 1050;
+    const GRACE_MS = 120;
+    const tick = () => {
+      const st = lookHoldStartRef.current;
+      if (!st) return;
+      const elapsed = performance.now() - st.startedAt;
+      if (elapsed >= HOLD_DELETE_MS) {
+        lookHoldRafRef.current = null;
+        lookHoldStartRef.current = null;
+        lookHoldSuppressedClickRef.current = true;
+        setLookHoldProgress(0);
+        try {
+          if (document.documentElement.dataset.haptics !== 'off') {
+            navigator.vibrate?.(16);
+          }
+        } catch {
+          // Ignore vibrate restrictions
+        }
+        if (skipLookDeleteConfirm) {
+          onClearActiveLookOrFx();
+        } else {
+          setShowLookDeleteConfirm(true);
+        }
+        return;
+      }
+      const pct = elapsed <= GRACE_MS ? 0 : Math.min(1, (elapsed - GRACE_MS) / (HOLD_DELETE_MS - GRACE_MS));
+      setLookHoldProgress(pct);
+      lookHoldRafRef.current = window.requestAnimationFrame(tick);
+    };
+    lookHoldRafRef.current = window.requestAnimationFrame(tick);
+  };
+
+  const handleLookBarPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const st = lookHoldStartRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    if (Math.hypot(e.clientX - st.x, e.clientY - st.y) > 10) {
+      cancelLookHold(false);
+    }
+  };
+
   const scrollPanGuardRef = useRef({
     downX: 0,
     downY: 0,
@@ -3536,8 +3627,8 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                               <span className="h-3 w-[1.5px] rounded-full bg-[#09090B]/85" />
                             </div>
 
-                            <div className="pointer-events-none flex h-full w-full min-w-0 items-center px-3">
-                              <div className="sticky left-1.5 inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-[#120820]/85 px-2 py-0.5 text-[10px] font-bold text-[#F3E8FF] shadow-[0_1px_4px_rgba(0,0,0,0.45)] ring-1 ring-[#C084FC]/35">
+                            <div className="pointer-events-none flex h-full w-full min-w-0 items-center px-3.5">
+                              <div className="sticky left-2 inline-flex max-w-full min-w-0 items-center gap-1 text-[10px] font-bold text-[#F3E8FF] drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
                                 <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#E9D5FF]" />
                                 <span className="truncate">{displayFxName}</span>
                                 <span className="shrink-0 text-[#D8B4FE]/70">·</span>
@@ -4744,26 +4835,56 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
           })()}
           </div>
 
-          {/* OPTIONAL ACTIVE FX / COLOR INDICATOR BAR */}
+          {/* OPTIONAL ACTIVE FX / COLOR INDICATOR BAR (Tap to edit · Press & hold to delete) */}
           {hasActiveLookOrFx && (
             <button
               type="button"
-              onClick={() =>
+              onPointerDown={handleLookBarPointerDown}
+              onPointerMove={handleLookBarPointerMove}
+              onPointerUp={() => cancelLookHold(true)}
+              onPointerCancel={() => cancelLookHold(false)}
+              onPointerLeave={() => cancelLookHold(false)}
+              onContextMenu={(e) => e.preventDefault()}
+              onClick={() => {
+                if (lookHoldSuppressedClickRef.current) {
+                  lookHoldSuppressedClickRef.current = false;
+                  return;
+                }
                 onOpenFxOrColor(
                   project.colorFilter !== 'orig' ||
                     (hasCustomColorGrade && (!project.vfx.visualFx || project.vfx.visualFx === 'none'))
                     ? 'color'
                     : 'fx'
-                )
-              }
-              title={tr('Efekt ve rengi düzenle', 'Edit FX & color')}
-              className="flex h-6 w-full items-center justify-between rounded-md bg-[#2DD4BF]/12 px-2.5 text-[9.5px] font-bold text-[#5EEAD4] ring-1 ring-[#2DD4BF]/25 hover:bg-[#2DD4BF]/18"
+                );
+              }}
+              title={tr(
+                'Düzenlemek için dokun · Silmek için basılı tut',
+                'Tap to edit · Press & hold to delete'
+              )}
+              className={`relative flex h-6 w-full select-none items-center justify-between overflow-hidden rounded-md px-2.5 text-[9.5px] font-bold transition-colors ${
+                lookHoldProgress > 0
+                  ? 'bg-rose-500/15 text-rose-200 ring-1 ring-rose-400/70'
+                  : 'bg-[#2DD4BF]/12 text-[#5EEAD4] ring-1 ring-[#2DD4BF]/25 hover:bg-[#2DD4BF]/18'
+              }`}
             >
-              <span className="flex items-center gap-1.5 truncate">
+              {lookHoldProgress > 0 && (
+                <span
+                  aria-hidden="true"
+                  style={{width: `${Math.round(lookHoldProgress * 100)}%`}}
+                  className="pointer-events-none absolute inset-y-0 left-0 bg-rose-500/35"
+                />
+              )}
+              <span className="sticky left-0 z-10 flex min-w-0 items-center gap-1.5 truncate">
                 <Sparkles className="h-3 w-3 shrink-0" />
                 <span className="truncate">{activeFxLabel}</span>
               </span>
-              <ChevronRight className="h-3 w-3 shrink-0 opacity-75" />
+              {lookHoldProgress > 0 ? (
+                <span className="sticky right-0 z-10 shrink-0 text-[9px] font-extrabold text-rose-200">
+                  {tr('Siliniyor…', 'Deleting…')}
+                </span>
+              ) : (
+                <ChevronRight className="sticky right-0 z-10 h-3 w-3 shrink-0 opacity-75" />
+              )}
             </button>
           )}
 
@@ -4874,6 +4995,59 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
           )}
         </div>
       </div>
+
+      {/* Confirmation dialog when holding to delete active Color / FX bar */}
+      {showLookDeleteConfirm &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={() => setShowLookDeleteConfirm(false)}
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[320px] rounded-2xl border border-white/[0.12] bg-[#131318] p-4 text-white shadow-[0_20px_50px_rgba(0,0,0,0.85)]"
+            >
+              <div className="flex items-start gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/15 text-rose-400">
+                  <Trash2 className="h-4.5 w-4.5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="break-normal text-sm font-bold text-white">
+                    {tr('Filtre / Efekt Silinsin mi?', 'Delete Filter / FX?')}
+                  </h3>
+                  <p className="mt-1 break-normal text-xs leading-relaxed text-white/70">
+                    {tr(
+                      `"${activeFxLabel}" katmanı kaldırılacak. İstersen Geri Al ile tekrar getirebilirsin.`,
+                      `"${activeFxLabel}" layer will be removed. You can restore it anytime with Undo.`
+                    )}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLookDeleteConfirm(false)}
+                  className="flex min-h-[44px] items-center justify-center rounded-xl border border-white/15 bg-white/[0.04] px-3 text-xs font-bold text-white/85 transition-colors hover:bg-white/[0.09] active:scale-[0.98]"
+                >
+                  {tr('Vazgeç', 'Cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowLookDeleteConfirm(false);
+                    onClearActiveLookOrFx?.();
+                  }}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-rose-400/50 bg-rose-500/20 px-3 text-xs font-bold text-rose-200 transition-colors hover:bg-rose-500/30 hover:text-white active:scale-[0.98]"
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>{tr('Sil', 'Delete')}</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </section>
   );
 };
