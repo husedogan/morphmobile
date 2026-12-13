@@ -6,7 +6,7 @@
 
 [English](README.md) · **Türkçe**
 
-[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.75--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Sürüm](https://img.shields.io/badge/Morph-1.3.77--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,11 +46,10 @@
 - **Basit Mod & Hızlı Çark:** Sade 2 sekmeli görünüm için **Ayarlar → Görünüm → Basit Mod**; gelişmiş kullanımda 12 dış şekil, 12 iç tasarım, 6 açılır çark stili ve 2. sayfaya atmayan Çift Katmanlı Yelpaze başlatıcı.
 - **Sade İlerleme & Açılır Teknik Ayrıntılar:** Hız, veri boyutu, geçen süre ve kalan süreyi tek düzenli özet kartında gösterir; yönetici panelinden açılan teknik bilgiler (motor, aşama kodu, HTTP durumu, işlem kayıtları) isteğe bağlı açılır bölümde yer alır.
 
-## `v1.3.75` (Beta) Yenilikleri
+## `v1.3.77` (Beta) Yenilikleri
 
-- **Genişletilmiş Klip Animasyonları (+12 Yeni Model, Toplam 41):** 60fps canlı önizleme ve FFmpeg dışa aktarım uyumuyla **İç** (`pop_in`, `bounce_in`, `roll_in`, `swing_in` — 16), **Dış** (`shake_out`, `glitch_out`, `pop_out`, `bounce_out`, `roll_out`, `swing_out` — 16) ve **Karma** (`wave`, `squash` — 9) animasyonları eklendi.
-- **+8 Yeni Video Efekti (Toplam 25):** Canlı önizleme ve FFmpeg dışa aktarımda birebir çalışan **Siyah Beyaz**, **Sepya**, **Negatif**, **Sıcak Parıltı**, **Serin Nane**, **Gün Batımı**, **Pırıltı** ve **Pikselleştirme** efektleri eklendi.
-- **Hız Rampası, Anahtar Kare, Sessizlik Kesme & Önizleme/Dışa Aktarım Uyum Düzeltmeleri:** 3 parçalı hız rampası zaman modeli önizleme, bölme/kırpma, PiP, otomatik altyazı ve 3 segmentli dışa aktarım sesinde birleştirildi; kübik anahtar kare yumuşatma, bölme/sol-kırpma rebase, zoom çift sayım düzeltmesi, sessizlik kesmede PiP/metin/ses kaydırma, daktilo PNG metin dışa aktarımı, limiter DSP, birebir maske geometrisi, PiP görsel geçişleri ve otomatik kayıt yarış koruması eklendi.
+- **+19 Yeni Klip Animasyonu (İç 22 / Dış 23 / Karma 15):** 60fps canlı önizleme ve FFmpeg dışa aktarım uyumuyla **İç** (`elastic_in`, `tada_in`, `rubber_in`, `drop_in`, `rise_in`, `twist_in`), **Dış** (`elastic_out`, `tada_out`, `rubber_out`, `fall_out`, `fly_out`, `shrink_out`, `drop_out`) ve **Karma** (`tada`, `rubber_band`, `jelly`, `teeter`, `float`, `rotate_loop`) animasyonları eklendi.
+- **+6 Yeni Video Efekti (Toplam 31 + `none`):** Canlı önizleme katmanları (`morph-fx-anim-rain`, `morph-fx-anim-snow`, `morph-fx-anim-fire`) ve birebir FFmpeg dışa aktarım filtreleriyle **Yağmur**, **Kar**, **Ateş Parıltısı**, **Bokeh Işıkları**, **Vinyet** ve **Keskinleştir** efektleri eklendi.
 
 ## Geliştirme Komutları
 

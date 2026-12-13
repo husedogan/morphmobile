@@ -1198,6 +1198,66 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             />
           )}
 
+          {!isInGap && activeVisualFx === 'rain' && (
+            <div
+              style={{
+                opacity: 0.25 + fxStrength * 0.45,
+                backgroundImage:
+                  'repeating-linear-gradient(105deg, transparent 0px, transparent 7px, rgba(186,230,253,0.35) 7px, rgba(186,230,253,0.35) 8px, transparent 8px, transparent 15px)',
+                backgroundSize: '90px 90px',
+              }}
+              className="morph-fx-anim-rain pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'snow' && (
+            <div
+              style={{
+                opacity: 0.35 + fxStrength * 0.5,
+                backgroundImage:
+                  'radial-gradient(rgba(255,255,255,0.95) 1.6px, transparent 1.7px), radial-gradient(rgba(255,255,255,0.75) 2.6px, transparent 2.7px)',
+                backgroundSize: '46px 46px, 72px 72px',
+              }}
+              className="morph-fx-anim-snow pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'fire_glow' && (
+            <div
+              style={{
+                opacity: 0.3 + fxStrength * 0.45,
+                background:
+                  'radial-gradient(ellipse 90% 55% at 50% 108%, rgba(249,115,22,0.75) 0%, rgba(234,88,12,0.38) 45%, transparent 75%)',
+              }}
+              className="morph-fx-anim-fire pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'bokeh' && (
+            <div
+              style={{
+                opacity: 0.3 + fxStrength * 0.45,
+                backgroundImage:
+                  'radial-gradient(rgba(253,230,138,0.5) 0 6px, transparent 7px), radial-gradient(rgba(255,255,255,0.35) 0 10px, transparent 11px), radial-gradient(rgba(125,211,252,0.35) 0 4px, transparent 5px)',
+                backgroundSize: '130px 130px, 210px 210px, 84px 84px',
+                backgroundPosition: '12px 20px, 60px 90px, 30px 60px',
+                filter: 'blur(2px)',
+              }}
+              className="pointer-events-none absolute inset-0 z-12 mix-blend-screen"
+            />
+          )}
+
+          {!isInGap && activeVisualFx === 'vignette' && (
+            <div
+              style={{
+                opacity: 0.35 + fxStrength * 0.6,
+                background:
+                  'radial-gradient(circle at center, transparent 52%, rgba(0,0,0,0.88) 100%)',
+              }}
+              className="pointer-events-none absolute inset-0 z-12"
+            />
+          )}
+
           {!isInGap && activeVisualFx === 'gothic_dark' && (
             <div
               style={{

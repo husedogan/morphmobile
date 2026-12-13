@@ -6,7 +6,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.3.75--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.3.77--beta-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 
@@ -46,11 +46,10 @@
 - **Simple Mode & Quick Wheel:** Toggle **Settings → Appearance → Simple Mode** for a minimal 2-tab workspace, or customize the radial Quick Wheel (12 outer shapes, 12 inner icons, 6 pop-up styles, and pagination-free Dual-Arc Fan launcher).
 - **Clean Progress & Collapsible Technical Telemetry:** Unified metrics summary (Speed, Data Size, Elapsed, Remaining) with a clean stage stepper; admin-unlocked Technical Details (engine, stage code, HTTP status, logs) live inside an optional collapsible drawer.
 
-## What's New in `v1.3.75` (Beta)
+## What's New in `v1.3.77` (Beta)
 
-- **Expanded Clip Animations (+12 New Presets, 41 Total):** Added `pop_in`, `bounce_in`, `roll_in`, `swing_in` (In — 16 total), `shake_out`, `glitch_out`, `pop_out`, `bounce_out`, `roll_out`, `swing_out` (Out — 16 total), and `wave`, `squash` (Combo — 9 total) with full 60fps preview and FFmpeg export parity.
-- **+8 New Video Effects (25 Total):** Added `bw`, `sepia`, `invert`, `warm_glow`, `cool_mint`, `sunset`, `sparkle`, and `pixelate` across live preview and FFmpeg export.
-- **Speed Ramp, Keyframe, Silence Cut & Preview/Export Parity Fixes:** Unified 3-part speed-ramp time mapping across preview, split/trim, PiP, captions, and segmented export audio; added cubic keyframe easing, split/left-trim keyframe rebasing, zoom double-count fix, silence-cut overlay shifting, typewriter stepped PNG export, limiter DSP toggle, exact mask geometry sync, PiP visual fades, and autosave race protection.
+- **+19 New Clip Animations (In 22 / Out 23 / Combo 15):** Added `elastic_in`, `tada_in`, `rubber_in`, `drop_in`, `rise_in`, `twist_in` (In), `elastic_out`, `tada_out`, `rubber_out`, `fall_out`, `fly_out`, `shrink_out`, `drop_out` (Out), and `tada`, `rubber_band`, `jelly`, `teeter`, `float`, `rotate_loop` (Combo) with full 60fps preview and FFmpeg export parity.
+- **+6 New Video Effects (31 Total + `none`):** Added **Rain**, **Snow**, **Fire Glow**, **Bokeh**, **Vignette**, and **Sharpen** with animated live preview overlays (`morph-fx-anim-rain`, `morph-fx-anim-snow`, `morph-fx-anim-fire`) and matching FFmpeg export filter chains (main + PiP full-frame).
 
 ## Development Commands
 

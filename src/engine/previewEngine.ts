@@ -285,6 +285,60 @@ export const VISUAL_FX_PRESETS: VisualFxPresetMeta[] = [
     category: 'glitch',
     previewFilter: 'contrast(1.05)',
   },
+  {
+    id: 'rain',
+    labelTr: 'Yağmur',
+    labelEn: 'Rain',
+    tag: 'RAIN',
+    accent: '#60A5FA',
+    category: 'trend',
+    previewFilter: 'brightness(0.94) saturate(0.82) contrast(1.06)',
+  },
+  {
+    id: 'snow',
+    labelTr: 'Kar',
+    labelEn: 'Snow',
+    tag: 'SNOW',
+    accent: '#E0F2FE',
+    category: 'trend',
+    previewFilter: 'brightness(1.12) saturate(0.9) contrast(1.04)',
+  },
+  {
+    id: 'fire_glow',
+    labelTr: 'Ateş Parıltısı',
+    labelEn: 'Fire Glow',
+    tag: 'FIRE',
+    accent: '#F97316',
+    category: 'light',
+    previewFilter: 'saturate(1.5) sepia(0.3) hue-rotate(-10deg) brightness(1.05) contrast(1.12)',
+  },
+  {
+    id: 'bokeh',
+    labelTr: 'Bokeh Işıkları',
+    labelEn: 'Bokeh',
+    tag: 'BOKEH',
+    accent: '#FACC15',
+    category: 'light',
+    previewFilter: 'brightness(1.1) contrast(1.1) saturate(1.15)',
+  },
+  {
+    id: 'vignette',
+    labelTr: 'Vinyet',
+    labelEn: 'Vignette',
+    tag: 'VIG',
+    accent: '#94A3B8',
+    category: 'cinema',
+    previewFilter: 'contrast(1.06)',
+  },
+  {
+    id: 'sharpen',
+    labelTr: 'Keskinleştir',
+    labelEn: 'Sharpen',
+    tag: 'SHARP',
+    accent: '#38BDF8',
+    category: 'trend',
+    previewFilter: 'contrast(1.08)',
+  },
 ];
 
 export interface ClipAnimPresetMeta<T extends string> {
@@ -313,6 +367,12 @@ export const CLIP_ANIM_IN_PRESETS: ClipAnimPresetMeta<ClipAnimInPreset>[] = [
   {id: 'bounce_in', labelTr: 'Sekerek Giriş', labelEn: 'Bounce In', tag: 'BOUNCE', accent: '#34D399'},
   {id: 'roll_in', labelTr: 'Yuvarlanarak Gir', labelEn: 'Roll In', tag: 'ROLL', accent: '#38BDF8'},
   {id: 'swing_in', labelTr: 'Sallanarak Gir', labelEn: 'Swing In', tag: 'SWING', accent: '#A78BFA'},
+  {id: 'elastic_in', labelTr: 'Esnek Giriş', labelEn: 'Elastic In', tag: 'ELASTIC', accent: '#F472B6'},
+  {id: 'tada_in', labelTr: 'Tada Giriş', labelEn: 'Tada In', tag: 'TADA', accent: '#FACC15'},
+  {id: 'rubber_in', labelTr: 'Lastik Giriş', labelEn: 'Rubber In', tag: 'RUBBER', accent: '#FB923C'},
+  {id: 'drop_in', labelTr: 'Düşerek Gir', labelEn: 'Drop In', tag: 'DROP', accent: '#34D399'},
+  {id: 'rise_in', labelTr: 'Yükselerek Gir', labelEn: 'Rise In', tag: 'RISE', accent: '#2DD4BF'},
+  {id: 'twist_in', labelTr: 'Bükülerek Gir', labelEn: 'Twist In', tag: 'TWIST', accent: '#A78BFA'},
 ];
 
 export const CLIP_ANIM_OUT_PRESETS: ClipAnimPresetMeta<ClipAnimOutPreset>[] = [
@@ -333,6 +393,13 @@ export const CLIP_ANIM_OUT_PRESETS: ClipAnimPresetMeta<ClipAnimOutPreset>[] = [
   {id: 'bounce_out', labelTr: 'Sekerek Çıkış', labelEn: 'Bounce Out', tag: 'BOUNCE', accent: '#34D399'},
   {id: 'roll_out', labelTr: 'Yuvarlanarak Çık', labelEn: 'Roll Out', tag: 'ROLL', accent: '#38BDF8'},
   {id: 'swing_out', labelTr: 'Sallanarak Çık', labelEn: 'Swing Out', tag: 'SWING', accent: '#A78BFA'},
+  {id: 'elastic_out', labelTr: 'Esnek Çıkış', labelEn: 'Elastic Out', tag: 'ELASTIC', accent: '#F472B6'},
+  {id: 'tada_out', labelTr: 'Tada Çıkış', labelEn: 'Tada Out', tag: 'TADA', accent: '#FACC15'},
+  {id: 'rubber_out', labelTr: 'Lastik Çıkış', labelEn: 'Rubber Out', tag: 'RUBBER', accent: '#FB923C'},
+  {id: 'fall_out', labelTr: 'Düşerek Çık', labelEn: 'Fall Out', tag: 'FALL', accent: '#FB7185'},
+  {id: 'fly_out', labelTr: 'Uçarak Çık', labelEn: 'Fly Out', tag: 'FLY', accent: '#38BDF8'},
+  {id: 'shrink_out', labelTr: 'Küçülerek Çık', labelEn: 'Shrink Out', tag: 'SHRINK', accent: '#94A3B8'},
+  {id: 'drop_out', labelTr: 'Aşağı Düş', labelEn: 'Drop Out', tag: 'DROP', accent: '#34D399'},
 ];
 
 export const CLIP_ANIM_COMBO_PRESETS: ClipAnimPresetMeta<ClipAnimComboPreset>[] = [
@@ -346,6 +413,12 @@ export const CLIP_ANIM_COMBO_PRESETS: ClipAnimPresetMeta<ClipAnimComboPreset>[] 
   {id: 'cinematic_drift', labelTr: 'Sinematik Akış', labelEn: 'Cinema Drift', tag: 'DRIFT', accent: '#93C5FD'},
   {id: 'wave', labelTr: 'Dalga', labelEn: 'Wave', tag: 'WAVE', accent: '#2DD4BF'},
   {id: 'squash', labelTr: 'Ezilme', labelEn: 'Squash', tag: 'SQUASH', accent: '#EAB308'},
+  {id: 'tada', labelTr: 'Tada', labelEn: 'Tada', tag: 'TADA', accent: '#FACC15'},
+  {id: 'rubber_band', labelTr: 'Lastik Bant', labelEn: 'Rubber Band', tag: 'RUBBER', accent: '#FB923C'},
+  {id: 'jelly', labelTr: 'Jöle', labelEn: 'Jelly', tag: 'JELLY', accent: '#F472B6'},
+  {id: 'teeter', labelTr: 'Tahterevalli', labelEn: 'Teeter', tag: 'TEETER', accent: '#2DD4BF'},
+  {id: 'float', labelTr: 'Süzülme', labelEn: 'Float', tag: 'FLOAT', accent: '#93C5FD'},
+  {id: 'rotate_loop', labelTr: 'Dönüş Döngüsü', labelEn: 'Rotate Loop', tag: 'SPIN', accent: '#A78BFA'},
 ];
 
 export function buildVisualFxCssFilter(
@@ -407,6 +480,18 @@ export function buildVisualFxCssFilter(
       // CSS cannot downscale-sample the live <video>; export does real
       // neighbor pixelation. Preview keeps a slight contrast lift only.
       return `contrast(${(1 + 0.05 * k).toFixed(2)})`;
+    case 'rain':
+      return `brightness(${(1 - 0.06 * k).toFixed(2)}) saturate(${(1 - 0.18 * k).toFixed(2)}) contrast(${(1 + 0.06 * k).toFixed(2)})`;
+    case 'snow':
+      return `brightness(${(1 + 0.12 * k).toFixed(2)}) saturate(${(1 - 0.1 * k).toFixed(2)}) contrast(${(1 + 0.04 * k).toFixed(2)})`;
+    case 'fire_glow':
+      return `saturate(${(1 + 0.5 * k).toFixed(2)}) sepia(${(0.3 * k).toFixed(2)}) hue-rotate(${(-10 * k).toFixed(1)}deg) brightness(${(1 + 0.05 * k).toFixed(2)}) contrast(${(1 + 0.12 * k).toFixed(2)})`;
+    case 'bokeh':
+      return `brightness(${(1 + 0.1 * k).toFixed(2)}) contrast(${(1 + 0.1 * k).toFixed(2)}) saturate(${(1 + 0.15 * k).toFixed(2)})`;
+    case 'vignette':
+      return `contrast(${(1 + 0.06 * k).toFixed(2)})`;
+    case 'sharpen':
+      return `contrast(${(1 + 0.08 * k).toFixed(2)})`;
     default:
       return '';
   }
@@ -641,6 +726,49 @@ export function evaluateClipAnimation(
           extraRotateDeg += Math.sin(p * Math.PI * 4) * 12 * decay - decay * 8;
           break;
         }
+        case 'elastic_in': {
+          const decay = 1 - p;
+          opacityMultiplier *= 0.3 + 0.7 * easeOut;
+          extraScale *= Math.max(0.25, 0.5 + 0.5 * easeOut + Math.sin(p * Math.PI * 3) * decay * 0.22);
+          extraBlurPx += decay * 3;
+          break;
+        }
+        case 'tada_in': {
+          const decay = 1 - p;
+          opacityMultiplier *= 0.4 + 0.6 * easeOut;
+          extraScale *= 0.72 + 0.28 * easeOut;
+          extraRotateDeg += Math.sin(p * Math.PI * 4) * decay * 9;
+          break;
+        }
+        case 'rubber_in': {
+          const decay = 1 - p;
+          const press = Math.sin(p * Math.PI * 3);
+          opacityMultiplier *= 0.4 + 0.6 * easeOut;
+          extraScale *= Math.max(0.35, 0.65 + 0.35 * easeOut + press * decay * 0.15);
+          extraTranslateYPct -= press * decay * 4;
+          break;
+        }
+        case 'drop_in': {
+          const decay = 1 - p;
+          opacityMultiplier *= 0.3 + 0.7 * easeOut;
+          extraScale *= 0.85 + 0.15 * easeOut;
+          extraTranslateYPct -= Math.pow(decay, 1.5) * 42 + Math.abs(Math.sin(p * Math.PI * 3)) * decay * 5;
+          break;
+        }
+        case 'rise_in': {
+          const decay = 1 - p;
+          opacityMultiplier *= 0.35 + 0.65 * easeOut;
+          extraScale *= 0.9 + 0.1 * easeOut;
+          extraTranslateYPct += decay * decay * 38;
+          extraBlurPx += decay * 6;
+          break;
+        }
+        case 'twist_in': {
+          opacityMultiplier *= 0.3 + 0.7 * easeOut;
+          extraScale *= Math.max(0.3, 0.55 + 0.45 * backOut);
+          extraRotateDeg += (1 - easeOut) * 160;
+          break;
+        }
       }
     }
   }
@@ -741,6 +869,52 @@ export function evaluateClipAnimation(
           opacityMultiplier *= Math.max(0.08, 1 - easeIn * 0.85);
           break;
         }
+        case 'elastic_out': {
+          extraScale *= Math.max(0.5, 1 - 0.5 * easeIn + Math.sin(p * Math.PI * 3) * p * 0.15);
+          extraBlurPx += easeIn * 4;
+          opacityMultiplier *= Math.max(0.04, 1 - easeIn * 0.96);
+          break;
+        }
+        case 'tada_out': {
+          extraRotateDeg += Math.sin(p * Math.PI * 4) * p * 9;
+          extraScale *= Math.max(0.6, 1 - 0.25 * easeIn);
+          opacityMultiplier *= Math.max(0.05, 1 - easeIn * 0.9);
+          break;
+        }
+        case 'rubber_out': {
+          const press = Math.sin(p * Math.PI * 3);
+          extraScale *= Math.max(0.5, 1 + press * p * 0.12 - 0.4 * easeIn);
+          extraTranslateYPct -= press * p * 3;
+          opacityMultiplier *= Math.max(0.04, 1 - easeIn * 0.96);
+          break;
+        }
+        case 'fall_out': {
+          extraTranslateYPct += easeIn * 65;
+          extraTranslateXPct += easeIn * 28;
+          extraRotateDeg += easeIn * 24;
+          extraScale *= Math.max(0.55, 1 - 0.4 * easeIn);
+          opacityMultiplier *= Math.max(0.04, 1 - easeIn);
+          break;
+        }
+        case 'fly_out': {
+          extraTranslateXPct += easeIn * 130;
+          extraBlurPx += easeIn * 10;
+          extraScale *= 1 + 0.05 * p;
+          opacityMultiplier *= Math.max(0.05, 1 - easeIn * 0.9);
+          break;
+        }
+        case 'shrink_out': {
+          extraScale *= Math.max(0.25, 1 - 0.72 * easeIn);
+          extraBlurPx += easeIn * 6;
+          opacityMultiplier *= Math.max(0.03, 1 - easeIn);
+          break;
+        }
+        case 'drop_out': {
+          extraTranslateYPct += easeIn * 85;
+          extraScale *= Math.max(0.7, 1 - 0.25 * easeIn);
+          opacityMultiplier *= Math.max(0.04, 1 - easeIn);
+          break;
+        }
       }
     }
   }
@@ -806,6 +980,39 @@ export function evaluateClipAnimation(
         const press = Math.sin(tLocal * Math.PI * 3.2);
         extraScale *= 1 + press * 0.09 * k;
         extraTranslateYPct -= press * 2.2 * k;
+        break;
+      }
+      case 'tada': {
+        extraRotateDeg += Math.sin(tLocal * Math.PI * 2.8) * 6 * k;
+        extraScale *= 1.04 + Math.abs(Math.sin(tLocal * Math.PI * 2.8)) * 0.06 * k;
+        break;
+      }
+      case 'rubber_band': {
+        const press = Math.sin(tLocal * Math.PI * 3.0);
+        extraScale *= 1 + press * 0.1 * k;
+        extraTranslateYPct -= press * 2 * k;
+        break;
+      }
+      case 'jelly': {
+        extraScale *= 1 + Math.sin(tLocal * Math.PI * 3.4) * 0.07 * k;
+        extraTranslateXPct += Math.sin(tLocal * Math.PI * 2.2) * 2 * k;
+        extraTranslateYPct += Math.cos(tLocal * Math.PI * 2.2) * 1.5 * k;
+        break;
+      }
+      case 'teeter': {
+        extraRotateDeg += Math.sin(tLocal * Math.PI * 2.4) * 8 * k;
+        extraScale *= 1.04 + 0.02 * k;
+        break;
+      }
+      case 'float': {
+        extraTranslateYPct += Math.sin(tLocal * Math.PI * 1.4) * 5 * k;
+        extraTranslateXPct += Math.cos(tLocal * Math.PI * 1.1) * 2 * k;
+        extraScale *= 1.03 + 0.01 * k;
+        break;
+      }
+      case 'rotate_loop': {
+        extraRotateDeg += tLocal * 60 * k;
+        extraScale *= 1.15;
         break;
       }
     }

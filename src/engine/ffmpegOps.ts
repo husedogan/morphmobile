@@ -1470,6 +1470,24 @@ async function runLocalFfmpegToolInternal(
               );
               break;
             }
+            case 'vignette':
+              f.push(
+                `eq=contrast=${(1 + 0.06 * k).toFixed(2)}`,
+                `vignette=PI/${(3.4 - 1.4 * k).toFixed(2)}`
+              );
+              break;
+            case 'sharpen':
+              f.push(
+                `unsharp=5:5:${(0.5 + 1.6 * k).toFixed(2)}:5:5:0.0`,
+                `eq=contrast=${(1 + 0.08 * k).toFixed(2)}`
+              );
+              break;
+            case 'fire_glow':
+              f.push(
+                `eq=brightness='(${(0.04 * k).toFixed(3)}+${(0.05 * k).toFixed(3)}*sin(t*9))':eval=frame,contrast=${(1 + 0.12 * k).toFixed(2)}:saturation=${(1 + 0.5 * k).toFixed(2)}`,
+                `colorbalance=rs=${(0.3 * k).toFixed(2)}:gs=${(0.1 * k).toFixed(2)}:bs=${(-0.24 * k).toFixed(2)}:rm=${(0.2 * k).toFixed(2)}:gm=${(0.06 * k).toFixed(2)}:bm=${(-0.2 * k).toFixed(2)}:rh=${(0.24 * k).toFixed(2)}:bh=${(-0.18 * k).toFixed(2)}`
+              );
+              break;
             default:
               break;
           }
@@ -1624,6 +1642,72 @@ async function runLocalFfmpegToolInternal(
               `[${pad}]scale=${sw}:${sh},rotate='if(lt(t,${dIn}),sin(t*${swingFreq})*(1-t/${dIn})*0.21-(1-t/${dIn})*0.14,0)':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
             );
             pad = outP;
+          } else if (aIn === 'elastic_in') {
+            const bgP = nextPad('inbg');
+            const fgP = nextPad('infg');
+            const outP = nextPad('in');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*max(0.25,0.5+0.5*min(1,t/${dIn})+0.22*sin(min(1,t/${dIn})*3*PI)*(1-min(1,t/${dIn})))/2)*2)':h='max(16,trunc(${outH}*max(0.25,0.5+0.5*min(1,t/${dIn})+0.22*sin(min(1,t/${dIn})*3*PI)*(1-min(1,t/${dIn})))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`);
+            pad = outP;
+          } else if (aIn === 'tada_in') {
+            const outP = nextPad('in');
+            const sw = makeEven(Math.round(outW * 1.12));
+            const sh = makeEven(Math.round(outH * 1.12));
+            const tadaFreq = ((4 * Math.PI) / dIn).toFixed(2);
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},rotate='if(lt(t,${dIn}),sin(t*${tadaFreq})*(1-t/${dIn})*0.16,0)':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+            );
+            pad = outP;
+          } else if (aIn === 'rubber_in') {
+            const bgP = nextPad('inbg');
+            const fgP = nextPad('infg');
+            const outP = nextPad('in');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*max(0.35,0.65+0.35*min(1,t/${dIn})+0.15*sin(min(1,t/${dIn})*3*PI)*(1-min(1,t/${dIn})))/2)*2)':h='max(16,trunc(${outH}*max(0.35,0.65+0.35*min(1,t/${dIn})+0.15*sin(min(1,t/${dIn})*3*PI)*(1-min(1,t/${dIn})))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2-if(lt(t,${dIn}),sin(min(1,t/${dIn})*3*PI)*(1-t/${dIn})*${outH}*0.04,0)':shortest=1,fade=t=in:st=0:d=${(dIn * 0.4).toFixed(2)}[${outP}]`
+            );
+            pad = outP;
+          } else if (aIn === 'drop_in') {
+            const bgP = nextPad('inbg');
+            const fgP = nextPad('infg');
+            const outP = nextPad('in');
+            const hopFreq = ((3 * Math.PI) / dIn).toFixed(2);
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*(0.85+0.15*min(1,t/${dIn}))/2)*2)':h='max(16,trunc(${outH}*(0.85+0.15*min(1,t/${dIn}))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2-if(lt(t,${dIn}),pow(1-t/${dIn},1.5)*${outH}*0.42+abs(sin(t*${hopFreq}))*(1-t/${dIn})*${outH}*0.05,0)':shortest=1,fade=t=in:st=0:d=${(dIn * 0.45).toFixed(2)}[${outP}]`
+            );
+            pad = outP;
+          } else if (aIn === 'rise_in') {
+            const bgP = nextPad('inbg');
+            const fgP = nextPad('infg');
+            const outP = nextPad('in');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*(0.9+0.1*min(1,t/${dIn}))/2)*2)':h='max(16,trunc(${outH}*(0.9+0.1*min(1,t/${dIn}))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2+if(lt(t,${dIn}),pow(1-t/${dIn},3)*${outH}*0.38,0)':shortest=1,fade=t=in:st=0:d=${(dIn * 0.45).toFixed(2)}[${outP}]`
+            );
+            pad = outP;
+          } else if (aIn === 'twist_in') {
+            const bgP = nextPad('inbg');
+            const fgP = nextPad('infg');
+            const outP = nextPad('in');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*(0.55+0.45*min(1,t/${dIn})+0.1*sin(min(1,t/${dIn})*PI))/2)*2)':h='max(16,trunc(${outH}*(0.55+0.45*min(1,t/${dIn})+0.1*sin(min(1,t/${dIn})*PI))/2)*2)':eval=frame,rotate='if(lt(t,${dIn}),2.79*pow(1-t/${dIn},3),0)':fillcolor=black[${fgP}]`
+            );
+            graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=in:st=0:d=${(dIn * 0.45).toFixed(2)}[${outP}]`);
+            pad = outP;
           }
         }
 
@@ -1691,6 +1775,52 @@ async function runLocalFfmpegToolInternal(
             );
             graphLines.push(
               `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2-sin(t*10)*${Math.round(outH * 0.02 * k)}':shortest=1[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'tada') {
+            const sw = makeEven(Math.round(outW * 1.12));
+            const sh = makeEven(Math.round(outH * 1.12));
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},rotate='sin(t*8.8)*${(0.105 * k).toFixed(3)}':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'rubber_band') {
+            const bgP = nextPad('cmbbg');
+            const fgP = nextPad('cmbfg');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*(1+${(0.1 * k).toFixed(3)}*sin(t*9.4))/2)*2)':h='max(16,trunc(${outH}*(1+${(0.1 * k).toFixed(3)}*sin(t*9.4))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2-sin(t*9.4)*${Math.round(outH * 0.02 * k)}':shortest=1[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'jelly') {
+            const sw = makeEven(Math.round(outW * 1.1));
+            const sh = makeEven(Math.round(outH * 1.1));
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},crop=${outW}:${outH}:'(iw-ow)/2+sin(t*6.9)*${Math.round(outW * 0.02 * k)}':'(ih-oh)/2+cos(t*6.9)*${Math.round(outH * 0.015 * k)}'[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'teeter') {
+            const sw = makeEven(Math.round(outW * 1.12));
+            const sh = makeEven(Math.round(outH * 1.12));
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},rotate='sin(t*7.5)*${(0.14 * k).toFixed(3)}':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'float') {
+            const sw = makeEven(Math.round(outW * 1.08));
+            const sh = makeEven(Math.round(outH * 1.08));
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},crop=${outW}:${outH}:'(iw-ow)/2+cos(t*3.5)*${Math.round(outW * 0.015 * k)}':'(ih-oh)/2+sin(t*4.4)*${Math.round(outH * 0.035 * k)}'[${outP}]`
+            );
+            pad = outP;
+          } else if (aCombo === 'rotate_loop') {
+            const sw = makeEven(Math.round(outW * 1.3));
+            const sh = makeEven(Math.round(outH * 1.3));
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},rotate='t*${(1.047 * k).toFixed(3)}':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2[${outP}]`
             );
             pad = outP;
           }
@@ -1823,6 +1953,81 @@ async function runLocalFfmpegToolInternal(
               `[${pad}]scale=${sw}:${sh},rotate='if(gt(t,${outSt}),sin((t-${outSt})*${swingFreq})*min(1,(t-${outSt})/${dOut})*0.21-pow(min(1,(t-${outSt})/${dOut}),3)*0.17,0)':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
             );
             pad = outP;
+          } else if (aOut === 'elastic_out') {
+            const bgP = nextPad('outbg');
+            const fgP = nextPad('outfg');
+            const outP = nextPad('out');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*max(0.5,1-0.5*pow(max(0,(t-${outSt})/${dOut}),3)+0.15*sin(min(1,max(0,(t-${outSt})/${dOut}))*3*PI)*min(1,max(0,(t-${outSt})/${dOut})))/2)*2)':h='max(16,trunc(${outH}*max(0.5,1-0.5*pow(max(0,(t-${outSt})/${dOut}),3)+0.15*sin(min(1,max(0,(t-${outSt})/${dOut}))*3*PI)*min(1,max(0,(t-${outSt})/${dOut})))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`);
+            pad = outP;
+          } else if (aOut === 'tada_out') {
+            const outP = nextPad('out');
+            const sw = makeEven(Math.round(outW * 1.12));
+            const sh = makeEven(Math.round(outH * 1.12));
+            const tadaFreq = ((4 * Math.PI) / dOut).toFixed(2);
+            graphLines.push(
+              `[${pad}]scale=${sw}:${sh},rotate='if(gt(t,${outSt}),sin((t-${outSt})*${tadaFreq})*min(1,(t-${outSt})/${dOut})*0.16,0)':fillcolor=black,crop=${outW}:${outH}:(iw-ow)/2:(ih-oh)/2,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
+          } else if (aOut === 'rubber_out') {
+            const bgP = nextPad('outbg');
+            const fgP = nextPad('outfg');
+            const outP = nextPad('out');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*max(0.5,1+0.12*sin(min(1,max(0,(t-${outSt})/${dOut}))*3*PI)*min(1,max(0,(t-${outSt})/${dOut}))-0.4*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':h='max(16,trunc(${outH}*max(0.5,1+0.12*sin(min(1,max(0,(t-${outSt})/${dOut}))*3*PI)*min(1,max(0,(t-${outSt})/${dOut}))-0.4*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2-if(gt(t,${outSt}),sin(min(1,(t-${outSt})/${dOut})*3*PI)*min(1,(t-${outSt})/${dOut})*${outH}*0.03,0)':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
+          } else if (aOut === 'fall_out') {
+            const bgP = nextPad('outbg');
+            const fgP = nextPad('outfg');
+            const outP = nextPad('out');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*max(0.55,1-0.4*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':h='max(16,trunc(${outH}*max(0.55,1-0.4*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':eval=frame,rotate='if(gt(t,${outSt}),0.42*pow(min(1,(t-${outSt})/${dOut}),3),0)':fillcolor=black[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2+if(gt(t,${outSt}),${outW}*0.28*pow(min(1,(t-${outSt})/${dOut}),3),0)':y='(H-h)/2+if(gt(t,${outSt}),${outH}*0.65*pow(min(1,(t-${outSt})/${dOut}),3),0)':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
+          } else if (aOut === 'fly_out') {
+            const bgP = nextPad('outbg');
+            const fgP = nextPad('outfg');
+            const outP = nextPad('out');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(`[${pad}]scale=${outW}:${outH}[${fgP}]`);
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2+if(gt(t,${outSt}),${outW}*1.3*pow(min(1,(t-${outSt})/${dOut}),3),0)':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
+          } else if (aOut === 'shrink_out') {
+            const bgP = nextPad('outbg');
+            const fgP = nextPad('outfg');
+            const outP = nextPad('out');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*max(0.25,1-0.72*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':h='max(16,trunc(${outH}*max(0.25,1-0.72*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(`[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`);
+            pad = outP;
+          } else if (aOut === 'drop_out') {
+            const bgP = nextPad('outbg');
+            const fgP = nextPad('outfg');
+            const outP = nextPad('out');
+            graphLines.push(`color=c=black:s=${outW}x${outH}[${bgP}]`);
+            graphLines.push(
+              `[${pad}]scale=w='max(16,trunc(${outW}*max(0.7,1-0.25*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':h='max(16,trunc(${outH}*max(0.7,1-0.25*pow(max(0,(t-${outSt})/${dOut}),3))/2)*2)':eval=frame[${fgP}]`
+            );
+            graphLines.push(
+              `[${bgP}][${fgP}]overlay=x='(W-w)/2':y='(H-h)/2+if(gt(t,${outSt}),${outH}*0.85*pow(min(1,(t-${outSt})/${dOut}),3),0)':shortest=1,fade=t=out:st=${outSt}:d=${dOut}[${outP}]`
+            );
+            pad = outP;
           }
         }
 
@@ -1950,6 +2155,46 @@ async function runLocalFfmpegToolInternal(
             `[spbase][spbloom]blend=all_mode=screen:all_opacity=${(0.22 + 0.38 * k).toFixed(2)}[vspark]`
           );
           curPad = 'vspark';
+        }
+
+        // Rain — animated noise grain screened over the frame (streaky
+        // downpour approximation; preview uses the CSS rain overlay).
+        if (visualFx === 'rain') {
+          const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
+          lines.push(`[${curPad}]split=2[rnbase][rnsrc]`);
+          lines.push(
+            `[rnsrc]noise=alls=${Math.round(20 + 28 * k)}:allf=t+u,eq=brightness=${(0.14 * k).toFixed(2)}:saturation=0.55,gblur=sigma=0.6[rnrain]`
+          );
+          lines.push(
+            `[rnbase][rnrain]blend=all_mode=screen:all_opacity=${(0.16 + 0.2 * k).toFixed(2)}[vrain]`
+          );
+          curPad = 'vrain';
+        }
+
+        // Snow — thresholded white noise specks screened over the frame.
+        if (visualFx === 'snow') {
+          const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
+          lines.push(`[${curPad}]split=2[snbase][snsrc]`);
+          lines.push(
+            `[snsrc]noise=alls=100:allf=t,lutrgb=r='if(gt(val,185),255,0)':g='if(gt(val,185),255,0)':b='if(gt(val,185),255,0)',gblur=sigma=0.8[snsnow]`
+          );
+          lines.push(
+            `[snbase][snsnow]blend=all_mode=screen:all_opacity=${(0.3 + 0.4 * k).toFixed(2)}[vsnow]`
+          );
+          curPad = 'vsnow';
+        }
+
+        // Bokeh — large soft highlight bloom (big sigma) over the frame.
+        if (visualFx === 'bokeh') {
+          const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
+          lines.push(`[${curPad}]split=2[bkbase][bksrc]`);
+          lines.push(
+            `[bksrc]gblur=sigma=${(8 + 10 * k).toFixed(1)},eq=brightness=${(0.28 * k).toFixed(2)}:contrast=${(1 + 0.25 * k).toFixed(2)}:saturation=${(1 + 0.2 * k).toFixed(2)}[bkbloom]`
+          );
+          lines.push(
+            `[bkbase][bkbloom]blend=all_mode=screen:all_opacity=${(0.25 + 0.35 * k).toFixed(2)}[vbokeh]`
+          );
+          curPad = 'vbokeh';
         }
 
         // Animated Keyframe Zoom (Ken Burns / Pulse)
@@ -4098,6 +4343,42 @@ async function runLocalFfmpegToolInternal(
                   `[${pfx}spbase][${pfx}spbloom]blend=all_mode=screen:all_opacity=${(0.22 + 0.38 * k).toFixed(2)}[${pfx}spark]`
                 );
                 ovCurPad = `${pfx}spark`;
+              }
+
+              if (visualFx === 'rain') {
+                const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
+                pipChains.push(`[${ovCurPad}]split=2[${pfx}rnbase][${pfx}rnsrc]`);
+                pipChains.push(
+                  `[${pfx}rnsrc]noise=alls=${Math.round(20 + 28 * k)}:allf=t+u,eq=brightness=${(0.14 * k).toFixed(2)}:saturation=0.55,gblur=sigma=0.6[${pfx}rnrain]`
+                );
+                pipChains.push(
+                  `[${pfx}rnbase][${pfx}rnrain]blend=all_mode=screen:all_opacity=${(0.16 + 0.2 * k).toFixed(2)}[${pfx}rain]`
+                );
+                ovCurPad = `${pfx}rain`;
+              }
+
+              if (visualFx === 'snow') {
+                const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
+                pipChains.push(`[${ovCurPad}]split=2[${pfx}snbase][${pfx}snsrc]`);
+                pipChains.push(
+                  `[${pfx}snsrc]noise=alls=100:allf=t,lutrgb=r='if(gt(val,185),255,0)':g='if(gt(val,185),255,0)':b='if(gt(val,185),255,0)',gblur=sigma=0.8[${pfx}snsnow]`
+                );
+                pipChains.push(
+                  `[${pfx}snbase][${pfx}snsnow]blend=all_mode=screen:all_opacity=${(0.3 + 0.4 * k).toFixed(2)}[${pfx}snow]`
+                );
+                ovCurPad = `${pfx}snow`;
+              }
+
+              if (visualFx === 'bokeh') {
+                const k = Math.max(0.15, Math.min(1, visualFxIntensity / 100));
+                pipChains.push(`[${ovCurPad}]split=2[${pfx}bkbase][${pfx}bksrc]`);
+                pipChains.push(
+                  `[${pfx}bksrc]gblur=sigma=${(8 + 10 * k).toFixed(1)},eq=brightness=${(0.28 * k).toFixed(2)}:contrast=${(1 + 0.25 * k).toFixed(2)}:saturation=${(1 + 0.2 * k).toFixed(2)}[${pfx}bkbloom]`
+                );
+                pipChains.push(
+                  `[${pfx}bkbase][${pfx}bkbloom]blend=all_mode=screen:all_opacity=${(0.25 + 0.35 * k).toFixed(2)}[${pfx}bokeh]`
+                );
+                ovCurPad = `${pfx}bokeh`;
               }
 
               const ovTimeVar = buildSourceToTimelineExpr(

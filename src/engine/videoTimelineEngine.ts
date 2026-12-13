@@ -205,7 +205,13 @@ export type ClipAnimInPreset =
   | 'pop_in'
   | 'bounce_in'
   | 'roll_in'
-  | 'swing_in';
+  | 'swing_in'
+  | 'elastic_in'
+  | 'tada_in'
+  | 'rubber_in'
+  | 'drop_in'
+  | 'rise_in'
+  | 'twist_in';
 
 export type ClipAnimOutPreset =
   | 'none'
@@ -224,7 +230,14 @@ export type ClipAnimOutPreset =
   | 'pop_out'
   | 'bounce_out'
   | 'roll_out'
-  | 'swing_out';
+  | 'swing_out'
+  | 'elastic_out'
+  | 'tada_out'
+  | 'rubber_out'
+  | 'fall_out'
+  | 'fly_out'
+  | 'shrink_out'
+  | 'drop_out';
 
 export type ClipAnimComboPreset =
   | 'none'
@@ -236,7 +249,13 @@ export type ClipAnimComboPreset =
   | 'spin_pop'
   | 'cinematic_drift'
   | 'wave'
-  | 'squash';
+  | 'squash'
+  | 'tada'
+  | 'rubber_band'
+  | 'jelly'
+  | 'teeter'
+  | 'float'
+  | 'rotate_loop';
 
 export interface TimelineVideoClip {
   id: string;
@@ -379,7 +398,13 @@ export type VideoVisualFxPreset =
   | 'cool_mint'
   | 'sunset'
   | 'sparkle'
-  | 'pixelate';
+  | 'pixelate'
+  | 'rain'
+  | 'snow'
+  | 'fire_glow'
+  | 'bokeh'
+  | 'vignette'
+  | 'sharpen';
 
 export interface VisualEffectsSettings {
   stabilization: boolean;

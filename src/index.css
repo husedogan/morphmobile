@@ -1133,6 +1133,35 @@ html.reduce-motion *::after {
   animation: morph-fx-strobe 0.52s steps(2, end) infinite;
 }
 
+@keyframes morph-fx-rain {
+  0% { background-position: 0 -90px; }
+  100% { background-position: -24px 0; }
+}
+
+.morph-fx-anim-rain {
+  animation: morph-fx-rain 0.55s linear infinite;
+}
+
+@keyframes morph-fx-snow {
+  0% { background-position: 0 0, 0 0; }
+  100% { background-position: 22px 138px, -16px 108px; }
+}
+
+.morph-fx-anim-snow {
+  animation: morph-fx-snow 3.4s linear infinite;
+}
+
+@keyframes morph-fx-fire {
+  0%, 100% { opacity: 0.55; }
+  35% { opacity: 0.9; }
+  55% { opacity: 0.62; }
+  78% { opacity: 1; }
+}
+
+.morph-fx-anim-fire {
+  animation: morph-fx-fire 0.7s ease-in-out infinite;
+}
+
 /* Experimental Tool Launcher: Smooth ping-pong slide marquee & frosted cloud label bubbles */
 @keyframes morph-launcher-marquee {
   0%, 16% {

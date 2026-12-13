@@ -1,5 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.3.77] — Beta
+- **+19 Yeni Klip Animasyonu (İç 22 / Dış 23 / Karma 15) (`videoTimelineEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`):**
+  - **İç (+6 → 22):** `elastic_in`, `tada_in`, `rubber_in`, `drop_in`, `rise_in`, `twist_in`
+  - **Dış (+7 → 23):** `elastic_out`, `tada_out`, `rubber_out`, `fall_out`, `fly_out`, `shrink_out`, `drop_out`
+  - **Karma (+6 → 15):** `tada`, `rubber_band`, `jelly`, `teeter`, `float`, `rotate_loop`
+  - Tüm yeni animasyonlar canlı 60fps önizleme ve FFmpeg dışa aktarımda birebir desteklenir.
+- **+6 Yeni Video Efekti (Toplam 31 + `none`) (`videoTimelineEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`, `PreviewMonitor.tsx`, `index.css`):**
+  - **Yağmur (`rain`)**, **Kar (`snow`)**, **Ateş Parıltısı (`fire_glow`)**, **Bokeh Işıkları (`bokeh`)**, **Vinyet (`vignette`)** ve **Keskinleştir (`sharpen`)** efektleri canlı önizleme animasyon katmanları (`.morph-fx-anim-rain`, `.morph-fx-anim-snow`, `.morph-fx-anim-fire`) ve ana/PiP FFmpeg dışa aktarım zincirleriyle eklendi.
+
 ## [1.3.75] — Beta
 - **Genişletilmiş Klip Animasyonları (+12 Yeni Model, Toplam 41) (`videoTimelineEngine.ts`, `previewEngine.ts`, `ffmpegOps.ts`):**
   - **İç (+4 → 16):** `pop_in`, `bounce_in`, `roll_in`, `swing_in`
