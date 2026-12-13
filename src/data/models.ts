@@ -840,6 +840,8 @@ export interface Prefs {
   quickEnginePicker?: boolean;
   wheelConfig?: WheelConfigPrefs;
   videoEditorSizing?: Partial<VideoEditorSizingPrefs>;
+  /** Automatically optimize all 4 Video Editor control sizes per device & viewport (default false) */
+  videoEditorAutoSizing?: boolean;
   /** Hide Android system bottom navigation bar while Video Editor is open (default false: stays visible) */
   videoEditorHideNavBar?: boolean;
   /** Personal toggle (default true): enables 8s Developer card H♥S cloud easter egg */
@@ -1327,7 +1329,7 @@ export interface VideoEditorSizingPrefs {
 
 export const VE_SIZING_BOUNDS = {
   dockTabHeight: {min: 32, max: 56, step: 2, def: 44},
-  controlBtnSize: {min: 26, max: 44, step: 2, def: 34},
+  controlBtnSize: {min: 24, max: 38, step: 2, def: 30},
   colorSwatchSize: {min: 24, max: 44, step: 2, def: 34},
   watermarkGridHeight: {min: 28, max: 48, step: 2, def: 40},
 } as const;
@@ -1338,6 +1340,27 @@ export const DEFAULT_VE_SIZING: VideoEditorSizingPrefs = {
   colorSwatchSize: VE_SIZING_BOUNDS.colorSwatchSize.def,
   watermarkGridHeight: VE_SIZING_BOUNDS.watermarkGridHeight.def,
 };
+
+export const VE_SIZING_PRESETS: Record<'compact' | 'default' | 'large', VideoEditorSizingPrefs> = {
+  compact: {dockTabHeight: 38, controlBtnSize: 26, colorSwatchSize: 26, watermarkGridHeight: 32},
+  default: DEFAULT_VE_SIZING,
+  large: {dockTabHeight: 52, controlBtnSize: 36, colorSwatchSize: 38, watermarkGridHeight: 46},
+};
+
+export type VeDeviceSizingTier =
+  | 'compact_mobile'
+  | 'standard_mobile'
+  | 'large_mobile'
+  | 'tablet'
+  | 'desktop';
+
+export interface DeviceOptimalVeSizingResult {
+  tier: VeDeviceSizingTier;
+  profileTr: string;
+  profileEn: string;
+  viewportWidthPx: number;
+  sizing: VideoEditorSizingPrefs;
+}
 
 export function clampVideoEditorSizing(
   raw?: Partial<VideoEditorSizingPrefs> | null
@@ -1352,6 +1375,86 @@ export function clampVideoEditorSizing(
     colorSwatchSize: clamp(raw?.colorSwatchSize, VE_SIZING_BOUNDS.colorSwatchSize),
     watermarkGridHeight: clamp(raw?.watermarkGridHeight, VE_SIZING_BOUNDS.watermarkGridHeight),
   };
+}
+
+export function computeDeviceOptimalVeSizing(
+  viewportWidth?: number,
+  viewportHeight?: number,
+  hasCoarsePointer?: boolean
+): DeviceOptimalVeSizingResult {
+  const w =
+    typeof viewportWidth === 'number' && Number.isFinite(viewportWidth) && viewportWidth > 0
+      ? Math.round(viewportWidth)
+      : typeof window !== 'undefined'
+        ? Math.round(window.visualViewport?.width || window.innerWidth || 390)
+        : 390;
+  const h =
+    typeof viewportHeight === 'number' && Number.isFinite(viewportHeight) && viewportHeight > 0
+      ? Math.round(viewportHeight)
+      : typeof window !== 'undefined'
+        ? Math.round(window.visualViewport?.height || window.innerHeight || 844)
+        : 844;
+  const coarse =
+    typeof hasCoarsePointer === 'boolean'
+      ? hasCoarsePointer
+      : typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(pointer: coarse)').matches
+        : w < 1024;
+  const shortestSide = Math.min(w, h);
+
+  if (w < 375 || (coarse && shortestSide < 375)) {
+    return {
+      tier: 'compact_mobile',
+      profileTr: 'Dar Mobil',
+      profileEn: 'Compact Phone',
+      viewportWidthPx: w,
+      sizing: {dockTabHeight: 40, controlBtnSize: 28, colorSwatchSize: 30, watermarkGridHeight: 34},
+    };
+  }
+  if (w <= 430 || (coarse && shortestSide <= 430)) {
+    return {
+      tier: 'standard_mobile',
+      profileTr: 'Standart Mobil',
+      profileEn: 'Standard Phone',
+      viewportWidthPx: w,
+      sizing: {dockTabHeight: 44, controlBtnSize: 30, colorSwatchSize: 34, watermarkGridHeight: 40},
+    };
+  }
+  if (w < 768 || (coarse && shortestSide < 600)) {
+    return {
+      tier: 'large_mobile',
+      profileTr: 'Geniş Mobil',
+      profileEn: 'Large Phone',
+      viewportWidthPx: w,
+      sizing: {dockTabHeight: 46, controlBtnSize: 32, colorSwatchSize: 36, watermarkGridHeight: 42},
+    };
+  }
+  if (w < 1024 || coarse) {
+    return {
+      tier: 'tablet',
+      profileTr: 'Tablet',
+      profileEn: 'Tablet',
+      viewportWidthPx: w,
+      sizing: {dockTabHeight: 48, controlBtnSize: 34, colorSwatchSize: 36, watermarkGridHeight: 44},
+    };
+  }
+  return {
+    tier: 'desktop',
+    profileTr: 'Masaüstü',
+    profileEn: 'Desktop',
+    viewportWidthPx: w,
+    sizing: {dockTabHeight: 42, controlBtnSize: 30, colorSwatchSize: 32, watermarkGridHeight: 38},
+  };
+}
+
+export function resolveEffectiveVideoEditorSizing(
+  raw?: Partial<VideoEditorSizingPrefs> | null,
+  autoSizingEnabled?: boolean
+): VideoEditorSizingPrefs {
+  if (autoSizingEnabled) {
+    return computeDeviceOptimalVeSizing().sizing;
+  }
+  return clampVideoEditorSizing(raw);
 }
 
 export const ENCODABLE_IMAGE_FORMATS = ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'ico', 'gif', 'svg'];

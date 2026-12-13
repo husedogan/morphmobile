@@ -77,9 +77,11 @@ import {
   PickedFile,
   Prefs,
   SERVER_TOOLS,
+  DeviceOptimalVeSizingResult,
   ServerToolDef,
   ToolDef,
   ToolId,
+  computeDeviceOptimalVeSizing,
   convertTargetsForSelection,
   formatBytes,
   serverToolsForSelection,
@@ -1131,14 +1133,40 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           expAltLauncherShowDesc={prefs?.expAltLauncherShowDesc !== false}
           expAltLauncherTextSize={prefs?.expAltLauncherTextSize ?? 'md'}
           videoEditorSizing={prefs?.videoEditorSizing}
+          videoEditorAutoSizing={Boolean(prefs?.videoEditorAutoSizing)}
           hideSystemNavBar={Boolean(prefs?.videoEditorHideNavBar)}
           onChangeVideoEditorSizing={
             onChangePrefs
               ? (patch) =>
                   onChangePrefs((prev) => ({
                     ...prev,
+                    videoEditorAutoSizing: false,
                     videoEditorSizing: {...prev.videoEditorSizing, ...patch},
                   }))
+              : undefined
+          }
+          onToggleVideoEditorAutoSizing={
+            onChangePrefs
+              ? (enabled) => {
+                  const res = computeDeviceOptimalVeSizing();
+                  onChangePrefs((prev) => ({
+                    ...prev,
+                    videoEditorAutoSizing: enabled,
+                    ...(enabled ? {videoEditorSizing: res.sizing} : {}),
+                  }));
+                }
+              : undefined
+          }
+          onOptimizeVideoEditorSizing={
+            onChangePrefs
+              ? (): DeviceOptimalVeSizingResult => {
+                  const res = computeDeviceOptimalVeSizing();
+                  onChangePrefs((prev) => ({
+                    ...prev,
+                    videoEditorSizing: res.sizing,
+                  }));
+                  return res;
+                }
               : undefined
           }
           onBack={() => (directEntry ? onBack() : setSelectedServerTool(null))}

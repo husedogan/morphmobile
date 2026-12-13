@@ -25,6 +25,7 @@ import {
   RotateCcw,
   Shield,
   Sliders,
+  Smartphone,
   Sparkles,
   Trash2,
   Volume2,
@@ -36,8 +37,10 @@ import {
   DEFAULT_VE_SIZING,
   Prefs,
   VE_SIZING_BOUNDS,
+  VE_SIZING_PRESETS,
   VideoEditorSizingPrefs,
-  clampVideoEditorSizing,
+  computeDeviceOptimalVeSizing,
+  resolveEffectiveVideoEditorSizing,
 } from '../data/models';
 import {
   AUDIO_EFFECT_MODELS,
@@ -1172,11 +1175,35 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
       proImageDefaultTargetKb: 500,
       proImageBgTolerance: 34,
       videoEditorSizing: DEFAULT_VE_SIZING,
+      videoEditorAutoSizing: false,
     }));
     onShowToast?.(
       isTr ? 'Tüm stüdyo varsayılanları sıfırlandı.' : 'All studio defaults restored.'
     );
   };
+
+  const [autoViewportTick, setAutoViewportTick] = useState(0);
+  useEffect(() => {
+    if (!prefs.videoEditorAutoSizing) return;
+    let timer: number | null = null;
+    const onResize = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        setAutoViewportTick((t) => t + 1);
+      }, 100);
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
+    };
+  }, [prefs.videoEditorAutoSizing]);
+  void autoViewportTick;
 
   const silenceDb = prefs.proAudioSilenceThresholdDb ?? -36;
   const silencePct = ((silenceDb + 55) / 37) * 100;
@@ -1185,8 +1212,11 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
   const bgTol = prefs.proImageBgTolerance ?? 34;
   const bgTolPct = ((bgTol - 10) / 70) * 100;
 
-  const veSizing = clampVideoEditorSizing(prefs.videoEditorSizing);
+  const autoSizing = Boolean(prefs.videoEditorAutoSizing);
+  const detectedDeviceSizing = computeDeviceOptimalVeSizing();
+  const veSizing = resolveEffectiveVideoEditorSizing(prefs.videoEditorSizing, autoSizing);
   const isCustomSizing =
+    autoSizing ||
     veSizing.dockTabHeight !== DEFAULT_VE_SIZING.dockTabHeight ||
     veSizing.controlBtnSize !== DEFAULT_VE_SIZING.controlBtnSize ||
     veSizing.colorSwatchSize !== DEFAULT_VE_SIZING.colorSwatchSize ||
@@ -1194,8 +1224,39 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
   const patchSizing = (patch: Partial<VideoEditorSizingPrefs>) =>
     onChangePrefs((p) => ({
       ...p,
+      videoEditorAutoSizing: false,
       videoEditorSizing: {...p.videoEditorSizing, ...patch},
     }));
+  const handleOptimizeToDevice = () => {
+    const res = computeDeviceOptimalVeSizing();
+    onChangePrefs((p) => ({
+      ...p,
+      videoEditorSizing: res.sizing,
+    }));
+    onShowToast?.(
+      isTr
+        ? `Cihaza optimize edildi: ${res.profileTr} (${res.viewportWidthPx}px)`
+        : `Optimized for device: ${res.profileEn} (${res.viewportWidthPx}px)`
+    );
+  };
+  const handleToggleAutoSizing = () => {
+    const next = !autoSizing;
+    const res = computeDeviceOptimalVeSizing();
+    onChangePrefs((p) => ({
+      ...p,
+      videoEditorAutoSizing: next,
+      ...(next ? {videoEditorSizing: res.sizing} : {}),
+    }));
+    onShowToast?.(
+      next
+        ? isTr
+          ? `Otomatik cihaz boyutu açık (${res.profileTr})`
+          : `Auto device sizing ON (${res.profileEn})`
+        : isTr
+          ? 'Otomatik cihaz boyutu kapatıldı.'
+          : 'Auto device sizing turned off.'
+    );
+  };
 
   const activeEqPreset = EQ_PRESETS[prefs.proAudioDefaultEq || 'flat'] ?? EQ_PRESETS.flat;
   const defaultFxQueue: AudioEffectModelId[] = prefs.proAudioEffectQueue ?? [];
@@ -1213,9 +1274,11 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
   const imgTargetKb = prefs.proImageDefaultTargetKb ?? 500;
   const imageBadge = `${imgFormat} · %${imgQuality} · ${imgTargetKb >= 1024 ? `${imgTargetKb / 1024}MB` : `${imgTargetKb}KB`}`;
 
-  const videoBadge = isCustomSizing
-    ? isTr ? 'Özel Boyut' : 'Custom Size'
-    : isTr ? 'Standart Boyut' : 'Standard Size';
+  const videoBadge = autoSizing
+    ? `${isTr ? 'Oto' : 'Auto'} · ${isTr ? detectedDeviceSizing.profileTr : detectedDeviceSizing.profileEn}`
+    : isCustomSizing
+      ? isTr ? 'Özel Boyut' : 'Custom Size'
+      : isTr ? 'Standart Boyut' : 'Standard Size';
 
   const workflowBadge = `${pinned.length} ${isTr ? 'sabit' : 'pinned'} · ${pipelines.length} ${isTr ? 'tarif' : 'recipes'}`;
 
@@ -1249,7 +1312,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
       >
         <div className="space-y-3.5">
 
-          {/* Control Sizing — Unified Segmented Track + Hairline Grid */}
+          {/* Control Sizing — Unified Segmented Track + Device Optimizer + Hairline Grid */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2 px-0.5">
               <p className="text-[11px] font-bold text-[var(--ink)]">
@@ -1274,21 +1337,22 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                   {
                     id: 'compact',
                     label: isTr ? 'Kompakt' : 'Compact',
-                    vals: {dockTabHeight: 38, controlBtnSize: 30, colorSwatchSize: 26, watermarkGridHeight: 32},
+                    vals: VE_SIZING_PRESETS.compact,
                   },
                   {
                     id: 'default',
                     label: isTr ? 'Varsayılan' : 'Default',
-                    vals: DEFAULT_VE_SIZING,
+                    vals: VE_SIZING_PRESETS.default,
                   },
                   {
                     id: 'large',
                     label: isTr ? 'Büyük' : 'Large',
-                    vals: {dockTabHeight: 52, controlBtnSize: 42, colorSwatchSize: 38, watermarkGridHeight: 46},
+                    vals: VE_SIZING_PRESETS.large,
                   },
                 ] as const
               ).map((preset) => {
                 const active =
+                  !autoSizing &&
                   veSizing.dockTabHeight === preset.vals.dockTabHeight &&
                   veSizing.controlBtnSize === preset.vals.controlBtnSize &&
                   veSizing.colorSwatchSize === preset.vals.colorSwatchSize &&
@@ -1309,6 +1373,48 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            {/* 1-Tap Device Optimization + Toggleable Auto Mode */}
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2">
+              <button
+                type="button"
+                onClick={handleOptimizeToDevice}
+                className="flex min-h-[42px] min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-[var(--accent)]/45 bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+              >
+                <Smartphone className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                <span className="truncate whitespace-nowrap break-normal">
+                  {isTr ? 'Cihaza Optimize Et' : 'Optimize to Device'}
+                </span>
+                <span className="font-mono-num shrink-0 text-[10.5px] font-semibold text-[var(--muted)]">
+                  {isTr ? detectedDeviceSizing.profileTr : detectedDeviceSizing.profileEn}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoSizing}
+                onClick={handleToggleAutoSizing}
+                className={`flex min-h-[42px] shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
+                  autoSizing
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                    : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                }`}
+              >
+                <span>{isTr ? 'Otomatik' : 'Auto'}</span>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors ${
+                    autoSizing ? 'bg-[var(--accent)]' : 'bg-[var(--line)]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                      autoSizing ? 'translate-x-4' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+              </button>
             </div>
 
             {/* Per-element Safe Clamped Size Sliders in Hairline 2x2 Grid */}

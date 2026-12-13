@@ -1,6 +1,6 @@
 import {Capacitor, SystemBars, SystemBarsStyle} from '@capacitor/core';
 import {
-  clampVideoEditorSizing,
+  resolveEffectiveVideoEditorSizing,
   type CornerStylePref,
   type DevColorVisionMode,
   type DevFontFamily,
@@ -35,6 +35,7 @@ export interface AppearanceRuntimePrefs {
   hapticsEnabled?: boolean;
   expTouchTooltips?: boolean;
   videoEditorSizing?: Partial<VideoEditorSizingPrefs>;
+  videoEditorAutoSizing?: boolean;
   devOledBlack?: boolean;
   devCustomAccent?: string | null;
   devCustomAccentEnd?: string | null;
@@ -896,12 +897,15 @@ export function applyThemeTokens(
       styleEl.remove();
     }
 
-    const veSizing = clampVideoEditorSizing(appearance.videoEditorSizing);
+    const veSizing = resolveEffectiveVideoEditorSizing(
+      appearance.videoEditorSizing,
+      appearance.videoEditorAutoSizing
+    );
     const dockIconPx = Math.round(veSizing.dockTabHeight * 0.36);
     const dockFontPx = (9.5 + ((veSizing.dockTabHeight - 32) / 24) * 2.0).toFixed(1);
-    const tlBtnPx = Math.max(24, Math.min(40, veSizing.controlBtnSize - 4));
-    const tlBarHPx = Math.max(32, Math.min(48, veSizing.controlBtnSize + 2));
-    const tlInnerPx = Math.max(20, Math.min(34, veSizing.controlBtnSize - 8));
+    const tlBtnPx = Math.max(22, Math.min(36, veSizing.controlBtnSize - 2));
+    const tlBarHPx = Math.max(30, Math.min(44, veSizing.controlBtnSize + 4));
+    const tlInnerPx = Math.max(20, Math.min(32, veSizing.controlBtnSize - 6));
     root.style.setProperty('--ve-dock-h', `${veSizing.dockTabHeight}px`);
     root.style.setProperty('--ve-dock-icon', `${dockIconPx}px`);
     root.style.setProperty('--ve-dock-font', `${dockFontPx}px`);
@@ -910,8 +914,8 @@ export function applyThemeTokens(
     root.style.setProperty('--ve-tl-bar-h', `${tlBarHPx}px`);
     root.style.setProperty('--ve-tl-inner', `${tlInnerPx}px`);
     // Viewport-safe responsive widths so Varsayılan/Büyük never clip Camera or hide timeline tools behind (+) on 360px-412px phones
-    root.style.setProperty('--ve-tr-btn-w', `min(${tlBtnPx}px, max(24px, calc((100vw - 152px) / 8)))`);
-    root.style.setProperty('--ve-tl-btn-w', `min(${tlBtnPx}px, max(24px, calc((100vw - 66px) / 9.8)))`);
+    root.style.setProperty('--ve-tr-btn-w', `min(${tlBtnPx}px, max(22px, calc((100vw - 152px) / 8)))`);
+    root.style.setProperty('--ve-tl-btn-w', `min(${tlBtnPx}px, max(22px, calc((100vw - 66px) / 9.8)))`);
     root.style.setProperty('--ve-tl-inner-w', `min(${tlInnerPx}px, max(20px, calc((100vw - 66px) / 11.5)))`);
     root.style.setProperty('--ve-swatch-size', `${veSizing.colorSwatchSize}px`);
     root.style.setProperty('--ve-grid-cell-h', `${veSizing.watermarkGridHeight}px`);

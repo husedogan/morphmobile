@@ -477,6 +477,27 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, [prefs]);
 
+  useEffect(() => {
+    if (!prefs.videoEditorAutoSizing) return;
+    let timer: number | null = null;
+    const syncAutoSizing = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        applyThemeTokens(prefs.theme, prefs.preset, prefs);
+      }, 90);
+    };
+    window.addEventListener('resize', syncAutoSizing);
+    window.addEventListener('orientationchange', syncAutoSizing);
+    window.visualViewport?.addEventListener('resize', syncAutoSizing);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener('resize', syncAutoSizing);
+      window.removeEventListener('orientationchange', syncAutoSizing);
+      window.visualViewport?.removeEventListener('resize', syncAutoSizing);
+    };
+  }, [prefs]);
+
   const replaceLibrarySafely = useCallback((nextItems: ExportItem[]) => {
     setLibrary((prev) => {
       const prevById = new Map<string, ExportItem>(prev.map((i) => [i.id, i]));

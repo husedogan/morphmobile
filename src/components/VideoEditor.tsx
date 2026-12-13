@@ -30,6 +30,7 @@ import {
   Scissors,
   Sliders,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Stamp,
   Trash2,
@@ -43,6 +44,7 @@ import nleSampleImg from '../assets/images/nle_filter_reference_1795084645929.jp
 import {Lang} from '../data/i18n';
 import {
   DEFAULT_VE_SIZING,
+  DeviceOptimalVeSizingResult,
   ExpLauncherLabelMode,
   ExpLauncherStyle,
   ExpLauncherTextSize,
@@ -51,10 +53,12 @@ import {
   normalizeExpTimelineAudioLayoutMode,
   PickedFile,
   VE_SIZING_BOUNDS,
+  VE_SIZING_PRESETS,
   VideoEditorSizingPrefs,
   WheelSidePref,
-  clampVideoEditorSizing,
+  computeDeviceOptimalVeSizing,
   formatBytes,
+  resolveEffectiveVideoEditorSizing,
 } from '../data/models';
 import {
   EXP_LAUNCHER_STYLES,
@@ -346,7 +350,10 @@ interface VideoEditorProps {
   expAltLauncherShowDesc?: boolean;
   expAltLauncherTextSize?: ExpLauncherTextSize;
   videoEditorSizing?: Partial<VideoEditorSizingPrefs>;
+  videoEditorAutoSizing?: boolean;
   onChangeVideoEditorSizing?: (patch: Partial<VideoEditorSizingPrefs>) => void;
+  onToggleVideoEditorAutoSizing?: (enabled: boolean) => void;
+  onOptimizeVideoEditorSizing?: () => DeviceOptimalVeSizingResult;
   hideSystemNavBar?: boolean;
   onBack: () => void;
   /**
@@ -697,14 +704,41 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   expAltLauncherShowDesc = true,
   expAltLauncherTextSize = 'md',
   videoEditorSizing,
+  videoEditorAutoSizing = false,
   onChangeVideoEditorSizing,
+  onToggleVideoEditorAutoSizing,
+  onOptimizeVideoEditorSizing,
   hideSystemNavBar = false,
   onBack,
   onExport,
 }) => {
   const isTr = lang === 'tr';
   const tr = useCallback((trText: string, enText: string) => (isTr ? trText : enText), [isTr]);
-  const veSizing = useMemo(() => clampVideoEditorSizing(videoEditorSizing), [videoEditorSizing]);
+  const [autoSizingViewportTick, setAutoSizingViewportTick] = useState(0);
+  useEffect(() => {
+    if (!videoEditorAutoSizing) return;
+    let timer: number | null = null;
+    const onResize = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        setAutoSizingViewportTick((t) => t + 1);
+      }, 100);
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
+    };
+  }, [videoEditorAutoSizing]);
+  const veSizing = useMemo(
+    () => resolveEffectiveVideoEditorSizing(videoEditorSizing, videoEditorAutoSizing),
+    [videoEditorSizing, videoEditorAutoSizing, autoSizingViewportTick]
+  );
   // Armadillo Reel Dock stays active even when Cascading Launcher is enabled; tapping the rolled-up wheel opens Cascading Launcher if Video Editor scope is enabled
   const effectiveArmadilloReel = expArmadilloReel;
 
@@ -12883,16 +12917,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       [
                         {
                           label: tr('Kompakt', 'Compact'),
-                          vals: {dockTabHeight: 38, controlBtnSize: 30, colorSwatchSize: 26, watermarkGridHeight: 32},
+                          vals: VE_SIZING_PRESETS.compact,
                         },
-                        {label: tr('Varsayılan', 'Default'), vals: DEFAULT_VE_SIZING},
+                        {label: tr('Varsayılan', 'Default'), vals: VE_SIZING_PRESETS.default},
                         {
                           label: tr('Büyük', 'Large'),
-                          vals: {dockTabHeight: 52, controlBtnSize: 42, colorSwatchSize: 38, watermarkGridHeight: 46},
+                          vals: VE_SIZING_PRESETS.large,
                         },
                       ] as const
                     ).map((p) => {
                       const isActive =
+                        !videoEditorAutoSizing &&
                         veSizing.dockTabHeight === p.vals.dockTabHeight &&
                         veSizing.controlBtnSize === p.vals.controlBtnSize &&
                         veSizing.colorSwatchSize === p.vals.colorSwatchSize &&
@@ -12914,6 +12949,76 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       );
                     })}
                   </div>
+                </div>
+
+                {/* 1-Tap Device Optimization + Toggleable Auto Mode */}
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--inset)] p-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = onOptimizeVideoEditorSizing
+                        ? onOptimizeVideoEditorSizing()
+                        : (() => {
+                            const opt = computeDeviceOptimalVeSizing();
+                            onChangeVideoEditorSizing(opt.sizing);
+                            return opt;
+                          })();
+                      notifyStatus(
+                        tr(
+                          `Cihaza optimize edildi: ${res.profileTr} (${res.viewportWidthPx}px)`,
+                          `Optimized for device: ${res.profileEn} (${res.viewportWidthPx}px)`
+                        )
+                      );
+                    }}
+                    className="flex min-h-[36px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-[var(--accent)]/45 bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                  >
+                    <Smartphone className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                    <span className="truncate whitespace-nowrap break-normal">
+                      {tr('Cihaza Optimize Et', 'Optimize to Device')}
+                    </span>
+                  </button>
+                  {onToggleVideoEditorAutoSizing && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={videoEditorAutoSizing}
+                      onClick={() => {
+                        const next = !videoEditorAutoSizing;
+                        onToggleVideoEditorAutoSizing(next);
+                        const detected = computeDeviceOptimalVeSizing();
+                        notifyStatus(
+                          next
+                            ? tr(
+                                `Otomatik cihaz boyutu açıldı (${detected.profileTr})`,
+                                `Auto device sizing ON (${detected.profileEn})`
+                              )
+                            : tr(
+                                'Otomatik cihaz boyutu kapatıldı.',
+                                'Auto device sizing turned off.'
+                              )
+                        );
+                      }}
+                      className={`flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[10.5px] font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
+                        videoEditorAutoSizing
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent)]'
+                          : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)]/50 hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <span>{tr('Otomatik', 'Auto')}</span>
+                      <span
+                        aria-hidden="true"
+                        className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                          videoEditorAutoSizing ? 'bg-[var(--accent)]' : 'bg-[var(--line)]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
+                            videoEditorAutoSizing ? 'translate-x-3.5' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
