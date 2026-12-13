@@ -581,10 +581,10 @@ export const MediaRangeTrimmer: React.FC<MediaRangeTrimmerProps> = ({
               key={f.id}
               type="button"
               onClick={() => setActiveIdx(idx)}
-              className={`min-h-[36px] shrink-0 rounded-lg px-3 py-1 text-[11px] font-semibold transition-colors ${
+              className={`min-h-[36px] shrink-0 rounded-lg border px-3 py-1 text-[11px] font-semibold transition-colors ${
                 idx === safeIdx
-                  ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-xs'
-                  : 'text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]'
+                  ? 'border-[var(--accent)] bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-xs'
+                  : 'border-[var(--line)] bg-[var(--surface)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:bg-[var(--surface)] hover:text-[var(--ink)]'
               }`}
             >
               {idx + 1}. {f.name.slice(0, 18)}

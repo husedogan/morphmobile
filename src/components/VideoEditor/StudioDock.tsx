@@ -96,7 +96,7 @@ export const StudioDock: React.FC<StudioDockProps> = ({
       )}
 
       <nav
-        className={`no-scrollbar flex items-center justify-between gap-0.5 overflow-x-auto bg-[#08080A] px-1 ${
+        className={`flex w-full items-stretch gap-0.5 bg-[#08080A] px-1 ${
           isPortraitMode ? 'pt-0.5 pb-[max(2px,var(--morph-safe-bottom))]' : 'py-0.5'
         }`}
       >
@@ -110,14 +110,14 @@ export const StudioDock: React.FC<StudioDockProps> = ({
               title={tab.label}
               aria-label={tab.label}
               onClick={() => onSelectTab(tab.id)}
-              className={`group relative flex min-w-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 transition-colors ${
+              className={`group relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border px-0.5 transition-colors sm:px-1 ${
                 isCompactLandscape
                   ? 'min-h-[36px] py-1'
                   : 'min-h-[var(--ve-dock-h,46px)] py-1.5'
               } ${
                 isHighlighted
                   ? 'border-[var(--accent)]/45 bg-[var(--accent)]/14 text-[var(--accent)]'
-                  : 'border-transparent text-white/70 hover:bg-white/[0.05] hover:text-white/95'
+                  : 'border-white/[0.08] bg-white/[0.02] text-white/70 hover:border-white/[0.16] hover:bg-white/[0.05] hover:text-white/95'
               }`}
             >
               <Icon

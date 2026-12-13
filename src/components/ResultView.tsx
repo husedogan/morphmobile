@@ -296,13 +296,13 @@ export const ResultView: React.FC<ResultViewProps> = ({
           );
         }
         return (
-          <div className="no-scrollbar mt-4 flex gap-2.5 overflow-x-auto pb-1">
+          <div className="no-scrollbar mt-4 flex snap-x snap-mandatory items-center gap-2.5 overflow-x-auto pb-1">
             {heroImages.slice(0, 12).map((imgItem) => (
               <button
                 key={`hero-${imgItem.id}`}
                 type="button"
                 onClick={() => openPreview(imgItem)}
-                className="relative h-36 shrink-0 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1.5 transition-colors hover:border-[var(--accent)]/60"
+                className="relative flex h-36 shrink-0 snap-start items-center justify-center overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1.5 transition-colors hover:border-[var(--accent)]/60"
               >
                 <img
                   src={imgItem.previewUrl}

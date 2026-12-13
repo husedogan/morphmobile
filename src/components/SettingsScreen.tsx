@@ -1514,7 +1514,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       className={`min-h-[48px] rounded-lg border px-2 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                       }`}
                     >
                       {lang === 'tr' ? opt.tr : opt.en}
@@ -1543,7 +1543,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       className={`min-h-[48px] rounded-lg border px-2 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                       }`}
                     >
                       {label}
@@ -2454,7 +2454,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       className={`min-h-[36px] rounded-lg border px-3 text-xs font-bold transition-all whitespace-nowrap break-normal ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                       }`}
                     >
                       {label}
@@ -2554,7 +2554,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-95 ${
                       prefs.theme === 'system'
                         ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                        : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                     }`}
                   >
                     <Monitor className="h-4 w-4" />
@@ -2569,7 +2569,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-95 ${
                       dayNightSelected
                         ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                        : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                     }`}
                   >
                     {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -2588,18 +2588,29 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </div>
             </div>
 
+            {(() => {
+              const activeId = getPreset(prefs.preset).id;
+              const activeIdx = Math.max(0, THEME_PRESETS.findIndex((p) => p.id === activeId));
+              const collapsedStart = Math.max(
+                0,
+                Math.min(Math.max(0, THEME_PRESETS.length - 3), Math.floor(activeIdx / 3) * 3)
+              );
+              const visibleThemes = showAllThemes
+                ? THEME_PRESETS
+                : THEME_PRESETS.slice(collapsedStart, collapsedStart + 3);
+              return (
             <div
               role="radiogroup"
               aria-label={t('Themes', lang)}
               className={
                 showAllThemes
                   ? 'mt-3.5 grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-6'
-                  : 'no-scrollbar mt-3.5 flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1'
+                  : 'mt-3.5 grid grid-cols-3 gap-2.5'
               }
             >
-              {THEME_PRESETS.map((preset) => {
+              {visibleThemes.map((preset) => {
                 const pal = isDark ? preset.dark : preset.light;
-                const selected = getPreset(prefs.preset).id === preset.id;
+                const selected = activeId === preset.id;
                 const checkBadge = getAccentButtonAppearance(pal.accent);
                 const presetLabel = lang === 'tr' ? preset.nameTr : preset.nameEn;
                 return (
@@ -2610,9 +2621,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     aria-checked={selected}
                     title={presetLabel}
                     onClick={() => onChangePrefs((p) => ({...p, preset: preset.id}))}
-                    className={`group flex flex-col items-stretch text-left ${
-                      showAllThemes ? '' : 'w-[calc((100%-20px)/3)] shrink-0 snap-start'
-                    }`}
+                    className="group flex min-w-0 flex-col items-stretch text-left"
                   >
                     <div
                       className={`relative flex aspect-[4/3] w-full flex-col overflow-hidden rounded-xl border-2 transition-transform duration-150 group-active:scale-[0.97] ${
@@ -2660,7 +2669,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       )}
                     </div>
                     <p
-                      className={`mt-1 text-center text-[10.5px] font-semibold leading-tight ${
+                      className={`mt-1 break-normal text-center text-[10.5px] font-semibold leading-tight ${
                         selected ? 'text-[var(--ink)]' : 'text-[var(--muted)]'
                       }`}
                     >
@@ -2670,6 +2679,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 );
               })}
             </div>
+              );
+            })()}
           </section>
 
           {/* 2. Quick Wheel Appearance — Live Preview, Segmented Position, 16 Outer Shapes (4x4) & 16 Inner Icons (4x4) */}
@@ -2899,7 +2910,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               className={`flex min-h-[36px] items-center justify-center rounded-lg border px-2 transition-colors ${
                                 i === idx
                                   ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                                  : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                  : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                               }`}
                             >
                               <svg viewBox="0 0 28 18" fill="none" className="h-4 w-7">
@@ -3348,7 +3359,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             className={`flex min-h-[38px] items-center justify-center rounded-lg border px-1.5 font-extrabold transition-colors ${
                               i === idx
                                 ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                                : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                             }`}
                           >
                             <span style={{fontSize: `${sz}px`, lineHeight: 1}}>Aa</span>
@@ -3422,7 +3433,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             className={`flex min-h-[38px] items-center justify-center rounded-lg border px-1.5 transition-colors ${
                               i === idx
                                 ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                                : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                             }`}
                           >
                             <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5">
@@ -3481,7 +3492,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       className={`min-h-[38px] rounded-lg border px-3 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                       }`}
                     >
                       {lang === 'tr' ? opt.labelTr : opt.labelEn}
@@ -5415,7 +5426,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 className={`min-h-[42px] rounded-lg border px-2.5 text-[11px] font-bold transition-all whitespace-nowrap ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                                    : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                    : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                                 }`}
                               >
                                 {lang === 'tr' ? sz.tr : sz.en}
@@ -5853,7 +5864,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 className={`min-h-[42px] rounded-lg border px-2 text-[11px] font-bold transition-all ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                                    : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                    : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                                 }`}
                               >
                                 {lang === 'tr' ? trig.labelTr : trig.labelEn}
@@ -6772,7 +6783,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-bold transition-all active:scale-[0.98] ${
                             preset.active
                               ? 'border-[var(--accent)]/65 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                              : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                              : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                           }`}
                         >
                           <PIcon className="h-3.5 w-3.5 shrink-0" />
@@ -6987,7 +6998,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 className={`flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-lg border px-1 py-1.5 text-[10.5px] font-bold transition-all active:scale-[0.97] ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                                    : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                    : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                                 }`}
                               >
                                 <EngIcon className="h-3.5 w-3.5 shrink-0" />
@@ -7036,7 +7047,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 className={`flex min-h-[42px] items-center justify-center rounded-lg border px-1 font-mono-num text-[11px] font-bold transition-all active:scale-[0.97] ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                                    : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                    : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                                 }`}
                               >
                                 {level === 0 ? (lang === 'tr' ? 'Yok' : 'Off') : `${level}×`}
@@ -7177,7 +7188,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                         className={`flex min-h-[42px] items-center justify-center rounded-lg border px-2 text-[11.5px] font-bold transition-all active:scale-[0.98] ${
                                           active
                                             ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                                            : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                            : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                                         }`}
                                       >
                                         {prov.label}
@@ -7495,7 +7506,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-bold transition-all active:scale-[0.98] ${
                                   activeMode
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                                    : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                    : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                                 }`}
                               >
                                 <ModeIcon className="h-3.5 w-3.5 shrink-0" />
@@ -7653,7 +7664,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 className={`flex min-h-[42px] items-center justify-center rounded-lg border px-1 text-[11px] font-bold transition-all active:scale-[0.97] ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                                    : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                    : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                                 }`}
                               >
                                 {lang === 'tr' ? subOpt.labelTr : subOpt.labelEn}

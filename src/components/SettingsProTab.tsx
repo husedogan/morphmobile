@@ -601,7 +601,7 @@ export const SettingsDownloadsExtra: React.FC<{
                       className={`flex min-h-[36px] items-center justify-center rounded-lg border px-1.5 font-mono-num text-[10.5px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                       }`}
                     >
                       {qOpt.label}
@@ -641,7 +641,7 @@ export const SettingsDownloadsExtra: React.FC<{
                       className={`flex min-h-[38px] items-center justify-center rounded-lg border px-1.5 text-[10.5px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                       }`}
                     >
                       {isTr ? subOpt.labelTr : subOpt.labelEn}
@@ -1302,7 +1302,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                     className={`min-h-[38px] rounded-lg border px-2 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                       active
                         ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                        : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                     }`}
                   >
                     {preset.label}
@@ -1440,7 +1440,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                     className={`min-h-[36px] rounded-lg border px-2 text-[11px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                       active
                         ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                        : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                     }`}
                   >
                     {isTr ? preset.labelTr : preset.labelEn}
@@ -1667,7 +1667,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                       className={`min-h-[36px] rounded-lg border px-1 text-[11px] font-bold uppercase whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                       }`}
                     >
                       {fmt}
@@ -1693,7 +1693,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                       className={`min-h-[40px] min-w-0 rounded-lg border px-0.5 font-mono-num text-[10px] font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] sm:px-1 sm:text-[10.5px] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                          : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                       }`}
                     >
                       {kb >= 1024 ? `${kb / 1024}MB` : `${kb}KB`}

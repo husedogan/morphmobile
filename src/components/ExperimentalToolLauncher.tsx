@@ -1356,10 +1356,10 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
                         hapticTap(8);
                         setExpandedCatId(cat.id);
                       }}
-                      className={`min-h-[36px] whitespace-nowrap rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+                      className={`min-h-[36px] whitespace-nowrap break-normal rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${
                         active
-                          ? 'bg-[var(--accent)]/16 text-[var(--accent)]'
-                          : `${mutedTxt} hover:text-current`
+                          ? 'border-[var(--accent)]/60 bg-[var(--accent)]/16 text-[var(--accent)]'
+                          : `border-[var(--line)]/70 bg-[var(--surface)]/45 ${mutedTxt} hover:border-[var(--accent)]/40 hover:text-current`
                       }`}
                     >
                       {cat.label}

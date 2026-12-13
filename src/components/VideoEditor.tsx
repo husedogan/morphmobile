@@ -9018,7 +9018,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleSlipSelectedClip(-0.25)}
-                      className="font-mono-num min-h-[32px] rounded bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num min-h-[32px] rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       -0.25s
                     </button>
@@ -9026,7 +9026,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleSlipSelectedClip(0.25)}
-                      className="font-mono-num min-h-[32px] rounded bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num min-h-[32px] rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       +0.25s
                     </button>
@@ -9039,7 +9039,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleRollSelectedClipSeam(-0.25)}
-                      className="font-mono-num min-h-[32px] rounded bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num min-h-[32px] rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       -0.25s
                     </button>
@@ -9047,7 +9047,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       type="button"
                       disabled={!selectedClip}
                       onClick={() => handleRollSelectedClipSeam(0.25)}
-                      className="font-mono-num min-h-[32px] rounded bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white hover:bg-white/[0.16] disabled:opacity-35"
+                      className="font-mono-num min-h-[32px] rounded-md border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-bold text-white transition-colors hover:border-white/30 hover:bg-white/[0.16] disabled:opacity-35"
                     >
                       +0.25s
                     </button>

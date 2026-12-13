@@ -2025,7 +2025,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     setConfirmPrompt(null);
                     fn();
                   }}
-                  className="min-h-[42px] rounded-xl px-3.5 py-2 text-xs font-bold border border-white/15"
+                  className="flex min-h-[42px] items-center justify-center rounded-xl border border-white/15 px-3.5 py-2 text-xs font-bold whitespace-nowrap transition active:scale-95"
                   style={{background: activeTheme.btnGrad, color: activeTheme.btnInk}}
                 >
                   {tr('Onayla', 'Confirm')}
@@ -3161,60 +3161,62 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {activeTab === 'media' && (
         <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Film className="h-4 w-4" style={{color: activeTheme.accent}} />
-              <span className="text-xs font-bold">{tr('Medya Motorları', 'Media Engines')}</span>
+            <div className="flex min-w-0 items-center gap-2">
+              <Film className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+              <span className="truncate break-normal text-xs font-bold">
+                {tr('Medya Motorları', 'Media Engines')}
+              </span>
             </div>
             <button
               type="button"
               disabled={mediaBench.running}
               onClick={() => void runMediaBenchmark()}
-              className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/15 px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+              className="flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/15 px-3.5 py-2 text-xs font-bold whitespace-nowrap transition active:scale-95 disabled:opacity-50"
               style={{background: activeTheme.btnGrad, color: activeTheme.btnInk}}
             >
-              <Zap className="h-3.5 w-3.5" />
-              {mediaBench.running ? '…' : tr('Test Et', 'Benchmark')}
+              <Zap className="h-3.5 w-3.5 shrink-0" />
+              <span>{mediaBench.running ? '…' : tr('Test Et', 'Benchmark')}</span>
             </button>
           </div>
 
           <div className="mt-3 grid grid-cols-3 gap-2">
-            <div className="rounded-xl p-3 text-center" style={insetStyle}>
-              <Film className="mx-auto h-4 w-4" style={{color: activeTheme.accent}} />
-              <div className="mt-1 text-xs font-bold">
+            <div className="flex min-w-0 flex-col items-center justify-center rounded-xl px-2 py-3 text-center" style={insetStyle}>
+              <Film className="mx-auto h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+              <div className="font-mono-num mt-1 max-w-full truncate text-xs font-bold">
                 {telemetry.filmstripCached} / {telemetry.filmstripRunners}
               </div>
-              <div className="text-[10px]" style={{color: activeTheme.muted}}>
+              <div className="mt-0.5 max-w-full truncate text-[10px]" style={{color: activeTheme.muted}}>
                 Filmstrip
               </div>
             </div>
-            <div className="rounded-xl p-3 text-center" style={insetStyle}>
-              <Layers className="mx-auto h-4 w-4" style={{color: activeTheme.accent}} />
-              <div className="mt-1 text-xs font-bold">
+            <div className="flex min-w-0 flex-col items-center justify-center rounded-xl px-2 py-3 text-center" style={insetStyle}>
+              <Layers className="mx-auto h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+              <div className="font-mono-num mt-1 max-w-full truncate text-xs font-bold">
                 {mediaBench.canvasMs !== null ? `${mediaBench.canvasMs}ms` : '—'}
               </div>
-              <div className="text-[10px]" style={{color: activeTheme.muted}}>
+              <div className="font-mono-num mt-0.5 max-w-full truncate text-[10px]" style={{color: activeTheme.muted}}>
                 WebP {mediaBench.webpKb ? `${mediaBench.webpKb}KB` : ''}
               </div>
             </div>
-            <div className="rounded-xl p-3 text-center" style={insetStyle}>
-              <Volume2 className="mx-auto h-4 w-4" style={{color: activeTheme.accent}} />
-              <div className="mt-1 text-xs font-bold">
+            <div className="flex min-w-0 flex-col items-center justify-center rounded-xl px-2 py-3 text-center" style={insetStyle}>
+              <Volume2 className="mx-auto h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+              <div className="font-mono-num mt-1 max-w-full truncate text-xs font-bold">
                 {mediaBench.audioRate ? `${mediaBench.audioRate}` : '—'}
               </div>
-              <div className="text-[10px]" style={{color: activeTheme.muted}}>
+              <div className="mt-0.5 max-w-full truncate text-[10px]" style={{color: activeTheme.muted}}>
                 Audio Hz
               </div>
             </div>
           </div>
 
           {/* Playback Hint (canPlayType) vs Hardware API Availability */}
-          <div className="mt-3 text-[10px] font-semibold" style={{color: activeTheme.muted}}>
+          <div className="mt-3 break-normal text-[10px] font-semibold leading-snug" style={{color: activeTheme.muted}}>
             {tr(
               'Oynatma ipucu (canPlayType) & API varlığı — tam dönüştürme garantisi değildir',
               'Playback hints (canPlayType) & API presence — not a transcode guarantee'
             )}
           </div>
-          <div className="mt-1.5 grid grid-cols-2 gap-2">
+          <div className="mt-2 grid grid-cols-2 gap-2">
             {(() => {
               const v = typeof document !== 'undefined' ? document.createElement('video') : null;
               const caps = [
@@ -3244,8 +3246,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 },
               ];
               return caps.map((c) => (
-                <div key={c.name} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs" style={insetStyle}>
-                  <span className="font-semibold">{c.name}</span>
+                <div
+                  key={c.name}
+                  className="flex min-w-0 items-center justify-between gap-2 overflow-hidden rounded-xl px-3 py-2 text-xs"
+                  style={insetStyle}
+                >
+                  <span title={c.name} className="min-w-0 flex-1 truncate font-semibold">
+                    {c.name}
+                  </span>
                   {c.ok ? (
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
                   ) : (
@@ -3593,11 +3601,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
             {/* Clean 2-Tile Status with Integrated Maintenance Actions */}
             <div className="grid grid-cols-2 gap-2">
-              <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={insetStyle}>
+              <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={insetStyle}>
                 <div className="flex min-w-0 items-center gap-2">
                   <RefreshCw className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
                   <div className="min-w-0 leading-tight">
-                    <div className="font-mono text-xs font-extrabold tabular-nums">{swCount}</div>
+                    <div className="font-mono-num text-xs font-extrabold">{swCount}</div>
                     <div className="text-[10px] whitespace-nowrap" style={{color: activeTheme.muted}}>
                       SW
                     </div>
@@ -3607,7 +3615,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="button"
                   onClick={handleUnregisterSw}
                   title={tr('Service Worker Kaldır', 'Unregister SW')}
-                  className="min-h-[42px] min-w-[42px] rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
+                  className="min-h-[42px] min-w-[42px] shrink-0 rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
                   style={{
                     backgroundColor: 'rgba(244, 63, 94, 0.14)',
                     border: '1px solid rgba(244, 63, 94, 0.34)',
@@ -3617,11 +3625,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   {tr('Kaldır', 'Clear')}
                 </button>
               </div>
-              <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={insetStyle}>
+              <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={insetStyle}>
                 <div className="flex min-w-0 items-center gap-2">
                   <Database className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
                   <div className="min-w-0 leading-tight">
-                    <div className="font-mono text-xs font-extrabold tabular-nums">{cacheNames.length}</div>
+                    <div className="font-mono-num text-xs font-extrabold">{cacheNames.length}</div>
                     <div className="text-[10px] whitespace-nowrap" style={{color: activeTheme.muted}}>
                       Cache
                     </div>
@@ -3631,7 +3639,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="button"
                   onClick={handleClearAppCaches}
                   title={tr('Önbelleği Temizle', 'Clear Cache')}
-                  className="min-h-[36px] min-w-[36px] rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
+                  className="min-h-[36px] min-w-[36px] shrink-0 rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
                   style={{
                     backgroundColor: activeTheme.accentSoft,
                     border: `1px solid ${activeTheme.border}`,

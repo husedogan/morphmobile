@@ -3602,7 +3602,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           });
                         }}
                         aria-label={isTr ? 'Öğeyi seç' : 'Select item'}
-                        className="flex min-h-[42px] min-w-[36px] items-center justify-center text-[var(--accent-text)]"
+                        className="flex min-h-[42px] min-w-[36px] shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)]/80 text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]/50"
                       >
                         {item.selected ? (
                           <CheckSquare className="h-4 w-4" />
@@ -3651,7 +3651,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           });
                         }}
                         aria-label={isTr ? 'Kaldır' : 'Remove'}
-                        className="flex min-h-[38px] min-w-[36px] items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--danger)]"
+                        className="flex min-h-[38px] min-w-[36px] shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)]/80 text-[var(--muted)] transition-colors hover:border-[var(--danger)]/50 hover:text-[var(--danger)]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -4052,7 +4052,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               });
                             }}
                             aria-label={isTr ? 'Öğeyi seç' : 'Select item'}
-                            className="flex min-h-[42px] min-w-[36px] shrink-0 items-center justify-center rounded-lg text-[var(--accent-text)]"
+                            className="flex min-h-[42px] min-w-[36px] shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)]/80 text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]/50"
                           >
                             {isSniffSelected ? (
                               <CheckSquare className="h-4 w-4" />
