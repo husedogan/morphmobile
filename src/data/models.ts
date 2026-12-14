@@ -315,6 +315,7 @@ export const ALL_MAIN_WHEEL_CATALOG: MainWheelItemDef[] = [
 ];
 
 export type UiScalePref = 'compact' | 'default' | 'large';
+export type AppAutoScaleModePref = 'compact_fit' | 'balanced' | 'comfort_read';
 export type CornerStylePref = 'sharp' | 'balanced' | 'soft';
 export type WheelSidePref = 'left' | 'center' | 'right';
 export type WheelIconStylePref =
@@ -821,6 +822,16 @@ export interface Prefs {
   wheelInnerStyle?: WheelInnerStylePref;
   wheelMenuStyle?: WheelMenuStylePref;
   uiScale?: UiScalePref;
+  /** Automatically adapt general app UI & text scale per device viewport (default false) */
+  appAutoUiScale?: boolean;
+  /** Density bias when appAutoUiScale is enabled ('compact_fit' | 'balanced' | 'comfort_read') */
+  appAutoScaleMode?: AppAutoScaleModePref;
+  /** Fine root font-size multiplier percentage when appAutoUiScale is enabled (90 - 112, default 100) */
+  appAutoScaleFinePct?: number;
+  /** Also adapt corner softness per screen tier when appAutoUiScale is enabled */
+  appAutoScaleCorners?: boolean;
+  /** Sync Video Editor control sizes automatically alongside appAutoUiScale */
+  appAutoSyncVideoEditor?: boolean;
   cornerStyle?: CornerStylePref;
   reducedMotion?: boolean;
   hapticsEnabled?: boolean;
@@ -1402,28 +1413,31 @@ export function computeDeviceOptimalVeSizing(
         : w < 1024;
   const shortestSide = Math.min(w, h);
 
-  if (w < 375 || (coarse && shortestSide < 375)) {
+  if (w < 360 || (coarse && shortestSide < 360)) {
     return {
       tier: 'compact_mobile',
-      profileTr: 'Dar Mobil',
-      profileEn: 'Compact Phone',
+      profileTr: 'Küçük Ekran',
+      profileEn: 'Compact Screen',
       viewportWidthPx: w,
-      sizing: {dockTabHeight: 40, controlBtnSize: 28, colorSwatchSize: 30, watermarkGridHeight: 34},
+      sizing: {dockTabHeight: 40, controlBtnSize: 26, colorSwatchSize: 30, watermarkGridHeight: 34},
     };
   }
-  if (w <= 430 || (coarse && shortestSide <= 430)) {
+  if (w < 410 || (coarse && shortestSide < 410)) {
     return {
       tier: 'standard_mobile',
-      profileTr: 'Standart Mobil',
-      profileEn: 'Standard Phone',
+      profileTr: 'Standart Telefon',
+      profileEn: 'Phone',
       viewportWidthPx: w,
-      sizing: {dockTabHeight: 44, controlBtnSize: 30, colorSwatchSize: 34, watermarkGridHeight: 40},
+      sizing:
+        w < 385
+          ? {dockTabHeight: 42, controlBtnSize: 28, colorSwatchSize: 32, watermarkGridHeight: 36}
+          : {dockTabHeight: 44, controlBtnSize: 30, colorSwatchSize: 34, watermarkGridHeight: 40},
     };
   }
   if (w < 768 || (coarse && shortestSide < 600)) {
     return {
       tier: 'large_mobile',
-      profileTr: 'Geniş Mobil',
+      profileTr: 'Büyük Telefon',
       profileEn: 'Large Phone',
       viewportWidthPx: w,
       sizing: {dockTabHeight: 46, controlBtnSize: 32, colorSwatchSize: 36, watermarkGridHeight: 42},
@@ -1449,12 +1463,107 @@ export function computeDeviceOptimalVeSizing(
 
 export function resolveEffectiveVideoEditorSizing(
   raw?: Partial<VideoEditorSizingPrefs> | null,
-  autoSizingEnabled?: boolean
+  autoSizingEnabled?: boolean,
+  scaleBias?: AppAutoScaleModePref
 ): VideoEditorSizingPrefs {
   if (autoSizingEnabled) {
-    return computeDeviceOptimalVeSizing().sizing;
+    const base = computeDeviceOptimalVeSizing().sizing;
+    if (scaleBias === 'compact_fit') {
+      return clampVideoEditorSizing({
+        dockTabHeight: base.dockTabHeight - 2,
+        controlBtnSize: base.controlBtnSize - 2,
+        colorSwatchSize: base.colorSwatchSize - 2,
+        watermarkGridHeight: base.watermarkGridHeight - 2,
+      });
+    }
+    if (scaleBias === 'comfort_read') {
+      return clampVideoEditorSizing({
+        dockTabHeight: base.dockTabHeight + 2,
+        controlBtnSize: base.controlBtnSize + 2,
+        colorSwatchSize: base.colorSwatchSize + 2,
+        watermarkGridHeight: base.watermarkGridHeight + 2,
+      });
+    }
+    return base;
   }
   return clampVideoEditorSizing(raw);
+}
+
+export interface DeviceOptimalUiScaleResult {
+  tier: VeDeviceSizingTier;
+  profileTr: string;
+  profileEn: string;
+  viewportWidthPx: number;
+  uiScale: UiScalePref;
+  rootFontPx: number;
+}
+
+export function computeDeviceOptimalUiScale(
+  viewportWidth?: number,
+  viewportHeight?: number,
+  hasCoarsePointer?: boolean,
+  mode: AppAutoScaleModePref = 'balanced'
+): DeviceOptimalUiScaleResult {
+  const base = computeDeviceOptimalVeSizing(viewportWidth, viewportHeight, hasCoarsePointer);
+  const w = base.viewportWidthPx;
+  let uiScale: UiScalePref = 'default';
+
+  if (mode === 'compact_fit') {
+    if (w < 430 || base.tier === 'desktop') {
+      uiScale = 'compact';
+    } else {
+      uiScale = 'default';
+    }
+  } else if (mode === 'comfort_read') {
+    if (base.tier === 'compact_mobile') {
+      uiScale = 'default';
+    } else if (base.tier === 'standard_mobile') {
+      uiScale = w >= 390 ? 'large' : 'default';
+    } else {
+      uiScale = 'large';
+    }
+  } else {
+    if (base.tier === 'compact_mobile' || w < 375) {
+      uiScale = 'compact';
+    } else if (base.tier === 'tablet') {
+      uiScale = 'large';
+    } else {
+      uiScale = 'default';
+    }
+  }
+
+  const rootFontPx = uiScale === 'compact' ? 14.75 : uiScale === 'large' ? 17.25 : 16;
+
+  return {
+    tier: base.tier,
+    profileTr: base.profileTr,
+    profileEn: base.profileEn,
+    viewportWidthPx: w,
+    uiScale,
+    rootFontPx,
+  };
+}
+
+export function computeDeviceOptimalCornerStyle(
+  viewportWidth?: number,
+  viewportHeight?: number,
+  hasCoarsePointer?: boolean
+): CornerStylePref {
+  const base = computeDeviceOptimalVeSizing(viewportWidth, viewportHeight, hasCoarsePointer);
+  if (base.tier === 'compact_mobile') return 'sharp';
+  if (base.tier === 'tablet' || base.tier === 'large_mobile') return 'soft';
+  return 'balanced';
+}
+
+export function resolveEffectiveUiScale(
+  rawScale?: UiScalePref | null,
+  autoScaleEnabled?: boolean,
+  mode?: AppAutoScaleModePref
+): UiScalePref {
+  if (autoScaleEnabled) {
+    return computeDeviceOptimalUiScale(undefined, undefined, undefined, mode ?? 'balanced').uiScale;
+  }
+  return rawScale === 'compact' || rawScale === 'large' ? rawScale : 'default';
 }
 
 export const ENCODABLE_IMAGE_FORMATS = ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'ico', 'gif', 'svg'];

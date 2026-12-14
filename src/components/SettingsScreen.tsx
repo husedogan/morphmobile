@@ -33,6 +33,7 @@ import {
   Layers,
   ListChecks,
   Lock,
+  Minus,
   Monitor,
   MonitorSmartphone,
   Moon,
@@ -40,6 +41,7 @@ import {
   Palette,
   PanelBottom,
   Play,
+  Plus,
   Radar,
   RefreshCw,
   RotateCcw,
@@ -64,6 +66,7 @@ import {
 } from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {
+  AppAutoScaleModePref,
   CornerStylePref,
   DOWNLOAD_SHIELD_MODULES,
   DownloadEngineId,
@@ -99,9 +102,15 @@ import {
   WheelSidePref,
   WheelSpinModePref,
   WheelSpinTriggerPref,
+  DEFAULT_VE_SIZING,
+  VE_SIZING_BOUNDS,
+  VideoEditorSizingPrefs,
   detectFileKind,
+  computeDeviceOptimalUiScale,
   formatBytes,
   getWheelModeForKind,
+  resolveEffectiveUiScale,
+  resolveEffectiveVideoEditorSizing,
 } from '../data/models';
 import {previewUiTouchSound} from './ExperimentalFxLayer';
 import {MorphTabBar} from './MorphTabBar';
@@ -1156,7 +1165,46 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const autoFallback = prefs.autoFallbackEngine !== false;
   const concurrentFragments = prefs.concurrentFragments ?? 4;
 
-  const uiScale: UiScalePref = prefs.uiScale ?? 'default';
+  const [appScaleViewportTick, setAppScaleViewportTick] = useState(0);
+  useEffect(() => {
+    if (!prefs.appAutoUiScale) return;
+    let timer: number | null = null;
+    const onResize = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        setAppScaleViewportTick((n) => n + 1);
+      }, 100);
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
+    };
+  }, [prefs.appAutoUiScale]);
+  void appScaleViewportTick;
+
+  const autoAppScale = Boolean(prefs.appAutoUiScale);
+  const autoScaleMode: AppAutoScaleModePref = prefs.appAutoScaleMode ?? 'balanced';
+  const autoScaleFinePct =
+    typeof prefs.appAutoScaleFinePct === 'number' && Number.isFinite(prefs.appAutoScaleFinePct)
+      ? Math.max(90, Math.min(112, Math.round(prefs.appAutoScaleFinePct)))
+      : 100;
+  const detectedAppScale = computeDeviceOptimalUiScale(
+    undefined,
+    undefined,
+    undefined,
+    autoScaleMode
+  );
+  const uiScale: UiScalePref = resolveEffectiveUiScale(
+    prefs.uiScale,
+    autoAppScale,
+    autoScaleMode
+  );
   const cornerStyle: CornerStylePref = prefs.cornerStyle ?? 'balanced';
   const wheelSide: WheelSidePref = prefs.wheelSide ?? 'right';
   const wheelIconStyle: WheelIconStylePref = prefs.wheelIconStyle ?? prefs.expWheelShape ?? 'wheel';
@@ -2000,8 +2048,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             tabLabelEn: 'Appearance',
             titleTr: 'Arayüz Ölçeği & Arama',
             titleEn: 'UI Scale & Search',
-            keywordsTr: 'ölçek yazı boyutu köşe yumuşaklığı hareket azaltma titreşim arama görünüm',
-            keywordsEn: 'scale font size corner softness reduced motion haptics search appearance',
+            keywordsTr: 'ölçek yazı boyutu otomatik cihaz uyumu köşe yumuşaklığı hareket azaltma titreşim arama görünüm',
+            keywordsEn: 'scale font size auto device adaptive corner softness reduced motion haptics search appearance',
             accordionKey: 'appearance-interface',
           },
           {
@@ -3290,7 +3338,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 ? 'Ölçek, köşe yumuşaklığı, ilerleme yerleşimi, titreşim ve etiketler'
                 : 'UI scale, corner softness, progress bar placement, haptics & labels'
             }
-            badge={`${
+            badge={`${autoAppScale ? (lang === 'tr' ? 'Oto · ' : 'Auto · ') : ''}${
               uiScale === 'compact'
                 ? t('ScaleCompact', lang)
                 : uiScale === 'large'
@@ -3306,7 +3354,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             defaultOpen={false}
           >
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {/* Text & UI Scale Control */}
+              {/* Text & UI Scale Control (with 1-Tap Device Optimization) */}
               {(() => {
                 const scaleSteps: readonly UiScalePref[] = ['compact', 'default', 'large'];
                 const scaleLabels = [
@@ -3316,16 +3364,77 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 ];
                 const idx = Math.max(0, scaleSteps.indexOf(uiScale));
                 const pct = (idx / (scaleSteps.length - 1)) * 100;
+                const isScaleDeviceOptimized = uiScale === detectedAppScale.uiScale;
                 return (
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
+                  <div className="space-y-2 sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2 px-0.5">
                       <span className="text-xs font-semibold text-[var(--muted)]">
                         {t('UiScaleLabel', lang)}
                       </span>
                       <span className="font-mono-num text-[11px] font-bold text-[var(--accent-text)]">
-                        {scaleLabels[idx]}
+                        {autoAppScale
+                          ? `${lang === 'tr' ? 'Oto' : 'Auto'} · ${scaleLabels[idx]}`
+                          : scaleLabels[idx]}
                       </span>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const opt = computeDeviceOptimalUiScale();
+                        onChangePrefs((p) => ({
+                          ...p,
+                          appAutoUiScale: false,
+                          uiScale: opt.uiScale,
+                        }));
+                        onShowToast?.(
+                          lang === 'tr'
+                            ? `Cihaza optimize edildi: ${opt.profileTr}`
+                            : `Optimized for device: ${opt.profileEn}`
+                        );
+                      }}
+                      className={`flex min-h-[48px] w-full items-center justify-between gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.99] ${
+                        isScaleDeviceOptimized
+                          ? 'border-[var(--accent)]/45 bg-[var(--accent-soft)]/35'
+                          : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/50'
+                      }`}
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                            isScaleDeviceOptimized
+                              ? 'bg-[var(--accent)]/20 text-[var(--accent-text)]'
+                              : 'bg-[var(--surface)] text-[var(--accent-text)]'
+                          }`}
+                        >
+                          <Smartphone className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="whitespace-nowrap text-xs font-bold leading-snug text-[var(--ink)]">
+                            {lang === 'tr' ? 'Cihaza Göre Optimize Et' : 'Optimize for This Device'}
+                          </p>
+                          <p className="whitespace-nowrap text-[10.5px] leading-snug text-[var(--muted)]">
+                            {lang === 'tr' ? detectedAppScale.profileTr : detectedAppScale.profileEn}
+                            <span aria-hidden="true"> · </span>
+                            <span className="font-mono-num">{detectedAppScale.viewportWidthPx}px</span>
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1 text-[11px] font-bold text-[var(--accent-text)]">
+                        {isScaleDeviceOptimized ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" />
+                            <span>{lang === 'tr' ? 'Uygulandı' : 'Applied'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>{lang === 'tr' ? 'Uygula' : 'Apply'}</span>
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </>
+                        )}
+                      </div>
+                    </button>
+
                     {prefs.expLegacySliders && (
                       <input
                         type="range"
@@ -3337,6 +3446,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         onChange={(e) =>
                           onChangePrefs((p) => ({
                             ...p,
+                            appAutoUiScale: false,
                             uiScale: scaleSteps[Number(e.target.value)] ?? 'default',
                           }))
                         }
@@ -3362,13 +3472,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             onClick={() =>
                               onChangePrefs((p) => ({
                                 ...p,
+                                appAutoUiScale: false,
                                 uiScale: scaleSteps[i] ?? 'default',
                               }))
                             }
                             className={`flex min-h-[38px] items-center justify-center rounded-lg border px-1.5 font-extrabold transition-colors ${
                               i === idx
                                 ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                                : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                                : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                             }`}
                           >
                             <span style={{fontSize: `${sz}px`, lineHeight: 1}}>Aa</span>
@@ -3391,7 +3502,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 const idx = Math.max(0, cornerSteps.indexOf(cornerStyle));
                 const pct = (idx / (cornerSteps.length - 1)) * 100;
                 return (
-                  <div>
+                  <div className="sm:col-span-2">
                     <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
                       <span className="text-xs font-semibold text-[var(--muted)]">
                         {t('CornerStyleLabel', lang)}
@@ -7816,6 +7927,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Skips the confirmation warning when press-and-holding the active color/FX bar in the timeline, deleting it immediately.',
               },
+              {
+                slot: 12,
+                key: 'appAutoUiScale' as const,
+                Icon: Smartphone,
+                titleTr: '12 · Otomatik Genel Boyut',
+                titleEn: '12 · Auto App Scale',
+                descTr: 'Ekran boyutuna göre genel ölçeği ayarlar.',
+                descEn: 'Scales general app UI to fit your screen.',
+              },
             ] as const;
 
             const activeOtherCount = otherFeatures.filter((item) => Boolean(prefs[item.key])).length;
@@ -7829,8 +7949,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 subtitle={
                   expOtherUnlocked
                     ? lang === 'tr'
-                      ? 'Video Düzenleyici kademeli deneme özellikleri (1–11)'
-                      : 'Video Editor staged test features (1–11)'
+                      ? 'Video Düzenleyici & Genel Boyut deneme özellikleri (1–12)'
+                      : 'Video Editor & App Scale staged test features (1–12)'
                     : lang === 'tr'
                       ? 'Şifre korumalı deneme bölümü'
                       : 'PIN-protected test section'
@@ -7882,47 +8002,414 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       {otherFeatures.map((item) => {
                         const checked = Boolean(prefs[item.key]);
                         const ItemIcon = item.Icon;
+                        const isAppScaleSlot = item.key === 'appAutoUiScale';
+                        const effectiveRootPx = (
+                          (detectedAppScale.rootFontPx * autoScaleFinePct) /
+                          100
+                        ).toFixed(1);
+                        const finePctSliderFill = ((autoScaleFinePct - 90) / (112 - 90)) * 100;
+                        const scaleModeLabel =
+                          detectedAppScale.uiScale === 'compact'
+                            ? t('ScaleCompact', lang)
+                            : detectedAppScale.uiScale === 'large'
+                              ? t('ScaleLarge', lang)
+                              : t('ScaleDefault', lang);
+                        const hasCustomDetail =
+                          autoScaleMode !== 'balanced' ||
+                          autoScaleFinePct !== 100 ||
+                          Boolean(prefs.appAutoScaleCorners) ||
+                          Boolean(prefs.appAutoSyncVideoEditor);
                         return (
-                          <button
-                            key={item.key}
-                            type="button"
-                            role="switch"
-                            aria-checked={checked}
-                            data-active={checked ? 'true' : 'false'}
-                            onClick={() =>
-                              onChangePrefs((p) => ({
-                                ...p,
-                                [item.key]: !Boolean(p[item.key]),
-                              }))
-                            }
-                            className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
-                          >
-                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                              <span
-                                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                                  checked
-                                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                                    : 'bg-[var(--surface)] text-[var(--muted)]'
-                                }`}
-                              >
-                                <ItemIcon className="h-4 w-4" />
-                              </span>
-                              <div className="min-w-0">
-                                <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
-                                  {lang === 'tr' ? item.titleTr : item.titleEn}
-                                </p>
-                                <p className="mt-0.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
-                                  {lang === 'tr' ? item.descTr : item.descEn}
-                                </p>
-                              </div>
-                            </div>
-                            <span
-                              className="morph-switch shrink-0"
-                              data-checked={checked ? 'true' : 'false'}
+                          <React.Fragment key={item.key}>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={checked}
+                              data-active={checked ? 'true' : 'false'}
+                              onClick={() =>
+                                onChangePrefs((p) => {
+                                  const next = !Boolean(p[item.key]);
+                                  if (item.key === 'appAutoUiScale' && next) {
+                                    return {
+                                      ...p,
+                                      appAutoUiScale: true,
+                                      uiScale: computeDeviceOptimalUiScale(
+                                        undefined,
+                                        undefined,
+                                        undefined,
+                                        p.appAutoScaleMode ?? 'balanced'
+                                      ).uiScale,
+                                    };
+                                  }
+                                  return {
+                                    ...p,
+                                    [item.key]: next,
+                                  };
+                                })
+                              }
+                              className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
                             >
-                              <span className="morph-switch-thumb" />
-                            </span>
-                          </button>
+                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                <span
+                                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                                    checked
+                                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                      : 'bg-[var(--surface)] text-[var(--muted)]'
+                                  }`}
+                                >
+                                  <ItemIcon className="h-4 w-4" />
+                                </span>
+                                <div className="min-w-0">
+                                  <p
+                                    className={`text-xs font-bold leading-snug text-[var(--ink)] ${
+                                      isAppScaleSlot ? 'whitespace-nowrap' : 'break-normal'
+                                    }`}
+                                  >
+                                    {lang === 'tr' ? item.titleTr : item.titleEn}
+                                  </p>
+                                  <p className="mt-0.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
+                                    {lang === 'tr' ? item.descTr : item.descEn}
+                                  </p>
+                                </div>
+                              </div>
+                              <span
+                                className="morph-switch shrink-0"
+                                data-checked={checked ? 'true' : 'false'}
+                              >
+                                <span className="morph-switch-thumb" />
+                              </span>
+                            </button>
+
+                            {isAppScaleSlot && checked && (
+                              <div className="space-y-3 bg-[var(--surface)]/55 px-3.5 py-3.5">
+                                {/* Live Device & Computed Root Metric Readout */}
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <div className="min-w-0 whitespace-nowrap text-[10px] leading-snug text-[var(--muted)] sm:text-[11px]">
+                                    <span>
+                                      {lang === 'tr'
+                                        ? detectedAppScale.profileTr
+                                        : detectedAppScale.profileEn}
+                                    </span>
+                                    <span aria-hidden="true"> · </span>
+                                    <span className="font-mono-num">{detectedAppScale.viewportWidthPx}px</span>
+                                    <span aria-hidden="true"> · </span>
+                                    <span className="font-bold text-[var(--accent-text)]">
+                                      {scaleModeLabel}{' '}
+                                      <span className="font-mono-num">({effectiveRootPx}px)</span>
+                                    </span>
+                                  </div>
+                                  {hasCustomDetail && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onChangePrefs((p) => ({
+                                          ...p,
+                                          appAutoScaleMode: 'balanced',
+                                          appAutoScaleFinePct: 100,
+                                          appAutoScaleCorners: false,
+                                          appAutoSyncVideoEditor: false,
+                                        }))
+                                      }
+                                      className="flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-text)] hover:bg-[var(--accent)]/12"
+                                    >
+                                      <RotateCcw className="h-3 w-3" />
+                                      <span>{lang === 'tr' ? 'Sıfırla' : 'Reset'}</span>
+                                    </button>
+                                  )}
+                                </div>
+
+                                {/* 3-Way Density Profile Bias */}
+                                <div className="space-y-1.5">
+                                  <p className="text-[11px] font-bold text-[var(--ink)]">
+                                    {lang === 'tr' ? 'Ölçekleme Profili' : 'Scaling Profile'}
+                                  </p>
+                                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
+                                    {(
+                                      [
+                                        {
+                                          id: 'compact_fit' as const,
+                                          labelTr: 'Sıkı',
+                                          labelEn: 'Compact',
+                                        },
+                                        {
+                                          id: 'balanced' as const,
+                                          labelTr: 'Dengeli',
+                                          labelEn: 'Balanced',
+                                        },
+                                        {
+                                          id: 'comfort_read' as const,
+                                          labelTr: 'Rahat',
+                                          labelEn: 'Comfort',
+                                        },
+                                      ] as const
+                                    ).map((opt) => {
+                                      const active = autoScaleMode === opt.id;
+                                      return (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          aria-pressed={active}
+                                          onClick={() =>
+                                            onChangePrefs((p) => ({
+                                              ...p,
+                                              appAutoScaleMode: opt.id,
+                                              uiScale: computeDeviceOptimalUiScale(
+                                                undefined,
+                                                undefined,
+                                                undefined,
+                                                opt.id
+                                              ).uiScale,
+                                            }))
+                                          }
+                                          className={`min-h-[34px] rounded-lg border px-2 text-[11px] font-bold whitespace-nowrap transition-colors ${
+                                            active
+                                              ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-xs'
+                                              : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                                          }`}
+                                        >
+                                          {lang === 'tr' ? opt.labelTr : opt.labelEn}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                {/* Fine Scale Percentage Stepper & Slider */}
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                                    <span className="font-bold text-[var(--ink)]">
+                                      {lang === 'tr' ? 'Hassas İnce Ayar' : 'Fine Scale Trim'}
+                                    </span>
+                                    <span className="font-mono-num font-bold text-[var(--accent-text)]">
+                                      %{autoScaleFinePct}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={autoScaleFinePct <= 90}
+                                      aria-label={lang === 'tr' ? 'Ölçeği azalt' : 'Decrease scale'}
+                                      onClick={() =>
+                                        onChangePrefs((p) => ({
+                                          ...p,
+                                          appAutoScaleFinePct: Math.max(90, autoScaleFinePct - 2),
+                                        }))
+                                      }
+                                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-35"
+                                    >
+                                      <Minus className="h-3.5 w-3.5" />
+                                    </button>
+                                    <input
+                                      type="range"
+                                      min={90}
+                                      max={112}
+                                      step={2}
+                                      value={autoScaleFinePct}
+                                      aria-label={lang === 'tr' ? 'Hassas İnce Ayar' : 'Fine Scale Trim'}
+                                      onChange={(e) =>
+                                        onChangePrefs((p) => ({
+                                          ...p,
+                                          appAutoScaleFinePct: Number(e.target.value),
+                                        }))
+                                      }
+                                      style={{'--slider-pct': `${finePctSliderFill}%`} as React.CSSProperties}
+                                      className="morph-slider flex-1"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={autoScaleFinePct >= 112}
+                                      aria-label={lang === 'tr' ? 'Ölçeği artır' : 'Increase scale'}
+                                      onClick={() =>
+                                        onChangePrefs((p) => ({
+                                          ...p,
+                                          appAutoScaleFinePct: Math.min(112, autoScaleFinePct + 2),
+                                        }))
+                                      }
+                                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] disabled:opacity-35"
+                                    >
+                                      <Plus className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {/* Sub-Scope Toggles */}
+                                <div className="divide-y divide-[var(--line)]/50 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--inset)]">
+                                  {(
+                                    [
+                                      {
+                                        key: 'appAutoScaleCorners' as const,
+                                        titleTr: 'Köşe Yumuşaklığını Uyarla',
+                                        titleEn: 'Adapt Corner Softness',
+                                        descTr: 'Ekran boyutuna göre kart ve buton köşelerini seçer.',
+                                        descEn: 'Adapts card and button corner radius by screen size.',
+                                      },
+                                      {
+                                        key: 'appAutoSyncVideoEditor' as const,
+                                        titleTr: 'Video Düzenleyici İle Eşitle',
+                                        titleEn: 'Sync Video Editor Controls',
+                                        descTr: 'Düzenleyici buton ve alt çubuk boyutunu da eş zamanlı ayarlar.',
+                                        descEn: 'Simultaneously adapts Video Editor buttons and dock scale.',
+                                      },
+                                    ] as const
+                                  ).map((sub) => {
+                                    const subOn = Boolean(prefs[sub.key]);
+                                    return (
+                                      <button
+                                        key={sub.key}
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={subOn}
+                                        data-active={subOn ? 'true' : 'false'}
+                                        onClick={() =>
+                                          onChangePrefs((p) => ({
+                                            ...p,
+                                            [sub.key]: !Boolean(p[sub.key]),
+                                          }))
+                                        }
+                                        className="morph-setting-row flex min-h-[48px] w-full items-center justify-between gap-2.5 px-3 py-2 text-left"
+                                      >
+                                        <div className="min-w-0 flex-1">
+                                          <p className="text-[11px] font-bold leading-snug text-[var(--ink)]">
+                                            {lang === 'tr' ? sub.titleTr : sub.titleEn}
+                                          </p>
+                                          <p className="mt-0.5 text-[10px] leading-snug text-[var(--muted)]">
+                                            {lang === 'tr' ? sub.descTr : sub.descEn}
+                                          </p>
+                                        </div>
+                                        <span
+                                          className="morph-switch shrink-0 origin-right scale-[0.86]"
+                                          data-checked={subOn ? 'true' : 'false'}
+                                        >
+                                          <span className="morph-switch-thumb" />
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                {/* Video Editor Control Bars */}
+                                {(() => {
+                                  const veAutoSynced = Boolean(prefs.appAutoSyncVideoEditor);
+                                  const veBarsSizing = resolveEffectiveVideoEditorSizing(
+                                    prefs.videoEditorSizing,
+                                    veAutoSynced,
+                                    autoScaleMode
+                                  );
+                                  const veBarFields = [
+                                    {
+                                      key: 'dockTabHeight' as const,
+                                      labelTr: 'Alt Stüdyo Simgeleri',
+                                      labelEn: 'Bottom Dock Icons',
+                                    },
+                                    {
+                                      key: 'controlBtnSize' as const,
+                                      labelTr: 'Editör & Pencere Butonları',
+                                      labelEn: 'Editor & Popup Buttons',
+                                    },
+                                    {
+                                      key: 'colorSwatchSize' as const,
+                                      labelTr: 'Renk Seçim Noktaları',
+                                      labelEn: 'Color Swatch Dots',
+                                    },
+                                    {
+                                      key: 'watermarkGridHeight' as const,
+                                      labelTr: 'Filigran Konum Izgarası',
+                                      labelEn: 'Watermark Position Grid',
+                                    },
+                                  ] as const;
+                                  const patchVeBar = (patch: Partial<VideoEditorSizingPrefs>) =>
+                                    onChangePrefs((p) => ({
+                                      ...p,
+                                      appAutoSyncVideoEditor: false,
+                                      videoEditorAutoSizing: false,
+                                      videoEditorSizing: {
+                                        ...(p.videoEditorSizing ?? DEFAULT_VE_SIZING),
+                                        ...veBarsSizing,
+                                        ...patch,
+                                      },
+                                    }));
+                                  return (
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                                        <span className="font-bold text-[var(--ink)]">
+                                          {lang === 'tr'
+                                            ? 'Video Düzenleyici Barları'
+                                            : 'Video Editor Bars'}
+                                        </span>
+                                        <span className="text-[10px] font-bold text-[var(--accent-text)]">
+                                          {veAutoSynced
+                                            ? lang === 'tr'
+                                              ? 'Oto Eşitli'
+                                              : 'Auto Synced'
+                                            : lang === 'tr'
+                                              ? 'Özel'
+                                              : 'Custom'}
+                                        </span>
+                                      </div>
+                                      <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--line)]/55 sm:grid-cols-2">
+                                        {veBarFields.map(({key, labelTr, labelEn}) => {
+                                          const b = VE_SIZING_BOUNDS[key];
+                                          const cur = veBarsSizing[key];
+                                          const pct =
+                                            b.max > b.min
+                                              ? ((cur - b.min) / (b.max - b.min)) * 100
+                                              : 50;
+                                          return (
+                                            <div key={key} className="bg-[var(--inset)] p-2.5">
+                                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                                <span className="break-normal font-semibold leading-snug text-[var(--ink)]">
+                                                  {lang === 'tr' ? labelTr : labelEn}
+                                                </span>
+                                                <span className="font-mono-num shrink-0 font-bold text-[var(--accent-text)]">
+                                                  {cur}px
+                                                </span>
+                                              </div>
+                                              <div className="mt-2 flex items-center gap-1.5">
+                                                <button
+                                                  type="button"
+                                                  disabled={cur <= b.min}
+                                                  aria-label={`${lang === 'tr' ? labelTr : labelEn} -`}
+                                                  onClick={() =>
+                                                    patchVeBar({[key]: Math.max(b.min, cur - b.step)})
+                                                  }
+                                                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
+                                                >
+                                                  <Minus className="h-3.5 w-3.5" />
+                                                </button>
+                                                <input
+                                                  type="range"
+                                                  min={b.min}
+                                                  max={b.max}
+                                                  step={b.step}
+                                                  value={cur}
+                                                  aria-label={lang === 'tr' ? labelTr : labelEn}
+                                                  onChange={(e) =>
+                                                    patchVeBar({[key]: Number(e.target.value)})
+                                                  }
+                                                  style={{'--slider-pct': `${pct}%`} as React.CSSProperties}
+                                                  className="morph-slider flex-1"
+                                                />
+                                                <button
+                                                  type="button"
+                                                  disabled={cur >= b.max}
+                                                  aria-label={`${lang === 'tr' ? labelTr : labelEn} +`}
+                                                  onClick={() =>
+                                                    patchVeBar({[key]: Math.min(b.max, cur + b.step)})
+                                                  }
+                                                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
+                                                >
+                                                  <Plus className="h-3.5 w-3.5" />
+                                                </button>
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
+                              </div>
+                            )}
+                          </React.Fragment>
                         );
                       })}
                     </div>

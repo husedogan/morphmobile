@@ -6,6 +6,7 @@ import {
   Bookmark,
   Check,
   ChevronDown,
+  ChevronRight,
   Columns2,
   Crop,
   Download,
@@ -12898,61 +12899,51 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             </div>
 
             {/* Live Safe-Bounded Studio Control Sizing Card */}
-            {onChangeVideoEditorSizing && (
-              <div className="space-y-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-extrabold text-[var(--ink)]">
-                      {tr('Stüdyo Kontrol Boyutları', 'Studio Control Sizes')}
-                    </p>
-                    <p className="text-[10px] text-[var(--muted)]">
-                      {tr(
-                        'Görsel düzeni bozmayan güvenli sınırlar içinde küçült veya büyüt.',
-                        'Resize controls cleanly within layout-safe bounds.'
-                      )}
-                    </p>
+            {onChangeVideoEditorSizing && (() => {
+              const detectedVeDevice = computeDeviceOptimalVeSizing();
+              const isDeviceOptimized =
+                veSizing.dockTabHeight === detectedVeDevice.sizing.dockTabHeight &&
+                veSizing.controlBtnSize === detectedVeDevice.sizing.controlBtnSize &&
+                veSizing.colorSwatchSize === detectedVeDevice.sizing.colorSwatchSize &&
+                veSizing.watermarkGridHeight === detectedVeDevice.sizing.watermarkGridHeight;
+              const isManualCustom =
+                veSizing.dockTabHeight !== DEFAULT_VE_SIZING.dockTabHeight ||
+                veSizing.controlBtnSize !== DEFAULT_VE_SIZING.controlBtnSize ||
+                veSizing.colorSwatchSize !== DEFAULT_VE_SIZING.colorSwatchSize ||
+                veSizing.watermarkGridHeight !== DEFAULT_VE_SIZING.watermarkGridHeight;
+              const veFields = [
+                {key: 'dockTabHeight', label: tr('Alt Stüdyo Simgeleri', 'Bottom Dock Icons')},
+                {key: 'controlBtnSize', label: tr('Editör & Pencere Butonları', 'Editor & Popup Buttons')},
+                {key: 'colorSwatchSize', label: tr('Renk Seçim Noktaları', 'Color Swatch Dots')},
+                {key: 'watermarkGridHeight', label: tr('Filigran Konum Izgarası', 'Watermark Position Grid')},
+              ] as const;
+              return (
+                <div className="space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-[var(--ink)]">
+                        {tr('Stüdyo Kontrol Boyutları', 'Studio Control Sizes')}
+                      </p>
+                      <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--muted)]">
+                        {tr(
+                          'Kontrol ve dokunma alanlarını güvenli sınırlar içinde ayarlar.',
+                          'Adjusts controls cleanly within layout-safe bounds.'
+                        )}
+                      </p>
+                    </div>
+                    {isManualCustom && (
+                      <button
+                        type="button"
+                        onClick={() => onChangeVideoEditorSizing(DEFAULT_VE_SIZING)}
+                        className="flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[10.5px] font-bold text-[var(--accent)] hover:border-[var(--accent)]"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>{tr('Sıfırla', 'Reset')}</span>
+                      </button>
+                    )}
                   </div>
-                  <div className="flex items-center gap-1">
-                    {(
-                      [
-                        {
-                          label: tr('Kompakt', 'Compact'),
-                          vals: VE_SIZING_PRESETS.compact,
-                        },
-                        {label: tr('Varsayılan', 'Default'), vals: VE_SIZING_PRESETS.default},
-                        {
-                          label: tr('Büyük', 'Large'),
-                          vals: VE_SIZING_PRESETS.large,
-                        },
-                      ] as const
-                    ).map((p) => {
-                      const isActive =
-                        !videoEditorAutoSizing &&
-                        veSizing.dockTabHeight === p.vals.dockTabHeight &&
-                        veSizing.controlBtnSize === p.vals.controlBtnSize &&
-                        veSizing.colorSwatchSize === p.vals.colorSwatchSize &&
-                        veSizing.watermarkGridHeight === p.vals.watermarkGridHeight;
-                      return (
-                        <button
-                          key={p.label}
-                          type="button"
-                          aria-pressed={isActive}
-                          onClick={() => onChangeVideoEditorSizing(p.vals)}
-                          className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-[10px] font-bold transition-colors ${
-                            isActive
-                              ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent)] shadow-xs'
-                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          {p.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
 
-                {/* 1-Tap Device Optimization + Toggleable Auto Mode */}
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--inset)] p-1.5">
+                  {/* 1-Tap Device Optimization Button */}
                   <button
                     type="button"
                     onClick={() => {
@@ -12970,124 +12961,140 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         )
                       );
                     }}
-                    className="flex min-h-[36px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-[var(--accent)]/45 bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                    className={`flex min-h-[46px] w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors active:scale-[0.99] ${
+                      isDeviceOptimized
+                        ? 'border-[var(--accent)]/45 bg-[var(--accent-soft)]/35'
+                        : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/50'
+                    }`}
                   >
-                    <Smartphone className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                    <span className="truncate whitespace-nowrap break-normal">
-                      {tr('Cihaza Optimize Et', 'Optimize to Device')}
-                    </span>
-                  </button>
-                  {onToggleVideoEditorAutoSizing && (
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={videoEditorAutoSizing}
-                      onClick={() => {
-                        const next = !videoEditorAutoSizing;
-                        onToggleVideoEditorAutoSizing(next);
-                        const detected = computeDeviceOptimalVeSizing();
-                        notifyStatus(
-                          next
-                            ? tr(
-                                `Otomatik cihaz boyutu açıldı (${detected.profileTr})`,
-                                `Auto device sizing ON (${detected.profileEn})`
-                              )
-                            : tr(
-                                'Otomatik cihaz boyutu kapatıldı.',
-                                'Auto device sizing turned off.'
-                              )
-                        );
-                      }}
-                      className={`flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[10.5px] font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
-                        videoEditorAutoSizing
-                          ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent)]'
-                          : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)]/50 hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      <span>{tr('Otomatik', 'Auto')}</span>
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                       <span
-                        aria-hidden="true"
-                        className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                          videoEditorAutoSizing ? 'bg-[var(--accent)]' : 'bg-[var(--line)]'
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                          isDeviceOptimized
+                            ? 'bg-[var(--accent)]/20 text-[var(--accent)]'
+                            : 'bg-[var(--surface)] text-[var(--accent)]'
                         }`}
                       >
-                        <span
-                          className={`inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
-                            videoEditorAutoSizing ? 'translate-x-3.5' : 'translate-x-0.5'
-                          }`}
-                        />
+                        <Smartphone className="h-3.5 w-3.5" />
                       </span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {(
-                    [
-                      {key: 'dockTabHeight', label: tr('Alt Stüdyo Simgeleri', 'Bottom Dock Icons')},
-                      {key: 'controlBtnSize', label: tr('Butonlar (FPS / Kapat / Araç)', 'Buttons (FPS / Close / Bar)')},
-                      {key: 'colorSwatchSize', label: tr('Renk Seçim Noktaları', 'Color Swatch Dots')},
-                      {key: 'watermarkGridHeight', label: tr('Filigran Konum Izgarası', 'Watermark Position Grid')},
-                    ] as const
-                  ).map(({key, label}) => {
-                    const b = VE_SIZING_BOUNDS[key];
-                    const cur = veSizing[key];
-                    return (
-                      <div
-                        key={key}
-                        className="space-y-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[10.5px]">
-                          <span className="truncate font-bold text-[var(--ink)]">{label}</span>
-                          <span className="font-mono-num shrink-0 font-bold text-[var(--accent)]">
-                            {cur}px
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={cur <= b.min}
-                            aria-label={`${label} -`}
-                            onClick={() =>
-                              onChangeVideoEditorSizing({[key]: Math.max(b.min, cur - b.step)})
-                            }
-                            className="flex h-[34px] w-[34px] min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
-                          >
-                            <Minus className="h-3 w-3" />
-                          </button>
-                          <input
-                            type="range"
-                            aria-label={label}
-                            min={b.min}
-                            max={b.max}
-                            step={b.step}
-                            value={cur}
-                            onChange={(e) =>
-                              onChangeVideoEditorSizing({[key]: Number(e.target.value)})
-                            }
-                            style={{
-                              '--nle-pct': `${Math.max(0, Math.min(100, ((cur - b.min) / Math.max(1, b.max - b.min)) * 100))}%`,
-                            } as React.CSSProperties}
-                            className="morph-nle-range flex-1"
-                          />
-                          <button
-                            type="button"
-                            disabled={cur >= b.max}
-                            aria-label={`${label} +`}
-                            onClick={() =>
-                              onChangeVideoEditorSizing({[key]: Math.min(b.max, cur + b.step)})
-                            }
-                            className="flex h-[34px] w-[34px] min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
-                        </div>
+                      <div className="min-w-0">
+                        <p className="whitespace-nowrap text-[11px] font-bold leading-snug text-[var(--ink)]">
+                          {tr('Cihaza Göre Optimize Et', 'Optimize for This Device')}
+                        </p>
+                        <p className="whitespace-nowrap text-[10px] leading-snug text-[var(--muted)]">
+                          {tr(detectedVeDevice.profileTr, detectedVeDevice.profileEn)}
+                          <span aria-hidden="true"> · </span>
+                          <span className="font-mono-num">{detectedVeDevice.viewportWidthPx}px</span>
+                        </p>
                       </div>
-                    );
-                  })}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1 text-[10.5px] font-bold text-[var(--accent)]">
+                      {isDeviceOptimized ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" />
+                          <span>{tr('Uygulandı', 'Applied')}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>{tr('Uygula', 'Apply')}</span>
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </>
+                      )}
+                    </div>
+                  </button>
+
+                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
+                    {(
+                      [
+                        {label: tr('Kompakt', 'Compact'), vals: VE_SIZING_PRESETS.compact},
+                        {label: tr('Varsayılan', 'Default'), vals: VE_SIZING_PRESETS.default},
+                        {label: tr('Büyük', 'Large'), vals: VE_SIZING_PRESETS.large},
+                      ] as const
+                    ).map((p) => {
+                      const isActive =
+                        veSizing.dockTabHeight === p.vals.dockTabHeight &&
+                        veSizing.controlBtnSize === p.vals.controlBtnSize &&
+                        veSizing.colorSwatchSize === p.vals.colorSwatchSize &&
+                        veSizing.watermarkGridHeight === p.vals.watermarkGridHeight;
+                      return (
+                        <button
+                          key={p.label}
+                          type="button"
+                          aria-pressed={isActive}
+                          onClick={() => onChangeVideoEditorSizing(p.vals)}
+                          className={`min-h-[34px] rounded-lg border px-2 text-[11px] font-bold whitespace-nowrap transition-colors ${
+                            isActive
+                              ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent)] shadow-xs'
+                              : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--line)]/55 sm:grid-cols-2">
+                    {veFields.map(({key, label}) => {
+                      const b = VE_SIZING_BOUNDS[key];
+                      const cur = veSizing[key];
+                      return (
+                        <div
+                          key={key}
+                          className="space-y-1.5 bg-[var(--inset)] px-3 py-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                            <span className="truncate font-semibold text-[var(--ink)]">{label}</span>
+                            <span className="font-mono-num shrink-0 font-bold text-[var(--accent)]">
+                              {cur}px
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={cur <= b.min}
+                              aria-label={`${label} -`}
+                              onClick={() =>
+                                onChangeVideoEditorSizing({[key]: Math.max(b.min, cur - b.step)})
+                              }
+                              className="flex h-[34px] w-[34px] min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <input
+                              type="range"
+                              aria-label={label}
+                              min={b.min}
+                              max={b.max}
+                              step={b.step}
+                              value={cur}
+                              onChange={(e) =>
+                                onChangeVideoEditorSizing({[key]: Number(e.target.value)})
+                              }
+                              style={{
+                                '--nle-pct': `${Math.max(0, Math.min(100, ((cur - b.min) / Math.max(1, b.max - b.min)) * 100))}%`,
+                              } as React.CSSProperties}
+                              className="morph-nle-range flex-1"
+                            />
+                            <button
+                              type="button"
+                              disabled={cur >= b.max}
+                              aria-label={`${label} +`}
+                              onClick={() =>
+                                onChangeVideoEditorSizing({[key]: Math.min(b.max, cur + b.step)})
+                              }
+                              className="flex h-[34px] w-[34px] min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] disabled:opacity-35"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
         )}
         </div>

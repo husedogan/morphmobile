@@ -1133,7 +1133,10 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           expAltLauncherShowDesc={prefs?.expAltLauncherShowDesc !== false}
           expAltLauncherTextSize={prefs?.expAltLauncherTextSize ?? 'md'}
           videoEditorSizing={prefs?.videoEditorSizing}
-          videoEditorAutoSizing={Boolean(prefs?.videoEditorAutoSizing)}
+          videoEditorAutoSizing={Boolean(
+            prefs?.videoEditorAutoSizing ||
+              (prefs?.appAutoUiScale && prefs?.appAutoSyncVideoEditor)
+          )}
           hideSystemNavBar={Boolean(prefs?.videoEditorHideNavBar)}
           onChangeVideoEditorSizing={
             onChangePrefs
@@ -1141,6 +1144,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                   onChangePrefs((prev) => ({
                     ...prev,
                     videoEditorAutoSizing: false,
+                    appAutoSyncVideoEditor: false,
                     videoEditorSizing: {...prev.videoEditorSizing, ...patch},
                   }))
               : undefined
@@ -1163,6 +1167,8 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                   const res = computeDeviceOptimalVeSizing();
                   onChangePrefs((prev) => ({
                     ...prev,
+                    videoEditorAutoSizing: false,
+                    appAutoSyncVideoEditor: false,
                     videoEditorSizing: res.sizing,
                   }));
                   return res;

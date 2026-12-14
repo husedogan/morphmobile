@@ -1,6 +1,9 @@
 import {Capacitor, SystemBars, SystemBarsStyle} from '@capacitor/core';
 import {
+  computeDeviceOptimalCornerStyle,
+  resolveEffectiveUiScale,
   resolveEffectiveVideoEditorSizing,
+  type AppAutoScaleModePref,
   type CornerStylePref,
   type DevColorVisionMode,
   type DevFontFamily,
@@ -30,6 +33,11 @@ export interface ThemePreset {
 
 export interface AppearanceRuntimePrefs {
   uiScale?: UiScalePref;
+  appAutoUiScale?: boolean;
+  appAutoScaleMode?: AppAutoScaleModePref;
+  appAutoScaleFinePct?: number;
+  appAutoScaleCorners?: boolean;
+  appAutoSyncVideoEditor?: boolean;
   cornerStyle?: CornerStylePref;
   reducedMotion?: boolean;
   hapticsEnabled?: boolean;
@@ -760,21 +768,36 @@ export function applyThemeTokens(
   root.style.setProperty('--slider-thumb-border', sliderThumbBorder);
 
   if (appearance) {
-    root.dataset.uiScale = appearance.uiScale ?? 'default';
-    root.dataset.corners = appearance.cornerStyle ?? 'balanced';
+    const effectiveUiScale = resolveEffectiveUiScale(
+      appearance.uiScale,
+      appearance.appAutoUiScale,
+      appearance.appAutoScaleMode
+    );
+    const effectiveCorners =
+      appearance.appAutoUiScale && appearance.appAutoScaleCorners
+        ? computeDeviceOptimalCornerStyle()
+        : appearance.cornerStyle ?? 'balanced';
+    root.dataset.uiScale = effectiveUiScale;
+    root.dataset.corners = effectiveCorners;
     root.dataset.haptics = appearance.hapticsEnabled === false ? 'off' : 'on';
     root.dataset.touchTooltips = appearance.expTouchTooltips ? 'on' : 'off';
     root.classList.toggle('reduce-motion', Boolean(appearance.reducedMotion));
 
-    // Developer-Only global overrides
+    // Developer-Only global overrides + Auto App Scale Fine Adjustment
     const fontScale =
       typeof appearance.devGlobalFontScale === 'number' && Number.isFinite(appearance.devGlobalFontScale)
         ? Math.max(85, Math.min(120, appearance.devGlobalFontScale))
         : 100;
-    if (fontScale !== 100) {
+    const autoFinePct =
+      appearance.appAutoUiScale &&
+      typeof appearance.appAutoScaleFinePct === 'number' &&
+      Number.isFinite(appearance.appAutoScaleFinePct)
+        ? Math.max(90, Math.min(112, Math.round(appearance.appAutoScaleFinePct)))
+        : 100;
+    if (fontScale !== 100 || autoFinePct !== 100) {
       const basePx =
-        appearance.uiScale === 'compact' ? 14.75 : appearance.uiScale === 'large' ? 17.25 : 16;
-      root.style.fontSize = `${((basePx * fontScale) / 100).toFixed(2)}px`;
+        effectiveUiScale === 'compact' ? 14.75 : effectiveUiScale === 'large' ? 17.25 : 16;
+      root.style.fontSize = `${((basePx * fontScale * autoFinePct) / 10000).toFixed(2)}px`;
     } else {
       root.style.removeProperty('font-size');
     }
@@ -899,7 +922,11 @@ export function applyThemeTokens(
 
     const veSizing = resolveEffectiveVideoEditorSizing(
       appearance.videoEditorSizing,
-      appearance.videoEditorAutoSizing
+      Boolean(
+        appearance.videoEditorAutoSizing ||
+          (appearance.appAutoUiScale && appearance.appAutoSyncVideoEditor)
+      ),
+      appearance.appAutoUiScale ? appearance.appAutoScaleMode : undefined
     );
     const dockIconPx = Math.round(veSizing.dockTabHeight * 0.36);
     const dockFontPx = (9.5 + ((veSizing.dockTabHeight - 32) / 24) * 2.0).toFixed(1);

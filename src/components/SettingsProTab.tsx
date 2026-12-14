@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronRight,
   Cookie,
   Download,
   Eye,
@@ -1182,9 +1183,10 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
     );
   };
 
+  const veAutoSyncedFromApp = Boolean(prefs.appAutoUiScale && prefs.appAutoSyncVideoEditor);
   const [autoViewportTick, setAutoViewportTick] = useState(0);
   useEffect(() => {
-    if (!prefs.videoEditorAutoSizing) return;
+    if (!prefs.videoEditorAutoSizing && !veAutoSyncedFromApp) return;
     let timer: number | null = null;
     const onResize = () => {
       if (timer !== null) window.clearTimeout(timer);
@@ -1202,7 +1204,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
       window.removeEventListener('orientationchange', onResize);
       window.visualViewport?.removeEventListener('resize', onResize);
     };
-  }, [prefs.videoEditorAutoSizing]);
+  }, [prefs.videoEditorAutoSizing, veAutoSyncedFromApp]);
   void autoViewportTick;
 
   const silenceDb = prefs.proAudioSilenceThresholdDb ?? -36;
@@ -1212,11 +1214,18 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
   const bgTol = prefs.proImageBgTolerance ?? 34;
   const bgTolPct = ((bgTol - 10) / 70) * 100;
 
-  const autoSizing = Boolean(prefs.videoEditorAutoSizing);
   const detectedDeviceSizing = computeDeviceOptimalVeSizing();
-  const veSizing = resolveEffectiveVideoEditorSizing(prefs.videoEditorSizing, autoSizing);
+  const veSizing = resolveEffectiveVideoEditorSizing(
+    prefs.videoEditorSizing,
+    veAutoSyncedFromApp,
+    prefs.appAutoUiScale ? prefs.appAutoScaleMode : undefined
+  );
+  const isDeviceOptimized =
+    veSizing.dockTabHeight === detectedDeviceSizing.sizing.dockTabHeight &&
+    veSizing.controlBtnSize === detectedDeviceSizing.sizing.controlBtnSize &&
+    veSizing.colorSwatchSize === detectedDeviceSizing.sizing.colorSwatchSize &&
+    veSizing.watermarkGridHeight === detectedDeviceSizing.sizing.watermarkGridHeight;
   const isCustomSizing =
-    autoSizing ||
     veSizing.dockTabHeight !== DEFAULT_VE_SIZING.dockTabHeight ||
     veSizing.controlBtnSize !== DEFAULT_VE_SIZING.controlBtnSize ||
     veSizing.colorSwatchSize !== DEFAULT_VE_SIZING.colorSwatchSize ||
@@ -1225,36 +1234,21 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
     onChangePrefs((p) => ({
       ...p,
       videoEditorAutoSizing: false,
-      videoEditorSizing: {...p.videoEditorSizing, ...patch},
+      appAutoSyncVideoEditor: false,
+      videoEditorSizing: {...(p.videoEditorSizing ?? DEFAULT_VE_SIZING), ...veSizing, ...patch},
     }));
   const handleOptimizeToDevice = () => {
     const res = computeDeviceOptimalVeSizing();
     onChangePrefs((p) => ({
       ...p,
+      videoEditorAutoSizing: false,
+      appAutoSyncVideoEditor: false,
       videoEditorSizing: res.sizing,
     }));
     onShowToast?.(
       isTr
         ? `Cihaza optimize edildi: ${res.profileTr} (${res.viewportWidthPx}px)`
         : `Optimized for device: ${res.profileEn} (${res.viewportWidthPx}px)`
-    );
-  };
-  const handleToggleAutoSizing = () => {
-    const next = !autoSizing;
-    const res = computeDeviceOptimalVeSizing();
-    onChangePrefs((p) => ({
-      ...p,
-      videoEditorAutoSizing: next,
-      ...(next ? {videoEditorSizing: res.sizing} : {}),
-    }));
-    onShowToast?.(
-      next
-        ? isTr
-          ? `Otomatik cihaz boyutu açık (${res.profileTr})`
-          : `Auto device sizing ON (${res.profileEn})`
-        : isTr
-          ? 'Otomatik cihaz boyutu kapatıldı.'
-          : 'Auto device sizing turned off.'
     );
   };
 
@@ -1274,11 +1268,9 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
   const imgTargetKb = prefs.proImageDefaultTargetKb ?? 500;
   const imageBadge = `${imgFormat} · %${imgQuality} · ${imgTargetKb >= 1024 ? `${imgTargetKb / 1024}MB` : `${imgTargetKb}KB`}`;
 
-  const videoBadge = autoSizing
-    ? `${isTr ? 'Oto' : 'Auto'} · ${isTr ? detectedDeviceSizing.profileTr : detectedDeviceSizing.profileEn}`
-    : isCustomSizing
-      ? isTr ? 'Özel Boyut' : 'Custom Size'
-      : isTr ? 'Standart Boyut' : 'Standard Size';
+  const videoBadge = isCustomSizing
+    ? isTr ? 'Özel Boyut' : 'Custom Size'
+    : isTr ? 'Standart Boyut' : 'Standard Size';
 
   const workflowBadge = `${pinned.length} ${isTr ? 'sabit' : 'pinned'} · ${pipelines.length} ${isTr ? 'tarif' : 'recipes'}`;
 
@@ -1312,8 +1304,8 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
       >
         <div className="space-y-3.5">
 
-          {/* Control Sizing — Unified Segmented Track + Device Optimizer + Hairline Grid */}
-          <div className="space-y-2.5">
+          {/* Control Sizing — 1-Tap Device Optimizer + Presets + Hairline Grid */}
+          <div className="space-y-3">
             <div className="flex items-center justify-between gap-2 px-0.5">
               <p className="text-[11px] font-bold text-[var(--ink)]">
                 {isTr ? 'Kontrol Boyutları' : 'Control Sizes'}
@@ -1322,7 +1314,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 <button
                   type="button"
                   onClick={() => patchSizing(DEFAULT_VE_SIZING)}
-                  className="flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
+                  className="flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>{isTr ? 'Sıfırla' : 'Reset'}</span>
@@ -1330,7 +1322,52 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               )}
             </div>
 
-            {/* Quick Size Presets Unified Segmented Bar */}
+            {/* 1-Tap Device Optimization Button */}
+            <button
+              type="button"
+              onClick={handleOptimizeToDevice}
+              className={`flex min-h-[52px] w-full items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-left transition-colors active:scale-[0.99] ${
+                isDeviceOptimized
+                  ? 'border-[var(--accent)]/45 bg-[var(--accent-soft)]/35'
+                  : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/50'
+              }`}
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <span
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                    isDeviceOptimized
+                      ? 'bg-[var(--accent)]/20 text-[var(--accent-text)]'
+                      : 'bg-[var(--surface)] text-[var(--accent-text)]'
+                  }`}
+                >
+                  <Smartphone className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="whitespace-nowrap text-xs font-bold leading-snug text-[var(--ink)]">
+                    {isTr ? 'Cihaza Göre Optimize Et' : 'Optimize for This Device'}
+                  </p>
+                  <p className="mt-0.5 whitespace-nowrap text-[11px] leading-snug text-[var(--muted)]">
+                    {isTr ? detectedDeviceSizing.profileTr : detectedDeviceSizing.profileEn}
+                    <span aria-hidden="true"> · </span>
+                    <span className="font-mono-num">{detectedDeviceSizing.viewportWidthPx}px</span>
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1 text-[11px] font-bold text-[var(--accent-text)]">
+                {isDeviceOptimized ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{isTr ? 'Uygulandı' : 'Applied'}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{isTr ? 'Uygula' : 'Apply'}</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </div>
+            </button>
+
             <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
               {(
                 [
@@ -1352,7 +1389,6 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 ] as const
               ).map((preset) => {
                 const active =
-                  !autoSizing &&
                   veSizing.dockTabHeight === preset.vals.dockTabHeight &&
                   veSizing.controlBtnSize === preset.vals.controlBtnSize &&
                   veSizing.colorSwatchSize === preset.vals.colorSwatchSize &&
@@ -1366,7 +1402,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                     className={`min-h-[38px] rounded-lg border px-2 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                       active
                         ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                        : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                        : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     {preset.label}
@@ -1375,49 +1411,6 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               })}
             </div>
 
-            {/* 1-Tap Device Optimization + Toggleable Auto Mode */}
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2">
-              <button
-                type="button"
-                onClick={handleOptimizeToDevice}
-                className="flex min-h-[42px] min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-[var(--accent)]/45 bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
-              >
-                <Smartphone className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                <span className="truncate whitespace-nowrap break-normal">
-                  {isTr ? 'Cihaza Optimize Et' : 'Optimize to Device'}
-                </span>
-                <span className="font-mono-num shrink-0 text-[10.5px] font-semibold text-[var(--muted)]">
-                  {isTr ? detectedDeviceSizing.profileTr : detectedDeviceSizing.profileEn}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autoSizing}
-                onClick={handleToggleAutoSizing}
-                className={`flex min-h-[42px] shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
-                  autoSizing
-                    ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                    : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
-                }`}
-              >
-                <span>{isTr ? 'Otomatik' : 'Auto'}</span>
-                <span
-                  aria-hidden="true"
-                  className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors ${
-                    autoSizing ? 'bg-[var(--accent)]' : 'bg-[var(--line)]'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
-                      autoSizing ? 'translate-x-4' : 'translate-x-0.5'
-                    }`}
-                  />
-                </span>
-              </button>
-            </div>
-
-            {/* Per-element Safe Clamped Size Sliders in Hairline 2x2 Grid */}
             <div className="grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--line)]/55 sm:grid-cols-2">
               {(
                 [
