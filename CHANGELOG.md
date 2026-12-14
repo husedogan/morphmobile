@@ -1,6 +1,6 @@
 # Sürüm Geçmişi
 
-## [1.3.101] — Beta
+## [1.4.1] — Beta
 - **Anlık Fotoğraf Kırpma & Slot 13 Temizliği (`CropEditor.tsx`, `App.tsx`, `imaging.ts`, `SettingsScreen.tsx`, `index.css`):**
   - Fotoğraf Kırp ekranı normal JPEG/PNG/WebP fotoğraflarda gereksiz canvas yeniden kodlaması olmadan doğrudan `ObjectURL` ile anında açılır; kırpma sonrası kitaplık IndexedDB kaydı arka plana alınarak `"İşleniyor"` beklemesi kaldırıldı ve geçici canvas bellek temizliği eklendi.
   - Deneysel → Diğer → Slot 13 (`expMobileTouchErgonomics`) ve tüm ilişkili CSS/DOM kuralları tamamen kaldırıldı.
