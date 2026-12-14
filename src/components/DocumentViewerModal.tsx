@@ -242,12 +242,14 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [srtQuery, setSrtQuery] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [copied, setCopied] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [isTruncated, setIsTruncated] = useState(false);
   const [loadingFullText, setLoadingFullText] = useState(false);
 
   const lutCanvasRef = useRef<HTMLCanvasElement>(null);
   const lutPhotoInputRef = useRef<HTMLInputElement>(null);
   const customLutObjUrlRef = useRef<string | null>(null);
+  const lutDraggingRef = useRef(false);
 
   useEffect(() => {
     if (!open || ext !== 'cube') return;
@@ -400,16 +402,15 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     if (ext === 'xlsx' || ext === 'xls' || ext === 'ods') return sheetRows;
     if (ext !== 'csv' && ext !== 'tsv') return [];
     const delimiter = ext === 'tsv' ? '\t' : ',';
-    const text = ext === 'tsv' ? draftText.replace(/\t/g, '\t') : draftText;
     if (delimiter === '\t') {
-      return text
+      return draftText
         .replace(/\r\n/g, '\n')
         .split('\n')
         .filter((l) => l.length > 0)
         .slice(0, 150)
         .map((line) => line.split('\t'));
     }
-    return parseCsvRows(text).slice(0, 150);
+    return parseCsvRows(draftText).slice(0, 150);
   }, [ext, draftText, sheetRows]);
 
   const srtCues: SrtCue[] = useMemo(() => {
@@ -689,7 +690,10 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               {(ext === 'md' || ext === 'markdown' || ext === 'txt') && (draftText || rawText).trim().length > 0 && (
                 <button
                   type="button"
+                  disabled={exportingPdf}
                   onClick={async () => {
+                    if (exportingPdf) return;
+                    setExportingPdf(true);
                     try {
                       const pdfBlob = await exportMarkdownToPdfBlob(draftText || rawText, fileName);
                       const base = fileName.replace(/\.[^/.]+$/, '') || 'morph-doc';
@@ -705,9 +709,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                       );
                     } catch {
                       onShowToast?.(isTr ? 'PDF kaydedilemedi' : 'PDF save failed');
+                    } finally {
+                      setExportingPdf(false);
                     }
                   }}
-                  className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-text)] hover:border-[var(--accent)]"
+                  className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-text)] hover:border-[var(--accent)] disabled:opacity-60"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>{isTr ? 'PDF İndir' : 'Export PDF'}</span>
@@ -920,16 +926,44 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 <div
                   onPointerDown={(e) => {
                     if (lutMode !== 'split') return;
+                    lutDraggingRef.current = true;
                     const rect = e.currentTarget.getBoundingClientRect();
-                    e.currentTarget.setPointerCapture(e.pointerId);
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // Ignore pointer capture errors
+                    }
                     const pct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
                     setLutSplitPct(Math.max(4, Math.min(96, pct)));
                   }}
                   onPointerMove={(e) => {
-                    if (lutMode !== 'split' || e.buttons !== 1) return;
+                    if (lutMode !== 'split' || !lutDraggingRef.current) return;
                     const rect = e.currentTarget.getBoundingClientRect();
                     const pct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
                     setLutSplitPct(Math.max(4, Math.min(96, pct)));
+                  }}
+                  onPointerUp={(e) => {
+                    lutDraggingRef.current = false;
+                    try {
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                        e.currentTarget.releasePointerCapture(e.pointerId);
+                      }
+                    } catch {
+                      // Ignore release errors
+                    }
+                  }}
+                  onPointerCancel={(e) => {
+                    lutDraggingRef.current = false;
+                    try {
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                        e.currentTarget.releasePointerCapture(e.pointerId);
+                      }
+                    } catch {
+                      // Ignore release errors
+                    }
+                  }}
+                  onLostPointerCapture={() => {
+                    lutDraggingRef.current = false;
                   }}
                   className={`relative mx-auto aspect-[480/280] w-full max-w-lg select-none overflow-hidden rounded-xl ${
                     lutMode === 'split' ? 'cursor-ew-resize touch-none' : ''

@@ -741,20 +741,18 @@ export async function installOrUpdateEngineModule(
     const native = isNativeApp();
     if (engineId === 'ytdlp_native') {
       diag.step('ytdlp_native', 'Python çalışma ortamı + yt-dlp sürüm kontrolü başlatıldı');
-      let ver = '2026.10.26';
-      let statusUpper = 'DONE';
-      if (native) {
-        const res = await MorphEnginesNative.installOrUpdateYtDlp({channel: 'stable'});
-        ver = res.version || 'güncel';
-        statusUpper = String(res.status || '').toUpperCase();
-      } else {
-        const latestTag = await getCachedLatestYtDlpTag();
-        ver = latestTag || prevStored.ytdlpVersion || '2026.10.26';
-        statusUpper =
-          prevStored.ytdlpReady && prevStored.ytdlpVersion === ver
-            ? 'ALREADY_UP_TO_DATE'
-            : 'DONE';
+      if (!native) {
+        const msg =
+          lang === 'tr'
+            ? 'yt-dlp yerel motoru yalnızca Android uygulamasında kurulabilir (Web/PWA desteklenmez).'
+            : 'Native yt-dlp engine can only be installed in the Android app (unsupported on Web/PWA).';
+        diag.step('ytdlp_native', 'Web/PWA ortamında yerel yt-dlp kurulumu desteklenmiyor');
+        diag.finish('failed', {error: msg});
+        return {ok: false, version: prevStored.ytdlpVersion || '—', message: msg};
       }
+      const res = await MorphEnginesNative.installOrUpdateYtDlp({channel: 'stable'});
+      const ver = res.version || 'güncel';
+      const statusUpper = String(res.status || '').toUpperCase();
       saveStoredEngineState({ytdlpReady: true, ytdlpVersion: ver});
       try {
         localStorage.setItem(YTDLP_LATEST_CACHE_KEY, JSON.stringify({tag: ver, ts: Date.now()}));

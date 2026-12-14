@@ -1217,7 +1217,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
   const detectedDeviceSizing = computeDeviceOptimalVeSizing();
   const veSizing = resolveEffectiveVideoEditorSizing(
     prefs.videoEditorSizing,
-    veAutoSyncedFromApp,
+    Boolean(prefs.videoEditorAutoSizing || veAutoSyncedFromApp),
     prefs.appAutoUiScale ? prefs.appAutoScaleMode : undefined
   );
   const isDeviceOptimized =

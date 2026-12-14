@@ -3907,10 +3907,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const bundle = `Morph v${appVersion}\nPlatform: ${isNativeApp() ? 'Android' : 'Web/PWA'}\nViewport: ${telemetry.viewport} (${telemetry.dpr}x)\nFPS: ${telemetry.fps} (Jitter: ${telemetry.frameJitterMs}ms)\nDOM: ${telemetry.domNodes}\nUA: ${navigator.userAgent}`;
-                  void navigator.clipboard?.writeText(bundle);
-                  onShowToast?.(tr('Sistem özeti kopyalandı.', 'Runtime bundle copied.'));
+                  let copiedOk = false;
+                  try {
+                    if (navigator.clipboard?.writeText) {
+                      await navigator.clipboard.writeText(bundle);
+                      copiedOk = true;
+                    }
+                  } catch {
+                    copiedOk = false;
+                  }
+                  if (!copiedOk) {
+                    try {
+                      const ta = document.createElement('textarea');
+                      ta.value = bundle;
+                      ta.setAttribute('readonly', '');
+                      ta.style.position = 'fixed';
+                      ta.style.opacity = '0';
+                      document.body.appendChild(ta);
+                      ta.select();
+                      copiedOk = document.execCommand('copy');
+                      document.body.removeChild(ta);
+                    } catch {
+                      copiedOk = false;
+                    }
+                  }
+                  if (copiedOk) {
+                    onShowToast?.(tr('Sistem özeti kopyalandı.', 'Runtime bundle copied.'));
+                  } else {
+                    onShowToast?.(tr('Kopyalama başarısız.', 'Copy failed.'));
+                  }
                 }}
                 aria-label="Copy runtime bundle"
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
@@ -3930,10 +3957,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
                         const txt = runtimeLogs.map((l) => `[${l.ts}] ${l.kind.toUpperCase()}: ${l.message}`).join('\n');
-                        void navigator.clipboard?.writeText(txt);
-                        onShowToast?.(tr('Loglar kopyalandı.', 'Logs copied.'));
+                        let copiedOk = false;
+                        try {
+                          if (navigator.clipboard?.writeText) {
+                            await navigator.clipboard.writeText(txt);
+                            copiedOk = true;
+                          }
+                        } catch {
+                          copiedOk = false;
+                        }
+                        if (!copiedOk) {
+                          try {
+                            const ta = document.createElement('textarea');
+                            ta.value = txt;
+                            ta.setAttribute('readonly', '');
+                            ta.style.position = 'fixed';
+                            ta.style.opacity = '0';
+                            document.body.appendChild(ta);
+                            ta.select();
+                            copiedOk = document.execCommand('copy');
+                            document.body.removeChild(ta);
+                          } catch {
+                            copiedOk = false;
+                          }
+                        }
+                        if (copiedOk) {
+                          onShowToast?.(tr('Loglar kopyalandı.', 'Logs copied.'));
+                        } else {
+                          onShowToast?.(tr('Kopyalama başarısız.', 'Copy failed.'));
+                        }
                       }}
                       aria-label="Copy logs"
                       className="flex h-9 w-9 items-center justify-center rounded-lg"

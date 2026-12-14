@@ -4914,7 +4914,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expFxDragToTimeline ||
                 prefs.expFxRangePainter ||
                 prefs.expVeUnlimitedPanelTop ||
-                prefs.expVeSkipLookDeleteConfirm) && (
+                prefs.expVeSkipLookDeleteConfirm ||
+                prefs.appAutoUiScale ||
+                (prefs.appAutoScaleMode && prefs.appAutoScaleMode !== 'balanced') ||
+                (typeof prefs.appAutoScaleFinePct === 'number' && prefs.appAutoScaleFinePct !== 100) ||
+                prefs.appAutoScaleCorners ||
+                prefs.appAutoSyncVideoEditor) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -4998,6 +5003,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expFxRangePainter: false,
                       expVeUnlimitedPanelTop: false,
                       expVeSkipLookDeleteConfirm: false,
+                      appAutoUiScale: false,
+                      appAutoScaleMode: 'balanced',
+                      appAutoScaleFinePct: 100,
+                      appAutoScaleCorners: false,
+                      appAutoSyncVideoEditor: false,
                     }));
                     onShowToast?.(
                       lang === 'tr'
@@ -8485,7 +8495,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     <button
                       type="button"
                       onClick={onApplyUpdate}
-                      disabled={Boolean(updateDownload?.active)}
+                      disabled={(!isOnline && !apkDownloaded) || Boolean(updateDownload?.active)}
                       className="morph-accent-btn flex min-h-[48px] w-full min-w-0 items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/60 px-4 py-2.5 text-center text-xs font-semibold leading-snug shadow transition-transform active:scale-[0.98] disabled:opacity-75"
                     >
                       {updateDownload?.active ? (

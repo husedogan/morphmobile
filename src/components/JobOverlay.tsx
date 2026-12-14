@@ -164,7 +164,7 @@ export const BottomProgressBarCard: React.FC<BottomProgressBarCardProps> = ({
             <span
               aria-hidden="true"
               style={{clipPath: `inset(0 ${Math.max(0, 100 - safePct)}% 0 0)`}}
-              className="font-mono-num pointer-events-none absolute inset-0 z-20 flex items-center justify-end pr-2.5 pl-2 text-[11px] font-extrabold leading-none tracking-tight text-[var(--accent-ink)]"
+              className="font-mono-num pointer-events-none absolute inset-0 z-20 flex items-center justify-end pr-2.5 pl-2 text-[11px] font-extrabold leading-none tracking-tight text-[var(--accent-ink)] transition-[clip-path] duration-200"
             >
               {pctLabel}
             </span>
@@ -1543,13 +1543,18 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     if (isCancelled) {
       return (
         <div
+          ref={(el) => {
+            capsuleRef.current = el;
+          }}
           role="status"
           aria-live="polite"
+          onPointerDown={handleCapsulePointerDown}
+          onContextMenu={(e) => e.preventDefault()}
           style={{
             left: `${capsulePos.x}px`,
             top: `${capsulePos.y}px`,
           }}
-          className="fixed z-[75] flex min-h-[52px] w-[210px] max-w-[calc(100vw-20px)] items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)]/95 px-2.5 py-1.5 text-[var(--ink)] shadow-xl backdrop-blur-2xl"
+          className="fixed z-[75] flex min-h-[52px] w-[210px] max-w-[calc(100vw-20px)] touch-none select-none items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)]/95 px-2.5 py-1.5 text-[var(--ink)] shadow-xl backdrop-blur-2xl"
         >
           <span className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]">
             <Square className="h-3.5 w-3.5" />
@@ -1564,6 +1569,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           </div>
           <button
             type="button"
+            data-capsule-cancel="true"
             onClick={() => onDismissTerminal?.()}
             aria-label={lang === 'tr' ? 'Kapat' : 'Close'}
             className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
@@ -2148,7 +2154,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   <span
                     aria-hidden="true"
                     style={{clipPath: `inset(0 ${Math.max(0, 100 - pct)}% 0 0)`}}
-                    className="font-mono-num pointer-events-none absolute inset-0 z-20 flex items-center justify-end pr-3 pl-2 text-[11.5px] font-extrabold leading-none tracking-tight text-[var(--accent-ink)]"
+                    className="font-mono-num pointer-events-none absolute inset-0 z-20 flex items-center justify-end pr-3 pl-2 text-[11.5px] font-extrabold leading-none tracking-tight text-[var(--accent-ink)] transition-[clip-path] duration-150"
                   >
                     {pctLabel}
                   </span>

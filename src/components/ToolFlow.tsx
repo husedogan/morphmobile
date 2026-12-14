@@ -245,6 +245,7 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
   const [waveBars, setWaveBars] = useState<number[]>(COMPACT_FALLBACK_WAVE);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const waveTrackRef = useRef<HTMLDivElement | null>(null);
+  const waveDraggingRef = useRef(false);
 
   useEffect(() => {
     setActiveIdx(0);
@@ -501,11 +502,39 @@ const InlineMediaPreview: React.FC<{files: PickedFile[]; lang: Lang}> = ({files,
           <div
             ref={waveTrackRef}
             onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
+              waveDraggingRef.current = true;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore pointer capture errors
+              }
               scrubAudio(e.clientX);
             }}
             onPointerMove={(e) => {
-              if (e.buttons === 1) scrubAudio(e.clientX);
+              if (waveDraggingRef.current) scrubAudio(e.clientX);
+            }}
+            onPointerUp={(e) => {
+              waveDraggingRef.current = false;
+              try {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              } catch {
+                // Ignore release errors
+              }
+            }}
+            onPointerCancel={(e) => {
+              waveDraggingRef.current = false;
+              try {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              } catch {
+                // Ignore release errors
+              }
+            }}
+            onLostPointerCapture={() => {
+              waveDraggingRef.current = false;
             }}
             className="flex h-10 flex-1 cursor-pointer items-center gap-[2px] touch-none"
           >
@@ -6227,203 +6256,6 @@ const ServerToolConfig: React.FC<{
                 <span className="font-mono-num font-bold text-[var(--accent)]">{idx + 1}.</span> {f.name}
               </p>
             ))}
-          </div>
-        </div>
-      )}
-    </ConfigShell>
-  );
-};
-
-const WebLinkConfig: React.FC<{
-  lang: Lang;
-  prefs?: Prefs;
-  onChangePrefs?: (updater: (prev: Prefs) => Prefs) => void;
-  onOpenSettings: () => void;
-  onBack: () => void;
-  onRun: (url: string, options: Record<string, string>) => void;
-}> = ({lang, prefs, onChangePrefs, onOpenSettings, onBack, onRun}) => {
-  const [url, setUrl] = useState('');
-  const [format, setFormat] = useState('video');
-  const [pasteHint, setPasteHint] = useState<string | null>(null);
-  const [engineCards, setEngineCards] = useState<Record<DownloadEngineId, EngineCardInfo> | null>(null);
-  const activeEngine: DownloadEngineId = prefs?.downloadEngine || 'builtin';
-  const quickPickerEnabled = Boolean(prefs?.quickEnginePicker);
-  const cobaltMissingUrl = activeEngine === 'cobalt' && !(prefs?.cobaltUrl || '').trim();
-
-  useEffect(() => {
-    if (!quickPickerEnabled || !prefs) return;
-    let active = true;
-    getAllEnginesStatus(prefs)
-      .then((res) => {
-        if (active) setEngineCards(res);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [quickPickerEnabled, prefs]);
-
-  const handlePasteClipboard = async () => {
-    setPasteHint(null);
-    try {
-      const text = (await navigator.clipboard?.readText?.())?.trim() ?? '';
-      if (text && /^https?:\/\//i.test(text)) {
-        setUrl(text);
-      } else if (text) {
-        const match = text.match(/https?:\/\/[^\s"'<>]+/i);
-        if (match) {
-          setUrl(match[0]);
-        } else {
-          setPasteHint(t('ClipboardEmpty', lang));
-        }
-      } else {
-        setPasteHint(t('ClipboardEmpty', lang));
-      }
-    } catch {
-      setPasteHint(t('PermDenied', lang));
-    }
-  };
-
-  return (
-    <ConfigShell
-      title={t('DownloadLink', lang)}
-      subtitle={t('WebLinkSubtitle', lang)}
-      lang={lang}
-      exportLabel={t('Download', lang)}
-      onBack={onBack}
-      onExport={() => {
-        if (!url.trim()) {
-          setPasteHint(
-            lang === 'tr'
-              ? 'Lütfen önce bir bağlantı girin veya yapıştırın.'
-              : 'Please enter or paste a link first.'
-          );
-          return;
-        }
-        onRun(url.trim(), {format, engine: activeEngine});
-      }}
-    >
-      <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4">
-        <p className="text-xs leading-relaxed text-[var(--muted)]">{t('WebLinkDirectNote', lang)}</p>
-        {prefs?.downloadWifiOnly && (
-          <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink)]">
-            <span>• {t('DownloadWifiOnly', lang)}</span>
-          </p>
-        )}
-      </div>
-      <div>
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <p className="text-xs font-semibold text-[var(--muted)]">{t('LinkUrl', lang)}</p>
-          <button
-            type="button"
-            onClick={handlePasteClipboard}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-          >
-            <ClipboardPaste className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>{t('PasteLink', lang)}</span>
-          </button>
-        </div>
-        <div className="relative flex items-center">
-          <input
-            type="url"
-            value={url}
-            onChange={(e) => {
-              setUrl(e.target.value);
-              if (pasteHint) setPasteHint(null);
-            }}
-            placeholder="https://..."
-            className="min-h-[48px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] pl-4 pr-11 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-          />
-          {url && (
-            <button
-              type="button"
-              onClick={() => setUrl('')}
-              aria-label={t('Clear', lang)}
-              className="absolute right-1.5 flex h-9 w-9 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
-        {pasteHint && <p className="mt-1.5 text-xs text-[var(--accent)]">{pasteHint}</p>}
-      </div>
-      <div>
-        <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('Format', lang)}</p>
-        <OptionPills
-          selected={format}
-          onSelect={setFormat}
-          options={[
-            {value: 'video', label: lang === 'tr' ? 'Video / Dosya' : 'Video / File'},
-            {value: 'audio', label: lang === 'tr' ? 'Ses' : 'Audio'},
-            {value: 'thumbnail', label: lang === 'tr' ? 'Kapak Görseli' : 'Cover Image'},
-          ]}
-        />
-      </div>
-
-      {cobaltMissingUrl && (
-        <div className="flex items-start justify-between gap-3 rounded-2xl border border-[var(--accent)]/45 bg-[var(--accent)]/10 p-3.5">
-          <div className="flex items-start gap-2.5">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
-            <p className="text-xs leading-relaxed font-medium text-[var(--ink)]">
-              {t('CobaltNeedServerInfo', lang)}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="shrink-0 rounded-full border border-[var(--accent)]/50 bg-[var(--surface)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:border-[var(--accent)] whitespace-nowrap"
-          >
-            {t('Settings', lang)} →
-          </button>
-        </div>
-      )}
-
-      {quickPickerEnabled && (
-        <div>
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-[var(--muted)]">{t('ActiveEngineLabel', lang)}</p>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="text-xs font-semibold text-[var(--accent)] hover:underline"
-            >
-              {t('Settings', lang)} →
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {(
-              [
-                {value: 'builtin', label: lang === 'tr' ? 'Dahili' : 'Built-in'},
-                {value: 'newpipe', label: 'NewPipe'},
-                {value: 'ytdlp_native', label: 'yt-dlp'},
-                {value: 'cobalt', label: 'Cobalt'},
-              ] as const
-            ).map((opt) => {
-              const selected = activeEngine === opt.value;
-              const needsUpdate = Boolean(engineCards?.[opt.value]?.needsUpdate);
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() =>
-                    onChangePrefs?.((p) => ({...p, downloadEngine: opt.value as DownloadEngineId}))
-                  }
-                  className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    selected
-                      ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)]'
-                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <span>{opt.label}</span>
-                  {needsUpdate && (
-                    <ArrowUp
-                      aria-label={t('EngineUpdateBtn', lang)}
-                      className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
-                    />
-                  )}
-                </button>
-              );
-            })}
           </div>
         </div>
       )}

@@ -46,6 +46,12 @@ if (isCheckOnly) {
       if (!mText.includes('MorphDownloadService')) {
         errors.push('AndroidManifest.xml missing MorphDownloadService');
       }
+      if (!mText.includes('android:largeHeap="true"')) {
+        console.warn('prepare-android --check WARNING: AndroidManifest.xml missing android:largeHeap="true" (run prepare-android.mjs to sync).');
+      }
+      if (!mText.includes('android.intent.action.SEND')) {
+        console.warn('prepare-android --check WARNING: AndroidManifest.xml missing ACTION_SEND share intent filter (run prepare-android.mjs to sync).');
+      }
     }
   }
   if (errors.length > 0) {

@@ -171,13 +171,17 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
     setScanResult('');
     try {
       const imgUrl = URL.createObjectURL(blob);
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('decode'));
-        el.src = imgUrl;
-      });
-      URL.revokeObjectURL(imgUrl);
+      let img: HTMLImageElement;
+      try {
+        img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('decode'));
+          el.src = imgUrl;
+        });
+      } finally {
+        URL.revokeObjectURL(imgUrl);
+      }
 
       const maxDim = 1400;
       const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));

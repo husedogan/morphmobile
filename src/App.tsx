@@ -1318,9 +1318,8 @@ export default function App() {
         showToast(
           alreadyOnDevice
             ? `${t('InstallUpdate', lang)}${tagSuffix}`
-            : `${t('DownloadingUpdate', lang)}${tagSuffix}`
+            : `${t('UpdateAvailable', lang)}${tagSuffix}`
         );
-        await triggerUpdateDownload(info);
       } else {
         setApkReadyOnDevice(false);
         showToast(t('UpToDate', lang));
@@ -1328,7 +1327,7 @@ export default function App() {
     } finally {
       setCheckingUpdate(false);
     }
-  }, [lang, showToast, triggerUpdateDownload]);
+  }, [lang, showToast]);
 
   const handleApplyUpdate = useCallback(async () => {
     await triggerUpdateDownload(updateInfo);

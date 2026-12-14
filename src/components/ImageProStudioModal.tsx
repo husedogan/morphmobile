@@ -40,6 +40,7 @@ export const ImageCompareSlider: React.FC<{
 }> = ({beforeUrl, afterUrl, beforeLabel, afterLabel}) => {
   const [splitPct, setSplitPct] = useState(50);
   const boxRef = useRef<HTMLDivElement>(null);
+  const draggingRef = useRef(false);
 
   const updateFromClientX = (clientX: number) => {
     const rect = boxRef.current?.getBoundingClientRect();
@@ -52,11 +53,39 @@ export const ImageCompareSlider: React.FC<{
     <div
       ref={boxRef}
       onPointerDown={(e) => {
-        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        draggingRef.current = true;
+        try {
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore pointer capture errors
+        }
         updateFromClientX(e.clientX);
       }}
       onPointerMove={(e) => {
-        if (e.buttons === 1) updateFromClientX(e.clientX);
+        if (draggingRef.current) updateFromClientX(e.clientX);
+      }}
+      onPointerUp={(e) => {
+        draggingRef.current = false;
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore release errors
+        }
+      }}
+      onPointerCancel={(e) => {
+        draggingRef.current = false;
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore release errors
+        }
+      }}
+      onLostPointerCapture={() => {
+        draggingRef.current = false;
       }}
       className="relative h-64 w-full select-none overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] cursor-ew-resize touch-none sm:h-72"
     >

@@ -12,7 +12,7 @@ const pkg = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, 'packag
 export default defineConfig(() => {
   return {
     define: {
-      __MORPH_VERSION__: JSON.stringify(pkg.version || '1.1.73'),
+      __MORPH_VERSION__: JSON.stringify(pkg.version || '1.3.93'),
     },
     plugins: [
       react(),
@@ -209,7 +209,7 @@ export default defineConfig(() => {
       },
     },
     server: {
-      hmr: process.env.DISABLE_HMR !== 'true' ? false : false,
+      hmr: false,
       watch: null,
       headers: {
         'Cross-Origin-Opener-Policy': 'same-origin',

@@ -1966,7 +1966,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               )
             ) : (
               <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-3xl border border-white/15 bg-[#141418] p-6 text-white shadow-2xl">
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent)]/20 text-[var(--accent)]">
+                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent)]/20 text-white/90">
                   <Music className="h-8 w-8" />
                 </div>
                 <div className="w-full text-center">
