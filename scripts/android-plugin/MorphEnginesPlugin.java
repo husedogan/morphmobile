@@ -1465,6 +1465,9 @@ public class MorphEnginesPlugin extends Plugin {
         if (isWebm) {
             return codecLower.startsWith("vp9") || codecLower.startsWith("vp09") || codecLower.startsWith("vp8") || codecLower.isEmpty();
         }
+        if (codecLower.startsWith("vp9") || codecLower.startsWith("vp09") || codecLower.startsWith("vp8")) {
+            return false;
+        }
         return true;
     }
 
@@ -3018,6 +3021,9 @@ public class MorphEnginesPlugin extends Plugin {
         MediaExtractor audioExtractor = new MediaExtractor();
         MediaMuxer muxer = null;
         VideoTimestampSchedule vSchedule = null;
+        // Android 8+ (API 26) MediaMuxer natively supports B-frame PTS in MP4, and WebM does not use MP4 ctts.
+        // Restrict synthetic DTS overwrite + audio shift + ctts injection strictly to pre-API 26 MP4.
+        final boolean useLegacyDtsCtts = !useWebm && Build.VERSION.SDK_INT < Build.VERSION_CODES.O;
 
         try {
             videoExtractor.setDataSource(videoFile.getAbsolutePath());
@@ -3075,16 +3081,25 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             } catch (Exception ignored) {}
 
-            if (progressCb != null) progressCb.onProgress(0.02f, containerLabel + " izleri analiz ediliyor (%2)…");
-            long[] rawVideoTimes = scanTrackSampleTimes(
-                videoFile,
-                srcVideoTrack,
-                cancelFlag,
-                progressCb != null
-                    ? (f, st) -> progressCb.onProgress(0.02f + f * 0.14f, st)
-                    : null
-            );
-            vSchedule = computeVideoDtsSchedule(rawVideoTimes, videoBasePtsUs, videoStepUs);
+            long videoDurationUs = 0L;
+            try {
+                if (videoFormat.containsKey(android.media.MediaFormat.KEY_DURATION)) {
+                    videoDurationUs = videoFormat.getLong(android.media.MediaFormat.KEY_DURATION);
+                }
+            } catch (Exception ignored) {}
+
+            if (useLegacyDtsCtts) {
+                if (progressCb != null) progressCb.onProgress(0.02f, containerLabel + " izleri analiz ediliyor (%2)…");
+                long[] rawVideoTimes = scanTrackSampleTimes(
+                    videoFile,
+                    srcVideoTrack,
+                    cancelFlag,
+                    progressCb != null
+                        ? (f, st) -> progressCb.onProgress(0.02f + f * 0.14f, st)
+                        : null
+                );
+                vSchedule = computeVideoDtsSchedule(rawVideoTimes, videoBasePtsUs, videoStepUs);
+            }
 
             muxer = new MediaMuxer(
                 outputFile.getAbsolutePath(),
@@ -3093,17 +3108,23 @@ public class MorphEnginesPlugin extends Plugin {
             int dstVideoTrack = muxer.addTrack(videoFormat);
             int dstAudioTrack = muxer.addTrack(audioFormat);
             muxer.start();
-            if (progressCb != null) progressCb.onProgress(0.18f, containerLabel + " birleştiriliyor (%0)…");
+            if (progressCb != null) progressCb.onProgress(useLegacyDtsCtts ? 0.18f : 0.05f, containerLabel + " birleştiriliyor (%0)…");
 
             ByteBuffer buffer = ByteBuffer.allocate(2 * 1024 * 1024);
             MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
 
             int vIdx = 0;
-            int totalV = Math.max(1, vSchedule.dtsUs.length);
+            int totalV = useLegacyDtsCtts && vSchedule != null ? Math.max(1, vSchedule.dtsUs.length) : 1;
             long lastEmitMs = android.os.SystemClock.uptimeMillis();
             long lastV = -1L;
-            boolean hasV = videoExtractor.getSampleTime() >= 0L;
+            long maxWrittenV = 0L;
+            long prevRawV = Long.MIN_VALUE;
+            long maxRawV = Long.MIN_VALUE;
+            long vDiscOffsetUs = 0L;
+            long nextRawV = videoExtractor.getSampleTime();
+            boolean hasV = nextRawV >= 0L;
 
+            long audioShiftUs = (useLegacyDtsCtts && vSchedule != null) ? vSchedule.ctsShiftUs : 0L;
             long lastA = -1L;
             long prevRawA = Long.MIN_VALUE;
             long maxRawA = Long.MIN_VALUE;
@@ -3115,8 +3136,20 @@ public class MorphEnginesPlugin extends Plugin {
                 if (cancelFlag.get()) throw new InterruptedException("Cancelled");
 
                 long candVPts = Long.MAX_VALUE;
+                long nextVPrevRaw = prevRawV;
+                long nextVMaxRaw = maxRawV;
+                long nextVDisc = vDiscOffsetUs;
                 if (hasV) {
-                    candVPts = vIdx < vSchedule.dtsUs.length ? vSchedule.dtsUs[vIdx] : (lastV + videoStepUs);
+                    if (useLegacyDtsCtts && vSchedule != null) {
+                        candVPts = vIdx < vSchedule.dtsUs.length ? vSchedule.dtsUs[vIdx] : (lastV + videoStepUs);
+                    } else {
+                        if (nextVPrevRaw != Long.MIN_VALUE && nextRawV + 2_000_000L < nextVPrevRaw) {
+                            nextVDisc += (nextVMaxRaw + videoStepUs) - nextRawV;
+                        }
+                        nextVPrevRaw = nextRawV;
+                        if (nextRawV > nextVMaxRaw) nextVMaxRaw = nextRawV;
+                        candVPts = Math.max(0L, (nextRawV - videoBasePtsUs) + nextVDisc);
+                    }
                 }
 
                 long candAPts = Long.MAX_VALUE;
@@ -3129,7 +3162,7 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                     nextAPrevRaw = nextRawA;
                     if (nextRawA > nextAMaxRaw) nextAMaxRaw = nextRawA;
-                    candAPts = Math.max(0L, (nextRawA - audioBasePtsUs) + nextADisc) + vSchedule.ctsShiftUs;
+                    candAPts = Math.max(0L, (nextRawA - audioBasePtsUs) + nextADisc) + audioShiftUs;
                     if (candAPts <= lastA) candAPts = lastA + audioStepUs;
                 }
 
@@ -3144,8 +3177,15 @@ public class MorphEnginesPlugin extends Plugin {
                         continue;
                     }
                     long pts = candVPts;
-                    if (pts <= lastV) pts = lastV + 1000L;
+                    if (useLegacyDtsCtts) {
+                        if (pts <= lastV) pts = lastV + 1000L;
+                    } else {
+                        prevRawV = nextVPrevRaw;
+                        maxRawV = nextVMaxRaw;
+                        vDiscOffsetUs = nextVDisc;
+                    }
                     lastV = pts;
+                    if (pts > maxWrittenV) maxWrittenV = pts;
                     bufferInfo.presentationTimeUs = pts;
                     int exFlags = videoExtractor.getSampleFlags();
                     bufferInfo.flags = ((exFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
@@ -3157,12 +3197,22 @@ public class MorphEnginesPlugin extends Plugin {
                         long nowMs = android.os.SystemClock.uptimeMillis();
                         if (nowMs - lastEmitMs >= 180L) {
                             lastEmitMs = nowMs;
-                            float muxFrac = 0.18f + 0.76f * Math.min(1f, (float) vIdx / (float) totalV);
-                            int subPct = Math.min(99, Math.max(1, Math.round((vIdx * 100f) / totalV)));
+                            float progressRatio;
+                            if (useLegacyDtsCtts) {
+                                progressRatio = Math.min(1f, (float) vIdx / (float) totalV);
+                            } else if (videoDurationUs > 0L) {
+                                progressRatio = Math.min(1f, Math.max(0f, (float) maxWrittenV / (float) videoDurationUs));
+                            } else {
+                                progressRatio = Math.min(0.95f, vIdx / (float) (vIdx + 500));
+                            }
+                            float muxFrac = (useLegacyDtsCtts ? 0.18f : 0.05f) + (useLegacyDtsCtts ? 0.76f : 0.90f) * progressRatio;
+                            int subPct = Math.min(99, Math.max(1, Math.round(progressRatio * 100f)));
                             progressCb.onProgress(muxFrac, containerLabel + " birleştiriliyor (%" + subPct + ")…");
                         }
                     }
-                    hasV = videoExtractor.advance() && videoExtractor.getSampleTime() >= 0L;
+                    hasV = videoExtractor.advance();
+                    nextRawV = hasV ? videoExtractor.getSampleTime() : -1L;
+                    if (nextRawV < 0L) hasV = false;
                 } else if (hasA) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         buffer = ensureSampleBuffer(buffer, audioExtractor.getSampleSize());
@@ -3205,7 +3255,7 @@ public class MorphEnginesPlugin extends Plugin {
             } catch (Exception ignored) {}
         }
 
-        if (!useWebm && vSchedule != null && vSchedule.hasBFrames && vSchedule.ctsOffsetUs != null) {
+        if (useLegacyDtsCtts && vSchedule != null && vSchedule.hasBFrames && vSchedule.ctsOffsetUs != null) {
             if (progressCb != null) progressCb.onProgress(0.98f, "MP4 kare zamanlaması kaydediliyor (%98)…");
             injectVideoCttsBox(outputFile, vSchedule.ctsOffsetUs);
         }
@@ -4704,21 +4754,112 @@ public class MorphEnginesPlugin extends Plugin {
                                     );
                                     File vSrc = hasV ? produced : effectiveCompanion;
                                     File aSrc = hasV ? effectiveCompanion : produced;
-                                    muxMediaVideoAndAudio(vSrc, aSrc, muxOut, ytCancelFlag, null, isWebmProduced);
-                                    if (muxOut.exists() && muxOut.length() > 0) {
-                                        produced = muxOut;
+                                    boolean muxedOk = false;
+                                    Exception muxErr = null;
+                                    try {
+                                        muxMediaVideoAndAudio(vSrc, aSrc, muxOut, ytCancelFlag, null, isWebmProduced);
+                                        muxedOk = muxOut.exists() && muxOut.length() > 1024L
+                                            && mediaHasVideoTrack(muxOut) && mediaHasAudioTrack(muxOut);
+                                    } catch (InterruptedException ie) {
+                                        throw ie;
+                                    } catch (Exception me) {
+                                        muxErr = me;
                                     }
+
+                                    // Fallback to bundled native FFmpeg if Android MediaMuxer fails (e.g. incompatible codec/container)
+                                    if (!muxedOk) {
+                                        if (muxOut.exists()) muxOut.delete();
+                                        List<String> ffCopyArgs = new ArrayList<>();
+                                        ffCopyArgs.add("-y");
+                                        ffCopyArgs.add("-nostdin");
+                                        ffCopyArgs.add("-loglevel");
+                                        ffCopyArgs.add("error");
+                                        ffCopyArgs.add("-i");
+                                        ffCopyArgs.add(vSrc.getAbsolutePath());
+                                        ffCopyArgs.add("-i");
+                                        ffCopyArgs.add(aSrc.getAbsolutePath());
+                                        ffCopyArgs.add("-map");
+                                        ffCopyArgs.add("0:v:0");
+                                        ffCopyArgs.add("-map");
+                                        ffCopyArgs.add("1:a:0");
+                                        ffCopyArgs.add("-c");
+                                        ffCopyArgs.add("copy");
+                                        ffCopyArgs.add("-shortest");
+                                        if (!isWebmProduced) {
+                                            ffCopyArgs.add("-movflags");
+                                            ffCopyArgs.add("+faststart");
+                                        }
+                                        ffCopyArgs.add(muxOut.getAbsolutePath());
+                                        if (runInternalNativeFfmpeg(appCtx, stageDir, ffCopyArgs, ytCancelFlag)
+                                            && muxOut.exists() && muxOut.length() > 1024L
+                                            && mediaHasVideoTrack(muxOut) && mediaHasAudioTrack(muxOut)) {
+                                            muxedOk = true;
+                                        }
+                                    }
+
+                                    if (!muxedOk) {
+                                        if (muxOut.exists()) muxOut.delete();
+                                        List<String> ffReencArgs = new ArrayList<>();
+                                        ffReencArgs.add("-y");
+                                        ffReencArgs.add("-nostdin");
+                                        ffReencArgs.add("-loglevel");
+                                        ffReencArgs.add("error");
+                                        ffReencArgs.add("-i");
+                                        ffReencArgs.add(vSrc.getAbsolutePath());
+                                        ffReencArgs.add("-i");
+                                        ffReencArgs.add(aSrc.getAbsolutePath());
+                                        ffReencArgs.add("-map");
+                                        ffReencArgs.add("0:v:0");
+                                        ffReencArgs.add("-map");
+                                        ffReencArgs.add("1:a:0");
+                                        ffReencArgs.add("-c:v");
+                                        ffReencArgs.add("copy");
+                                        ffReencArgs.add("-c:a");
+                                        ffReencArgs.add(isWebmProduced ? "libopus" : "aac");
+                                        ffReencArgs.add("-b:a");
+                                        ffReencArgs.add(isWebmProduced ? "128k" : "192k");
+                                        ffReencArgs.add("-shortest");
+                                        if (!isWebmProduced) {
+                                            ffReencArgs.add("-movflags");
+                                            ffReencArgs.add("+faststart");
+                                        }
+                                        ffReencArgs.add(muxOut.getAbsolutePath());
+                                        if (runInternalNativeFfmpeg(appCtx, stageDir, ffReencArgs, ytCancelFlag)
+                                            && muxOut.exists() && muxOut.length() > 1024L
+                                            && mediaHasVideoTrack(muxOut) && mediaHasAudioTrack(muxOut)) {
+                                            muxedOk = true;
+                                        }
+                                    }
+
+                                    if (muxedOk) {
+                                        produced = muxOut;
+                                    } else {
+                                        String detail = muxErr != null && muxErr.getMessage() != null ? muxErr.getMessage() : "uyumsuz kodek veya kapsayıcı";
+                                        throw new IOException("Video ve ses izleri birleştirilemedi (sessiz video kaydedilmedi): " + detail, muxErr);
+                                    }
+                                } else {
+                                    throw new IOException("Eşlik eden ses/video izi indirilemedi (sessiz video engellendi).");
                                 }
+                            } else if (hasV && !hasA) {
+                                throw new IOException("Video için ses izi bulunamadı (sessiz video engellendi).");
                             }
                         } catch (YoutubeDL.CanceledException ce) {
                             throw ce;
                         } catch (InterruptedException ie) {
                             throw new YoutubeDL.CanceledException();
-                        } catch (Exception ignored) {
+                        } catch (IOException ioe) {
                             if (ytCancelFlag.get()) {
                                 throw new YoutubeDL.CanceledException();
                             }
-                            // Keep original produced output if companion stream mux is unavailable
+                            throw ioe;
+                        } catch (Exception muxFailure) {
+                            if (ytCancelFlag.get()) {
+                                throw new YoutubeDL.CanceledException();
+                            }
+                            throw new IOException(
+                                "Video ve ses birleştirme başarısız oldu (sessiz video kaydedilmedi): " + muxFailure.getMessage(),
+                                muxFailure
+                            );
                         }
                     }
                 }

@@ -1890,13 +1890,14 @@ export async function convertImageDpiBlob(
   }
 
   const decoded = await decodeImage(file, 4096);
+  let tempCanvas: HTMLCanvasElement | null = null;
   try {
     let outW = decoded.width;
     let outH = decoded.height;
     if (opts.mode === 'resample') {
       const srcDpi = Math.max(50, Math.min(1200, Math.round(opts.sourceDpi || 72)));
       const factor = targetDpi / srcDpi;
-      const maxEdge = 6000;
+      const maxEdge = SAFE_MAX_IMAGE_DIM;
       const rawW = Math.max(1, Math.round(decoded.width * factor));
       const rawH = Math.max(1, Math.round(decoded.height * factor));
       const clampScale = Math.max(rawW, rawH) > maxEdge ? maxEdge / Math.max(rawW, rawH) : 1;
@@ -1905,6 +1906,7 @@ export async function convertImageDpiBlob(
     }
 
     const {canvas, ctx} = createCanvas(outW, outH, needsWhiteBackdrop(outFmt));
+    tempCanvas = canvas;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(decoded.bitmap, 0, 0, outW, outH);
@@ -1914,6 +1916,10 @@ export async function convertImageDpiBlob(
     const outBlob = new Blob([patched.slice()], {type: outFmt === 'png' ? 'image/png' : 'image/jpeg'});
     return {blob: outBlob, width: outW, height: outH, format: outFmt, dpi: targetDpi};
   } finally {
+    if (tempCanvas) {
+      tempCanvas.width = 0;
+      tempCanvas.height = 0;
+    }
     decoded.bitmap.close();
   }
 }

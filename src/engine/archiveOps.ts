@@ -1,8 +1,17 @@
 import JSZip from 'jszip';
 import {PickedFile} from '../data/models';
+import {isNativeApp} from './nativeBridge';
 
 const MAX_ENTRIES = 4_000;
-const MAX_TOTAL_BYTES = 1024 * 1024 * 1024; // 1 GB safety cap in browser
+const DESKTOP_MAX_TOTAL_BYTES = 1024 * 1024 * 1024; // 1 GB safety cap on desktop
+const MOBILE_MAX_TOTAL_BYTES = 250 * 1024 * 1024; // 250 MB safety cap on Android WebView / mobile
+
+function getMaxTotalBytes(): number {
+  const isMobileUa =
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+  return isNativeApp() || isMobileUa ? MOBILE_MAX_TOTAL_BYTES : DESKTOP_MAX_TOTAL_BYTES;
+}
 
 function uniqueEntryName(name: string, used: Set<string>): string {
   const clean = (name || 'file').replace(/[/\\]/g, '-');
@@ -29,6 +38,17 @@ export async function createZipArchive(
   onProgress?: (ratio: number, step: string) => void
 ): Promise<Blob> {
   if (files.length === 0) throw new Error('Nothing to export.');
+  const maxBytes = getMaxTotalBytes();
+  const totalInputBytes = files.reduce(
+    (sum, picked) => sum + (picked.file?.size || picked.size || 0),
+    0
+  );
+  if (totalInputBytes > maxBytes) {
+    const limitMb = Math.round(maxBytes / (1024 * 1024));
+    throw new Error(
+      `Toplam dosya boyutu ZIP bellek sınırını (${limitMb} MB) aşıyor / Total input size exceeds the ${limitMb} MB ZIP memory limit.`
+    );
+  }
   const zip = new JSZip();
   const used = new Set<string>();
 
@@ -62,6 +82,8 @@ export async function extractZipArchive(
   if (entries.length > MAX_ENTRIES) throw new Error('Archive exceeds maximum entry limit.');
 
   const outputs: ExtractedEntry[] = [];
+  const maxBytes = getMaxTotalBytes();
+  const limitMb = Math.round(maxBytes / (1024 * 1024));
   let totalBytes = 0;
 
   for (let i = 0; i < entries.length; i++) {
@@ -69,9 +91,24 @@ export async function extractZipArchive(
     const normalized = entry.name.replace(/\\/g, '/');
     if (normalized.startsWith('/') || normalized.includes('..')) continue;
 
+    const declaredSize = Number(
+      (entry as unknown as {_data?: {uncompressedSize?: number}})._data?.uncompressedSize
+    );
+    if (Number.isFinite(declaredSize) && declaredSize > 0) {
+      if (declaredSize > maxBytes || totalBytes + declaredSize > maxBytes) {
+        throw new Error(
+          `Arşiv içeriği bellek sınırını (${limitMb} MB) aşıyor / Archive uncompressed size exceeds the ${limitMb} MB memory limit.`
+        );
+      }
+    }
+
     const blob = await entry.async('blob');
     totalBytes += blob.size;
-    if (totalBytes > MAX_TOTAL_BYTES) throw new Error('Archive exceeds maximum size limit.');
+    if (totalBytes > maxBytes) {
+      throw new Error(
+        `Arşiv içeriği bellek sınırını (${limitMb} MB) aşıyor / Archive exceeds the ${limitMb} MB memory limit.`
+      );
+    }
 
     const cleanName = normalized.split('/').filter(Boolean).join('_') || `file-${i + 1}`;
     outputs.push({name: cleanName, blob});

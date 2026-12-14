@@ -1381,8 +1381,16 @@ export async function resolvePlatformMedia(
               const effectiveCap = targetH > 0 ? targetH : 1080;
               let vPool = adaptiveMp4Videos.filter((f) => (Number(f.height) || 0) <= effectiveCap);
               if (vPool.length === 0) vPool = [adaptiveMp4Videos[adaptiveMp4Videos.length - 1]];
-              const avcPreferred = vPool.filter((f) => String(f.mimeType || '').includes('avc1'));
-              if (avcPreferred.length > 0) vPool = avcPreferred;
+              const bestPoolH = Number(vPool[0]?.height) || 0;
+              const avcAtBestTier = vPool.filter(
+                (f) =>
+                  (Number(f.height) || 0) === bestPoolH &&
+                  String(f.mimeType || '').includes('avc1')
+              );
+              if (avcAtBestTier.length > 0) {
+                const lowerTier = vPool.filter((f) => (Number(f.height) || 0) < bestPoolH);
+                vPool = [...avcAtBestTier, ...lowerTier];
+              }
               const chosenVid =
                 durationSec && durationSec >= 2700
                   ? vPool.find((f) => {

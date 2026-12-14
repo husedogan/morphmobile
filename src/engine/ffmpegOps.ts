@@ -1386,7 +1386,7 @@ export function appendVisualFxPostPasses(
   }
 }
 
-const PRESERVABLE_AUDIO_EXTS = ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'opus'] as const;
+const PRESERVABLE_AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'] as const;
 
 function resolveAudioOutExt(curExt: string): string {
   return (PRESERVABLE_AUDIO_EXTS as readonly string[]).includes(curExt) ? curExt : 'mp3';
@@ -1399,25 +1399,24 @@ function buildAudioEncodeArgs(
   extraArgs: string[] = []
 ): string[] {
   const pre = ['-discard:v', 'all', '-i', inName, '-vn', ...extraArgs];
-  if (targetFmt === 'mp3') {
-    return [...pre, '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
+  switch (targetFmt) {
+    case 'mp3':
+      return [...pre, '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
+    case 'm4a':
+      return [...pre, '-c:a', 'aac', '-b:a', '192k', '-y', outName];
+    case 'aac':
+      return [...pre, '-c:a', 'aac', '-b:a', '192k', '-y', outName];
+    case 'wav':
+      return [...pre, '-c:a', 'pcm_s16le', '-y', outName];
+    case 'flac':
+      return [...pre, '-c:a', 'flac', '-y', outName];
+    case 'ogg':
+      return [...pre, '-c:a', 'libvorbis', '-q:a', '4', '-y', outName];
+    case 'opus':
+      return [...pre, '-c:a', 'libopus', '-b:a', '128k', '-y', outName];
+    default:
+      return [...pre, '-y', outName];
   }
-  if (targetFmt === 'm4a') {
-    return [...pre, '-c:a', 'aac', '-b:a', '192k', '-y', outName];
-  }
-  if (targetFmt === 'wav') {
-    return [...pre, '-c:a', 'pcm_s16le', '-y', outName];
-  }
-  if (targetFmt === 'flac') {
-    return [...pre, '-c:a', 'flac', '-y', outName];
-  }
-  if (targetFmt === 'ogg') {
-    return [...pre, '-c:a', 'libvorbis', '-q:a', '4', '-y', outName];
-  }
-  if (targetFmt === 'opus') {
-    return [...pre, '-c:a', 'libopus', '-b:a', '128k', '-y', outName];
-  }
-  return [...pre, '-y', outName];
 }
 
 export async function transcodeAudioBlob(
@@ -6626,7 +6625,7 @@ async function runLocalFfmpegToolInternal(
             '-y',
             outName,
           ];
-        } else if (['mp3', 'm4a', 'wav', 'flac', 'ogg', 'opus'].includes(targetFmt)) {
+        } else if (['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'].includes(targetFmt)) {
           args = buildAudioEncodeArgs(curInName, targetFmt, outName);
         } else if (targetFmt === 'webm') {
           args = [
@@ -7123,7 +7122,7 @@ async function runLocalFfmpegToolInternal(
       case 'convert': {
         const targetFmt = (options.format || options.targetFormat || 'mp4').toLowerCase();
         outName = `${curFile.baseName}.${targetFmt}`;
-        if (['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'].includes(targetFmt)) {
+        if (['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus'].includes(targetFmt)) {
           args = buildAudioEncodeArgs(curInName, targetFmt, outName);
         } else if (targetFmt === 'webm') {
           args = [
