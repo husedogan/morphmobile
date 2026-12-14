@@ -68,7 +68,7 @@ import {
 import type {AudioStudioTab} from './components/AudioProStudio';
 import {ExperimentalFxLayer} from './components/ExperimentalFxLayer';
 import type {ImageProTab} from './components/ImageProStudioModal';
-import {CapsuleMorphIcon, JobOverlay} from './components/JobOverlay';
+import {BottomProgressBarCard, JobOverlay} from './components/JobOverlay';
 import {OfflineBanner} from './components/PWAInstallButton';
 import type {PdfArchiveTab} from './components/PdfAndArchiveProModal';
 import {ErrorView, ResultView} from './components/ResultView';
@@ -3972,6 +3972,14 @@ export default function App() {
                       pct: Math.min(100, Math.max(0, Math.round(job.progress * 100))),
                       elapsedSec: jobElapsedSec,
                       indeterminate: Boolean(job.meta?.indeterminate) && job.progress <= 0.16,
+                      stepLabel: job.step,
+                      sourceDomain: job.meta?.sourceDomain,
+                      accelMultiplier:
+                        typeof job.meta?.concurrency === 'number' &&
+                        job.meta.concurrency >= 2 &&
+                        job.meta.concurrency <= 8
+                          ? Math.round(job.meta.concurrency)
+                          : null,
                       onExpand: () => setExpandJobSignal((n) => n + 1),
                       onCancel: handleCancelJob,
                       onSwitchToCapsule: () => setJobCapsuleOverride(true),
@@ -4431,49 +4439,24 @@ export default function App() {
               <div className="fixed bottom-0 left-0 right-0 z-[74] border-t border-[var(--line)] bg-[var(--paper)]/95 pl-[max(1rem,var(--morph-safe-left))] pr-[max(1rem,var(--morph-safe-right))] pt-3 pb-[max(0.75rem,var(--morph-safe-bottom))] backdrop-blur-md">
                 <div className="mx-auto max-w-2xl">
                   {job.status === 'running' ? (
-                    <div className="flex min-h-[50px] w-full items-center gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)] px-3 py-1.5 shadow-lg">
-                      <button
-                        type="button"
-                        onClick={() => setExpandJobSignal((n) => n + 1)}
-                        aria-label={lang === 'tr' ? 'İlerleme ayrıntılarını aç' : 'Open progress details'}
-                        className="flex min-h-[40px] min-w-0 flex-1 items-center gap-2.5 text-left"
-                      >
-                        <span className="font-mono-num shrink-0 whitespace-nowrap text-xs font-extrabold text-[var(--ink)]">
-                          {Boolean(job.meta?.indeterminate) && job.progress <= 0.16
-                            ? '—'
-                            : `%${Math.min(100, Math.max(0, Math.round(job.progress * 100)))}`}{' '}
-                          · {jobElapsedSec} {lang === 'tr' ? 'sn' : 's'}
-                        </span>
-                        <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--inset)]">
-                          {Boolean(job.meta?.indeterminate) && job.progress <= 0.16 ? (
-                            <div className="morph-indeterminate-bar h-full rounded-full bg-[var(--accent)]" />
-                          ) : (
-                            <div
-                              className="morph-progress-fill h-full rounded-full transition-[width] duration-200"
-                              style={{width: `${Math.min(100, Math.max(0, Math.round(job.progress * 100)))}%`}}
-                            />
-                          )}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setJobCapsuleOverride(true)}
-                        aria-label={lang === 'tr' ? 'Kapsüle çevir' : 'Switch to capsule'}
-                        title={lang === 'tr' ? 'Yüzen kapsüle çevir' : 'Switch to floating capsule'}
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)] transition-all hover:border-[var(--accent)] hover:bg-[var(--accent)]/22 active:scale-95"
-                      >
-                        <CapsuleMorphIcon className="h-[18px] w-[18px]" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCancelJob}
-                        aria-label={lang === 'tr' ? 'İptal' : 'Cancel'}
-                        title={lang === 'tr' ? 'İptal' : 'Cancel'}
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--danger)]/45 bg-[var(--danger)]/12 text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 active:scale-95"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
+                    <BottomProgressBarCard
+                      pct={Math.min(100, Math.max(0, Math.round(job.progress * 100)))}
+                      elapsedSec={jobElapsedSec}
+                      lang={lang}
+                      indeterminate={Boolean(job.meta?.indeterminate) && job.progress <= 0.16}
+                      stepLabel={job.step}
+                      sourceDomain={job.meta?.sourceDomain}
+                      accelMultiplier={
+                        typeof job.meta?.concurrency === 'number' &&
+                        job.meta.concurrency >= 2 &&
+                        job.meta.concurrency <= 8
+                          ? Math.round(job.meta.concurrency)
+                          : null
+                      }
+                      onExpand={() => setExpandJobSignal((n) => n + 1)}
+                      onCancel={handleCancelJob}
+                      onSwitchToCapsule={() => setJobCapsuleOverride(true)}
+                    />
                   ) : altBarDoneResult ? (
                     <div className="flex min-h-[50px] w-full items-stretch gap-2">
                       <button
@@ -4940,7 +4923,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Interactive Download Complete Notification (keeps user on current screen, tap to open ResultView) */}
+      {/* Interactive Download Complete Notification (slim compact pill, tap to open ResultView) */}
       {downloadReadyNotice && !downloadReadyNotice.wasExpanded && (() => {
         const firstItem = downloadReadyNotice.result.items[0];
         const fileName = firstItem?.name || (lang === 'tr' ? 'İndirilen dosya' : 'Downloaded file');
@@ -4952,41 +4935,41 @@ export default function App() {
             ? `${fileName} → ${downloadReadyNotice.folderName}`
             : isOnLibrary
               ? lang === 'tr'
-                ? `${fileName} · Kitaplığa eklendi`
-                : `${fileName} · Added to Library`
+                ? `${fileName} · Kitaplıkta`
+                : `${fileName} · In Library`
               : fileName;
         return (
           <div
             role="status"
             aria-live="polite"
-            className="fixed top-[calc(var(--morph-safe-top)+0.75rem)] left-1/2 z-[94] flex w-[min(94vw,26rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border border-emerald-500/45 bg-[var(--surface)]/95 p-2.5 text-[var(--ink)] shadow-2xl backdrop-blur-xl"
+            className="fixed top-[calc(var(--morph-safe-top)+0.55rem)] left-1/2 z-[94] flex w-max max-w-[min(90vw,21rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-emerald-500/45 bg-[var(--surface)]/95 py-1 pl-1.5 pr-1 text-[var(--ink)] shadow-[0_8px_22px_rgba(15,23,42,0.16)] backdrop-blur-xl dark:shadow-[0_10px_26px_rgba(0,0,0,0.48)]"
           >
             <button
               type="button"
               onClick={openDownloadNoticeResult}
-              className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1 py-1 text-left transition-colors hover:bg-[var(--inset)]/80 active:scale-[0.99]"
+              className="flex min-h-[34px] min-w-0 flex-1 items-center gap-2 rounded-full pl-0.5 pr-1 text-left transition-colors hover:bg-[var(--inset)]/70 active:scale-[0.98]"
             >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                <CheckCircle2 className="h-4.5 w-4.5" />
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/14 text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" />
               </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                  <span className="whitespace-nowrap text-xs font-extrabold text-[var(--ink)]">
-                    {lang === 'tr' ? 'İndirme bitti' : 'Download complete'}
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="flex items-baseline gap-1">
+                  <span className="whitespace-nowrap text-[11px] font-extrabold text-[var(--ink)]">
+                    {lang === 'tr' ? 'İndirme bitti' : 'Download done'}
                   </span>
                   {sizeLabel && (
-                    <span className="font-mono-num whitespace-nowrap text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
+                    <span className="font-mono-num whitespace-nowrap text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
                       · {sizeLabel}
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 truncate text-[11px] font-medium text-[var(--muted)]">
+                <p className="max-w-[10.5rem] truncate text-[10px] font-medium text-[var(--muted)] sm:max-w-[12.5rem]">
                   {detailText}
                 </p>
               </div>
-              <span className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-bold whitespace-nowrap text-emerald-700 dark:text-emerald-300">
-                <span>{lang === 'tr' ? 'Aç' : 'View'}</span>
-                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+              <span className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-full border border-emerald-500/40 bg-emerald-500/14 px-2 text-[10.5px] font-extrabold whitespace-nowrap text-emerald-700 dark:text-emerald-300">
+                <span>{lang === 'tr' ? 'Aç' : 'Open'}</span>
+                <ArrowUpRight className="h-3 w-3 shrink-0" />
               </span>
             </button>
             <button
@@ -4994,9 +4977,9 @@ export default function App() {
               onClick={() => setDownloadReadyNotice(null)}
               aria-label={t('Close', lang)}
               title={t('Close', lang)}
-              className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-95"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)] active:scale-90"
             >
-              <X className="h-4 w-4" />
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         );
@@ -5039,7 +5022,7 @@ export default function App() {
             aria-live="polite"
             className={`pointer-events-none fixed ${
               hasTopDownloadBanner
-                ? 'top-[calc(var(--morph-safe-top)+6.25rem)]'
+                ? 'top-[calc(var(--morph-safe-top)+4.25rem)]'
                 : 'top-[calc(var(--morph-safe-top)+3.75rem)]'
             } left-1/2 z-[90] flex w-max max-w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold leading-snug shadow-2xl backdrop-blur-md ${
               isError

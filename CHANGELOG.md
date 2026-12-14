@@ -1,5 +1,10 @@
 # Sürüm Geçmişi
 
+## [1.3.93] — Beta
+- **Üst Barla Birebir Uyumlu Alt İlerleme Barı & Kompakt İndirme Tamamlandı Bildirimi (`JobOverlay.tsx`, `App.tsx`, `ToolFlow.tsx`, `CropEditor.tsx`):**
+  - İndirme veya araç işlemi başlatıldığında alttan açılan ilerleme çubuğu (Bağlantı İndirici, tüm araçlar ve Kırpma Düzenleyici), genişletilmiş penceredeki en üst ana ilerleme çubuğu tasarımına geçirildi: dolgun yuvarlak kapsül çubuğu (`26px`), üst sağda kaynak alan adı, bar içinde sağda çift katmanlı gündüz/gece kontrast korumalı yüzde göstergesi, barın altında kenarlara hizalı işlem aşaması, geçen süre ve sarı hızlandırıcı oranı (`⚡ 2×–8×`) ile sağda özel **Kapsüle Çevir** ve **İptal** düğmeleri.
+  - Üstteki `"İndirme bitti · Aç"` bildirimi ile tamamlandı penceresi daha ince, kompakt kapsül boyutuna indirildi.
+
 ## [1.3.91] — Beta
 - **Ana Ekranda Otomatik Yüzen Kapsül, Özel Kapsüle Çevir Tuşu & Alt Bar Çakışma Düzeltmesi (`App.tsx`, `JobOverlay.tsx`, `ToolFlow.tsx`, `SettingsScreen.tsx`):**
   - Araç ekranından veya Bağlantı İndirici'den Ana Ekran, Kitaplık ya da Ayarlar'a dönüldüğünde aktif indirme/işlem otomatik olarak taşınabilir **yüzen kapsül** görünümüne geçer; alt tam genişlikli ilerleme çubuğu artık Ana Ekran alt alanını ve hızlı çark butonunu kapatmaz.
@@ -7,6 +12,8 @@
   - Hem alt ilerleme çubuğuna (Bağlantı İndirici ve tüm araç alt barları) hem de genişletilmiş işlem penceresinin alt aksiyon çubuğuna özel Morph tasarımlı **Kapsüle Çevir** düğmesi eklendi (aktif işlem için anında yüzen kapsüle geçiş).
   - Genişletilmiş pencerede yalnızca en üstteki ana ilerleme çubuğu daha dolgun yüksekliğe (`28px`) çıkarıldı; üst kaynak alan adı, iç yüzde göstergesi, alt durum satırı ve sarı hızlandırıcı oranı (`2×–8×`) barın iç kenar ekseninde (`px-3`) hizalandı.
   - Gündüz (Açık) ve Gece (Koyu) tema kararlılığı denetlendi: ana bar içindeki yüzde göstergesi dolgu sınırında bile tüm temalarda (Platin ve açık vurgulu temalar dâhil) otomatik `--accent-ink` / `--ink` çift katmanlı kırpma kontrastına geçirildi; hızlandırıcı metni gündüz WCAG AA (`amber-700` / `amber-400`), kapsül gölgesi ve iptal tuşu gündüz/gece semantik belirteçleriyle uyumlu hâle getirildi.
+  - Video başlığı ile ana ilerleme barı arasındaki fazla dikey boşluk daraltıldı; kesit kırpma hataları artık yanlışlıkla `"YouTube sunucu doğrulamasına takıldı"` yerine doğru başlıkla sınıflandırılıyor.
+  - **Hızlı Kesit İndirme & Kırpma Düzeltmesi (`MorphEnginesPlugin.java`):** Android 10+ W^X politikası nedeniyle `noBackupFilesDir` altındaki `ffmpeg` çalıştırılamadığında oluşan tam dosya indirme (6+ dk) ve `"Video kesiti kırpılamadı"` hatası giderildi: `nativeLibraryDir/libffmpeg.so` önceliklendirildi, harici FFmpeg gerektirmeyen saf Android `MediaExtractor + MediaMuxer` uzak HTTP Range kesit indirici ve doğrudan kesit-aralığı birleştirici eklendi.
   - Ayarlar → `İlerleme yerleşimi` açıklaması, araç içi alt bar ve ana ekran kapsül davranışını açıkça belirtecek şekilde güncellendi.
 
 ## [1.3.89] — Beta

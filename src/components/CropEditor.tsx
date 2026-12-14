@@ -5,6 +5,7 @@ import {PickedFile} from '../data/models';
 import {computeStraightenScale, decodeImage} from '../engine/imaging';
 import {isNativeApp} from '../engine/nativeBridge';
 import type {ToolFlowBottomJobBar} from './ToolFlow';
+import {BottomProgressBarCard} from './JobOverlay';
 
 interface CropRect {
   left: number;
@@ -592,38 +593,18 @@ export const CropEditor: React.FC<CropEditorProps> = ({
 
           <div className="mt-3 flex gap-2.5 pb-2 [@media(max-height:560px)]:mt-1.5 [@media(max-height:560px)]:pb-1">
             {bottomJobBar?.status === 'running' ? (
-              <div className="flex min-h-[48px] w-full items-center gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)] px-3 py-1.5 shadow-lg">
-                <button
-                  type="button"
-                  onClick={bottomJobBar.onExpand}
-                  aria-label={lang === 'tr' ? 'İlerleme ayrıntılarını aç' : 'Open progress details'}
-                  className="flex min-h-[38px] min-w-0 flex-1 items-center gap-2.5 text-left"
-                >
-                  <span className="font-mono-num shrink-0 whitespace-nowrap text-xs font-extrabold text-[var(--ink)]">
-                    {bottomJobBar.indeterminate ? '—' : `%${bottomJobBar.pct}`} · {bottomJobBar.elapsedSec}{' '}
-                    {lang === 'tr' ? 'sn' : 's'}
-                  </span>
-                  <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--inset)]">
-                    {bottomJobBar.indeterminate ? (
-                      <div className="morph-indeterminate-bar h-full rounded-full bg-[var(--accent)]" />
-                    ) : (
-                      <div
-                        className="morph-progress-fill h-full rounded-full transition-[width] duration-200"
-                        style={{width: `${bottomJobBar.pct}%`}}
-                      />
-                    )}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={bottomJobBar.onCancel}
-                  aria-label={lang === 'tr' ? 'İptal' : 'Cancel'}
-                  title={lang === 'tr' ? 'İptal' : 'Cancel'}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--danger)]/45 bg-[var(--danger)]/12 text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 active:scale-95"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
+              <BottomProgressBarCard
+                pct={bottomJobBar.pct}
+                elapsedSec={bottomJobBar.elapsedSec}
+                lang={lang}
+                indeterminate={bottomJobBar.indeterminate}
+                stepLabel={bottomJobBar.stepLabel}
+                sourceDomain={bottomJobBar.sourceDomain}
+                accelMultiplier={bottomJobBar.accelMultiplier}
+                onExpand={bottomJobBar.onExpand}
+                onCancel={bottomJobBar.onCancel}
+                onSwitchToCapsule={bottomJobBar.onSwitchToCapsule}
+              />
             ) : bottomJobBar?.status === 'done' ? (
               <div className="flex min-h-[48px] w-full items-stretch gap-2">
                 <button

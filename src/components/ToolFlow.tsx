@@ -149,13 +149,16 @@ import {
 import {PdfCanvasViewer, PdfReaderModal} from './PdfCanvasViewer';
 import type {VideoEditorState, VideoEditorTab} from './VideoEditor';
 import type {LinkDownloadFailureState} from './LinkDownloaderPro';
-import {CapsuleMorphIcon} from './JobOverlay';
+import {BottomProgressBarCard} from './JobOverlay';
 
 export interface ToolFlowBottomJobBar {
   status: 'running' | 'done';
   pct: number;
   elapsedSec: number;
   indeterminate?: boolean;
+  stepLabel?: string;
+  sourceDomain?: string;
+  accelMultiplier?: number | null;
   onExpand: () => void;
   onCancel: () => void;
   onSwitchToCapsule?: () => void;
@@ -1746,48 +1749,18 @@ const ConfigShell: React.FC<{
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/95 pl-[max(1rem,var(--morph-safe-left))] pr-[max(1rem,var(--morph-safe-right))] pt-3 pb-[max(0.75rem,var(--morph-safe-bottom))] backdrop-blur-md sm:px-6 lg:static lg:mt-6 lg:border-0 lg:bg-transparent lg:p-0 [@media(max-height:580px)]:static [@media(max-height:580px)]:mt-4 [@media(max-height:580px)]:border-0 [@media(max-height:580px)]:bg-transparent [@media(max-height:580px)]:p-0">
         <div className="mx-auto max-w-2xl">
           {activeJobBar?.status === 'running' ? (
-            <div className="flex min-h-[50px] w-full items-center gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)] px-3 py-1.5 shadow-lg">
-              <button
-                type="button"
-                onClick={activeJobBar.onExpand}
-                aria-label={lang === 'tr' ? 'İlerleme ayrıntılarını aç' : 'Open progress details'}
-                className="flex min-h-[40px] min-w-0 flex-1 items-center gap-2.5 text-left"
-              >
-                <span className="font-mono-num shrink-0 whitespace-nowrap text-xs font-extrabold text-[var(--ink)]">
-                  {activeJobBar.indeterminate ? '—' : `%${activeJobBar.pct}`} · {activeJobBar.elapsedSec} {lang === 'tr' ? 'sn' : 's'}
-                </span>
-                <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--inset)]">
-                  {activeJobBar.indeterminate ? (
-                    <div className="morph-indeterminate-bar h-full rounded-full bg-[var(--accent)]" />
-                  ) : (
-                    <div
-                      className="morph-progress-fill h-full rounded-full transition-[width] duration-200"
-                      style={{width: `${activeJobBar.pct}%`}}
-                    />
-                  )}
-                </div>
-              </button>
-              {activeJobBar.onSwitchToCapsule && (
-                <button
-                  type="button"
-                  onClick={activeJobBar.onSwitchToCapsule}
-                  aria-label={lang === 'tr' ? 'Kapsüle çevir' : 'Switch to capsule'}
-                  title={lang === 'tr' ? 'Yüzen kapsüle çevir' : 'Switch to floating capsule'}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)] transition-all hover:border-[var(--accent)] hover:bg-[var(--accent)]/22 active:scale-95"
-                >
-                  <CapsuleMorphIcon className="h-[18px] w-[18px]" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={activeJobBar.onCancel}
-                aria-label={lang === 'tr' ? 'İptal' : 'Cancel'}
-                title={lang === 'tr' ? 'İptal' : 'Cancel'}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--danger)]/45 bg-[var(--danger)]/12 text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 active:scale-95"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+            <BottomProgressBarCard
+              pct={activeJobBar.pct}
+              elapsedSec={activeJobBar.elapsedSec}
+              lang={lang}
+              indeterminate={activeJobBar.indeterminate}
+              stepLabel={activeJobBar.stepLabel}
+              sourceDomain={activeJobBar.sourceDomain}
+              accelMultiplier={activeJobBar.accelMultiplier}
+              onExpand={activeJobBar.onExpand}
+              onCancel={activeJobBar.onCancel}
+              onSwitchToCapsule={activeJobBar.onSwitchToCapsule}
+            />
           ) : activeJobBar?.status === 'done' ? (
             <div className="flex min-h-[50px] w-full items-stretch gap-2">
               <button

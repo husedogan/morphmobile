@@ -578,22 +578,42 @@ public class MorphEnginesPlugin extends Plugin {
         new java.util.concurrent.ConcurrentHashMap<>();
     private final Set<String> cancelledFfmpegIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
-    private synchronized File ensureNativeFfmpegReady(Context appCtx) throws Exception {
-        if (!nativeFfmpegInitialized) {
-            FFmpeg.getInstance().init(appCtx);
-            nativeFfmpegInitialized = true;
+    private synchronized List<File> resolveNativeFfmpegCandidates(Context appCtx) {
+        List<File> out = new ArrayList<>(2);
+        String nativeLibDir = appCtx.getApplicationInfo() != null ? appCtx.getApplicationInfo().nativeLibraryDir : null;
+        if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
+            // Prefer nativeLibraryDir/libffmpeg.so first: Android 10+ (W^X / SELinux) allows exec here,
+            // whereas executing files inside noBackupFilesDir can fail with Permission denied (EACCES).
+            File libBin = new File(nativeLibDir, "libffmpeg.so");
+            if (libBin.exists() && libBin.length() > 0) {
+                out.add(libBin);
+            }
         }
         File pkgBin = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/ffmpeg/usr/bin/ffmpeg");
         if (pkgBin.exists() && pkgBin.length() > 0) {
             if (!pkgBin.canExecute()) pkgBin.setExecutable(true, false);
-            return pkgBin;
+            out.add(pkgBin);
         }
-        String nativeLibDir = appCtx.getApplicationInfo() != null ? appCtx.getApplicationInfo().nativeLibraryDir : null;
-        if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
-            File libBin = new File(nativeLibDir, "libffmpeg.so");
-            if (libBin.exists() && libBin.length() > 0) {
-                return libBin;
+        return out;
+    }
+
+    private synchronized File ensureNativeFfmpegReady(Context appCtx) throws Exception {
+        if (!nativeFfmpegInitialized) {
+            try {
+                FFmpeg.getInstance().init(appCtx);
+                nativeFfmpegInitialized = true;
+            } catch (Throwable initErr) {
+                // If libffmpeg.so is already bundled in nativeLibraryDir we can still execute it
+                List<File> existing = resolveNativeFfmpegCandidates(appCtx);
+                if (existing.isEmpty()) {
+                    throw initErr instanceof Exception ? (Exception) initErr : new IOException(String.valueOf(initErr));
+                }
+                nativeFfmpegInitialized = true;
             }
+        }
+        List<File> candidates = resolveNativeFfmpegCandidates(appCtx);
+        if (!candidates.isEmpty()) {
+            return candidates.get(0);
         }
         throw new IOException("Native ffmpeg binary not found after init");
     }
@@ -641,94 +661,110 @@ public class MorphEnginesPlugin extends Plugin {
         List<String> args,
         AtomicBoolean cancelFlag
     ) throws InterruptedException {
-        Process proc = null;
         try {
             if (cancelFlag != null && cancelFlag.get()) {
                 throw new InterruptedException("Cancelled");
             }
-            File bin = ensureNativeFfmpegReady(appCtx);
-            List<String> cmd = new ArrayList<>(args.size() + 1);
-            cmd.add(bin.getAbsolutePath());
-            cmd.addAll(args);
+            ensureNativeFfmpegReady(appCtx);
+            List<File> candidates = resolveNativeFfmpegCandidates(appCtx);
+            for (File bin : candidates) {
+                Process proc = null;
+                try {
+                    List<String> cmd = new ArrayList<>(args.size() + 1);
+                    cmd.add(bin.getAbsolutePath());
+                    cmd.addAll(args);
 
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            if (workDir != null && workDir.exists()) {
-                pb.directory(workDir);
-            }
-            pb.redirectErrorStream(true);
+                    ProcessBuilder pb = new ProcessBuilder(cmd);
+                    if (workDir != null && workDir.exists()) {
+                        pb.directory(workDir);
+                    }
+                    pb.redirectErrorStream(true);
 
-            Map<String, String> env = pb.environment();
-            StringBuilder ldPath = new StringBuilder();
-            File ffLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/ffmpeg/usr/lib");
-            if (ffLib.exists()) ldPath.append(ffLib.getAbsolutePath());
-            File pyLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/python/usr/lib");
-            if (pyLib.exists()) {
-                if (ldPath.length() > 0) ldPath.append(':');
-                ldPath.append(pyLib.getAbsolutePath());
-            }
-            String nativeLibDir = appCtx.getApplicationInfo() != null ? appCtx.getApplicationInfo().nativeLibraryDir : null;
-            if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
-                if (ldPath.length() > 0) ldPath.append(':');
-                ldPath.append(nativeLibDir);
-            }
-            String existingLd = env.get("LD_LIBRARY_PATH");
-            if (existingLd != null && !existingLd.isEmpty()) {
-                if (ldPath.length() > 0) ldPath.append(':');
-                ldPath.append(existingLd);
-            }
-            if (ldPath.length() > 0) {
-                env.put("LD_LIBRARY_PATH", ldPath.toString());
-            }
+                    Map<String, String> env = pb.environment();
+                    StringBuilder ldPath = new StringBuilder();
+                    String nativeLibDir = appCtx.getApplicationInfo() != null ? appCtx.getApplicationInfo().nativeLibraryDir : null;
+                    if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
+                        ldPath.append(nativeLibDir);
+                    }
+                    File ffLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/ffmpeg/usr/lib");
+                    if (ffLib.exists()) {
+                        if (ldPath.length() > 0) ldPath.append(':');
+                        ldPath.append(ffLib.getAbsolutePath());
+                    }
+                    File pyLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/python/usr/lib");
+                    if (pyLib.exists()) {
+                        if (ldPath.length() > 0) ldPath.append(':');
+                        ldPath.append(pyLib.getAbsolutePath());
+                    }
+                    String existingLd = env.get("LD_LIBRARY_PATH");
+                    if (existingLd != null && !existingLd.isEmpty()) {
+                        if (ldPath.length() > 0) ldPath.append(':');
+                        ldPath.append(existingLd);
+                    }
+                    if (ldPath.length() > 0) {
+                        env.put("LD_LIBRARY_PATH", ldPath.toString());
+                    }
 
-            proc = pb.start();
-            final Process startedProc = proc;
-            Thread cancelWatcher = null;
-            if (cancelFlag != null) {
-                cancelWatcher = new Thread(() -> {
-                    while (startedProc.isAlive()) {
-                        if (cancelFlag.get()) {
-                            try {
-                                startedProc.destroyForcibly();
-                            } catch (Throwable ignored) {}
-                            break;
-                        }
-                        try {
-                            Thread.sleep(150);
-                        } catch (InterruptedException ie) {
-                            break;
+                    proc = pb.start();
+                    final Process startedProc = proc;
+                    Thread cancelWatcher = null;
+                    if (cancelFlag != null) {
+                        cancelWatcher = new Thread(() -> {
+                            while (startedProc.isAlive()) {
+                                if (cancelFlag.get()) {
+                                    try {
+                                        startedProc.destroyForcibly();
+                                    } catch (Throwable ignored) {}
+                                    break;
+                                }
+                                try {
+                                    Thread.sleep(150);
+                                } catch (InterruptedException ie) {
+                                    break;
+                                }
+                            }
+                        });
+                        cancelWatcher.setDaemon(true);
+                        cancelWatcher.start();
+                    }
+
+                    try (java.io.BufferedReader br = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8)
+                    )) {
+                        while (br.readLine() != null) {
+                            if (cancelFlag != null && cancelFlag.get()) {
+                                proc.destroyForcibly();
+                                throw new InterruptedException("Cancelled");
+                            }
                         }
                     }
-                });
-                cancelWatcher.setDaemon(true);
-                cancelWatcher.start();
-            }
-
-            try (java.io.BufferedReader br = new java.io.BufferedReader(
-                new java.io.InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8)
-            )) {
-                while (br.readLine() != null) {
+                    int rc = proc.waitFor();
+                    if (cancelWatcher != null) cancelWatcher.interrupt();
                     if (cancelFlag != null && cancelFlag.get()) {
-                        proc.destroyForcibly();
                         throw new InterruptedException("Cancelled");
+                    }
+                    if (rc == 0) {
+                        return true;
+                    }
+                    // Process ran and exited non-zero (codec/URL error, not exec failure) -> don't retry same args
+                    return false;
+                } catch (InterruptedException ie) {
+                    throw ie;
+                } catch (Throwable ignored) {
+                    // Exec failure (e.g. Android W^X EACCES) -> try next binary candidate
+                } finally {
+                    if (proc != null) {
+                        try {
+                            proc.destroy();
+                        } catch (Throwable ignored) {}
                     }
                 }
             }
-            int rc = proc.waitFor();
-            if (cancelWatcher != null) cancelWatcher.interrupt();
-            if (cancelFlag != null && cancelFlag.get()) {
-                throw new InterruptedException("Cancelled");
-            }
-            return rc == 0;
+            return false;
         } catch (InterruptedException ie) {
             throw ie;
         } catch (Throwable ignored) {
             return false;
-        } finally {
-            if (proc != null) {
-                try {
-                    proc.destroy();
-                } catch (Throwable ignored) {}
-            }
         }
     }
 
@@ -816,8 +852,334 @@ public class MorphEnginesPlugin extends Plugin {
         fbArgs.add(outputFile.getAbsolutePath());
 
         if (outputFile.exists()) outputFile.delete();
-        return runInternalNativeFfmpeg(appCtx, workDir, fbArgs, cancelFlag)
-            && outputFile.exists() && outputFile.length() > 1024L;
+        if (runInternalNativeFfmpeg(appCtx, workDir, fbArgs, cancelFlag)
+            && outputFile.exists() && outputFile.length() > 1024L) {
+            return true;
+        }
+
+        // Attempt 3: Pure Android OS MediaExtractor + MediaMuxer local trim (zero FFmpeg / SELinux dependency)
+        return trimSingleSourceWithAndroidMuxer(
+            inputFile.getAbsolutePath(),
+            false,
+            outputFile,
+            startSec,
+            durSec,
+            audioOnly,
+            cancelFlag,
+            null
+        );
+    }
+
+    private static Map<String, String> buildRemoteExtractorHeaders() {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("User-Agent", USER_AGENT);
+        headers.put("Origin", "https://www.youtube.com");
+        headers.put("Referer", "https://www.youtube.com/");
+        return headers;
+    }
+
+    /**
+     * Pure Android OS native clip extractor/muxer for a single remote URL (HTTP Range seek)
+     * or local file (muxed video+audio or audio-only). Never depends on external FFmpeg binaries.
+     */
+    private static boolean trimSingleSourceWithAndroidMuxer(
+        String mediaSrc,
+        boolean isRemote,
+        File outputFile,
+        double startSec,
+        double durSec,
+        boolean audioOnly,
+        AtomicBoolean cancelFlag,
+        MuxProgressListener progressCb
+    ) throws InterruptedException {
+        if (mediaSrc == null || mediaSrc.isEmpty() || outputFile == null || durSec <= 0.1) return false;
+        if (outputFile.exists()) outputFile.delete();
+
+        String lowerOut = outputFile.getName().toLowerCase(Locale.ROOT);
+        boolean useWebm = lowerOut.endsWith(".webm") || lowerOut.endsWith(".opus");
+        MediaExtractor extractor = new MediaExtractor();
+        MediaMuxer muxer = null;
+
+        try {
+            if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
+            if (isRemote) {
+                extractor.setDataSource(mediaSrc, buildRemoteExtractorHeaders());
+            } else {
+                extractor.setDataSource(mediaSrc);
+            }
+
+            int srcVideoTrack = audioOnly ? -1 : selectTrackByPrefix(extractor, "video/");
+            int srcAudioTrack = selectTrackByPrefix(extractor, "audio/");
+            if (srcVideoTrack < 0 && srcAudioTrack < 0) return false;
+
+            if (srcVideoTrack >= 0) extractor.selectTrack(srcVideoTrack);
+            if (srcAudioTrack >= 0) extractor.selectTrack(srcAudioTrack);
+
+            long targetStartUs = Math.max(0L, Math.round(startSec * 1_000_000.0));
+            long durUs = Math.max(100_000L, Math.round(durSec * 1_000_000.0));
+            if (targetStartUs > 0L) {
+                extractor.seekTo(targetStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+            }
+            long firstSampleUs = extractor.getSampleTime();
+            if (firstSampleUs < 0L) return false;
+
+            // If remote server ignored Range seek and started at 0 while targetStartUs > 15s,
+            // don't download a huge prefix over HTTP here — let caller fall back cleanly.
+            if (isRemote && targetStartUs > 15_000_000L && firstSampleUs + 12_000_000L < targetStartUs) {
+                return false;
+            }
+
+            long actualStartUs = firstSampleUs;
+            long clipEndUs = Math.max(targetStartUs + durUs, actualStartUs + durUs);
+
+            muxer = new MediaMuxer(
+                outputFile.getAbsolutePath(),
+                useWebm ? MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM : MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            );
+            int dstVideoTrack = srcVideoTrack >= 0 ? muxer.addTrack(extractor.getTrackFormat(srcVideoTrack)) : -1;
+            int dstAudioTrack = srcAudioTrack >= 0 ? muxer.addTrack(extractor.getTrackFormat(srcAudioTrack)) : -1;
+            muxer.start();
+
+            ByteBuffer buffer = ByteBuffer.allocate(2 * 1024 * 1024);
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            long lastVideoPts = -1L;
+            long lastAudioPts = -1L;
+            int writtenSamples = 0;
+            long lastEmitMs = android.os.SystemClock.uptimeMillis();
+            boolean allowBFramePts = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O;
+
+            while (true) {
+                if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
+                int trackIdx = extractor.getSampleTrackIndex();
+                if (trackIdx < 0) break;
+                long sampleTimeUs = extractor.getSampleTime();
+                if (sampleTimeUs < 0L) break;
+                if (sampleTimeUs > clipEndUs + 250_000L) break;
+
+                int dstTrack = trackIdx == srcVideoTrack ? dstVideoTrack : (trackIdx == srcAudioTrack ? dstAudioTrack : -1);
+                if (dstTrack >= 0 && sampleTimeUs <= clipEndUs) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        buffer = ensureSampleBuffer(buffer, extractor.getSampleSize());
+                    }
+                    info.offset = 0;
+                    info.size = extractor.readSampleData(buffer, 0);
+                    if (info.size > 0) {
+                        long normPts = Math.max(0L, sampleTimeUs - actualStartUs);
+                        if (trackIdx == srcVideoTrack) {
+                            if (!allowBFramePts && normPts <= lastVideoPts) normPts = lastVideoPts + 1000L;
+                            if (normPts > lastVideoPts) lastVideoPts = normPts;
+                        } else {
+                            if (normPts <= lastAudioPts) normPts = lastAudioPts + 1000L;
+                            lastAudioPts = normPts;
+                        }
+                        info.presentationTimeUs = normPts;
+                        int exFlags = extractor.getSampleFlags();
+                        info.flags = ((exFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
+                            ? MediaCodec.BUFFER_FLAG_KEY_FRAME
+                            : 0;
+                        muxer.writeSampleData(dstTrack, buffer, info);
+                        writtenSamples++;
+
+                        if (progressCb != null && (writtenSamples & 31) == 0) {
+                            long nowMs = android.os.SystemClock.uptimeMillis();
+                            if (nowMs - lastEmitMs >= 160L) {
+                                lastEmitMs = nowMs;
+                                float frac = Math.min(0.96f, Math.max(0.02f, (float) (sampleTimeUs - actualStartUs) / (float) Math.max(1L, clipEndUs - actualStartUs)));
+                                int subPct = Math.min(99, Math.max(1, Math.round(frac * 100f)));
+                                progressCb.onProgress(frac, (audioOnly ? "Ses kesiti hazırlanıyor (%" : "Video kesiti hazırlanıyor (%") + subPct + ")…");
+                            }
+                        }
+                    }
+                }
+                if (!extractor.advance()) break;
+            }
+
+            if (writtenSamples <= 0) return false;
+            muxer.stop();
+            return outputFile.exists() && outputFile.length() > 1024L;
+        } catch (InterruptedException ie) {
+            throw ie;
+        } catch (Throwable ignored) {
+            if (outputFile.exists()) outputFile.delete();
+            return false;
+        } finally {
+            if (muxer != null) {
+                try { muxer.release(); } catch (Exception ignored) {}
+            }
+            try { extractor.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    /**
+     * Pure Android OS native adaptive (separate video + audio) clip extractor/muxer.
+     * Works both over remote HTTP Range URLs (downloading ONLY the requested clip window in seconds)
+     * and on local tracks (muxing ONLY the clip window in <1s without processing the full video).
+     */
+    private static boolean trimAdaptiveWithAndroidMuxer(
+        String videoSrc,
+        String audioSrc,
+        boolean isRemote,
+        File outputFile,
+        double startSec,
+        double durSec,
+        boolean useWebm,
+        AtomicBoolean cancelFlag,
+        MuxProgressListener progressCb
+    ) throws InterruptedException {
+        if (videoSrc == null || audioSrc == null || outputFile == null || durSec <= 0.1) return false;
+        if (outputFile.exists()) outputFile.delete();
+
+        final String containerLabel = useWebm ? "WebM" : "MP4";
+        MediaExtractor videoExtractor = new MediaExtractor();
+        MediaExtractor audioExtractor = new MediaExtractor();
+        MediaMuxer muxer = null;
+
+        try {
+            if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
+            if (isRemote) {
+                Map<String, String> headers = buildRemoteExtractorHeaders();
+                videoExtractor.setDataSource(videoSrc, headers);
+                audioExtractor.setDataSource(audioSrc, headers);
+            } else {
+                videoExtractor.setDataSource(videoSrc);
+                audioExtractor.setDataSource(audioSrc);
+            }
+
+            int srcVideoTrack = selectTrackByPrefix(videoExtractor, "video/");
+            int srcAudioTrack = selectTrackByPrefix(audioExtractor, "audio/");
+            if (srcVideoTrack < 0 || srcAudioTrack < 0) return false;
+
+            videoExtractor.selectTrack(srcVideoTrack);
+            audioExtractor.selectTrack(srcAudioTrack);
+            android.media.MediaFormat videoFormat = videoExtractor.getTrackFormat(srcVideoTrack);
+            android.media.MediaFormat audioFormat = audioExtractor.getTrackFormat(srcAudioTrack);
+
+            long targetStartUs = Math.max(0L, Math.round(startSec * 1_000_000.0));
+            long durUs = Math.max(100_000L, Math.round(durSec * 1_000_000.0));
+
+            if (targetStartUs > 0L) {
+                videoExtractor.seekTo(targetStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+            }
+            long actualStartUs = videoExtractor.getSampleTime();
+            if (actualStartUs < 0L) return false;
+
+            // Guard against remote servers that ignore HTTP Range seeks for far-into-video clips
+            if (isRemote && targetStartUs > 15_000_000L && actualStartUs + 12_000_000L < targetStartUs) {
+                return false;
+            }
+
+            long clipEndUs = Math.max(targetStartUs + durUs, actualStartUs + durUs);
+            if (actualStartUs > 0L) {
+                audioExtractor.seekTo(actualStartUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+                // Advance audio cleanly if seek landed slightly before actualStartUs
+                while (audioExtractor.getSampleTime() >= 0L && audioExtractor.getSampleTime() + 40_000L < actualStartUs) {
+                    if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
+                    if (!audioExtractor.advance()) break;
+                }
+            }
+
+            muxer = new MediaMuxer(
+                outputFile.getAbsolutePath(),
+                useWebm ? MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM : MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            );
+            int dstVideoTrack = muxer.addTrack(videoFormat);
+            int dstAudioTrack = muxer.addTrack(audioFormat);
+            muxer.start();
+
+            if (progressCb != null) {
+                progressCb.onProgress(0.05f, (isRemote ? "Video kesiti indiriliyor (%0)…" : containerLabel + " kesiti birleştiriliyor (%0)…"));
+            }
+
+            ByteBuffer buffer = ByteBuffer.allocate(2 * 1024 * 1024);
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            long rawV = videoExtractor.getSampleTime();
+            long rawA = audioExtractor.getSampleTime();
+            boolean hasV = rawV >= 0L && rawV <= clipEndUs;
+            boolean hasA = rawA >= 0L && rawA <= clipEndUs;
+            long lastV = -1L;
+            long lastA = -1L;
+            int writtenV = 0;
+            long lastEmitMs = android.os.SystemClock.uptimeMillis();
+            boolean allowBFramePts = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O;
+
+            while (hasV || hasA) {
+                if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
+                long normV = hasV ? Math.max(0L, rawV - actualStartUs) : Long.MAX_VALUE;
+                long normA = hasA ? Math.max(0L, rawA - actualStartUs) : Long.MAX_VALUE;
+
+                if (hasV && (!hasA || normV <= normA)) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        buffer = ensureSampleBuffer(buffer, videoExtractor.getSampleSize());
+                    }
+                    info.offset = 0;
+                    info.size = videoExtractor.readSampleData(buffer, 0);
+                    if (info.size > 0) {
+                        long pts = normV;
+                        if (!allowBFramePts && pts <= lastV) pts = lastV + 1000L;
+                        if (pts > lastV) lastV = pts;
+                        info.presentationTimeUs = pts;
+                        int exFlags = videoExtractor.getSampleFlags();
+                        info.flags = ((exFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
+                            ? MediaCodec.BUFFER_FLAG_KEY_FRAME
+                            : 0;
+                        muxer.writeSampleData(dstVideoTrack, buffer, info);
+                        writtenV++;
+
+                        if (progressCb != null && (writtenV & 15) == 0) {
+                            long nowMs = android.os.SystemClock.uptimeMillis();
+                            if (nowMs - lastEmitMs >= 160L) {
+                                lastEmitMs = nowMs;
+                                float frac = Math.min(0.95f, Math.max(0.05f, (float) (rawV - actualStartUs) / (float) Math.max(1L, clipEndUs - actualStartUs)));
+                                int subPct = Math.min(99, Math.max(1, Math.round(frac * 100f)));
+                                progressCb.onProgress(
+                                    frac,
+                                    (isRemote ? "Video kesiti indiriliyor (%" : containerLabel + " kesiti birleştiriliyor (%") + subPct + ")…"
+                                );
+                            }
+                        }
+                    }
+                    hasV = videoExtractor.advance();
+                    rawV = hasV ? videoExtractor.getSampleTime() : -1L;
+                    if (rawV < 0L || rawV > clipEndUs) hasV = false;
+                } else if (hasA) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        buffer = ensureSampleBuffer(buffer, audioExtractor.getSampleSize());
+                    }
+                    info.offset = 0;
+                    info.size = audioExtractor.readSampleData(buffer, 0);
+                    if (info.size > 0) {
+                        long pts = normA;
+                        if (pts <= lastA) pts = lastA + 1000L;
+                        lastA = pts;
+                        info.presentationTimeUs = pts;
+                        int exFlags = audioExtractor.getSampleFlags();
+                        info.flags = ((exFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
+                            ? MediaCodec.BUFFER_FLAG_KEY_FRAME
+                            : 0;
+                        muxer.writeSampleData(dstAudioTrack, buffer, info);
+                    }
+                    hasA = audioExtractor.advance();
+                    rawA = hasA ? audioExtractor.getSampleTime() : -1L;
+                    if (rawA < 0L || rawA > clipEndUs) hasA = false;
+                }
+            }
+
+            if (writtenV <= 0) return false;
+            if (progressCb != null) progressCb.onProgress(0.98f, containerLabel + " kesiti sonlandırılıyor (%98)…");
+            muxer.stop();
+            return outputFile.exists() && outputFile.length() > 4096L;
+        } catch (InterruptedException ie) {
+            throw ie;
+        } catch (Throwable ignored) {
+            if (outputFile.exists()) outputFile.delete();
+            return false;
+        } finally {
+            if (muxer != null) {
+                try { muxer.release(); } catch (Exception ignored) {}
+            }
+            try { videoExtractor.release(); } catch (Exception ignored) {}
+            try { audioExtractor.release(); } catch (Exception ignored) {}
+        }
     }
 
     private synchronized void ensureYtDlpReady(Context appCtx) throws Exception {
@@ -1551,8 +1913,8 @@ public class MorphEnginesPlugin extends Plugin {
 
                     boolean trimmedFastOk = false;
                     if (hasTrimRange) {
-                        emitNewPipeProgress(processId, 28f, "Ses kesiti indiriliyor…");
-                        updateDownloadServiceProgressSafe(appCtx, notifTitle, 28);
+                        emitNewPipeProgress(processId, 24f, "Ses kesiti indiriliyor…");
+                        updateDownloadServiceProgressSafe(appCtx, notifTitle, 24);
                         List<String> ffArgs = new ArrayList<>();
                         ffArgs.add("-y");
                         ffArgs.add("-nostdin");
@@ -1566,6 +1928,8 @@ public class MorphEnginesPlugin extends Plugin {
                         ffArgs.add("5");
                         ffArgs.add("-user_agent");
                         ffArgs.add(USER_AGENT);
+                        ffArgs.add("-headers");
+                        ffArgs.add("Origin: https://www.youtube.com\r\nReferer: https://www.youtube.com/\r\n");
                         if (effTrimStartSec > 0.0) {
                             ffArgs.add("-ss");
                             ffArgs.add(trimStartArg);
@@ -1586,6 +1950,24 @@ public class MorphEnginesPlugin extends Plugin {
                         ffArgs.add(producedFile.getAbsolutePath());
                         trimmedFastOk = runInternalNativeFfmpeg(appCtx, stageDir, ffArgs, cancelFlag)
                             && producedFile.exists() && producedFile.length() > 1024L;
+
+                        // Tier 2: Pure Android OS HTTP Range seek clip (no FFmpeg needed, downloads only clip bytes)
+                        if (!trimmedFastOk) {
+                            trimmedFastOk = trimSingleSourceWithAndroidMuxer(
+                                bestAudio.getContent(),
+                                true,
+                                producedFile,
+                                effTrimStartSec,
+                                trimDurSec,
+                                true,
+                                cancelFlag,
+                                (frac, stage) -> {
+                                    float pct = 24f + frac * 72f;
+                                    emitNewPipeProgress(processId, pct, stage);
+                                    updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                                }
+                            );
+                        }
                     }
                     if (!trimmedFastOk) {
                         File rawAudio = hasTrimRange ? new File(stageDir, "raw_audio." + ext) : producedFile;
@@ -1644,8 +2026,8 @@ public class MorphEnginesPlugin extends Plugin {
 
                         boolean trimmedFastOk = false;
                         if (hasTrimRange) {
-                            emitNewPipeProgress(processId, 30f, "Video kesiti indiriliyor (" + resLabel + ")…");
-                            updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", 30);
+                            emitNewPipeProgress(processId, 24f, "Video kesiti indiriliyor (" + resLabel + ")…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", 24);
                             List<String> ffArgs = new ArrayList<>();
                             ffArgs.add("-y");
                             ffArgs.add("-nostdin");
@@ -1659,6 +2041,8 @@ public class MorphEnginesPlugin extends Plugin {
                             ffArgs.add("5");
                             ffArgs.add("-user_agent");
                             ffArgs.add(USER_AGENT);
+                            ffArgs.add("-headers");
+                            ffArgs.add("Origin: https://www.youtube.com\r\nReferer: https://www.youtube.com/\r\n");
                             if (effTrimStartSec > 0.0) {
                                 ffArgs.add("-ss");
                                 ffArgs.add(trimStartArg);
@@ -1673,6 +2057,8 @@ public class MorphEnginesPlugin extends Plugin {
                             ffArgs.add("5");
                             ffArgs.add("-user_agent");
                             ffArgs.add(USER_AGENT);
+                            ffArgs.add("-headers");
+                            ffArgs.add("Origin: https://www.youtube.com\r\nReferer: https://www.youtube.com/\r\n");
                             if (effTrimStartSec > 0.0) {
                                 ffArgs.add("-ss");
                                 ffArgs.add(trimStartArg);
@@ -1697,12 +2083,31 @@ public class MorphEnginesPlugin extends Plugin {
                             ffArgs.add(producedFile.getAbsolutePath());
                             trimmedFastOk = runInternalNativeFfmpeg(appCtx, stageDir, ffArgs, cancelFlag)
                                 && producedFile.exists() && producedFile.length() > 4096L;
+
+                            // Tier 2: Pure Android OS HTTP Range seek clip (no FFmpeg binary needed,
+                            // downloads ONLY the requested clip window instead of the entire video!)
+                            if (!trimmedFastOk) {
+                                trimmedFastOk = trimAdaptiveWithAndroidMuxer(
+                                    adaptiveVideo.getContent(),
+                                    adaptiveAudio.getContent(),
+                                    true,
+                                    producedFile,
+                                    effTrimStartSec,
+                                    trimDurSec,
+                                    useWebmMux,
+                                    cancelFlag,
+                                    (frac, stage) -> {
+                                        float pct = 24f + frac * 72f;
+                                        emitNewPipeProgress(processId, pct, stage);
+                                        updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", Math.round(pct));
+                                    }
+                                );
+                            }
                         }
 
                         if (!trimmedFastOk) {
                             File videoPart = new File(stageDir, useWebmMux ? "video_track.webm" : "video_track.mp4");
                             File audioPart = new File(stageDir, useWebmMux ? "audio_track.webm" : "audio_track.m4a");
-                            File muxTarget = hasTrimRange ? new File(stageDir, "mux_full" + outExt) : producedFile;
 
                             downloadStreamRangeChunked(adaptiveVideo.getContent(), videoPart, cancelFlag, (dl, tot) -> {
                                 float pct = tot > 0 ? (10f + (dl * 50f / tot)) : 38f;
@@ -1716,20 +2121,47 @@ public class MorphEnginesPlugin extends Plugin {
                                 updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                             });
 
-                            emitNewPipeProgress(processId, 76f, useWebmMux ? "WebM izleri analiz ediliyor…" : "MP4 izleri analiz ediliyor…");
-                            updateDownloadServiceProgressSafe(appCtx, notifTitle, 78);
-                            muxMediaVideoAndAudio(videoPart, audioPart, muxTarget, cancelFlag, (frac, stage) -> {
-                                float pct = 76f + frac * (hasTrimRange ? 12f : 23f);
-                                emitNewPipeProgress(processId, pct, stage);
-                                updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
-                            }, useWebmMux);
-
                             if (hasTrimRange) {
-                                emitNewPipeProgress(processId, 90f, "Kesit kırpılıyor…");
-                                updateDownloadServiceProgressSafe(appCtx, notifTitle, 90);
-                                if (!trimLocalMediaWithNativeFfmpeg(appCtx, stageDir, muxTarget, producedFile, effTrimStartSec, trimDurSec, false, cancelFlag)) {
-                                    throw new IOException("Video kesiti kırpılamadı.");
+                                // Direct windowed clip mux straight from videoPart + audioPart (<1s instead of muxing full video!)
+                                emitNewPipeProgress(processId, 78f, "Video kesiti birleştiriliyor…");
+                                updateDownloadServiceProgressSafe(appCtx, notifTitle, 78);
+                                boolean directClipOk = trimAdaptiveWithAndroidMuxer(
+                                    videoPart.getAbsolutePath(),
+                                    audioPart.getAbsolutePath(),
+                                    false,
+                                    producedFile,
+                                    effTrimStartSec,
+                                    trimDurSec,
+                                    useWebmMux,
+                                    cancelFlag,
+                                    (frac, stage) -> {
+                                        float pct = 78f + frac * 21f;
+                                        emitNewPipeProgress(processId, pct, stage);
+                                        updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                                    }
+                                );
+                                if (!directClipOk) {
+                                    // Final safety fallback: full mux + local trim (with Android MediaMuxer fallback)
+                                    File muxTarget = new File(stageDir, "mux_full" + outExt);
+                                    emitNewPipeProgress(processId, 80f, useWebmMux ? "WebM izleri analiz ediliyor…" : "MP4 izleri analiz ediliyor…");
+                                    muxMediaVideoAndAudio(videoPart, audioPart, muxTarget, cancelFlag, (frac, stage) -> {
+                                        float pct = 80f + frac * 10f;
+                                        emitNewPipeProgress(processId, pct, stage);
+                                        updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                                    }, useWebmMux);
+                                    emitNewPipeProgress(processId, 92f, "Kesit kırpılıyor…");
+                                    if (!trimLocalMediaWithNativeFfmpeg(appCtx, stageDir, muxTarget, producedFile, effTrimStartSec, trimDurSec, false, cancelFlag)) {
+                                        throw new IOException("Video kesiti kırpılamadı.");
+                                    }
                                 }
+                            } else {
+                                emitNewPipeProgress(processId, 76f, useWebmMux ? "WebM izleri analiz ediliyor…" : "MP4 izleri analiz ediliyor…");
+                                updateDownloadServiceProgressSafe(appCtx, notifTitle, 78);
+                                muxMediaVideoAndAudio(videoPart, audioPart, producedFile, cancelFlag, (frac, stage) -> {
+                                    float pct = 76f + frac * 23f;
+                                    emitNewPipeProgress(processId, pct, stage);
+                                    updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                                }, useWebmMux);
                             }
                         }
                     } else if (muxed != null) {
@@ -1740,8 +2172,8 @@ public class MorphEnginesPlugin extends Plugin {
 
                         boolean trimmedFastOk = false;
                         if (hasTrimRange) {
-                            emitNewPipeProgress(processId, 30f, "Video kesiti indiriliyor (" + muxed.getHeight() + "p)…");
-                            updateDownloadServiceProgressSafe(appCtx, notifTitle, 30);
+                            emitNewPipeProgress(processId, 24f, "Video kesiti indiriliyor (" + muxed.getHeight() + "p)…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle, 24);
                             List<String> ffArgs = new ArrayList<>();
                             ffArgs.add("-y");
                             ffArgs.add("-nostdin");
@@ -1755,6 +2187,8 @@ public class MorphEnginesPlugin extends Plugin {
                             ffArgs.add("5");
                             ffArgs.add("-user_agent");
                             ffArgs.add(USER_AGENT);
+                            ffArgs.add("-headers");
+                            ffArgs.add("Origin: https://www.youtube.com\r\nReferer: https://www.youtube.com/\r\n");
                             if (effTrimStartSec > 0.0) {
                                 ffArgs.add("-ss");
                                 ffArgs.add(trimStartArg);
@@ -1774,6 +2208,24 @@ public class MorphEnginesPlugin extends Plugin {
                             ffArgs.add(producedFile.getAbsolutePath());
                             trimmedFastOk = runInternalNativeFfmpeg(appCtx, stageDir, ffArgs, cancelFlag)
                                 && producedFile.exists() && producedFile.length() > 4096L;
+
+                            // Tier 2: Pure Android OS HTTP Range seek clip for muxed stream
+                            if (!trimmedFastOk) {
+                                trimmedFastOk = trimSingleSourceWithAndroidMuxer(
+                                    muxed.getContent(),
+                                    true,
+                                    producedFile,
+                                    effTrimStartSec,
+                                    trimDurSec,
+                                    false,
+                                    cancelFlag,
+                                    (frac, stage) -> {
+                                        float pct = 24f + frac * 72f;
+                                        emitNewPipeProgress(processId, pct, stage);
+                                        updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                                    }
+                                );
+                            }
                         }
                         if (!trimmedFastOk) {
                             File rawMuxed = hasTrimRange ? new File(stageDir, "raw_muxed." + ext) : producedFile;

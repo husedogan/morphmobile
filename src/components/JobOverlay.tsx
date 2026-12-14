@@ -87,6 +87,134 @@ export const CapsuleMorphIcon: React.FC<{className?: string}> = ({className}) =>
   </svg>
 );
 
+export interface BottomProgressBarCardProps {
+  pct: number;
+  elapsedSec: number;
+  lang: Lang;
+  indeterminate?: boolean;
+  stepLabel?: string;
+  sourceDomain?: string;
+  accelMultiplier?: number | null;
+  onExpand: () => void;
+  onCancel: () => void;
+  onSwitchToCapsule?: () => void;
+}
+
+export const BottomProgressBarCard: React.FC<BottomProgressBarCardProps> = ({
+  pct,
+  elapsedSec,
+  lang,
+  indeterminate,
+  stepLabel,
+  sourceDomain,
+  accelMultiplier,
+  onExpand,
+  onCancel,
+  onSwitchToCapsule,
+}) => {
+  const safePct = Math.min(100, Math.max(0, Math.round(pct)));
+  const cleanStep = sanitizeTelemetryStep(stepLabel).trim();
+  const validAccel =
+    typeof accelMultiplier === 'number' && accelMultiplier >= 2 && accelMultiplier <= 8
+      ? Math.round(accelMultiplier)
+      : null;
+  const elapsedText = `${Math.max(0, Math.floor(elapsedSec))} ${lang === 'tr' ? 'sn' : 's'}`;
+  const pctLabel = indeterminate ? (lang === 'tr' ? 'Ölçülüyor' : 'Measuring') : `%${safePct}`;
+
+  return (
+    <div className="flex w-full items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 shadow-[0_8px_24px_-8px_rgba(15,23,42,0.16)] dark:border-[var(--accent)]/40 dark:shadow-[0_10px_28px_-8px_rgba(0,0,0,0.55)]">
+      <button
+        type="button"
+        onClick={onExpand}
+        aria-label={lang === 'tr' ? 'İlerleme ayrıntılarını aç' : 'Open progress details'}
+        className="flex min-w-0 flex-1 flex-col text-left transition-opacity active:opacity-90"
+      >
+        {sourceDomain && (
+          <div className="mb-1 flex items-center justify-end px-2.5">
+            <span className="truncate text-right text-[10px] font-medium leading-none text-[var(--muted)]">
+              {sourceDomain}
+            </span>
+          </div>
+        )}
+
+        {/* Thick rounded-full pill progress bar matching top primary bar with Day/Night contrast-safe clipped Inside-Right % */}
+        <div
+          role="progressbar"
+          aria-valuenow={indeterminate ? undefined : safePct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="relative flex h-[26px] w-full items-center overflow-hidden rounded-full border border-[var(--line)]/75 bg-[var(--inset)]"
+        >
+          {indeterminate ? (
+            <div className="morph-indeterminate-bar absolute inset-y-0 left-0 rounded-full bg-[var(--accent)]" />
+          ) : (
+            <div
+              className="morph-progress-fill absolute inset-y-0 left-0 overflow-hidden rounded-full transition-[width] duration-200"
+              style={{width: `${safePct}%`}}
+            >
+              <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
+            </div>
+          )}
+          <span className="font-mono-num relative z-10 ml-auto pr-2.5 pl-2 text-[11px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
+            {pctLabel}
+          </span>
+          {!indeterminate && safePct > 0 && (
+            <span
+              aria-hidden="true"
+              style={{clipPath: `inset(0 ${Math.max(0, 100 - safePct)}% 0 0)`}}
+              className="font-mono-num pointer-events-none absolute inset-0 z-20 flex items-center justify-end pr-2.5 pl-2 text-[11px] font-extrabold leading-none tracking-tight text-[var(--accent-ink)]"
+            >
+              {pctLabel}
+            </span>
+          )}
+        </div>
+
+        {/* Inner-aligned sub-row: concise step left + elapsed & Day/Night WCAG-safe amber accelerator right */}
+        <div className="mt-1 flex items-center justify-between gap-2 px-2.5">
+          <span className="min-w-0 flex-1 truncate text-left text-[10.5px] font-medium leading-none text-[var(--muted)]">
+            {cleanStep || (lang === 'tr' ? 'İşleniyor' : 'Processing')}
+          </span>
+          <span className="font-mono-num inline-flex shrink-0 items-center gap-1.5 leading-none">
+            <span className="text-[10.5px] font-medium text-[var(--muted)]">{elapsedText}</span>
+            {validAccel && (
+              <span
+                className="inline-flex items-center gap-0.5 text-[11px] font-extrabold tracking-tight text-amber-700 dark:text-amber-400"
+                title={lang === 'tr' ? `Hızlandırıcı: ${validAccel}×` : `Accelerator: ${validAccel}×`}
+              >
+                <Zap className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
+                <span>{validAccel}×</span>
+              </span>
+            )}
+          </span>
+        </div>
+      </button>
+
+      <div className="flex shrink-0 items-center gap-1.5">
+        {onSwitchToCapsule && (
+          <button
+            type="button"
+            onClick={onSwitchToCapsule}
+            aria-label={lang === 'tr' ? 'Kapsüle çevir' : 'Switch to capsule'}
+            title={lang === 'tr' ? 'Yüzen kapsüle çevir' : 'Switch to floating capsule'}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)] transition-all hover:border-[var(--accent)] hover:bg-[var(--accent)]/22 active:scale-95"
+          >
+            <CapsuleMorphIcon className="h-[18px] w-[18px]" />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onCancel}
+          aria-label={lang === 'tr' ? 'İptal' : 'Cancel'}
+          title={lang === 'tr' ? 'İptal' : 'Cancel'}
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--danger)]/45 bg-[var(--danger)]/12 text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 active:scale-95"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+};
+
 const FooterIconButton: React.FC<{
   label: string;
   longPressLabel?: string;
@@ -1245,21 +1373,21 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             if (Date.now() - openedAtRef.current < 450) return;
             onDismissTerminal?.();
           }}
-          className="fixed inset-0 z-[98] flex items-start justify-center bg-black/60 pl-[max(0.75rem,var(--morph-safe-left))] pr-[max(0.75rem,var(--morph-safe-right))] pt-[calc(var(--morph-safe-top)+0.75rem)] pb-[max(0.75rem,var(--morph-safe-bottom))] backdrop-blur-sm sm:pt-[max(1.5rem,calc(var(--morph-safe-top)+0.75rem))]"
+          className="fixed inset-0 z-[98] flex items-start justify-center bg-black/55 pl-[max(0.75rem,var(--morph-safe-left))] pr-[max(0.75rem,var(--morph-safe-right))] pt-[calc(var(--morph-safe-top)+0.75rem)] pb-[max(0.75rem,var(--morph-safe-bottom))] backdrop-blur-sm sm:pt-[max(1.25rem,calc(var(--morph-safe-top)+0.75rem))]"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl border border-emerald-500/45 bg-[var(--surface)] p-4 text-[var(--ink)] shadow-2xl"
+            className="w-full max-w-[20.5rem] rounded-2xl border border-emerald-500/45 bg-[var(--surface)] p-3.5 text-[var(--ink)] shadow-2xl"
           >
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-emerald-500/45 bg-emerald-500/14 text-emerald-700 dark:text-emerald-300">
-                <CheckCircle2 className="h-5.5 w-5.5" />
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/45 bg-emerald-500/14 text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-4.5 w-4.5" />
               </div>
               <div className="min-w-0 flex-1 text-left">
-                <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                   {lang === 'tr' ? 'TAMAMLANDI' : 'COMPLETE'}
                 </p>
-                <p className="mt-0.5 break-normal text-xs text-[var(--muted)]">
+                <p className="mt-0.5 break-normal text-[11px] text-[var(--muted)]">
                   {sizeLabel ? `${sizeLabel} · ${subText}` : subText}
                 </p>
               </div>
@@ -1268,13 +1396,13 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               text={fileName}
               lang={lang}
               as="h3"
-              className="mt-3 w-full break-normal py-[1px] text-left text-base font-extrabold leading-snug text-[var(--ink)]"
+              className="mt-2.5 w-full break-normal py-[1px] text-left text-sm font-extrabold leading-snug text-[var(--ink)]"
             />
-            <div className="mt-4 flex items-center gap-2 border-t border-[var(--line)]/65 pt-3">
+            <div className="mt-3 flex items-center gap-2 border-t border-[var(--line)]/65 pt-2.5">
               <button
                 type="button"
                 onClick={() => onDismissTerminal?.()}
-                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
               >
                 <X className="h-3.5 w-3.5 shrink-0" />
                 <span>{lang === 'tr' ? 'Kapat' : 'Close'}</span>
@@ -1283,7 +1411,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenDownloadResult()}
-                  className="morph-accent-btn flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 text-xs font-extrabold shadow-md"
+                  className="morph-accent-btn flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold shadow-md"
                 >
                   <span>{lang === 'tr' ? 'Sonucu Aç' : 'Open Result'}</span>
                   <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
@@ -1929,7 +2057,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           )}
         </div>
 
-        <div className="mt-3 w-full text-left">
+        <div className="mt-2.5 w-full text-left">
           <LongPressTruncatedText
             text={primaryTitle}
             lang={lang}
@@ -1937,7 +2065,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             className="w-full break-normal py-[1px] text-left text-base font-extrabold leading-snug text-[var(--ink)]"
           />
           {effectiveDetailLevel === 'standard' && (
-            <p className="font-mono-num mt-1 break-normal text-left text-xs leading-snug text-[var(--muted)]">
+            <p className="font-mono-num mt-0.5 break-normal text-left text-xs leading-snug text-[var(--muted)]">
               {standardStepDisplay}
             </p>
           )}
@@ -1945,7 +2073,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
         {/* Single stable HTTP 429 or Offline wait line (Morph theme tokens) */}
         {(isRateLimitedState || isOfflineWaitState) && (
-          <div className="mt-3 flex items-center gap-2 rounded-2xl border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-2 text-xs font-semibold text-[var(--warn-text)]">
+          <div className="mt-2.5 flex items-center gap-2 rounded-2xl border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-2 text-xs font-semibold text-[var(--warn-text)]">
             {isOfflineWaitState ? (
               <WifiOff className="h-4 w-4 shrink-0" />
             ) : (
@@ -1980,10 +2108,10 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           const pctLabel = isIndeterminate ? measuringText : `%${pct}`;
 
           return (
-            <div className="mt-3">
+            <div className={jobMeta?.sourceDomain ? 'mt-1' : 'mt-2'}>
               {jobMeta?.sourceDomain && (
-                <div className="mb-1.5 flex items-center justify-end px-3">
-                  <span className="break-all text-right text-[10.5px] font-medium text-[var(--muted)] sm:break-normal">
+                <div className="mb-1 flex items-center justify-end px-3">
+                  <span className="break-all text-right text-[10.5px] font-medium leading-none text-[var(--muted)] sm:break-normal">
                     {jobMeta.sourceDomain}
                   </span>
                 </div>

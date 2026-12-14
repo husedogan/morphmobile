@@ -1587,22 +1587,27 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       smartAnalysis?.platformId === 'youtube' ||
       smartAnalysis?.platformId === 'youtube_music' ||
       /(?:youtube\.com|youtu\.be)/i.test(linkError.url);
+    const isClipTrimErr = /kesiti?\s*kırpılamadı|clip.*trim|trim.*fail|kırpma/i.test(linkError.message);
     const hasCobaltUrl = Boolean((prefs?.cobaltUrl || '').trim());
     const headline = linkError.isInstagram
       ? isTr
         ? 'Instagram erişim doğrulaması istedi'
         : 'Instagram requested access verification'
-      : isYouTubeErr
+      : isClipTrimErr
         ? isTr
-          ? 'YouTube sunucu doğrulamasına takıldı'
-          : 'YouTube blocked server fetch'
+          ? 'Video kesiti kırpılamadı'
+          : 'Could not trim media clip'
         : isRateLimitErr
           ? isTr
             ? 'Sunucu hız sınırı aşıldı (HTTP 429)'
             : 'Server rate limit exceeded (HTTP 429)'
-          : isTr
-            ? 'İndirme tamamlanamadı'
-            : 'Download could not complete';
+          : isYouTubeErr
+            ? isTr
+              ? 'YouTube sunucu doğrulamasına takıldı'
+              : 'YouTube blocked server fetch'
+            : isTr
+              ? 'İndirme tamamlanamadı'
+              : 'Download could not complete';
 
     const nativeOrder: Array<{id: DownloadEngineId; tr: string; en: string}> = isYouTubeErr
       ? [
