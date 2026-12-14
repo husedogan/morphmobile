@@ -1,4 +1,4 @@
-import React, {useMemo, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   Copy,
   Magnet,
@@ -191,6 +191,14 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
   } | null>(null);
   const paintAnchorRef = useRef<number | null>(null);
   const lastSnapHitRef = useRef<number | null>(null);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
 
   const paintAccent = activePaintFxAccent || '#A855F7';
 
@@ -227,7 +235,7 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
 
   const snapTime = (rawSec: number, excludeFxId?: string): {sec: number; snapped: boolean} => {
     if (!snapEnabled) return {sec: Math.round(rawSec * 20) / 20, snapped: false};
-    const threshold = Math.max(0.12, safeDur * 0.024);
+    const threshold = Math.min(1.5, Math.max(0.12, safeDur * 0.024));
     let best = rawSec;
     let bestDist = threshold;
     let snapped = false;
@@ -276,6 +284,8 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
     e.stopPropagation();
     e.preventDefault();
     onSelectFxClip(fx.id);
+    activeDragCleanupRef.current?.();
+    const pointerId = e.pointerId;
 
     const meta = resolveFxMeta(fx);
     const startClientX = e.clientX;
@@ -288,6 +298,7 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
     lastSnapHitRef.current = null;
 
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       const dx = ev.clientX - startClientX;
       if (Math.abs(dx) > 2) moved = true;
       if (!moved) return;
@@ -351,10 +362,18 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
       }
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
       setSnapGuideSec(null);
       setGestureHud(null);
       lastSnapHitRef.current = null;
@@ -369,6 +388,7 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
       }
     };
 
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
@@ -377,6 +397,8 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
   const beginPaintGesture = (e: React.PointerEvent) => {
     e.stopPropagation();
     e.preventDefault();
+    activeDragCleanupRef.current?.();
+    const pointerId = e.pointerId;
     const rawT0 = clientXToTime(e.clientX);
     const snappedT0 = snapTime(rawT0);
     const t0 = snappedT0.sec;
@@ -401,6 +423,7 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
     let isCanceling = false;
 
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       const railRect = railRef.current?.getBoundingClientRect();
       isCanceling = Boolean(
         railRect && (ev.clientY < railRect.top - 72 || ev.clientY > railRect.bottom + 72)
@@ -430,10 +453,18 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
       }
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
       paintAnchorRef.current = null;
       setPaintDraft(null);
       setSnapGuideSec(null);
@@ -446,6 +477,7 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
       onPaintRangeComplete(s, end);
     };
 
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
@@ -459,6 +491,8 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
     }
 
     e.stopPropagation();
+    activeDragCleanupRef.current?.();
+    const pointerId = e.pointerId;
     const t0 = clientXToTime(e.clientX);
     onSeek(t0);
     const hitClip = mainClips.find(
@@ -467,13 +501,22 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
     if (hitClip) onSelectVideoClip(hitClip.id);
 
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       onSeek(clientXToTime(ev.clientX));
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
     };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+    };
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);

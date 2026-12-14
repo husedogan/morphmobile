@@ -509,10 +509,24 @@ async function processAssetQueue(versionKey: string): Promise<void> {
             resolve();
             return;
           }
-          const done = () => resolve();
-          vid.addEventListener('loadeddata', done, {once: true});
-          vid.addEventListener('error', done, {once: true});
-          setTimeout(done, 2600);
+          const v = vid;
+          let settled = false;
+          const cleanup = () => {
+            v.removeEventListener('loadedmetadata', done);
+            v.removeEventListener('loadeddata', done);
+            v.removeEventListener('error', done);
+            clearTimeout(timer);
+          };
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve();
+          };
+          const timer = setTimeout(done, 2600);
+          v.addEventListener('loadedmetadata', done, {once: true});
+          v.addEventListener('loadeddata', done, {once: true});
+          v.addEventListener('error', done, {once: true});
         });
       }
 

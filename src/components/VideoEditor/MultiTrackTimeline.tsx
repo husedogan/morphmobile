@@ -472,6 +472,14 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     setExpandedAttachedRows((prev) => ({...prev, [trackIdx]: !prev[trackIdx]}));
   const [cutMenuAnchor, setCutMenuAnchor] = useState<{top: number; left: number} | null>(null);
   const cutMenuRef = useRef<HTMLDivElement | null>(null);
+  const fxDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      fxDragCleanupRef.current?.();
+      fxDragCleanupRef.current = null;
+    };
+  }, []);
 
   // Quick-Add & Add-Row Popup state (anchored to toolbar + button)
   const [fabAnchor, setFabAnchor] = useState<{bottom?: number; top?: number; right: number} | null>(
@@ -3547,8 +3555,11 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             ) => {
               if (e.button !== 0 && e.pointerType === 'mouse') return;
               e.stopPropagation();
+              e.preventDefault();
               const trackEl = timelineTrackRef.current;
               if (!trackEl) return;
+              fxDragCleanupRef.current?.();
+              const pointerId = e.pointerId;
               const startX = e.clientX;
               const trackW = Math.max(120, trackEl.getBoundingClientRect().width);
               const initStart = fx.timelineStart;
@@ -3556,6 +3567,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               let moved = false;
 
               const onMove = (ev: PointerEvent) => {
+                if (ev.pointerId !== pointerId) return;
                 const dx = ev.clientX - startX;
                 if (Math.abs(dx) > 3) moved = true;
                 if (!moved) return;
@@ -3568,12 +3580,20 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                   onTrimFxClip?.(fx.id, 'right', Math.max(0.25, initEnd + deltaSec));
                 }
               };
-              const onUp = () => {
+              const cleanup = () => {
                 window.removeEventListener('pointermove', onMove);
                 window.removeEventListener('pointerup', onUp);
                 window.removeEventListener('pointercancel', onUp);
+                if (fxDragCleanupRef.current === cleanup) {
+                  fxDragCleanupRef.current = null;
+                }
+              };
+              const onUp = (ev: PointerEvent) => {
+                if (ev.pointerId !== pointerId) return;
+                cleanup();
                 if (moved) onCommitFxDrag?.();
               };
+              fxDragCleanupRef.current = cleanup;
               window.addEventListener('pointermove', onMove);
               window.addEventListener('pointerup', onUp);
               window.addEventListener('pointercancel', onUp);
@@ -3598,7 +3618,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         </span>
                       </div>
                       {rowFx.map((fx) => {
-                        const leftPct = Math.min(94, Math.max(0, (fx.timelineStart / safeCanvasDur) * 100));
+                        const leftPct = Math.min(99, Math.max(0, (fx.timelineStart / safeCanvasDur) * 100));
                         const widthPct = Math.max(6, (fx.durationSec / safeCanvasDur) * 100);
                         const renderedWidthPct = Math.min(100 - leftPct, widthPct);
                         const isSelected = selectedFxClipId === fx.id;
@@ -3627,7 +3647,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                               left: `${leftPct}%`,
                               width: `${renderedWidthPct}%`,
                             }}
-                            className={`absolute inset-y-0.5 flex cursor-grab items-center overflow-clip rounded-md text-[10px] font-bold backdrop-blur-md active:cursor-grabbing ${
+                            className={`absolute inset-y-0.5 flex cursor-grab touch-none items-center overflow-clip rounded-md text-[10px] font-bold backdrop-blur-md active:cursor-grabbing ${
                               isSelected
                                 ? 'z-20 bg-[#A855F7]/42 text-white ring-[1.5px] ring-inset ring-[#D8B4FE] shadow-[0_0_12px_rgba(168,85,247,0.45)]'
                                 : 'z-15 bg-[#A855F7]/26 text-[#E9D5FF] ring-1 ring-inset ring-[#A855F7]/55 hover:bg-[#A855F7]/36'

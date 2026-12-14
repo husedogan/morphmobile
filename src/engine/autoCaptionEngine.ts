@@ -1,3 +1,4 @@
+import {Capacitor} from '@capacitor/core';
 import {
   ProjectFps,
   TimelineTextClip,
@@ -190,10 +191,12 @@ export async function extractMonoWavForTranscription(
     throw new Error('Tarayıcı ses çözümlemeyi (AudioContext) desteklemiyor.');
   }
 
-  const MAX_CAPTION_DECODE_BYTES = 220 * 1024 * 1024;
+  const isNative = isRunningInNativeLocalOrigin();
+  const maxDecodeMb = isNative ? 120 : 220;
+  const MAX_CAPTION_DECODE_BYTES = maxDecodeMb * 1024 * 1024;
   if (sourceFile.size > MAX_CAPTION_DECODE_BYTES) {
     throw new Error(
-      'Video dosyası doğrudan ses çözümleme için çok büyük (220 MB sınırı). Önce sesi ayırıp veya Proxy oluşturup tekrar deneyin.'
+      `Video dosyası doğrudan ses çözümleme için çok büyük (${maxDecodeMb} MB sınırı). Önce sesi ayırıp veya Proxy oluşturup tekrar deneyin.`
     );
   }
 
@@ -201,7 +204,7 @@ export async function extractMonoWavForTranscription(
   const decodeCtx = new AudioCtx();
   let decoded: AudioBuffer;
   try {
-    decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+    decoded = await decodeCtx.decodeAudioData(arrayBuffer);
   } catch {
     throw new Error('Bu videoda çözümlenebilir bir ses kanalı bulunamadı.');
   } finally {
@@ -497,6 +500,11 @@ function resolveCaptionApiUrl(path: string): string {
 }
 
 function isRunningInNativeLocalOrigin(): boolean {
+  try {
+    if (Capacitor.isNativePlatform()) return true;
+  } catch {
+    // Ignore if Capacitor bridge is unavailable
+  }
   if (typeof window === 'undefined') return false;
   const proto = window.location?.protocol || '';
   return proto === 'capacitor:' || proto === 'file:';

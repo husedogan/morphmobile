@@ -716,8 +716,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const isTr = lang === 'tr';
   const tr = useCallback((trText: string, enText: string) => (isTr ? trText : enText), [isTr]);
   const [autoSizingViewportTick, setAutoSizingViewportTick] = useState(0);
+  const autoSizingSync = useMemo(() => {
+    const prefs = loadPrefs();
+    const effectiveAutoSizing = Boolean(
+      videoEditorAutoSizing || (prefs.appAutoUiScale && prefs.appAutoSyncVideoEditor)
+    );
+    const scaleBias = prefs.appAutoUiScale ? prefs.appAutoScaleMode : undefined;
+    return {effectiveAutoSizing, scaleBias};
+  }, [videoEditorAutoSizing, videoEditorSizing, autoSizingViewportTick]);
   useEffect(() => {
-    if (!videoEditorAutoSizing) return;
+    if (!autoSizingSync.effectiveAutoSizing) return;
     let timer: number | null = null;
     const onResize = () => {
       if (timer !== null) window.clearTimeout(timer);
@@ -735,10 +743,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       window.removeEventListener('orientationchange', onResize);
       window.visualViewport?.removeEventListener('resize', onResize);
     };
-  }, [videoEditorAutoSizing]);
+  }, [autoSizingSync.effectiveAutoSizing]);
   const veSizing = useMemo(
-    () => resolveEffectiveVideoEditorSizing(videoEditorSizing, videoEditorAutoSizing),
-    [videoEditorSizing, videoEditorAutoSizing, autoSizingViewportTick]
+    () =>
+      resolveEffectiveVideoEditorSizing(
+        videoEditorSizing,
+        autoSizingSync.effectiveAutoSizing,
+        autoSizingSync.scaleBias
+      ),
+    [videoEditorSizing, autoSizingSync, autoSizingViewportTick]
   );
   // Armadillo Reel Dock stays active even when Cascading Launcher is enabled; tapping the rolled-up wheel opens Cascading Launcher if Video Editor scope is enabled
   const effectiveArmadilloReel = expArmadilloReel;
@@ -1013,6 +1026,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [captionError, setCaptionError] = useState<string | null>(null);
   const [isImportingMedia, setIsImportingMedia] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const userEditedRef = useRef(false);
   const [showUnsavedExitDialog, setShowUnsavedExitDialog] = useState(false);
   const [selectedLayerType, setSelectedLayerType] = useState<SelectedLayerType>('video');
   const [activeDragLaneHint, setActiveDragLaneHint] = useState<ActiveDragLaneHint>(null);
@@ -1577,6 +1591,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       projectRef.current = updated;
       setProject(updated);
       pushHistoryEntry(updated, prev, coalesceKey);
+      userEditedRef.current = true;
       setHasUnsavedChanges(true);
     },
     [pushHistoryEntry]
@@ -1587,6 +1602,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     projectRef.current = snap;
     lastHistoryMetaRef.current = {key: null, at: 0};
     pushHistoryEntry(snap);
+    userEditedRef.current = true;
     setHasUnsavedChanges(true);
   }, [pushHistoryEntry]);
 
@@ -2219,7 +2235,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       return;
     }
 
-    if (draftRestoredRef.current) {
+    if (draftRestoredRef.current || userEditedRef.current) {
       setPlayhead(0);
       try {
         v.currentTime = 0.001;
@@ -5847,14 +5863,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
     let cancelled = false;
     draftRestoredRef.current = false;
-    const initialRefState = projectRef.current;
+    userEditedRef.current = false;
     loadActiveNleDraft(nleDraftKey)
       .then((idbDraft) => {
         if (cancelled) return;
         nleDraftHydratedRef.current = true;
         // User already edited before the draft finished loading: never
         // overwrite their fresh edits with the restored draft.
-        if (projectRef.current !== initialRefState) return;
+        if (userEditedRef.current) return;
 
         // Also check fast synchronous localStorage fallback (survives instant Android app kill)
         let syncDraft: {savedAt?: number; state?: NleProjectState} | null = null;
@@ -7717,6 +7733,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         projectRef.current = updated;
         return updated;
       });
+      userEditedRef.current = true;
       setHasUnsavedChanges(true);
     },
     []
@@ -7740,6 +7757,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         projectRef.current = updated;
         return updated;
       });
+      userEditedRef.current = true;
       setHasUnsavedChanges(true);
     },
     [canvasDuration, totalTimelineDur]
@@ -7837,6 +7855,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         projectRef.current = updated;
         return updated;
       });
+      userEditedRef.current = true;
       setHasUnsavedChanges(true);
       if (commit) {
         commitDragSnapshot();
@@ -8054,7 +8073,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       for (const c of mainClips) {
         snapTargets.push(c.timelineStart, c.timelineStart + clipTimelineDuration(c));
       }
-      const snapThreshold = Math.max(0.14, safeDur * 0.025);
+      const snapThreshold = Math.min(1.5, Math.max(0.12, safeDur * 0.024));
       let bestTime = rawTime;
       let bestDist = snapThreshold;
       let snapped = false;
@@ -8587,18 +8606,58 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     const ch = Math.min(1920, Math.max(320, targetDimensions.h));
     const list: Array<{pngDataUrl: string; startSec: number; endSec: number; animation: string}> = [];
 
+    const NATIVE_FFMPEG_TEXT_ANIMS = new Set([
+      'none',
+      'fade',
+      'slide_up',
+      'slide_down',
+      'slide_left',
+      'slide_right',
+      'pop',
+    ]);
+    const MAX_GLOBAL_STEPPED_FRAMES = 72;
+    let steppedFramesUsed = 0;
+
+    const isSimpleNativeClip = (tItem: TimelineTextClip) => {
+      const inAnim = tItem.animation || 'none';
+      const hasOut = Boolean(tItem.animOut && tItem.animOut !== 'none');
+      const hasLoop = Boolean(tItem.loopAnimation && tItem.loopAnimation !== 'none');
+      return !hasOut && !hasLoop && NATIVE_FFMPEG_TEXT_ANIMS.has(inAnim);
+    };
+
+    const complexClipCount = activeTexts.reduce(
+      (count, tItem) => count + (isSimpleNativeClip(tItem) ? 0 : 1),
+      0
+    );
+
     for (const tItem of activeTexts) {
       const startSec = Math.max(0, Number(tItem.timelineStart.toFixed(3)));
       const dur = Math.max(0.15, tItem.durationSec);
       const endSec = Number((startSec + dur).toFixed(3));
-      const hasIn = Boolean(tItem.animation && tItem.animation !== 'none');
+      const inAnim = tItem.animation || 'none';
+      const hasIn = inAnim !== 'none';
       const hasOut = Boolean(tItem.animOut && tItem.animOut !== 'none');
       const hasLoop = Boolean(tItem.loopAnimation && tItem.loopAnimation !== 'none');
 
-      if (!hasIn && !hasOut && !hasLoop) {
+      // Native FFmpeg-supported simple entry animations without out/loop emit a single lightweight PNG
+      if (!hasOut && !hasLoop && NATIVE_FFMPEG_TEXT_ANIMS.has(inAnim)) {
         const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
         if (pngDataUrl) {
-          list.push({pngDataUrl, startSec, endSec, animation: 'none'});
+          list.push({pngDataUrl, startSec, endSec, animation: inAnim});
+        }
+        continue;
+      }
+
+      const remainingGlobalBudget = MAX_GLOBAL_STEPPED_FRAMES - steppedFramesUsed;
+      if (remainingGlobalBudget < 2) {
+        const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
+        if (pngDataUrl) {
+          list.push({
+            pngDataUrl,
+            startSec,
+            endSec,
+            animation: NATIVE_FFMPEG_TEXT_ANIMS.has(inAnim) ? inAnim : 'none',
+          });
         }
         continue;
       }
@@ -8616,11 +8675,50 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         : 0;
       const outStartLocal = Math.max(inDur, dur - outDur);
 
+      const perClipBudget = Math.min(
+        remainingGlobalBudget,
+        Math.max(2, Math.floor(MAX_GLOBAL_STEPPED_FRAMES / Math.max(1, complexClipCount)))
+      );
+
+      let inSteps = hasIn && inDur > 0.04 ? Math.min(16, Math.max(5, Math.round(inDur * 14))) : 0;
+      let loopSteps =
+        outStartLocal > inDur + 0.02 && hasLoop
+          ? Math.min(16, Math.max(6, Math.round((outStartLocal - inDur) * 8)))
+          : 0;
+      let outSteps =
+        hasOut && dur - outStartLocal > 0.04
+          ? Math.min(12, Math.max(5, Math.round((dur - outStartLocal) * 14)))
+          : 0;
+
+      const requestedSteps = inSteps + loopSteps + outSteps;
+      if (requestedSteps > perClipBudget) {
+        const scale = perClipBudget / requestedSteps;
+        inSteps = inSteps > 0 ? Math.max(1, Math.floor(inSteps * scale)) : 0;
+        loopSteps = loopSteps > 0 ? Math.max(1, Math.floor(loopSteps * scale)) : 0;
+        outSteps = outSteps > 0 ? Math.max(1, Math.floor(outSteps * scale)) : 0;
+        while (inSteps + loopSteps + outSteps > perClipBudget) {
+          if (loopSteps >= inSteps && loopSteps >= outSteps && loopSteps > 1) {
+            loopSteps--;
+          } else if (inSteps >= outSteps && inSteps > 1) {
+            inSteps--;
+          } else if (outSteps > 1) {
+            outSteps--;
+          } else if (loopSteps > 0) {
+            loopSteps--;
+          } else if (outSteps > 0) {
+            outSteps--;
+          } else {
+            break;
+          }
+        }
+      }
+
       const emitSteppedWindow = (winStartLocal: number, winEndLocal: number, steps: number) => {
         const span = winEndLocal - winStartLocal;
-        if (span <= 0.02 || steps <= 0) return;
-        const dt = span / steps;
-        for (let i = 0; i < steps; i++) {
+        const allowedSteps = Math.min(steps, MAX_GLOBAL_STEPPED_FRAMES - steppedFramesUsed);
+        if (span <= 0.02 || allowedSteps <= 0) return;
+        const dt = span / allowedSteps;
+        for (let i = 0; i < allowedSteps; i++) {
           const midLocal = winStartLocal + (i + 0.5) * dt;
           const fStart = Number((startSec + winStartLocal + i * dt).toFixed(3));
           const fEnd = Number((startSec + winStartLocal + (i + 1) * dt).toFixed(3));
@@ -8629,19 +8727,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch, animStyle);
           if (pngDataUrl) {
             list.push({pngDataUrl, startSec: fStart, endSec: fEnd, animation: 'none'});
+            steppedFramesUsed++;
           }
         }
       };
 
-      if (hasIn && inDur > 0.04) {
-        const inSteps = Math.min(16, Math.max(5, Math.round(inDur * 14)));
+      if (inSteps > 0) {
         emitSteppedWindow(0, inDur, inSteps);
       }
 
       if (outStartLocal > inDur + 0.02) {
-        if (hasLoop) {
-          const midSpan = outStartLocal - inDur;
-          const loopSteps = Math.min(16, Math.max(6, Math.round(midSpan * 8)));
+        if (loopSteps > 0) {
           emitSteppedWindow(inDur, outStartLocal, loopSteps);
         } else {
           const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
@@ -8656,8 +8752,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         }
       }
 
-      if (hasOut && dur - outStartLocal > 0.04) {
-        const outSteps = Math.min(12, Math.max(5, Math.round((dur - outStartLocal) * 14)));
+      if (outSteps > 0) {
         emitSteppedWindow(outStartLocal, dur, outSteps);
       }
     }
