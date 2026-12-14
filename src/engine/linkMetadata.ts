@@ -41,6 +41,7 @@ export interface SniffedMediaItem {
   kind: 'video' | 'audio' | 'stream' | 'image' | 'file';
   ext: string;
   label: string;
+  pageTitle?: string;
   referer?: string;
   origin?: string;
   cookie?: string;
@@ -102,6 +103,53 @@ export interface DownloadQueueItem {
 export const DL_HISTORY_KEY = 'morph_dl_history_v1';
 export const DL_QUEUE_KEY = 'morph_dl_queue_v1';
 export const DL_COOKIE_KEY = 'morph_dl_cookies_v1';
+
+const GENERIC_MEDIA_LABEL_RE =
+  /^(?:play|index|master|playlist|video|stream|chunklist|manifest|videoplayback|media|audio|main|\d{1,4})(?:\.(?:m3u8|mpd|mp4|ts|m4s|m4a|aac|mp3|txt))?$/i;
+
+export function isGenericMediaLabel(raw?: string | null): boolean {
+  const s = (raw || '').trim();
+  if (!s || s.length <= 2) return true;
+  if (GENERIC_MEDIA_LABEL_RE.test(s)) return true;
+  if (/^\d+\s*\([^)]+\)$/.test(s)) return true;
+  return false;
+}
+
+export function cleanMediaPageTitle(raw?: string | null): string {
+  let s = (raw || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  s = s
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&amp;/gi, '&');
+  s = s.replace(/\s+(?:-|\||—|::)\s+[^-|—]{2,48}$/u, '').trim();
+  s = s
+    .replace(
+      /\s*(?:\|\s*)?(?:full\s*hd|1080p|720p|4k|ücretsiz|bedava|türkçe\s*(?:dublaj|altyaz[ıi]))?\s*(?:izle|watch(?:\s+online)?)\s*$/iu,
+      ''
+    )
+    .trim();
+  s = s.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (s.length > 96) s = s.slice(0, 96).trim();
+  if (/^(?:just a moment|attention required|yükleniyor|loading|about:blank|cloudflare)$/i.test(s)) {
+    return '';
+  }
+  return s;
+}
+
+export function resolveSniffedMediaTitle(item: {
+  pageTitle?: string;
+  label?: string;
+  referer?: string;
+  frameUrl?: string;
+  url?: string;
+}): string {
+  const cleanedPage = cleanMediaPageTitle(item.pageTitle);
+  if (cleanedPage && !isGenericMediaLabel(cleanedPage)) return cleanedPage;
+  const cleanedLabel = cleanMediaPageTitle(item.label);
+  if (cleanedLabel && !isGenericMediaLabel(cleanedLabel)) return cleanedLabel;
+  return '';
+}
 
 export function detectPlatformFromUrl(rawUrl: string): {platform: string; videoId?: string} {
   try {

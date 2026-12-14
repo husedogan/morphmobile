@@ -57,7 +57,7 @@ export const StudioDock: React.FC<StudioDockProps> = ({
   ];
 
   return (
-    <div className="shrink-0 bg-[#08080A]">
+    <div className="w-full max-w-full shrink-0 overflow-x-hidden bg-[#08080A]">
       <nav
         className={`flex w-full items-stretch gap-0.5 bg-[#08080A] px-1 ${
           isPortraitMode ? 'pt-0.5 pb-[max(2px,var(--morph-safe-bottom))]' : 'py-0.5'

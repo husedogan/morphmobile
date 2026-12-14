@@ -58,16 +58,19 @@ import {
   SponsorBlockSegment,
   analyzeSmartLink,
   clearDownloadHistory,
+  cleanMediaPageTitle,
   detectPlatformFromUrl,
   DL_HISTORY_UPDATED_EVENT,
   estimateSizeByQuality,
   extractAllUrlsFromPastedText,
   fetchLinkMediaMeta,
   fetchSponsorBlockSegments,
+  isGenericMediaLabel,
   loadDownloadHistory,
   loadDownloadQueue,
   loadSavedCookieProfile,
   probeSniffedStreamInfo,
+  resolveSniffedMediaTitle,
   saveCookieProfile,
   saveDownloadHistoryEntry,
   saveDownloadQueue,
@@ -1004,6 +1007,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     });
     if (cookieText.trim()) saveCookieProfile(cookieText);
     const opts = buildDownloadOptions(fmt, q, overrideEngine);
+    const metaTitleClean = meta?.title ? cleanMediaPageTitle(meta.title) : '';
+    if (metaTitleClean && !isGenericMediaLabel(metaTitleClean)) {
+      opts.title = metaTitleClean;
+      opts.filename = metaTitleClean;
+    }
     if (overridePostAction && overridePostAction !== 'none') {
       opts.postAction = overridePostAction;
     }
@@ -1119,10 +1127,14 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           format: item.format,
           quality: item.quality,
         });
+        const cleanQueueTitle = item.title ? cleanMediaPageTitle(item.title) : '';
+        const passQueueTitle =
+          cleanQueueTitle && !isGenericMediaLabel(cleanQueueTitle) ? cleanQueueTitle : '';
         try {
           await Promise.resolve(
             onRun(item.url, {
               ...buildDownloadOptions(item.format, item.quality),
+              ...(passQueueTitle ? {title: passQueueTitle, filename: passQueueTitle} : {}),
               ...(item.referer || item.isHls || item.audioUrl || item.pairedAudioUrl ? {engine: 'builtin'} : {}),
               ...(item.referer ? {referer: item.referer} : {}),
               ...(item.origin ? {origin: item.origin} : {}),
@@ -1197,9 +1209,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         ? resolvePairedAudioForStream(s, sniffedItems)
         : '';
     const refOriginUrl = snifferReferer.trim() || s.referer || s.frameUrl || snifferInput.trim();
+    const resolvedVideoTitle = resolveSniffedMediaTitle(s);
     recordHistoryEntry({
       url: targetUrl,
       title:
+        resolvedVideoTitle ||
         s.label ||
         (refOriginUrl
           ? `${detectPlatformFromUrl(refOriginUrl).platform} · ${s.ext || (isHlsStream ? 'HLS' : sniffFormat.toUpperCase())}`
@@ -1217,6 +1231,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       format: sniffFormat,
       // Always route captured direct/HLS streams through builtin IDM disk/HLS engine first
       engine: 'builtin',
+      ...(resolvedVideoTitle ? {title: resolvedVideoTitle, filename: resolvedVideoTitle} : {}),
       referer: snifferReferer.trim() || s.referer || s.frameUrl || '',
       origin: s.origin || '',
       cookie: s.cookie || '',
@@ -1298,9 +1313,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             });
           }
         } finally {
-          if (!ctrl.signal.aborted) {
-            setProbingSizeUrls((prev) => ({...prev, [item.url]: false}));
-          }
+          setProbingSizeUrls((prev) => ({...prev, [item.url]: false}));
         }
       })
     );
@@ -2945,101 +2958,130 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       </>
                     )}
 
-                    {showSpeedAndFolder && (
-                      <div className={`${showEngineBar ? 'mt-2' : ''} grid grid-cols-2 gap-2`}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const enabled = prefs?.proDlRangeAccel !== false;
-                            if (!enabled) {
-                              onChangePrefs((p) => ({
-                                ...p,
-                                proDlRangeAccel: true,
-                                proDlRangeConnections: 4,
-                                concurrentFragments: 4,
-                              }));
-                            } else {
-                              const steps: Array<2 | 4 | 6 | 8> = [2, 4, 6, 8];
-                              const cur = prefs?.proDlRangeConnections ?? 4;
-                              const idx = steps.indexOf(cur);
-                              if (idx === steps.length - 1) {
-                                onChangePrefs((p) => ({
-                                  ...p,
-                                  proDlRangeAccel: false,
-                                  concurrentFragments: 1,
-                                }));
-                              } else {
-                                const nextConn = steps[idx + 1];
-                                onChangePrefs((p) => ({
-                                  ...p,
-                                  proDlRangeConnections: nextConn,
-                                  concurrentFragments: nextConn,
-                                }));
-                              }
-                            }
-                          }}
-                          className={`flex min-h-[48px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.98] ${
-                            prefs?.proDlRangeAccel !== false
-                              ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)]/70 text-[var(--ink)]'
-                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40'
-                          }`}
-                        >
-                          <Zap
-                            className={`h-4 w-4 shrink-0 ${
-                              prefs?.proDlRangeAccel !== false ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                            }`}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <span className="block truncate text-[11px] font-bold text-[var(--ink)]">
-                              {isTr ? 'Hızlandırıcı' : 'Accelerator'}
-                            </span>
-                            <span className="font-mono-num block truncate text-[10px] text-[var(--muted)]">
-                              {prefs?.proDlRangeAccel !== false
-                                ? isTr
-                                  ? `${prefs?.proDlRangeConnections ?? 4}× Çoklu Parça`
-                                  : `${prefs?.proDlRangeConnections ?? 4}× Multi-Part`
-                                : isTr
-                                  ? 'Kapalı'
-                                  : 'Off'}
-                            </span>
-                          </div>
-                        </button>
+                    {showSpeedAndFolder && (() => {
+                      const accelOn = prefs?.proDlRangeAccel !== false;
+                      const accelConns = prefs?.proDlRangeConnections ?? 4;
+                      const autoFolderOn = prefs?.proDlAutoCategorize !== false;
+                      const autoFolderStatusText = autoFolderOn
+                        ? predictedCategory
+                          ? `${isTr ? 'Oto-Klasör Açık' : 'Auto-Folder On'} · ${predictedCategory.folderName}`
+                          : isTr
+                            ? 'Oto-Klasör Açık'
+                            : 'Auto-Folder On'
+                        : isTr
+                          ? 'Oto-Klasör Kapalı'
+                          : 'Auto-Folder Off';
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onChangePrefs((p) => ({...p, proDlAutoCategorize: p.proDlAutoCategorize === false}))
-                          }
-                          className={`flex min-h-[48px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.98] ${
-                            prefs?.proDlAutoCategorize !== false
-                              ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)]/70 text-[var(--ink)]'
-                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40'
-                          }`}
-                        >
-                          <FolderOpen
-                            className={`h-4 w-4 shrink-0 ${
-                              prefs?.proDlAutoCategorize !== false ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                            }`}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <span className="block truncate text-[11px] font-bold text-[var(--ink)]">
-                              {isTr ? 'Oto-Klasör' : 'Auto-Folder'}
-                            </span>
-                            <span className="block truncate text-[10px] text-[var(--muted)]">
-                              {prefs?.proDlAutoCategorize !== false
-                                ? predictedCategory
-                                  ? predictedCategory.folderName
+                      const accelSegments: Array<{
+                        id: 'off' | 2 | 4 | 6 | 8;
+                        label: string;
+                      }> = [
+                        {id: 'off', label: isTr ? 'Kapalı' : 'Off'},
+                        {id: 2, label: '2×'},
+                        {id: 4, label: '4×'},
+                        {id: 6, label: '6×'},
+                        {id: 8, label: '8×'},
+                      ];
+
+                      return (
+                        <div className={showEngineBar ? 'mt-3 border-t border-[var(--line)]/65 pt-2.5' : ''}>
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <Zap
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  accelOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                                }`}
+                              />
+                              <span className="truncate text-[11px] font-bold text-[var(--muted)]">
+                                {isTr ? 'Hızlandırıcı' : 'Accelerator'}
+                              </span>
+                              <span className="font-mono-num shrink-0 text-[10.5px] font-semibold text-[var(--ink)]">
+                                ·{' '}
+                                {accelOn
+                                  ? isTr
+                                    ? `${accelConns}× Çoklu Parça`
+                                    : `${accelConns}× Multi-Part`
                                   : isTr
-                                    ? 'Açık'
-                                    : 'On'
-                                : isTr
-                                  ? 'Kapalı'
-                                  : 'Off'}
-                            </span>
+                                    ? 'Kapalı'
+                                    : 'Off'}
+                              </span>
+                            </div>
+
+                            <button
+                              type="button"
+                              aria-pressed={autoFolderOn}
+                              aria-label={autoFolderStatusText}
+                              title={autoFolderStatusText}
+                              onClick={() =>
+                                onChangePrefs((p) => ({
+                                  ...p,
+                                  proDlAutoCategorize: p.proDlAutoCategorize === false,
+                                }))
+                              }
+                              className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition-colors active:scale-95 after:absolute after:-inset-1.5 after:content-[''] ${
+                                autoFolderOn
+                                  ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent)]'
+                                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                              }`}
+                            >
+                              <FolderOpen className="h-3.5 w-3.5" />
+                              {autoFolderOn && (
+                                <Check
+                                  className="absolute bottom-1 right-1 h-2 w-2 stroke-[3] text-[var(--accent)]"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
                           </div>
-                        </button>
-                      </div>
-                    )}
+
+                          <div
+                            role="group"
+                            aria-label={isTr ? 'Hızlandırıcı seviyesi' : 'Accelerator level'}
+                            className="grid w-full grid-cols-5 gap-1 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1"
+                          >
+                            {accelSegments.map((seg) => {
+                              const active =
+                                seg.id === 'off'
+                                  ? !accelOn
+                                  : accelOn && accelConns === seg.id;
+                              return (
+                                <button
+                                  key={String(seg.id)}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => {
+                                    if (seg.id === 'off') {
+                                      onChangePrefs((p) => ({
+                                        ...p,
+                                        proDlRangeAccel: false,
+                                        concurrentFragments: 1,
+                                      }));
+                                    } else {
+                                      const conns = seg.id;
+                                      onChangePrefs((p) => ({
+                                        ...p,
+                                        proDlRangeAccel: true,
+                                        proDlRangeConnections: conns,
+                                        concurrentFragments: conns,
+                                      }));
+                                    }
+                                  }}
+                                  className={`flex min-h-[38px] min-w-0 items-center justify-center rounded-xl border px-1 text-[11px] font-bold whitespace-nowrap transition-colors active:scale-[0.97] ${
+                                    seg.id !== 'off' ? 'font-mono-num' : ''
+                                  } ${
+                                    active
+                                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                                      : 'border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--surface)]/55 hover:text-[var(--ink)]'
+                                  }`}
+                                >
+                                  {seg.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -3970,7 +4012,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 return {
                                   id: `q_${Date.now()}_${sIdx}_${Math.random().toString(36).slice(2, 5)}`,
                                   url: item.url,
-                                  title: item.label,
+                                  title: resolveSniffedMediaTitle(item) || item.label,
                                   format: itemFormat,
                                   quality: itemFormat === 'audio' ? 'mp3_320' : '1080p',
                                   selected: true,
@@ -4122,7 +4164,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 </span>
                               ) : probingSizeUrls[s.url] ? (
                                 <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[var(--muted)]">
-                                  {isTr ? 'Ölçülüyor…' : 'Probing…'}
+                                  {isTr ? 'Ölçülüyor' : 'Probing'}
                                 </span>
                               ) : isHlsStream ? (
                                 <span className="whitespace-nowrap rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-emerald-700 dark:text-emerald-400/90">
@@ -4241,7 +4283,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                   {
                                     id: `q_${Date.now()}_${idx}`,
                                     url: s.url,
-                                    title: s.label,
+                                    title: resolveSniffedMediaTitle(s) || s.label,
                                     format: itemFmt,
                                     quality: itemFmt === 'audio' ? 'mp3_320' : '1080p',
                                     selected: true,

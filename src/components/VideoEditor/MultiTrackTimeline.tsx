@@ -1328,21 +1328,31 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     .filter(Boolean)
     .join(' · ');
 
+  const rulerSpanSec = Math.max(0.1, Math.min(safeCanvasDur, totalTimelineDur));
+  const safeTrackWidthPx = Math.max(1, trackWidthPx);
+  const rulerSpanPx = (rulerSpanSec / Math.max(0.1, safeCanvasDur)) * safeTrackWidthPx;
   const showHours = safeCanvasDur >= 3600;
-  const approxTickCount = Math.min(48, Math.max(6, Math.round(trackWidthPx / 76)));
-  const approxTickStepSec = safeCanvasDur / Math.max(1, approxTickCount - 1);
+  const approxTickCount = Math.min(48, Math.max(2, Math.round(rulerSpanPx / 84)));
+  const approxTickStepSec = rulerSpanSec / Math.max(1, approxTickCount - 1);
   // Never append .270 milliseconds on 1h+ timelines unless zoomed in extremely close (<0.25s/tick)
   const showMilliseconds = showHours ? approxTickStepSec < 0.25 : approxTickStepSec < 0.5;
   const showCentiseconds =
     !showMilliseconds && (showHours ? approxTickStepSec < 1.0 : approxTickStepSec < 1.5);
   const minPxPerTick = showHours
     ? showMilliseconds
-      ? 104
-      : 88
+      ? 120
+      : showCentiseconds
+        ? 110
+        : 98
     : showMilliseconds
-      ? 86
-      : 74;
-  const rulerTickCount = Math.min(48, Math.max(5, Math.round(trackWidthPx / minPxPerTick)));
+      ? 100
+      : showCentiseconds
+        ? 92
+        : 82;
+  const rawTickCount =
+    rulerSpanPx < minPxPerTick * 1.65
+      ? 2
+      : Math.min(48, Math.max(2, Math.floor(rulerSpanPx / minPxPerTick) + 1));
   const formatRulerTime = (sec: number): string => {
     const clamped = Math.max(0, sec);
     const totalWholeSec = Math.floor(clamped);
@@ -1362,15 +1372,31 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     }
     return base;
   };
-  // BUG 8: Clamp ruler tick labels strictly to `totalTimelineDur` so labels never run past media end
-  const rulerSpanSec = Math.max(0.1, Math.min(safeCanvasDur, totalTimelineDur));
-  const rulerTicks = Array.from({length: rulerTickCount}, (_, i) => {
-    const tickSec = (i / Math.max(1, rulerTickCount - 1)) * rulerSpanSec;
-    return {
-      ratio: Math.min(1, tickSec / safeCanvasDur),
+  const endTickPx = (rulerSpanSec / Math.max(0.1, safeCanvasDur)) * safeTrackWidthPx;
+  const rulerTicks: Array<{ratio: number; label: string}> = [];
+  let lastKeptPx = -Infinity;
+  for (let i = 0; i < rawTickCount; i += 1) {
+    const isFirst = i === 0;
+    const isLast = i === rawTickCount - 1;
+    const tickSec = (i / Math.max(1, rawTickCount - 1)) * rulerSpanSec;
+    const posPx = (tickSec / Math.max(0.1, safeCanvasDur)) * safeTrackWidthPx;
+    if (!isFirst && !isLast) {
+      if (posPx - lastKeptPx < minPxPerTick * 0.78 || endTickPx - posPx < minPxPerTick * 0.78) {
+        continue;
+      }
+    } else if (isLast && rulerTicks.length > 0 && endTickPx - lastKeptPx < 44) {
+      if (rulerTicks.length === 1) {
+        // Keep 00:00 and final endpoint even on very tiny spans unless narrower than 1px
+      } else {
+        rulerTicks.pop();
+      }
+    }
+    rulerTicks.push({
+      ratio: Math.min(1, tickSec / Math.max(0.1, safeCanvasDur)),
       label: formatRulerTime(tickSec),
-    };
-  });
+    });
+    lastKeptPx = posPx;
+  }
 
   const getClipWaveformSlice = (sourceStart: number, sourceEnd: number): number[] => {
     if (waveformBars.length === 0) return [];
@@ -3209,13 +3235,13 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         })()}
       {/* Context-Aware Action Bar (Compact 360px+ Fit + Show Hidden Tools ^ Trigger + Zoom + Landscape Height) */}
       <div
-        className={`relative z-20 flex shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0E0E11] ${
+        className={`relative z-20 flex w-full max-w-full shrink-0 items-center justify-between overflow-x-hidden border-b border-white/[0.08] bg-[#0E0E11] ${
           isCompactLandscape
-            ? 'h-8 gap-1 px-1.5'
-            : 'h-[var(--ve-tl-bar-h,36px)] gap-1 px-1.5 sm:gap-1.5 sm:px-2'
+            ? 'h-8 gap-[3px] px-[6px]'
+            : 'h-[var(--ve-tl-bar-h,36px)] gap-[3px] px-[6px] sm:gap-1.5 sm:px-2'
         }`}
       >
-        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-0.5 sm:gap-1.5 sm:pr-1">
+        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-[3px] overflow-x-auto pr-[2px] sm:gap-1.5 sm:pr-1">
           {/* Active Layer Indicator (Icon-Only so all pinned tools incl. Magnet fit cleanly on 360px+) */}
           <span
             title={tr(`Aktif Katman: ${activeLayerMeta.label}`, `Active Layer: ${activeLayerMeta.label}`)}
@@ -3227,7 +3253,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             }}
             className={`flex shrink-0 items-center justify-center rounded-lg border ${
               isCompactLandscape
-                ? 'h-7 w-7'
+                ? 'h-7 w-[min(28px,var(--ve-tl-btn-w,28px))]'
                 : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tl-btn-w,30px)] sm:w-[var(--ve-tl-btn,30px)]'
             }`}
           >
@@ -3239,7 +3265,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         </div>
 
         {/* Right: Quick-Add (+), Show Hidden Tools (^) Trigger + Dedicated Timeline Zoom + Landscape Height */}
-        <div className="flex shrink-0 items-center gap-1 border-l border-white/[0.08] pl-1 sm:gap-1.5 sm:pl-1.5">
+        <div className="flex shrink-0 items-center gap-[3px] border-l border-white/[0.08] pl-[4px] sm:gap-1.5 sm:pl-1.5">
           <button
             ref={fabTriggerRef}
             type="button"
@@ -3335,14 +3361,14 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               )}
               align="right"
               onClick={onResetZoom}
-              className={`relative flex items-center justify-center gap-[2px] rounded-[6px] px-1 transition-colors hover:bg-white/[0.08] after:absolute after:-inset-1 after:content-[''] ${
+              className={`relative flex items-center justify-center gap-[1.5px] rounded-[6px] px-[3px] transition-colors hover:bg-white/[0.08] after:absolute after:-inset-1 after:content-[''] min-[390px]:gap-[2px] min-[390px]:px-1 ${
                 isCompactLandscape ? 'h-6' : 'h-[var(--ve-tl-inner,26px)] sm:px-1.5'
               }`}
             >
               {[0, 1, 2, 3].map((idx) => (
                 <span
                   key={idx}
-                  className={`h-2.5 w-[2.5px] rounded-full transition-colors ${
+                  className={`h-2.5 w-[2px] rounded-full transition-colors min-[390px]:w-[2.5px] ${
                     idx <= zoomStepIndex ? 'bg-[#FB7185]' : 'bg-white/25'
                   }`}
                 />
@@ -3359,7 +3385,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               onClick={onZoomIn}
               className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 after:absolute after:-inset-1 after:content-[''] ${
                 isCompactLandscape
-                  ? 'h-6 w-6'
+                  ? 'h-6 w-[min(24px,var(--ve-tl-inner-w,24px))]'
                   : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
               }`}
             >
@@ -3380,7 +3406,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                 }
                 title={tr('Zaman çizelgesini küçült', 'Shrink timeline')}
                 aria-label={tr('Zaman çizelgesini küçült', 'Shrink timeline')}
-                className="flex h-[22px] w-6 items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
+                className="flex h-[22px] w-5 items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
               >
                 <ChevronDown className="h-3.5 w-3.5" />
               </button>
@@ -3394,7 +3420,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                 }
                 title={tr('Zaman çizelgesini genişlet', 'Expand timeline')}
                 aria-label={tr('Zaman çizelgesini genişlet', 'Expand timeline')}
-                className="flex h-[22px] w-6 items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
+                className="flex h-[22px] w-5 items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
               >
                 <ChevronUp className="h-3.5 w-3.5" />
               </button>
@@ -3478,16 +3504,13 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
           <div
             onPointerDown={beginPlayheadScrubWithPopup}
             title={tr('Zamanı kaydırmak için cetveli sürükleyin', 'Drag ruler to scrub playhead')}
-            className={`font-mono-num sticky top-0 z-30 cursor-ew-resize touch-none overflow-hidden border-b border-white/[0.08] bg-[#0B0B0E]/95 text-[9.5px] font-medium text-white/65 backdrop-blur-xs hover:bg-white/[0.04] ${
-              isCompactLandscape ? 'h-5' : 'h-6'
+            className={`font-mono-num sticky top-0 z-30 cursor-ew-resize touch-none overflow-hidden border-b border-white/[0.08] bg-[#0B0B0E]/95 text-[9.5px] font-medium text-white/70 backdrop-blur-xs hover:bg-white/[0.04] ${
+              isCompactLandscape ? 'h-6' : 'h-7'
             }`}
           >
             {rulerTicks.map((tk, idx) => {
               const isFirst = idx === 0;
               const isLast = idx === rulerTicks.length - 1;
-              const tkPx = tk.ratio * trackWidthPx;
-              const playheadPx = (playheadPct / 100) * trackWidthPx;
-              const collidesWithPlayhead = Math.abs(tkPx - playheadPx) < (showHours ? 36 : 28);
               return (
                 <span
                   key={idx}
@@ -3500,16 +3523,10 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         : 'translateX(-50%)',
                   }}
                   className={`pointer-events-none absolute bottom-0.5 flex flex-col gap-0.5 leading-none whitespace-nowrap ${
-                    isFirst ? 'items-start pl-0.5' : isLast ? 'items-end pr-0.5' : 'items-center'
+                    isFirst ? 'items-start pl-1' : isLast ? 'items-end pr-1' : 'items-center'
                   }`}
                 >
-                  <span
-                    className={`transition-opacity duration-100 ${
-                      collidesWithPlayhead ? 'opacity-0' : 'opacity-100'
-                    }`}
-                  >
-                    {tk.label}
-                  </span>
+                  <span>{tk.label}</span>
                   <span className="h-1 w-px bg-[#F43F5E]/35" />
                 </span>
               );
@@ -4910,12 +4927,12 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             style={{left: `${playheadPct}%`}}
             className="pointer-events-none absolute bottom-0 top-0 z-40 w-[1.5px] -translate-x-1/2 bg-[#F43F5E] shadow-[0_0_6px_rgba(244,63,94,0.65)]"
           >
-            {/* Draggable Playhead Cap on Ruler */}
+            {/* Draggable Playhead Cap on Top Edge of Ruler (never obscures timestamps) */}
             <div
               onPointerDown={beginPlayheadScrubWithPopup}
-              className="pointer-events-auto absolute top-0.5 left-1/2 flex h-3.5 w-3.5 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-[3px] bg-[#F43F5E] shadow-md after:absolute after:-inset-2.5 after:content-['']"
+              className="pointer-events-auto absolute top-0 left-1/2 flex h-[9px] w-3 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-b-[3px] bg-[#F43F5E] shadow-md after:absolute after:-inset-2.5 after:content-['']"
             >
-              <span className="h-2 w-[1.5px] rounded-full bg-[#FFE4E6]/90" />
+              <span className="h-1.5 w-[1.5px] rounded-full bg-[#FFE4E6]/90" />
             </div>
 
             {/* Live Split Trigger cleanly positioned at the bottom tip of active tracks */}

@@ -1411,8 +1411,10 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
   // Live 429 countdown against nowMs
   const rateLimitSecLeft =
-    jobMeta?.rateLimitUntilMs && jobMeta.rateLimitUntilMs > nowMs
-      ? Math.max(1, Math.ceil((jobMeta.rateLimitUntilMs - nowMs) / 1000))
+    jobMeta?.rateLimitUntilMs !== undefined
+      ? jobMeta.rateLimitUntilMs > nowMs
+        ? Math.max(1, Math.ceil((jobMeta.rateLimitUntilMs - nowMs) / 1000))
+        : null
       : jobMeta?.retryAfterSec && isRateLimitedState
         ? jobMeta.retryAfterSec
         : null;
@@ -1426,6 +1428,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
   const isIndeterminate =
     Boolean(jobMeta?.indeterminate) &&
+    !(isRateLimitedState && jobProgress > 0.06) &&
     jobProgress <= 0.16 &&
     telemetry.bytesRatioPct === null &&
     !(jobMeta?.bytesTotal && jobMeta.bytesTotal > 0) &&
@@ -1727,16 +1730,20 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
   // Honest telemetry readouts — never invent speed, bytes, or segment counts when absent
   const naText = lang === 'tr' ? 'Mevcut değil' : 'N/A';
-  const measuringText = lang === 'tr' ? 'Ölçülüyor…' : 'Measuring…';
-  const speedDisplay = speedReal
-    ? speedReal
-    : isWaitingPaused
-      ? lang === 'tr'
-        ? 'Bekleniyor'
-        : 'Paused'
-      : isDlJob && activeStageKind === 'download'
-        ? measuringText
-        : naText;
+  const measuringText = lang === 'tr' ? 'Ölçülüyor' : 'Measuring';
+  const speedDisplay = isRateLimitedState
+    ? lang === 'tr'
+      ? 'Bekleniyor · 429'
+      : 'Waiting · 429'
+    : speedReal
+      ? speedReal
+      : isWaitingPaused
+        ? lang === 'tr'
+          ? 'Bekleniyor'
+          : 'Paused'
+        : isDlJob && activeStageKind === 'download'
+          ? measuringText
+          : naText;
   const hasRealDataOrSegments =
     (segDoneReal !== null && segDoneReal !== undefined && Boolean(segTotalReal)) ||
     Boolean(bytesSummaryReal);
@@ -1748,11 +1755,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const remainingDisplay = isRateLimitedState
     ? rateLimitSecLeft
       ? lang === 'tr'
-        ? `Bekleme · ${rateLimitSecLeft}sn`
-        : `Wait · ${rateLimitSecLeft}s`
+        ? `${rateLimitSecLeft}sn`
+        : `${rateLimitSecLeft}s`
       : lang === 'tr'
-        ? 'Hız sınırı'
-        : 'Rate limit'
+        ? 'Yeniden deneniyor'
+        : 'Retrying'
     : isOfflineWaitState
       ? lang === 'tr'
         ? 'Ağ bekleniyor'
@@ -1763,8 +1770,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           ? measuringText
           : isPostTransferStage
             ? lang === 'tr'
-              ? 'Hesaplanıyor…'
-              : 'Calculating…'
+              ? 'Hesaplanıyor'
+              : 'Calculating'
             : naText;
 
   const showDistinctSubStageBar =
@@ -1846,9 +1853,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex min-w-0 items-center gap-1.5">
+              <div className="inline-flex min-w-0 flex-1 items-center gap-1.5">
                 <ActiveStageIcon className={`h-3.5 w-3.5 shrink-0 ${activeStageVisual.textClass}`} />
-                <p className={`truncate text-[11px] font-extrabold uppercase tracking-wider ${activeStageVisual.textClass}`}>
+                <p className={`break-normal text-[11px] font-extrabold uppercase leading-tight tracking-wide ${activeStageVisual.textClass}`}>
                   {activeStageVisual.label}
                 </p>
               </div>
@@ -1865,7 +1872,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                       : `View level: ${detailLevelLabel}`
                   }
                   title={lang === 'tr' ? 'Görünüm düzeyini değiştir' : 'Switch view level'}
-                  className="flex min-h-[44px] min-w-[92px] shrink-0 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+                  className="flex min-h-[42px] min-w-0 shrink-0 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
                 >
                   <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                   <span>{detailLevelLabel}</span>
@@ -1879,11 +1886,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               className="mt-0.5 truncate py-[1px] text-base font-extrabold leading-snug"
             />
             {effectiveDetailLevel === 'standard' ? (
-              <p className="mt-1 truncate text-xs leading-snug text-[var(--muted)]">
+              <p className="mt-1 break-normal text-xs leading-snug text-[var(--muted)]">
                 {safeDisplayStep}
               </p>
             ) : (
-              <p className="mt-1 truncate text-xs leading-snug text-[var(--muted)]">
+              <p className="mt-1 break-normal text-xs leading-snug text-[var(--muted)]">
                 {lang === 'tr'
                   ? `Aşama ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`
                   : `Stage ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`}
@@ -1903,11 +1910,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             <span className="min-w-0 flex-1 break-normal leading-snug">
               {isOfflineWaitState
                 ? lang === 'tr'
-                  ? 'İnternet bağlantısı bekleniyor…'
-                  : 'Waiting for internet connection…'
+                  ? 'İnternet bağlantısı bekleniyor'
+                  : 'Waiting for internet connection'
                 : lang === 'tr'
-                  ? `HTTP 429 hız sınırı${jobMeta?.attempt && jobMeta?.maxAttempts ? ` · Deneme ${jobMeta.attempt}/${jobMeta.maxAttempts}` : ''}${rateLimitSecLeft ? ` · ${rateLimitSecLeft} sn bekleniyor` : ' · bekleniyor'}`
-                  : `HTTP 429 rate limit${jobMeta?.attempt && jobMeta?.maxAttempts ? ` · Attempt ${jobMeta.attempt}/${jobMeta.maxAttempts}` : ''}${rateLimitSecLeft ? ` · waiting ${rateLimitSecLeft}s` : ' · waiting'}`}
+                  ? `HTTP 429 hız sınırı${jobMeta?.attempt && jobMeta?.maxAttempts ? ` · Deneme ${jobMeta.attempt}/${jobMeta.maxAttempts}` : ''}${rateLimitSecLeft ? ` · ${rateLimitSecLeft} sn bekleniyor` : ' · Yeniden deneniyor'}`
+                  : `HTTP 429 rate limit${jobMeta?.attempt && jobMeta?.maxAttempts ? ` · Attempt ${jobMeta.attempt}/${jobMeta.maxAttempts}` : ''}${rateLimitSecLeft ? ` · waiting ${rateLimitSecLeft}s` : ' · Retrying'}`}
             </span>
           </div>
         )}
@@ -1938,11 +1945,14 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             <span className="shrink-0 text-sm font-extrabold text-[var(--accent-text)]">
               {isIndeterminate ? measuringText : `%${pct}`}
             </span>
-            {effectiveDetailLevel === 'standard' && bytesSummaryReal && (
-              <span className="truncate text-[11px] font-medium text-[var(--muted)]">
-                {bytesSummaryReal}
-              </span>
-            )}
+            {effectiveDetailLevel === 'standard' &&
+              (bytesSummaryReal || (segDoneReal !== null && segDoneReal !== undefined && segTotalReal)) && (
+                <span className="break-normal text-[11px] font-medium text-[var(--muted)]">
+                  {segDoneReal !== null && segDoneReal !== undefined && segTotalReal
+                    ? `HLS ${segDoneReal}/${segTotalReal}${bytesSummaryReal ? ` (${bytesSummaryReal})` : ''}`
+                    : bytesSummaryReal}
+                </span>
+              )}
             {effectiveDetailLevel !== 'standard' && !isRateLimitedState && !isOfflineWaitState && (
               <span className="truncate text-[11px] font-medium text-[var(--muted)]">
                 {safeDisplayStep}
@@ -2067,20 +2077,20 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             {/* Unified Clean 2x2 Metrics Summary */}
             <div className="overflow-hidden rounded-xl border border-[var(--line)]/80 bg-[var(--surface)]/80 divide-y divide-[var(--line)]/50">
               <div className="grid grid-cols-2 divide-x divide-[var(--line)]/50">
-                <div className="px-3 py-2.5">
+                <div className="min-w-0 px-3 py-2.5">
                   <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--muted)]">
                     <Gauge className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                    <span className="truncate">{lang === 'tr' ? 'Hız' : 'Speed'}</span>
+                    <span className="break-normal">{lang === 'tr' ? 'Hız' : 'Speed'}</span>
                   </div>
-                  <p className="font-mono-num mt-1 truncate text-xs font-bold text-[var(--ink)]">
+                  <p className="font-mono-num mt-1 break-normal text-xs font-bold leading-tight text-[var(--ink)]">
                     {speedDisplay}
                   </p>
                 </div>
 
-                <div className="px-3 py-2.5">
+                <div className="min-w-0 px-3 py-2.5">
                   <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--muted)]">
                     <Activity className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                    <span className="truncate">
+                    <span className="break-normal">
                       {segTotalReal
                         ? lang === 'tr'
                           ? 'Parça / Veri'
@@ -2094,29 +2104,40 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                             : 'Data Size'}
                     </span>
                   </div>
-                  <p className="font-mono-num mt-1 truncate text-xs font-bold text-[var(--ink)]">
-                    {dataOrSegmentDisplay}
-                  </p>
+                  {segDoneReal !== null && segDoneReal !== undefined && segTotalReal && bytesSummaryReal ? (
+                    <div className="font-mono-num mt-1 space-y-0.5 leading-tight">
+                      <p className="text-xs font-bold text-[var(--ink)]">
+                        {segDoneReal}/{segTotalReal}
+                      </p>
+                      <p className="text-[11px] font-semibold text-[var(--muted)]">
+                        {bytesSummaryReal}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="font-mono-num mt-1 break-normal text-xs font-bold leading-tight text-[var(--ink)]">
+                      {dataOrSegmentDisplay}
+                    </p>
+                  )}
                 </div>
               </div>
 
               <div className="grid grid-cols-2 divide-x divide-[var(--line)]/50">
-                <div className="px-3 py-2.5">
+                <div className="min-w-0 px-3 py-2.5">
                   <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--muted)]">
                     <Clock className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                    <span className="truncate">{lang === 'tr' ? 'Geçen Süre' : 'Elapsed'}</span>
+                    <span className="break-normal">{lang === 'tr' ? 'Geçen Süre' : 'Elapsed'}</span>
                   </div>
-                  <p className="font-mono-num mt-1 truncate text-xs font-bold text-[var(--ink)]">
+                  <p className="font-mono-num mt-1 break-normal text-xs font-bold leading-tight text-[var(--ink)]">
                     {formatDurationShort(elapsedSec, lang)}
                   </p>
                 </div>
 
-                <div className="px-3 py-2.5">
+                <div className="min-w-0 px-3 py-2.5">
                   <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--muted)]">
                     <Hourglass className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                    <span className="truncate">{lang === 'tr' ? 'Kalan Süre' : 'Remaining'}</span>
+                    <span className="break-normal">{lang === 'tr' ? 'Kalan Süre' : 'Remaining'}</span>
                   </div>
-                  <p className="font-mono-num mt-1 truncate text-xs font-bold text-[var(--ink)]">
+                  <p className="font-mono-num mt-1 break-normal text-xs font-bold leading-tight text-[var(--ink)]">
                     {remainingDisplay}
                   </p>
                 </div>

@@ -320,6 +320,7 @@ export interface MorphEnginesPlugin {
       kind: 'video' | 'audio' | 'stream' | 'image' | 'file';
       ext: string;
       label: string;
+      pageTitle?: string;
       referer?: string;
       origin?: string;
       cookie?: string;
@@ -341,6 +342,7 @@ export interface MorphEnginesPlugin {
       kind: 'video' | 'audio' | 'stream' | 'image' | 'file';
       ext: string;
       label: string;
+      pageTitle?: string;
       referer?: string;
       origin?: string;
       cookie?: string;
@@ -371,7 +373,13 @@ export interface MorphEnginesPlugin {
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'newpipeProgress',
-    listenerFunc: (event: {processId: string; progress: number; line: string}) => void
+    listenerFunc: (event: {
+      processId: string;
+      progress: number;
+      line: string;
+      bytes?: number;
+      speedBps?: number;
+    }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'diskProgress',

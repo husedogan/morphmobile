@@ -753,20 +753,29 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     root.style.backgroundColor = '#08080A';
     root.style.colorScheme = 'dark';
     if (metaTheme) metaTheme.setAttribute('content', '#08080A');
+    let insetTimer1: number | null = null;
+    let insetTimer2: number | null = null;
     try {
       if (Capacitor.isNativePlatform()) {
         SystemBars.setStyle({style: SystemBarsStyle.Dark}).catch(() => {});
-        if (hideSystemNavBar) {
-          SystemBars.hide({bar: SystemBarType.NavigationBar}).catch(() => {});
-        } else {
-          SystemBars.show({bar: SystemBarType.NavigationBar}).catch(() => {});
-        }
+        const syncNavBar = hideSystemNavBar
+          ? SystemBars.hide({bar: SystemBarType.NavigationBar})
+          : SystemBars.show({bar: SystemBarType.NavigationBar});
+        syncNavBar.catch(() => {});
+        const refreshLayout = () => {
+          setAutoSizingViewportTick((t) => t + 1);
+          window.dispatchEvent(new Event('resize'));
+        };
+        insetTimer1 = window.setTimeout(refreshLayout, 80);
+        insetTimer2 = window.setTimeout(refreshLayout, 260);
       }
     } catch {
       // Ignore on web
     }
 
     return () => {
+      if (insetTimer1 !== null) window.clearTimeout(insetTimer1);
+      if (insetTimer2 !== null) window.clearTimeout(insetTimer2);
       root.classList.remove('morph-studio-active');
       const currentIsLight = !root.classList.contains('dark');
       const currentPaper = root.style.getPropertyValue('--paper').trim() || (currentIsLight ? '#EDEFF3' : '#101722');
@@ -1198,10 +1207,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const previewRootEl = rootEl?.querySelector<HTMLElement>('[data-preview-monitor-root="true"]');
       if (previewRootEl) {
         const actualPreviewPx = previewRootEl.getBoundingClientRect().height;
-        const minExpectedPx = expVeUnlimitedPanelTop ? 132 : 220;
+        const maxPortraitPreviewPx = Math.min(dvhBasePx * 0.85, Math.max(132, dvhBasePx - 122));
+        const minExpectedPx = expVeUnlimitedPanelTop ? 132 : Math.min(220, Math.max(132, dvhBasePx - 126));
         const expectedPreviewPx = Math.max(
           minExpectedPx,
-          Math.min(dvhBasePx * 0.85, (currentVh / 100) * dvhBasePx)
+          Math.min(maxPortraitPreviewPx, (currentVh / 100) * dvhBasePx)
         );
         if (Math.abs(actualPreviewPx - expectedPreviewPx) > 3.5) {
           if (retryTimer !== null) window.clearTimeout(retryTimer);
@@ -13674,7 +13684,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     (expArmadilloHideOnPlay && isPlaying);
 
   return (
-    <div className="morph-studio-dark fixed inset-0 z-50 flex h-full w-full flex-col overflow-hidden bg-[#08080A] pl-[var(--morph-safe-left)] pr-[var(--morph-safe-right)] text-[var(--ink)] select-none">
+    <div className="morph-studio-dark fixed inset-0 z-50 flex h-full w-full max-w-full flex-col overflow-hidden bg-[#08080A] pl-[var(--morph-safe-left)] pr-[var(--morph-safe-right)] text-[var(--ink)] select-none">
       {studioHeaderNode}
 
       {isPortraitMode ? (

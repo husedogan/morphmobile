@@ -1765,7 +1765,7 @@ export default function App() {
           const platformInfo = detectPlatformFromUrl(options.referer || cleanUrl);
           saveDownloadHistoryEntry({
             url: cleanUrl,
-            title: cleanUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
+            title: customTitle || cleanUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
             platform: platformInfo.platform,
             format: fmt,
             quality: options.quality || '',
@@ -1952,6 +1952,7 @@ export default function App() {
             trimEnd: options.trimEnd,
             sponsorBlock: sponsorBlockOpt as unknown as boolean,
             subtitles: subtitlesOpt as unknown as boolean,
+            preferredFilename: options.filename?.trim() || customTitle || undefined,
             embedChapters: options.embedChapters === '1',
             embedMetadata: options.embedMetadata === '1',
           }

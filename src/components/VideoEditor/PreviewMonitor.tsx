@@ -863,12 +863,14 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
               : {height: 'clamp(216px, 36dvh, 290px)', minHeight: '216px', maxHeight: '290px'}
             : {
                 height: `${previewHeightVh}dvh`,
-                minHeight: expVeUnlimitedPanelTop ? '132px' : '220px',
-                maxHeight: '85dvh',
+                minHeight: expVeUnlimitedPanelTop
+                  ? '132px'
+                  : 'min(220px, calc(100dvh - 126px - var(--morph-safe-top, 0px) - var(--morph-safe-bottom, 0px)))',
+                maxHeight: 'min(85dvh, calc(100dvh - 122px - var(--morph-safe-top, 0px) - var(--morph-safe-bottom, 0px)))',
               }
           : undefined
       }
-      className={`flex flex-col bg-[#08080A] ${
+      className={`flex w-full min-w-0 max-w-full flex-col overflow-x-hidden bg-[#08080A] ${
         isResizingPreview || isResizingInspector ? '' : 'transition-[height] duration-150'
       } ${
         isFullscreenPreview
@@ -2297,23 +2299,23 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
         const fullPlayheadTc = formatSmpteTimecode(playhead, project.fps);
         const fullTotalTc = formatSmpteTimecode(safeTotalDur, project.fps);
         const transportBtnSizeClass = isCompactLandscape
-          ? 'h-7 w-7'
-          : "relative h-9 w-7 min-[390px]:w-[30px] sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)] sm:rounded-xl after:absolute after:-inset-x-1 after:inset-y-0 after:content-['']";
+          ? 'h-7 w-[min(28px,var(--ve-tr-btn-w,28px))]'
+          : "relative h-9 w-[var(--ve-tr-btn-w,26px)] sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)] sm:rounded-xl after:absolute after:-inset-x-1 after:inset-y-0 after:content-['']";
         const transportIconSizeClass = isCompactLandscape
           ? 'h-3.5 w-3.5'
           : 'h-3.5 w-3.5 min-[390px]:h-4 min-[390px]:w-4';
 
         return (
           <div
-            className={`no-scrollbar relative z-30 flex w-full min-w-0 shrink-0 flex-nowrap items-center justify-between gap-0.5 overflow-x-auto bg-[#09090B] sm:overflow-visible ${
+            className={`no-scrollbar relative z-30 flex w-full min-w-0 max-w-full shrink-0 flex-nowrap items-center justify-between gap-[2px] overflow-x-hidden bg-[#09090B] sm:overflow-visible ${
               isCompactLandscape
-                ? 'h-8 border-y border-white/[0.08] px-1.5'
+                ? 'h-8 border-y border-white/[0.08] px-[6px]'
                 : isPortraitMode && !isFullscreenPreview && !(isInspectorOpen && !isExpandedWheelMode)
-                  ? 'h-10 border-t border-white/[0.08] px-1 pt-0.5 min-[390px]:px-1.5 sm:gap-1.5 sm:px-3.5'
-                  : 'h-11 border-y border-white/[0.08] px-1 min-[390px]:px-1.5 sm:h-12 sm:gap-1.5 sm:px-3.5'
+                  ? 'h-10 border-t border-white/[0.08] px-[4px] pt-0.5 min-[390px]:px-[6px] sm:gap-1.5 sm:px-3.5'
+                  : 'h-11 border-y border-white/[0.08] px-[4px] min-[390px]:px-[6px] sm:h-12 sm:gap-1.5 sm:px-3.5'
             }`}
           >
-            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+            <div className="flex shrink-0 items-center gap-[2px] sm:gap-1">
               <StudioTooltipBtn
                 tooltip={isPlaying ? tr('Duraklat', 'Pause') : tr('Oynat', 'Play')}
                 align="left"
@@ -2344,10 +2346,10 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
               </StudioTooltipBtn>
             </div>
 
-            {/* Center: Crisp Tabular Timecode (compact H:MM:SS on narrow screens when >= 1h) */}
+            {/* Center: Crisp Tabular Timecode (compact H:MM:SS on narrow screens when >= 1h, never truncated) */}
             <div
               title={`${fullPlayheadTc} / ${fullTotalTc}`}
-              className={`font-mono-num flex min-w-0 shrink items-baseline gap-[2px] overflow-hidden whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111114] px-1 py-0.5 font-bold tracking-tight min-[390px]:gap-0.5 min-[390px]:px-1.5 sm:gap-1 sm:px-2 ${
+              className={`font-mono-num flex shrink-0 items-baseline gap-[2px] whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111114] px-[5px] py-0.5 font-bold tracking-tight min-[390px]:gap-[3px] min-[390px]:px-1.5 sm:gap-1 sm:px-2 ${
                 isCompactLandscape
                   ? 'text-[10px]'
                   : 'text-[9.5px] min-[390px]:text-[10.5px] sm:text-xs'
@@ -2355,13 +2357,13 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             >
               {showTransportHours ? (
                 <>
-                  <span className="truncate text-white sm:hidden">
+                  <span className="shrink-0 text-white sm:hidden">
                     {formatCompactHourTimecode(playhead)}
                   </span>
                   <span className="hidden text-white sm:inline">{fullPlayheadTc}</span>
                   <span className="shrink-0 text-white/40">/</span>
                   <span
-                    className={`truncate font-medium text-white/65 sm:hidden ${
+                    className={`shrink-0 font-medium text-white/65 sm:hidden ${
                       isCompactLandscape ? 'text-[10px]' : 'text-[9.5px] min-[390px]:text-[10px]'
                     }`}
                   >
@@ -2373,10 +2375,10 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 </>
               ) : (
                 <>
-                  <span className="truncate text-white">{fullPlayheadTc}</span>
+                  <span className="shrink-0 text-white">{fullPlayheadTc}</span>
                   <span className="shrink-0 text-white/40">/</span>
                   <span
-                    className={`truncate font-medium text-white/65 ${
+                    className={`shrink-0 font-medium text-white/65 ${
                       isCompactLandscape ? 'text-[10px]' : 'text-[9.5px] min-[390px]:text-[10px] sm:text-[11px]'
                     }`}
                   >
@@ -2387,7 +2389,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             </div>
 
             {/* Right: Undo/Redo + Keyframe Diamond + Mute + Snapshot */}
-            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+            <div className="flex shrink-0 items-center gap-[2px] sm:gap-1">
               <StudioTooltipBtn
                 tooltip={tr('Geri Al', 'Undo')}
                 onClick={onUndo}

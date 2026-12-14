@@ -343,7 +343,7 @@ export const ArmadilloReelDock: React.FC<ArmadilloReelDockProps> = ({
   const fabSize = 58;
   const R = fabSize / 2; // 29px
   const sideMargin = 16;
-  const plateW = Math.max(44, (stageWidth - 12) / EDITOR_TOOL_SLICES.length);
+  const plateW = Math.max(36, (stageWidth - 12) / EDITOR_TOOL_SLICES.length);
 
   // Resting target center X of the finished wheel
   const targetCx =

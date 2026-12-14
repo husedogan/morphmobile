@@ -28,7 +28,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  cleanMediaPageTitle,
   extractMediaUrlsFromText,
+  isGenericMediaLabel,
   parseCurlSniffInput,
   probeSniffedStreamInfo,
   sniffMediaStreams,
@@ -125,6 +127,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [filterKind, setFilterKind] = useState<'all' | 'hls' | 'video' | 'audio'>('all');
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [pageTitle, setPageTitle] = useState('');
 
   // cURL / direct stream import drawer (works even on protected sites)
   const [curlPanelOpen, setCurlPanelOpen] = useState(false);
@@ -132,6 +135,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
   const [curlError, setCurlError] = useState('');
 
   const seenUrlsRef = useRef<Set<string>>(new Set());
+  const pageTitleRef = useRef<string>('');
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const probeAbortRef = useRef<AbortController>(new AbortController());
@@ -181,9 +185,15 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
       if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return;
       if (seenUrlsRef.current.has(cleanUrl)) return;
       seenUrlsRef.current.add(cleanUrl);
+      const effectivePageTitle =
+        cleanMediaPageTitle(incoming.pageTitle) || cleanMediaPageTitle(pageTitleRef.current) || undefined;
+      const effectiveLabel =
+        effectivePageTitle && isGenericMediaLabel(incoming.label) ? effectivePageTitle : incoming.label;
       const normalized: SniffedMediaItem = {
         ...incoming,
         url: cleanUrl,
+        label: effectiveLabel,
+        ...(effectivePageTitle ? {pageTitle: effectivePageTitle} : {}),
         referer: customReferer?.trim() || incoming.referer || activeUrl || undefined,
         userAgent: customUserAgent?.trim() || incoming.userAgent || undefined,
       };
@@ -196,6 +206,8 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
   const navigateTo = useCallback((raw: string) => {
     const nextUrl = normalizeNavUrl(raw);
     if (!nextUrl) return;
+    pageTitleRef.current = '';
+    setPageTitle('');
     setUrlInput(nextUrl);
     setActiveUrl(nextUrl);
     setDismissChallengeOverlay(false);
@@ -263,6 +275,24 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
       if (!data || typeof data !== 'object' || data.__morphIdm !== 1) return;
 
       if (data.type === 'nav') {
+        if (typeof data.title === 'string' && data.title.trim()) {
+          const cleaned = cleanMediaPageTitle(data.title);
+          if (cleaned) {
+            pageTitleRef.current = cleaned;
+            setPageTitle(cleaned);
+            setStreams((prev) =>
+              prev.map((s) =>
+                s.pageTitle
+                  ? s
+                  : {
+                      ...s,
+                      pageTitle: cleaned,
+                      label: isGenericMediaLabel(s.label) ? cleaned : s.label,
+                    }
+              )
+            );
+          }
+        }
         if (data.challenge === true) {
           setChallengeWarning(true);
         }
@@ -303,7 +333,11 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
           kind,
           ext,
           isHls,
-          label: lastPart.slice(0, 64) || `${ext} Stream`,
+          label:
+            pageTitleRef.current && isGenericMediaLabel(lastPart)
+              ? pageTitleRef.current
+              : lastPart.slice(0, 64) || pageTitleRef.current || `${ext} Stream`,
+          ...(pageTitleRef.current || pageTitle ? {pageTitle: pageTitleRef.current || pageTitle} : {}),
           referer: typeof data.referer === 'string' ? data.referer : activeUrl,
           origin: typeof data.origin === 'string' ? data.origin : undefined,
           userAgent: typeof data.userAgent === 'string' ? data.userAgent : undefined,

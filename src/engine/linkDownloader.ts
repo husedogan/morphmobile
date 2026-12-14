@@ -113,6 +113,13 @@ function parseLineTelemetry(line: string | undefined): Partial<JobTelemetryMeta>
     out.segmentsDone = Number(segMatch[1]);
     out.segmentsTotal = Number(segMatch[2]);
   }
+  const attemptMatch = s.match(/(?:deneme|attempt)\s*(\d+)\s*\/\s*(\d+)/i);
+  if (attemptMatch) {
+    const cur = Number(attemptMatch[1]);
+    const max = Number(attemptMatch[2]);
+    if (Number.isFinite(cur) && cur > 0) out.attempt = cur;
+    if (Number.isFinite(max) && max > 0) out.maxAttempts = max;
+  }
   const waitMatch = s.match(/(\d+)\s*(?:sn|s)\s*(?:bekleniyor|wait)/i);
   if (waitMatch) {
     const sec = Number(waitMatch[1]);
@@ -132,6 +139,15 @@ function parseLineTelemetry(line: string | undefined): Partial<JobTelemetryMeta>
     if (Number.isFinite(num) && num > 0) {
       const mul = u.startsWith('G') ? 1024 ** 3 : u.startsWith('M') ? 1024 ** 2 : u.startsWith('K') ? 1024 : 1;
       out.speedBps = num * mul;
+    }
+  }
+  const sizeParenMatch = s.match(/\((\d+(?:[.,]\d+)?)\s*(B|KB|MB|GB)\)/i);
+  if (sizeParenMatch) {
+    const num = parseFloat(sizeParenMatch[1].replace(',', '.'));
+    const u = sizeParenMatch[2].toUpperCase();
+    if (Number.isFinite(num) && num > 0) {
+      const mul = u === 'GB' ? 1024 ** 3 : u === 'MB' ? 1024 ** 2 : u === 'KB' ? 1024 : 1;
+      out.bytesLoaded = Math.round(num * mul);
     }
   }
   return out;
@@ -551,6 +567,46 @@ function guessFilename(urlStr: string, mime: string, headerName?: string | null)
   return `morph-download.${ext}`;
 }
 
+function resolvePreferredFileName(
+  preferred: string | undefined,
+  urlStr: string,
+  mime: string,
+  headerName?: string | null,
+  mode?: string
+): string {
+  const guessed = guessFilename(urlStr, mime, headerName);
+  const raw = (preferred || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!raw) return guessed;
+  const stem = raw
+    .replace(/\.(?:m3u8|mpd|ts|m4s|mp4|webm|mkv|mov|mp3|m4a|aac|wav|flac|jpg|jpeg|png|webp|pdf|zip)$/i, '')
+    .replace(/[<>:"/\\|?*\x00-\x1F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 96);
+  const lowerStem = stem.toLowerCase();
+  if (
+    !stem ||
+    stem.length < 3 ||
+    /^(?:bağlantıdan indir|download link|morph-(?:download|hls|media)|play|index|master|playlist|manifest|videoplayback|\d{1,5})(?:\s*\([^)]+\))?$/i.test(
+      lowerStem
+    )
+  ) {
+    return guessed;
+  }
+  const guessedExt = guessed.includes('.') ? guessed.split('.').pop()!.toLowerCase() : '';
+  const targetExt =
+    mode === 'audio'
+      ? 'mp3'
+      : mode === 'thumbnail'
+        ? guessedExt && /^(?:jpg|jpeg|png|webp|gif|avif)$/.test(guessedExt)
+          ? guessedExt
+          : 'jpg'
+        : guessedExt && !/^(?:m3u8|mpd|php|aspx|jsp|html|htm|txt)$/.test(guessedExt)
+          ? guessedExt
+          : extFromMime(mime) || (mode === 'file' ? 'bin' : 'mp4');
+  return `${stem}.${targetExt}`;
+}
+
 async function streamNativeUrlToDisk(
   targetUrl: string,
   destFilename: string,
@@ -814,6 +870,7 @@ export interface LinkDownloadExtraOptions {
   subtitles?: string | boolean;
   embedChapters?: boolean;
   embedMetadata?: boolean;
+  preferredFilename?: string;
 }
 
 async function downloadNativeHlsStream(
@@ -828,12 +885,22 @@ async function downloadNativeHlsStream(
   const procId = `morph-hls-${Date.now().toString(36)}`;
   const isRateLimited = Boolean(extraOptions?.rateLimited);
   const concurrency = isRateLimited ? 1 : (prefs.concurrentFragments ?? 4);
+  const cleanFileStem = resolvePreferredFileName(
+    extraOptions?.preferredFilename || title,
+    playlistUrl,
+    'video/mp4',
+    undefined,
+    'video'
+  ).replace(/\.[^.]+$/, '');
+  const displayFileName = `${cleanFileStem}.mp4`;
+  const hlsStartMs = Date.now();
   onProgress(0.14, 'HLS akışı indiriliyor…', {
     isDownload: true,
     phase: 'downloading',
     activeEngine: 'builtin',
     concurrency,
     platform: 'android',
+    filename: displayFileName,
   });
 
   let listener: PluginListenerHandle | null = null;
@@ -846,24 +913,47 @@ async function downloadNativeHlsStream(
     listener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
       if (ev.processId !== procId || signal?.aborted) return;
       const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
-      const ratio = Math.min(0.99, 0.08 + (pct / 100) * 0.91);
+      const ratio = pct > 0 ? Math.min(0.99, 0.08 + (pct / 100) * 0.91) : -1;
       const parsedMeta = parseLineTelemetry(ev.line);
       const phase = parsedMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
+      const liveBytes =
+        typeof ev.bytes === 'number' && ev.bytes > 0 ? ev.bytes : parsedMeta.bytesLoaded;
+      const elapsedSec = Math.max(0.5, (Date.now() - hlsStartMs) / 1000);
+      const liveSpeedBps =
+        typeof ev.speedBps === 'number' && ev.speedBps > 0
+          ? ev.speedBps
+          : parsedMeta.speedBps && parsedMeta.speedBps > 0
+            ? parsedMeta.speedBps
+            : phase !== 'rate_limited' && liveBytes && liveBytes > 0
+              ? liveBytes / elapsedSec
+              : undefined;
       onProgress(ratio, ev.line || `HLS %${Math.round(pct)}`, {
         isDownload: true,
         activeEngine: 'builtin',
         concurrency,
         platform: 'android',
+        filename: displayFileName,
         phase,
-        indeterminate: false,
+        indeterminate: pct <= 0 && !parsedMeta.segmentsTotal && !liveBytes,
+        ...(phase !== 'rate_limited'
+          ? {
+              httpStatus: undefined,
+              retryAfterSec: undefined,
+              rateLimitUntilMs: undefined,
+              attempt: undefined,
+              maxAttempts: undefined,
+            }
+          : {}),
         ...parsedMeta,
+        ...(liveBytes !== undefined ? {bytesLoaded: liveBytes} : {}),
+        ...(liveSpeedBps !== undefined ? {speedBps: liveSpeedBps} : {}),
       });
     });
 
     const res = await MorphEnginesNative.downloadHlsToMp4({
       url: playlistUrl,
       audioUrl: extraOptions?.audioUrl?.trim() || undefined,
-      title,
+      title: cleanFileStem,
       referer: extraOptions?.referer?.trim() || undefined,
       origin: extraOptions?.origin?.trim() || undefined,
       cookie: extraOptions?.cookie?.trim() || undefined,
@@ -1017,7 +1107,13 @@ async function finalizeNativeDiskDownload(
         : mode === 'file'
           ? 'application/octet-stream'
           : 'video/mp4';
-  const initialName = guessFilename(targetUrl, initialGuessMime, resolved?.suggestedName);
+  const initialName = resolvePreferredFileName(
+    extraOptions?.preferredFilename || title,
+    targetUrl,
+    initialGuessMime,
+    resolved?.suggestedName,
+    mode
+  );
   onProgress(0.24, initialName, {
     isDownload: true,
     phase: 'downloading',
@@ -1076,8 +1172,9 @@ async function finalizeNativeDiskDownload(
         if (ev.processId !== procId || signal?.aborted) return;
         if (ev.state === 'rate_limited') {
           const sec = Math.max(1, Number(ev.retryAfterSec) || 1);
+          const ratio = ev.total > 0 ? Math.min(0.96, 0.24 + (ev.bytes / ev.total) * 0.72) : -1;
           onProgress(
-            -1,
+            ratio,
             lang === 'tr'
               ? `HTTP 429 hız sınırı · ${sec} sn bekleniyor`
               : `HTTP 429 rate limit · waiting ${sec}s`,
@@ -1092,7 +1189,8 @@ async function finalizeNativeDiskDownload(
               retryAfterSec: sec,
               rateLimitUntilMs: Date.now() + sec * 1000,
               attempt: ev.attempt,
-              maxAttempts: 3,
+              maxAttempts: 4,
+              indeterminate: ev.total <= 0 && !(ev.bytes > 0),
             }
           );
           return;
@@ -1108,6 +1206,9 @@ async function finalizeNativeDiskDownload(
             bytesTotal: ev.total,
             speedBps: ev.speedBps > 0 ? ev.speedBps : undefined,
             concurrency: conns,
+            httpStatus: undefined,
+            retryAfterSec: undefined,
+            rateLimitUntilMs: undefined,
             indeterminate: false,
           });
         } else if (ev.bytes > 0) {
@@ -1119,6 +1220,9 @@ async function finalizeNativeDiskDownload(
             bytesTotal: 0,
             speedBps: ev.speedBps > 0 ? ev.speedBps : undefined,
             concurrency: conns,
+            httpStatus: undefined,
+            retryAfterSec: undefined,
+            rateLimitUntilMs: undefined,
             indeterminate: true,
           });
         }
@@ -1215,7 +1319,13 @@ async function finalizeNativeDiskDownload(
               signal
             );
           }
-          const nestedName = guessFilename(nested.url, initialGuessMime, resolved?.suggestedName);
+          const nestedName = resolvePreferredFileName(
+            extraOptions?.preferredFilename || title,
+            nested.url,
+            initialGuessMime,
+            resolved?.suggestedName,
+            mode
+          );
           return await runNativeDiskJob(nested.url, nestedName, nested.referer || effectiveReferer, effectiveUa);
         }
       } catch (nestedErr) {
@@ -1273,7 +1383,13 @@ async function finalizeNativeDiskDownload(
           : 'Bu bağlantıdan doğrudan medya akışı çıkarılamadı. Akış Avcısı (Tarayıcıda Aç & Yakala) veya farklı bir motor deneyebilirsin.'
       );
     }
-    finalName = guessFilename(extractedUrl, initialGuessMime, resolved?.suggestedName);
+    finalName = resolvePreferredFileName(
+      extraOptions?.preferredFilename || title,
+      extractedUrl,
+      initialGuessMime,
+      resolved?.suggestedName,
+      mode
+    );
     onProgress(0.35, finalName);
     diskFile = await streamNativeUrlToDisk(
       extractedUrl,
@@ -1914,7 +2030,13 @@ async function runSingleEngineAttempt(
       onProgress,
     });
     if (rangeRes) {
-      const rawFilename = guessFilename(normalized, rangeRes.contentType, rangeRes.filename);
+      const rawFilename = resolvePreferredFileName(
+        extraOptions?.preferredFilename || title,
+        normalized,
+        rangeRes.contentType,
+        rangeRes.filename,
+        mode
+      );
       const rawExt = rawFilename.includes('.') ? rawFilename.split('.').pop()! : '';
       const rawMime = rangeRes.contentType || mimeFromExt(rawExt);
       await validateDownloadedMediaBlob(rangeRes.blob, rawMime, mode, normalized, lang);
@@ -2008,7 +2130,13 @@ async function runSingleEngineAttempt(
     checkNetworkPolicyAgainstStatus(net, prefs, totalHeader, lang);
   }
 
-  const rawFilename = guessFilename(normalized, contentType, res.headers.get('x-morph-filename'));
+  const rawFilename = resolvePreferredFileName(
+    extraOptions?.preferredFilename || title,
+    normalized,
+    contentType,
+    res.headers.get('x-morph-filename'),
+    mode
+  );
   const blob = await readResponseWithProgress(res, totalHeader, rawFilename, onProgress, signal);
 
   const rawExt = rawFilename.includes('.') ? rawFilename.split('.').pop()! : '';
@@ -2449,9 +2577,16 @@ async function downloadAndMuxHlsStream(
     const out = outputs[0];
     if (!out) throw new Error('FFmpeg HLS audio conversion produced no output');
     const mime = out.blob.type || 'audio/mpeg';
+    const webHlsAudioName = resolvePreferredFileName(
+      extraOptions?.preferredFilename || title,
+      playlistUrl,
+      mime,
+      out.name,
+      'audio'
+    );
     return {
       id: createId(),
-      name: out.name || `morph-hls-${Date.now()}.mp3`,
+      name: webHlsAudioName,
       mime,
       size: out.blob.size,
       createdAt: Date.now(),
@@ -2531,9 +2666,16 @@ async function downloadAndMuxHlsStream(
         (r, s) => onProgress(0.78 + r * 0.2, s),
         signal
       );
+      const webHlsMuxedName = resolvePreferredFileName(
+        extraOptions?.preferredFilename || title,
+        playlistUrl,
+        muxedBlob.type || mimeFromExt(targetFmt),
+        undefined,
+        mode
+      );
       return {
         id: createId(),
-        name: `morph-hls-${Date.now()}.${targetFmt}`,
+        name: webHlsMuxedName,
         mime: muxedBlob.type || mimeFromExt(targetFmt),
         size: muxedBlob.size,
         createdAt: Date.now(),
@@ -2564,9 +2706,16 @@ async function downloadAndMuxHlsStream(
   if (!out) throw new Error('FFmpeg HLS mux produced no output');
 
   const mime = out.blob.type || mimeFromExt(targetFmt);
+  const webHlsOutName = resolvePreferredFileName(
+    extraOptions?.preferredFilename || title,
+    playlistUrl,
+    mime,
+    undefined,
+    mode
+  );
   return {
     id: createId(),
-    name: out.name || `morph-hls-${Date.now()}.${targetFmt}`,
+    name: webHlsOutName,
     mime,
     size: out.blob.size,
     createdAt: Date.now(),
@@ -2712,11 +2861,13 @@ export async function downloadBuiltInLink(
     const rawPathPart = normalized.split('?')[0].split('#')[0];
     const urlTail = decodeURIComponent(rawPathPart.split('/').pop() || '');
     const guessedExt = (urlTail.match(/\.([a-z0-9]{2,5})$/i)?.[1] || '').toLowerCase();
-    const rawBase = (urlTail.replace(/\.[^.]+$/, '') || title || 'morph-file')
-      .replace(/[\\/:*?"<>|]+/g, '_')
-      .trim()
-      .slice(0, 80) || 'morph-file';
-    const safeFileName = rawBase + (guessedExt ? `.${guessedExt}` : '');
+    const safeFileName = resolvePreferredFileName(
+      extraOptions?.preferredFilename || title,
+      normalized,
+      guessedExt ? mimeFromExt(guessedExt) : 'application/octet-stream',
+      urlTail || undefined,
+      mode
+    );
     if (isNativeApp()) {
       diag.step('builtin', `Doğrudan dosya URL algılandı (${guessedExt ? guessedExt.toUpperCase() : 'FILE'}), yerel HTTP disk motoruna yönlendiriliyor`);
       onProgress(0.14, lang === 'tr' ? 'Dosya doğrudan indiriliyor…' : 'Downloading file directly…', {
@@ -2790,8 +2941,12 @@ export async function downloadBuiltInLink(
         if (directBlob.size > 512 && !directCt.toLowerCase().includes('text/html')) {
           await validateDownloadedMediaBlob(directBlob, directCt, mode || 'video', normalized, lang);
           const resolvedMime = directBlob.type || directCt.split(';')[0] || 'video/mp4';
-          const urlName = decodeURIComponent(
-            normalized.split('?')[0].split('#')[0].split('/').pop() || 'morph-media.mp4'
+          const urlName = resolvePreferredFileName(
+            extraOptions?.preferredFilename || title,
+            normalized,
+            resolvedMime,
+            undefined,
+            mode
           );
           diag.step('builtin', `Doğrudan tarayıcı indirmesi tamamlandı (${formatBytes(directBlob.size)})`);
           diag.finish('success', {outputBytes: directBlob.size});
@@ -3006,6 +3161,7 @@ export async function downloadBuiltInLink(
               attempt: 1,
               maxAttempts: 2,
               concurrency: 1,
+              indeterminate: false,
             }
           );
         });
