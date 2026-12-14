@@ -1,5 +1,13 @@
 # Sürüm Geçmişi
 
+## [1.3.97] — Beta
+- **Faz 5 — 4K `yt-dlp` Seçici, NewPipe WebM FFmpeg Yedeği, `strictAudio`, Native Video/Ses Birleştirme, CI İmza & Wi-Fi APK Koruması (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `ffmpegOps.ts`, `build-apk.yml`, `App.tsx`):**
+  - **`yt-dlp` 4K Format Seçici:** `h > 1080` veya azami kalite (`h == 0`) isteklerinde `1080p MP4/AVC` dalının `2160p/1440p WebM/VP9` dalını ezmesi düzeltildi (`[height>1080]` önceliklendirildi).
+  - **NewPipe 4K WebM FFmpeg Yedeği:** Ortak `muxMediaVideoAndAudioWithFfmpegFallback` yardımcısı ile NewPipe `MediaMuxer` hatasında native FFmpeg (`-c copy` → `-c:v copy -c:a libopus`/`aac`) yedeği devreye girer.
+  - **Genel `downloadMuxedStreamsToMp4` Sessiz Video Koruması:** `strictMux` açıkken ses izi yoksa sessiz video döndürmek yerine hata fırlatır; `linkDownloader.ts` `pairedAudioUrl` yolunda da `strictAudio` aktif edildi.
+  - **Native FFmpeg `video_join` / `audio_join` & Lazy WASM:** Android'de video ve ses birleştirme artık çok çekirdekli native FFmpeg ile çalışır; WASM yalnızca gerçekten gerektiğinde yüklenir.
+  - **CI İmza Fail-Fast & Manuel APK Wi-Fi Koruması:** `main` / `v*` yayın derlemelerinde keystore secret eksikse geçici anahtar üretmek yerine derleme durdurulur; "Sadece Wi-Fi'da İndir" açıkken önbelleksiz APK indirmesi hücresel veride uyarıyla engellenir.
+
 ## [1.3.95] — Beta
 - **Faz 1 — YouTube 4K Muxing, A/V Senkron & Dönüştürücü Bellek Düzeltmeleri (`MorphEnginesPlugin.java`, `mediaUrlResolver.ts`, `archiveOps.ts`, `imaging.ts`, `ffmpegOps.ts`):**
   - Android `MediaMuxer` MP4 için uyumsuz `vp9`/`vp09`/`vp8` kodek koruması eklendi; 4K WebM ve Android 8+ (API 26+) MP4 birleştirmede gereksiz sentetik DTS + ses kaydırması kaldırılarak A/V kayması ve kare takılması giderildi.
