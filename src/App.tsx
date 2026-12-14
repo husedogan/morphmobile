@@ -1195,7 +1195,7 @@ export default function App() {
       setJobPaused(false);
       setWebLinkFailedNotice(null);
       setJob((cur) => (cur.status === 'running' ? {status: 'idle'} : cur));
-      if (!prefs.expJobFloatingDefault) {
+      if (!prefs.expJobFloatingDefault && toolModeRef.current) {
         setAltBarDoneResult(result);
       }
       setDownloadReadyNotice({
@@ -4262,7 +4262,6 @@ export default function App() {
           !toolMode &&
           !hideNavForModalJob &&
           !hasBlockingOverlay &&
-          !(prefs.expJobFloatingDefault === false && (job.status === 'running' || Boolean(altBarDoneResult))) &&
           (prefs.expBottomNavSettings
             ? tab === 'studio' || tab === 'library' || tab === 'settings'
             : tab === 'studio' || tab === 'library');
@@ -4270,7 +4269,7 @@ export default function App() {
         const globalAltBarVisible =
           !prefs.expJobFloatingDefault &&
           !jobOverlayExpanded &&
-          (!toolMode || toolMode === 'web') &&
+          toolMode === 'web' &&
           (job.status === 'running' || Boolean(altBarDoneResult));
 
         return (
@@ -4659,7 +4658,7 @@ export default function App() {
       <JobOverlay
         job={job}
         lang={lang}
-        floatingDefault={prefs.expJobFloatingDefault === true || activeVideoStudioJob}
+        floatingDefault={prefs.expJobFloatingDefault === true || activeVideoStudioJob || !toolMode}
         detailedMetrics={Boolean(prefs.expJobDetailedMetrics)}
         detailLevel={prefs.expJobDetailLevel}
         technicalUnlocked={Boolean(prefs.devJobTechnicalMode)}

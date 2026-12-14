@@ -1043,15 +1043,22 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     };
   }, []);
 
-  // Re-clamp when capsule width or bottom offset changes while collapsed
+  // Re-clamp when capsule width or bottom offset changes while collapsed, and
+  // re-anchor default (non-user-dragged) capsule cleanly above Home FAB/dock
+  // when returning to Home while a background job is already running.
   useEffect(() => {
     if ((!isRunning && !hasVisibleTerminal) || expanded || isDragging) return;
+    if (!hasStoredCapsulePos()) {
+      const next = getInitialCapsulePos(bottomRaised);
+      setCapsulePos((prev) => (prev.x === next.x && prev.y === next.y ? prev : next));
+      return;
+    }
     setCapsulePos((prev) => {
       const clamped = clampCapsulePos(prev.x, prev.y, capsuleRef.current);
       if (clamped.x === prev.x && clamped.y === prev.y) return prev;
       return clamped;
     });
-  }, [isRunning, hasVisibleTerminal, expanded, isDragging, jobStep, bottomRaised]);
+  }, [isRunning, hasVisibleTerminal, expanded, isDragging, jobStep, bottomRaised, floatingDefault]);
 
   const activeStageKind: JobStageKind = isRunning
     ? detectStageKind(jobStep, jobTitle, jobProgress, jobMeta)

@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.3.91] — Beta
+- **Ana Ekranda Otomatik Yüzen Kapsül & Alt Bar Çakışma Düzeltmesi (`App.tsx`, `JobOverlay.tsx`, `SettingsScreen.tsx`):**
+  - Araç ekranından veya Bağlantı İndirici'den Ana Ekran, Kitaplık ya da Ayarlar'a dönüldüğünde aktif indirme/işlem otomatik olarak taşınabilir **yüzen kapsül** görünümüne geçer; alt tam genişlikli ilerleme çubuğu artık Ana Ekran alt alanını ve hızlı çark butonunu kapatmaz.
+  - Araç ekranından Ana Ekran'a geçiş sırasında kapsül varsayılan konumu hızlı çark ve alt gezinme çubuğunun üstüne otomatik hizalanır; kullanıcının sürükleyerek seçtiği konum korunur.
+  - Ayarlar → `İlerleme yerleşimi` açıklaması, araç içi alt bar ve ana ekran kapsül davranışını açıkça belirtecek şekilde güncellendi.
+
 ## [1.3.89] — Beta
 - **Yönetici Paneli, Ayarlar & Tüm Uygulama Mobil Çakışma / Taşma Düzeltmeleri (`AdminPanel.tsx`, `SettingsScreen.tsx`, `SettingsProTab.tsx`, `MainWheelCustomizeModal.tsx`, `LinkDownloaderPro.tsx`, `PdfAndArchiveProModal.tsx`, `ImageProStudioModal.tsx`, `QrStudioModal.tsx`, `PdfVisualTools.tsx`, `StudioScreen.tsx`, `JobOverlay.tsx`, `ToolFlow.tsx`):**
   - `Mono` yazı tipi ve `Büyük` metin ölçeği açıkken dar mobil ekranlarda (`360px`) oluşan yatay taşma ve üst üste binmeleri önlemek için başlık-aksiyon satırlarına `flex-wrap` ve `min-w-0` koruması eklendi.

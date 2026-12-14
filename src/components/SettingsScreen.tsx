@@ -3581,8 +3581,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </p>
                 <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
                   {lang === 'tr'
-                    ? 'Alt bar (varsayılan) veya yüzen kapsül seçin'
-                    : 'Choose bottom slot bar (default) or floating capsule'}
+                    ? 'Araçlarda alt bar (ana ekranda kapsül) veya her yerde kapsül'
+                    : 'Bottom bar in tools (capsule on Home) or capsule everywhere'}
                 </p>
               </div>
               <div
