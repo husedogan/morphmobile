@@ -63,6 +63,8 @@ interface JobOverlayProps {
   onTogglePause?: () => void;
   canSwitchToCapsule?: boolean;
   onSwitchToCapsule?: () => void;
+  canSwitchToBottomBar?: boolean;
+  onSwitchToBottomBar?: () => void;
   onOpenDownloadResult?: () => void;
   onNavigateToErrorDetails?: () => void;
   onDismissTerminal?: () => void;
@@ -936,6 +938,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   onTogglePause,
   canSwitchToCapsule = false,
   onSwitchToCapsule,
+  canSwitchToBottomBar = false,
+  onSwitchToBottomBar,
   onOpenDownloadResult,
   onNavigateToErrorDetails,
   onDismissTerminal,
@@ -2545,7 +2549,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               {paused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
             </FooterIconButton>
           )}
-          {canSwitchToCapsule && onSwitchToCapsule && (
+          {canSwitchToCapsule && onSwitchToCapsule ? (
             <FooterIconButton
               label={lang === 'tr' ? 'Kapsüle çevir' : 'Switch to capsule'}
               longPressLabel={lang === 'tr' ? 'Yüzen kapsüle çevir' : 'Switch to floating capsule'}
@@ -2558,33 +2562,50 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             >
               <CapsuleMorphIcon className="h-[22px] w-[22px]" />
             </FooterIconButton>
-          )}
-          <FooterIconButton
-            label={
-              canSwitchToCapsule
-                ? lang === 'tr'
-                  ? 'Alt bara küçült'
-                  : 'Minimize to bar'
-                : lang === 'tr'
-                  ? 'Kapsüle küçült'
-                  : 'Minimize to capsule'
-            }
-            onClick={(e) => {
-              e.stopPropagation();
-              setExpanded(false);
-            }}
-            className={
-              canSwitchToCapsule
-                ? 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
-                : 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent)]/22'
-            }
-          >
-            {canSwitchToCapsule ? (
-              <ChevronDown className="h-5 w-5" />
-            ) : (
+          ) : (
+            <FooterIconButton
+              label={lang === 'tr' ? 'Kapsüle küçült' : 'Minimize to capsule'}
+              onClick={(e) => {
+                e.stopPropagation();
+                setExpanded(false);
+              }}
+              className="border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent)]/22"
+            >
               <CapsuleMorphIcon className="h-[22px] w-[22px]" />
-            )}
-          </FooterIconButton>
+            </FooterIconButton>
+          )}
+          {(canSwitchToCapsule || (canSwitchToBottomBar && onSwitchToBottomBar)) && (
+            <FooterIconButton
+              label={
+                canSwitchToCapsule
+                  ? lang === 'tr'
+                    ? 'Alt bara küçült'
+                    : 'Minimize to bar'
+                  : lang === 'tr'
+                    ? 'Alt bara geç'
+                    : 'Switch to bottom bar'
+              }
+              longPressLabel={
+                canSwitchToCapsule
+                  ? lang === 'tr'
+                    ? 'Alt bara küçült'
+                    : 'Minimize to bar'
+                  : lang === 'tr'
+                    ? 'Aşağı alanda ilerlemeyi göster'
+                    : 'Show progress in bottom bar'
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!canSwitchToCapsule && onSwitchToBottomBar) {
+                  onSwitchToBottomBar();
+                }
+                setExpanded(false);
+              }}
+              className="border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]"
+            >
+              <ChevronDown className="h-5 w-5" />
+            </FooterIconButton>
+          )}
         </div>
       </div>
     </div>
