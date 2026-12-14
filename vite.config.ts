@@ -12,7 +12,7 @@ const pkg = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, 'packag
 export default defineConfig(() => {
   return {
     define: {
-      __MORPH_VERSION__: JSON.stringify(pkg.version || '1.3.97'),
+      __MORPH_VERSION__: JSON.stringify(pkg.version || '1.3.99'),
     },
     plugins: [
       react(),

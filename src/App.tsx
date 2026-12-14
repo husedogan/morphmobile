@@ -4503,7 +4503,7 @@ export default function App() {
                         className="flex min-h-[50px] min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 px-5 text-sm font-bold text-emerald-700 shadow-lg transition-transform active:scale-[0.98] dark:text-emerald-300"
                       >
                         <Check className="h-4 w-4 shrink-0" />
-                        <span className="truncate">{lang === 'tr' ? 'Tamamlandı · İndir' : 'Completed · Download'}</span>
+                        <span className="truncate">{lang === 'tr' ? 'Tamamlandı · Aç' : 'Completed · Open'}</span>
                       </button>
                       <button
                         type="button"

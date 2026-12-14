@@ -1538,18 +1538,38 @@ async function runSingleEngineAttempt(
     signal?.addEventListener('abort', onAbort, {once: true});
 
     try {
+      let maxYtRatio = 0.2;
+      let ytDownloadStarted = false;
       listener = await MorphEnginesNative.addListener('ytdlpProgress', (ev) => {
         if (ev.processId !== procId || signal?.aborted) return;
-        const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
-        const ratio = Math.min(0.96, 0.2 + (pct / 100) * 0.76);
-        const etaLabel = ev.etaSec > 0 ? ` · ~${ev.etaSec} sn` : '';
+        const rawProgress = Number(ev.progress);
+        const hasValidPct = Number.isFinite(rawProgress) && rawProgress >= 0;
+        if (hasValidPct && rawProgress > 0) {
+          ytDownloadStarted = true;
+        }
+        const pct = hasValidPct ? Math.max(0, Math.min(100, rawProgress)) : 0;
+        const computedRatio = hasValidPct
+          ? Math.min(0.96, 0.2 + (pct / 100) * 0.76)
+          : maxYtRatio;
+        const ratio = ytDownloadStarted
+          ? Math.max(maxYtRatio, computedRatio)
+          : computedRatio;
+        maxYtRatio = Math.max(maxYtRatio, ratio);
+
         const lineMeta = parseLineTelemetry(ev.line);
-        onProgress(ratio, `yt-dlp %${Math.round(pct)}${etaLabel}`, {
-          phase: lineMeta.phase || inferPhaseFromLine(ev.line, 'downloading'),
+        let nextPhase = lineMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
+        // Never bounce backwards from 'downloading' to 'resolving' ("Hazırlanıyor") on stray yt-dlp status lines
+        if (ytDownloadStarted && nextPhase === 'resolving') {
+          nextPhase = 'downloading';
+        }
+        const displayPct = Math.round(((ratio - 0.2) / 0.76) * 100);
+        const etaLabel = ev.etaSec > 0 ? ` · ~${ev.etaSec} sn` : '';
+        onProgress(ratio, `yt-dlp %${Math.max(0, Math.min(100, displayPct))}${etaLabel}`, {
+          ...lineMeta,
+          phase: nextPhase,
           concurrency: effectiveFragments,
           platform: 'android',
           indeterminate: false,
-          ...lineMeta,
         });
       });
 
@@ -3268,8 +3288,8 @@ export async function downloadBuiltInLink(
     if (isNativeApp()) {
       const candidates: DownloadEngineId[] = isIgTarget
         ? ['ytdlp_native', 'builtin']
-        : hasTrimRange && isYtTarget
-          ? ['newpipe', 'ytdlp_native', 'builtin']
+        : isYtTarget
+          ? ['ytdlp_native', 'newpipe', 'builtin']
           : ['newpipe', 'builtin', 'ytdlp_native'];
       for (const candidate of candidates) {
         if (!chain.includes(candidate)) chain.push(candidate);

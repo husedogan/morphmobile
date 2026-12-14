@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.3.99] — Beta
+- **YouTube 403 Hızlı `yt-dlp` Yedeği, Monotonik İlerleme & `"Tamamlandı · Aç"` Düzeltmesi (`linkDownloader.ts`, `App.tsx`):**
+  - `yt-dlp` indirme akışında yüzde içermeyen ara satırların ilerlemeyi geriye çekmesi ve aşamayı `Aktarılıyor` → `Hazırlanıyor` olarak zıplatması engellendi (`maxYtRatio` + `ytDownloadStarted` faz koruması).
+  - İndirme tamamlandığında alttaki buton etiketi `"Tamamlandı · İndir"` yerine `"Tamamlandı · Aç"` olarak düzeltildi.
+  - YouTube otomatik yedek motor zincirinde `ytdlp_native` önceliklendirilerek NewPipe/Morph HTTP 403 durumunda anında çalışan `yt-dlp` motoruna geçiş sağlandı.
+
 ## [1.3.97] — Beta
 - **Faz 5 — 4K `yt-dlp` Seçici, NewPipe WebM FFmpeg Yedeği, `strictAudio`, Native Video/Ses Birleştirme, CI İmza & Wi-Fi APK Koruması (`MorphEnginesPlugin.java`, `linkDownloader.ts`, `ffmpegOps.ts`, `build-apk.yml`, `App.tsx`):**
   - **`yt-dlp` 4K Format Seçici:** `h > 1080` veya azami kalite (`h == 0`) isteklerinde `1080p MP4/AVC` dalının `2160p/1440p WebM/VP9` dalını ezmesi düzeltildi (`[height>1080]` önceliklendirildi).
