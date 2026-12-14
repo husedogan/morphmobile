@@ -61,10 +61,31 @@ interface JobOverlayProps {
   onExpandedChange?: (expanded: boolean) => void;
   onCancel: () => void;
   onTogglePause?: () => void;
+  canSwitchToCapsule?: boolean;
+  onSwitchToCapsule?: () => void;
   onOpenDownloadResult?: () => void;
   onNavigateToErrorDetails?: () => void;
   onDismissTerminal?: () => void;
 }
+
+export const CapsuleMorphIcon: React.FC<{className?: string}> = ({className}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.9"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <rect x="2.5" y="11" width="15" height="9" rx="4.5" />
+    <circle cx="7" cy="15.5" r="1.9" fill="currentColor" stroke="none" />
+    <path d="M10.8 15.5h3.6" />
+    <path d="M14.2 9.8 20.5 3.5" />
+    <path d="M16 3.5h4.5V8" />
+  </svg>
+);
 
 const FooterIconButton: React.FC<{
   label: string;
@@ -785,6 +806,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   onExpandedChange,
   onCancel,
   onTogglePause,
+  canSwitchToCapsule = false,
+  onSwitchToCapsule,
   onOpenDownloadResult,
   onNavigateToErrorDetails,
   onDismissTerminal,
@@ -1571,8 +1594,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         }}
         className={`fixed z-[75] flex min-h-[56px] w-[248px] max-w-[calc(100vw-20px)] cursor-pointer touch-none select-none items-center gap-2 overflow-hidden rounded-full border bg-[var(--surface)]/95 px-2.5 py-1.5 backdrop-blur-2xl transition-transform duration-150 ${
           isDragging
-            ? `scale-[1.03] ${activeStageVisual.borderClass} shadow-[0_16px_34px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.14)]`
-            : `${activeStageVisual.borderClass} shadow-[0_12px_28px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.08)] active:scale-[0.98]`
+            ? `scale-[1.03] ${activeStageVisual.borderClass} shadow-[0_14px_30px_rgba(15,23,42,0.24),inset_0_1px_0_rgba(255,255,255,0.5)] dark:shadow-[0_16px_34px_rgba(0,0,0,0.56),inset_0_1px_0_rgba(255,255,255,0.14)]`
+            : `${activeStageVisual.borderClass} shadow-[0_10px_24px_rgba(15,23,42,0.16),inset_0_1px_0_rgba(255,255,255,0.42)] dark:shadow-[0_12px_28px_rgba(0,0,0,0.46),inset_0_1px_0_rgba(255,255,255,0.08)] active:scale-[0.98]`
         }`}
       >
         <span
@@ -1673,7 +1696,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               }}
               aria-label={lang === 'tr' ? 'İptal' : 'Cancel'}
               title={lang === 'tr' ? 'İptal' : 'Cancel'}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-rose-500/45 bg-rose-500/15 text-rose-600 transition-colors hover:bg-rose-500/25 active:scale-90 dark:text-rose-400"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--danger)]/45 bg-[var(--danger)]/14 text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/22 active:scale-90"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -1954,23 +1977,25 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             effectiveDetailLevel !== 'standard' && !isRateLimitedState && !isOfflineWaitState && Boolean(cleanStepText);
           const hasBelowRow = Boolean(hasBelowStandard || hasBelowDetailed || accelMultiplier);
 
+          const pctLabel = isIndeterminate ? measuringText : `%${pct}`;
+
           return (
             <div className="mt-3">
               {jobMeta?.sourceDomain && (
-                <div className="mb-1.5 flex items-center justify-end">
+                <div className="mb-1.5 flex items-center justify-end px-3">
                   <span className="break-all text-right text-[10.5px] font-medium text-[var(--muted)] sm:break-normal">
                     {jobMeta.sourceDomain}
                   </span>
                 </div>
               )}
 
-              {/* Primary Progress Bar with Right-Aligned Inside Percentage */}
+              {/* Primary Progress Bar (taller 28px pill) with Day/Night contrast-safe clipped Inside-Right % */}
               <div
                 role="progressbar"
                 aria-valuenow={isIndeterminate ? undefined : pct}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                className="relative flex h-[22px] w-full items-center overflow-hidden rounded-full border border-[var(--line)]/70 bg-[var(--inset)]"
+                className="relative flex h-[28px] w-full items-center overflow-hidden rounded-full border border-[var(--line)]/75 bg-[var(--inset)]"
               >
                 {isIndeterminate ? (
                   <div className={`morph-indeterminate-bar absolute inset-y-0 left-0 rounded-full ${activeStageVisual.barClass}`} />
@@ -1982,37 +2007,42 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                     <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
                   </div>
                 )}
-                <span
-                  className={`font-mono-num relative z-10 ml-auto pr-2.5 pl-1.5 text-[11px] font-extrabold leading-none tracking-tight transition-colors ${
-                    !isIndeterminate && pct >= 80
-                      ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.68)]'
-                      : 'text-[var(--ink)]'
-                  }`}
-                >
-                  {isIndeterminate ? measuringText : `%${pct}`}
+                {/* Base track readout (high-contrast --ink on --inset) */}
+                <span className="font-mono-num relative z-10 ml-auto pr-3 pl-2 text-[11.5px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
+                  {pctLabel}
                 </span>
+                {/* Fill-clipped readout (theme-guaranteed --accent-ink wherever fill covers digits) */}
+                {!isIndeterminate && pct > 0 && (
+                  <span
+                    aria-hidden="true"
+                    style={{clipPath: `inset(0 ${Math.max(0, 100 - pct)}% 0 0)`}}
+                    className="font-mono-num pointer-events-none absolute inset-0 z-20 flex items-center justify-end pr-3 pl-2 text-[11.5px] font-extrabold leading-none tracking-tight text-[var(--accent-ink)]"
+                  >
+                    {pctLabel}
+                  </span>
+                )}
               </div>
 
-              {/* Clean Below-Bar Status / Transfer Summary (Left) + Warm Amber Accelerator Multiplier (Right) */}
+              {/* Inner-Aligned Below-Bar Status (Left) + Day/Night WCAG-Safe Amber Accelerator Multiplier (Right) */}
               {hasBelowRow && (
-                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                <div className="mt-1.5 flex items-center justify-between gap-2 px-3">
                   {hasBelowStandard ? (
-                    <p className="font-mono-num min-w-0 break-normal text-left text-[11px] font-medium text-[var(--muted)]">
+                    <p className="font-mono-num min-w-0 flex-1 break-normal text-left text-[11px] font-medium leading-snug text-[var(--muted)]">
                       {segDoneReal !== null && segDoneReal !== undefined && segTotalReal
                         ? `HLS ${segDoneReal}/${segTotalReal}${bytesSummaryReal ? ` (${bytesSummaryReal})` : ''}`
                         : bytesSummaryReal}
                     </p>
                   ) : hasBelowDetailed ? (
-                    <p className="min-w-0 break-normal text-left text-[11.5px] font-medium leading-snug text-[var(--muted)]">
+                    <p className="min-w-0 flex-1 break-normal text-left text-[11.5px] font-medium leading-snug text-[var(--muted)]">
                       {cleanStepText}
                     </p>
                   ) : (
-                    <span aria-hidden="true" />
+                    <span className="flex-1" aria-hidden="true" />
                   )}
 
                   {accelMultiplier && (
                     <span
-                      className="font-mono-num ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] font-extrabold tracking-tight text-amber-600 dark:text-amber-400"
+                      className="font-mono-num inline-flex shrink-0 items-center gap-1 text-[11.5px] font-extrabold leading-none tracking-tight text-amber-700 dark:text-amber-400"
                       title={lang === 'tr' ? `Hızlandırıcı: ${accelMultiplier}×` : `Accelerator: ${accelMultiplier}×`}
                     >
                       <Zap className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
@@ -2387,15 +2417,45 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               {paused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
             </FooterIconButton>
           )}
+          {canSwitchToCapsule && onSwitchToCapsule && (
+            <FooterIconButton
+              label={lang === 'tr' ? 'Kapsüle çevir' : 'Switch to capsule'}
+              longPressLabel={lang === 'tr' ? 'Yüzen kapsüle çevir' : 'Switch to floating capsule'}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSwitchToCapsule();
+                setExpanded(false);
+              }}
+              className="border-[var(--accent)]/55 bg-[var(--accent-soft)] text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent)]/22"
+            >
+              <CapsuleMorphIcon className="h-[22px] w-[22px]" />
+            </FooterIconButton>
+          )}
           <FooterIconButton
-            label={lang === 'tr' ? 'Küçült' : 'Minimize'}
+            label={
+              canSwitchToCapsule
+                ? lang === 'tr'
+                  ? 'Alt bara küçült'
+                  : 'Minimize to bar'
+                : lang === 'tr'
+                  ? 'Kapsüle küçült'
+                  : 'Minimize to capsule'
+            }
             onClick={(e) => {
               e.stopPropagation();
               setExpanded(false);
             }}
-            className="border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]"
+            className={
+              canSwitchToCapsule
+                ? 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
+                : 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent)]/22'
+            }
           >
-            <ChevronDown className="h-5 w-5" />
+            {canSwitchToCapsule ? (
+              <ChevronDown className="h-5 w-5" />
+            ) : (
+              <CapsuleMorphIcon className="h-[22px] w-[22px]" />
+            )}
           </FooterIconButton>
         </div>
       </div>

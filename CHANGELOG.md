@@ -1,9 +1,12 @@
 # Sürüm Geçmişi
 
 ## [1.3.91] — Beta
-- **Ana Ekranda Otomatik Yüzen Kapsül & Alt Bar Çakışma Düzeltmesi (`App.tsx`, `JobOverlay.tsx`, `SettingsScreen.tsx`):**
+- **Ana Ekranda Otomatik Yüzen Kapsül, Özel Kapsüle Çevir Tuşu & Alt Bar Çakışma Düzeltmesi (`App.tsx`, `JobOverlay.tsx`, `ToolFlow.tsx`, `SettingsScreen.tsx`):**
   - Araç ekranından veya Bağlantı İndirici'den Ana Ekran, Kitaplık ya da Ayarlar'a dönüldüğünde aktif indirme/işlem otomatik olarak taşınabilir **yüzen kapsül** görünümüne geçer; alt tam genişlikli ilerleme çubuğu artık Ana Ekran alt alanını ve hızlı çark butonunu kapatmaz.
   - Araç ekranından Ana Ekran'a geçiş sırasında kapsül varsayılan konumu hızlı çark ve alt gezinme çubuğunun üstüne otomatik hizalanır; kullanıcının sürükleyerek seçtiği konum korunur.
+  - Hem alt ilerleme çubuğuna (Bağlantı İndirici ve tüm araç alt barları) hem de genişletilmiş işlem penceresinin alt aksiyon çubuğuna özel Morph tasarımlı **Kapsüle Çevir** düğmesi eklendi (aktif işlem için anında yüzen kapsüle geçiş).
+  - Genişletilmiş pencerede yalnızca en üstteki ana ilerleme çubuğu daha dolgun yüksekliğe (`28px`) çıkarıldı; üst kaynak alan adı, iç yüzde göstergesi, alt durum satırı ve sarı hızlandırıcı oranı (`2×–8×`) barın iç kenar ekseninde (`px-3`) hizalandı.
+  - Gündüz (Açık) ve Gece (Koyu) tema kararlılığı denetlendi: ana bar içindeki yüzde göstergesi dolgu sınırında bile tüm temalarda (Platin ve açık vurgulu temalar dâhil) otomatik `--accent-ink` / `--ink` çift katmanlı kırpma kontrastına geçirildi; hızlandırıcı metni gündüz WCAG AA (`amber-700` / `amber-400`), kapsül gölgesi ve iptal tuşu gündüz/gece semantik belirteçleriyle uyumlu hâle getirildi.
   - Ayarlar → `İlerleme yerleşimi` açıklaması, araç içi alt bar ve ana ekran kapsül davranışını açıkça belirtecek şekilde güncellendi.
 
 ## [1.3.89] — Beta

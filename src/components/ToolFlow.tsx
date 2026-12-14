@@ -149,6 +149,7 @@ import {
 import {PdfCanvasViewer, PdfReaderModal} from './PdfCanvasViewer';
 import type {VideoEditorState, VideoEditorTab} from './VideoEditor';
 import type {LinkDownloadFailureState} from './LinkDownloaderPro';
+import {CapsuleMorphIcon} from './JobOverlay';
 
 export interface ToolFlowBottomJobBar {
   status: 'running' | 'done';
@@ -157,6 +158,7 @@ export interface ToolFlowBottomJobBar {
   indeterminate?: boolean;
   onExpand: () => void;
   onCancel: () => void;
+  onSwitchToCapsule?: () => void;
   onDownloadDone?: () => void;
 }
 
@@ -1765,6 +1767,17 @@ const ConfigShell: React.FC<{
                   )}
                 </div>
               </button>
+              {activeJobBar.onSwitchToCapsule && (
+                <button
+                  type="button"
+                  onClick={activeJobBar.onSwitchToCapsule}
+                  aria-label={lang === 'tr' ? 'Kapsüle çevir' : 'Switch to capsule'}
+                  title={lang === 'tr' ? 'Yüzen kapsüle çevir' : 'Switch to floating capsule'}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)] transition-all hover:border-[var(--accent)] hover:bg-[var(--accent)]/22 active:scale-95"
+                >
+                  <CapsuleMorphIcon className="h-[18px] w-[18px]" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={activeJobBar.onCancel}

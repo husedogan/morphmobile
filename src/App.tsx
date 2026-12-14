@@ -68,7 +68,7 @@ import {
 import type {AudioStudioTab} from './components/AudioProStudio';
 import {ExperimentalFxLayer} from './components/ExperimentalFxLayer';
 import type {ImageProTab} from './components/ImageProStudioModal';
-import {JobOverlay} from './components/JobOverlay';
+import {CapsuleMorphIcon, JobOverlay} from './components/JobOverlay';
 import {OfflineBanner} from './components/PWAInstallButton';
 import type {PdfArchiveTab} from './components/PdfAndArchiveProModal';
 import {ErrorView, ResultView} from './components/ResultView';
@@ -398,11 +398,19 @@ export default function App() {
     nextStep?: string;
     meta?: JobTelemetryMeta;
   } | null>(null);
+  const [jobCapsuleOverride, setJobCapsuleOverride] = useState<boolean>(false);
   const [showWheelCloud, setShowWheelCloud] = useState<boolean>(false);
   const [showGearCloud, setShowGearCloud] = useState<boolean>(false);
   const [isLandscapeFixedWheel, setIsLandscapeFixedWheel] = useState<boolean>(() =>
     isLandscapeFixedWheelViewport()
   );
+
+  // Reset per-job capsule override once a job finishes, cancels, or fails
+  useEffect(() => {
+    if (job.status !== 'running' && jobCapsuleOverride) {
+      setJobCapsuleOverride(false);
+    }
+  }, [job.status, jobCapsuleOverride]);
 
   // Auto-expand JobOverlay once when a VideoEditor (video_studio) export starts so progress + Cancel
   // are always visible above the z-[70] fullscreen VideoEditor even with expJobFloatingDefault: false.
@@ -1195,7 +1203,7 @@ export default function App() {
       setJobPaused(false);
       setWebLinkFailedNotice(null);
       setJob((cur) => (cur.status === 'running' ? {status: 'idle'} : cur));
-      if (!prefs.expJobFloatingDefault && toolModeRef.current) {
+      if (!prefs.expJobFloatingDefault && !jobCapsuleOverride && toolModeRef.current) {
         setAltBarDoneResult(result);
       }
       setDownloadReadyNotice({
@@ -1206,7 +1214,7 @@ export default function App() {
         wasExpanded,
       });
     },
-    [jobOverlayExpanded, prefs.expJobFloatingDefault]
+    [jobCapsuleOverride, jobOverlayExpanded, prefs.expJobFloatingDefault]
   );
 
   const openDownloadNoticeResult = useCallback(() => {
@@ -3957,7 +3965,7 @@ export default function App() {
             subCloseSignal={toolCloseSignal}
             onSubOverlayChange={setToolSubOpen}
             bottomJobBar={
-              !prefs.expJobFloatingDefault
+              !prefs.expJobFloatingDefault && !jobCapsuleOverride
                 ? job.status === 'running'
                   ? ({
                       status: 'running',
@@ -3966,6 +3974,7 @@ export default function App() {
                       indeterminate: Boolean(job.meta?.indeterminate) && job.progress <= 0.16,
                       onExpand: () => setExpandJobSignal((n) => n + 1),
                       onCancel: handleCancelJob,
+                      onSwitchToCapsule: () => setJobCapsuleOverride(true),
                     } satisfies ToolFlowBottomJobBar)
                   : altBarDoneResult
                     ? ({
@@ -4268,6 +4277,7 @@ export default function App() {
 
         const globalAltBarVisible =
           !prefs.expJobFloatingDefault &&
+          !jobCapsuleOverride &&
           !jobOverlayExpanded &&
           toolMode === 'web' &&
           (job.status === 'running' || Boolean(altBarDoneResult));
@@ -4444,6 +4454,15 @@ export default function App() {
                             />
                           )}
                         </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setJobCapsuleOverride(true)}
+                        aria-label={lang === 'tr' ? 'Kapsüle çevir' : 'Switch to capsule'}
+                        title={lang === 'tr' ? 'Yüzen kapsüle çevir' : 'Switch to floating capsule'}
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)] transition-all hover:border-[var(--accent)] hover:bg-[var(--accent)]/22 active:scale-95"
+                      >
+                        <CapsuleMorphIcon className="h-[18px] w-[18px]" />
                       </button>
                       <button
                         type="button"
@@ -4658,7 +4677,13 @@ export default function App() {
       <JobOverlay
         job={job}
         lang={lang}
-        floatingDefault={prefs.expJobFloatingDefault === true || activeVideoStudioJob || !toolMode}
+        floatingDefault={
+          prefs.expJobFloatingDefault === true || activeVideoStudioJob || !toolMode || jobCapsuleOverride
+        }
+        canSwitchToCapsule={
+          !(prefs.expJobFloatingDefault === true || activeVideoStudioJob || !toolMode || jobCapsuleOverride)
+        }
+        onSwitchToCapsule={() => setJobCapsuleOverride(true)}
         detailedMetrics={Boolean(prefs.expJobDetailedMetrics)}
         detailLevel={prefs.expJobDetailLevel}
         technicalUnlocked={Boolean(prefs.devJobTechnicalMode)}
