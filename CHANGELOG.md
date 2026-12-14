@@ -5,6 +5,9 @@
   - `Mono` yazı tipi ve `Büyük` metin ölçeği açıkken dar mobil ekranlarda (`360px`) oluşan yatay taşma ve üst üste binmeleri önlemek için başlık-aksiyon satırlarına `flex-wrap` ve `min-w-0` koruması eklendi.
   - Yönetici Paneli'ndeki `Görsel Testler`, `Renk Görüşü`, `Ekran/Ölçek/DPR`, `Medya Motorları`, `SW/Cache`, `Yükle/JSON/İndir`, `Teknik Telemetri` ve `H ♥ S` satırları duyarlı 2 sütun veya esnek satırlara uyarlandı.
   - Ayarlar, Stüdyo, Ana Çark Özelleştirme, Bağlantı İndirici, Görsel/PDF/QR Stüdyo ve İşlem Akışı modallarındaki sıkışan 3–6 sütunlu buton şeritleri dar alanda 2 sütuna veya esnek sarma düzenine geçirildi.
+- **Bağımsız Yönetici Paneli Temaları & 3 Yeni Morph Teması (`AdminPanel.tsx`, `themes.ts`, `index.html`):**
+  - Yönetici Paneli içindeki `OLED Siyah` modu tamamen izole edilerek yalnızca Yönetici Paneli görünümünü etkileyecek şekilde ayrıştırıldı; Morph ana teması ve ayarları artık etkilenmez.
+  - Morph tema koleksiyonuna koyu saf siyah altyapılı **Oniks** ve **Platin** ile mat koyu bordo tabanlı **Bordo** temaları eklendi.
 
 ## [1.3.87] — Beta
 - **Stil & FX Zaman Çizelgesi Barı, Filigran Temizliği & Türkçe Filtre Düzeltmeleri (`VideoEditor.tsx`, `MultiTrackTimeline.tsx`, `PreviewMonitor.tsx`, `StyleFxMiniTimeline.tsx`, `ClipAnimationFxPanel.tsx`):**

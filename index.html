@@ -47,16 +47,18 @@
             obsidian: ['#19161B', '#121014', '#252028', '#1E1A21', '#FAF5F8', '#E2748F', '#B394C4', '#F2EFF2', '#E7E1E7', '#FCF9FC', '#ECE6EC', '#2D252D', '#B54560', '#77537A'],
             nebula: ['#191524', '#120F1B', '#251F35', '#1E192B', '#F9F5FF', '#DF84B5', '#9E8FEF', '#F2EEF7', '#E7E0F0', '#FCF9FE', '#ECE6F4', '#2B2138', '#AD4A7F', '#6B50A0'],
             astral: ['#121A2E', '#0C1221', '#1B2744', '#152038', '#F4F6FF', '#8596EE', '#63C5D6', '#EEF1FA', '#E1E7F5', '#FAFBFF', '#E8ECF7', '#1E2B45', '#4F5FC0', '#26798A'],
-            monochrome: ['#121316', '#0B0C0E', '#1C1E23', '#16181C', '#F5F6F8', '#E4E7EC', '#B8C0CC', '#F1F2F4', '#E5E7EB', '#FFFFFF', '#EAECEF', '#14171C', '#1F242D', '#374151']
+            monochrome: ['#121316', '#0B0C0E', '#1C1E23', '#16181C', '#F5F6F8', '#E4E7EC', '#B8C0CC', '#F1F2F4', '#E5E7EB', '#FFFFFF', '#EAECEF', '#14171C', '#1F242D', '#374151'],
+            onyx: ['#000000', '#050506', '#111012', '#09090B', '#F7F4EF', '#D6963E', '#B8722B', '#F3F1ED', '#E8E4DD', '#FCFBF8', '#ECE8E1', '#221E18', '#9C621F', '#7D4914'],
+            platinum: ['#000000', '#040507', '#0F1116', '#080A0D', '#F2F5FA', '#7CA3D1', '#577AA6', '#F1F3F7', '#E4E8EF', '#FAFBFD', '#E8ECF2', '#171E29', '#3B5C85', '#2B4669'],
+            bordeaux: ['#171115', '#100B0E', '#23191F', '#1C1419', '#FAF3F5', '#D4627B', '#A6415E', '#F4EEF0', '#EAE0E4', '#FCF9FA', '#EFE6E9', '#2D1D23', '#A63A55', '#822841']
           };
           var row = P[pid] || P.midnight;
           var o = isDark ? 0 : 7;
           var hx = function (v) { return typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v.trim()) ? v.trim().toUpperCase() : null; };
-          var oled = Boolean(prefs && prefs.devOledBlack) && isDark;
-          var paper = hx(prefs && prefs.devCustomPaper) || (oled ? '#000000' : row[o]);
-          var sidebar = hx(prefs && prefs.devCustomPaper) || (oled ? '#000000' : row[o + 1]);
-          var surface = hx(prefs && prefs.devCustomSurface) || (oled ? '#08080C' : row[o + 2]);
-          var inset = oled ? '#101016' : row[o + 3];
+          var paper = hx(prefs && prefs.devCustomPaper) || row[o];
+          var sidebar = hx(prefs && prefs.devCustomPaper) || row[o + 1];
+          var surface = hx(prefs && prefs.devCustomSurface) || row[o + 2];
+          var inset = row[o + 3];
           var ink = hx(prefs && prefs.devCustomInk) || row[o + 4];
           var accent = hx(prefs && prefs.devCustomAccent) || row[o + 5];
           var accentEnd = hx(prefs && prefs.devCustomAccentEnd) || hx(prefs && prefs.devCustomAccent) || row[o + 6];

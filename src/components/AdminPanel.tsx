@@ -923,7 +923,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     return 'obsidian';
   });
 
-  const activeTheme = ADMIN_THEMES.find((t) => t.id === themeId) ?? ADMIN_THEMES[0];
+  const [adminOled, setAdminOled] = useState<boolean>(() => {
+    try {
+      const raw = window.localStorage.getItem(DESIGN_KEY) || window.localStorage.getItem(LEGACY_DESIGN_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {adminOled?: boolean};
+        return Boolean(parsed.adminOled);
+      }
+    } catch {
+      // Ignore parse errors
+    }
+    return false;
+  });
+
+  const baseTheme = ADMIN_THEMES.find((t) => t.id === themeId) ?? ADMIN_THEMES[0];
+  const activeTheme: AdminThemeDef = adminOled
+    ? {
+        ...baseTheme,
+        bg: '#000000',
+        card: '#08080D',
+        inset: '#000000',
+      }
+    : baseTheme;
 
   const [telemetry, setTelemetry] = useState<RuntimeTelemetry>(() => {
     const fs = getFilmstripCacheStats();
@@ -1035,16 +1056,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   } | null>(null);
   const netAbortRef = React.useRef<AbortController | null>(null);
 
-  const selectTheme = (nextId: AdminThemeId) => {
-    setThemeId(nextId);
+  const persistAdminDesign = (nextThemeId: AdminThemeId, nextAdminOled: boolean) => {
     try {
       window.localStorage.setItem(
         DESIGN_KEY,
-        JSON.stringify({activeTheme: nextId, previousTheme: themeId, savedAt: new Date().toISOString()})
+        JSON.stringify({
+          activeTheme: nextThemeId,
+          previousTheme: themeId,
+          adminOled: nextAdminOled,
+          savedAt: new Date().toISOString(),
+        })
       );
     } catch {
       // Ignore storage errors
     }
+  };
+
+  const selectTheme = (nextId: AdminThemeId) => {
+    setThemeId(nextId);
+    persistAdminDesign(nextId, adminOled);
+  };
+
+  const toggleAdminOled = () => {
+    const nextOled = !adminOled;
+    setAdminOled(nextOled);
+    persistAdminDesign(themeId, nextOled);
   };
 
   const scanLocalStorage = useCallback(() => {
@@ -1936,9 +1972,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       className={`mt-4 space-y-3 rounded-3xl p-2.5 sm:p-4 ${activeTheme.mono ? 'font-mono' : ''}`}
       style={{
         backgroundColor: activeTheme.bg,
-        backgroundImage: `radial-gradient(120% 70% at 12% 0%, ${activeTheme.accentSoft}, transparent 55%), radial-gradient(90% 55% at 92% 8%, ${activeTheme.accentGlow}, transparent 48%)`,
+        backgroundImage: adminOled
+          ? 'none'
+          : `radial-gradient(120% 70% at 12% 0%, ${activeTheme.accentSoft}, transparent 55%), radial-gradient(90% 55% at 92% 8%, ${activeTheme.accentGlow}, transparent 48%)`,
         border: `1px solid ${activeTheme.border}`,
-        boxShadow: `0 0 0 1px ${activeTheme.accentSoft}, 0 18px 48px -18px ${activeTheme.accentGlow}`,
+        boxShadow: adminOled
+          ? `0 0 0 1px ${activeTheme.accentSoft}`
+          : `0 0 0 1px ${activeTheme.accentSoft}, 0 18px 48px -18px ${activeTheme.accentGlow}`,
         color: activeTheme.ink,
       }}
     >
@@ -2218,10 +2258,35 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* TAB 2: DESIGN, THEMES, ANIMATION LAB & VISUAL VISION SWATCHES */}
       {activeTab === 'design' && (
         <div className="space-y-3">
-          <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
+          <section className="space-y-3 rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Palette className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+                <span className="break-normal text-xs font-bold leading-snug">
+                  {tr('Yönetici Paneli Temaları', 'Admin Panel Themes')}
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-pressed={adminOled}
+                onClick={toggleAdminOled}
+                className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition active:scale-95"
+                style={{
+                  backgroundColor: adminOled ? activeTheme.accentSoft : activeTheme.inset,
+                  border: `1px solid ${adminOled ? activeTheme.accent : activeTheme.border}`,
+                  color: adminOled ? activeTheme.accentText : activeTheme.muted,
+                }}
+              >
+                <Contrast className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
+                <span>{tr('OLED Siyah', 'OLED Black')}</span>
+              </button>
+            </div>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {ADMIN_THEMES.map((item) => {
                 const selected = item.id === themeId;
+                const previewBg = adminOled ? '#000000' : item.bg;
+                const previewCard = adminOled ? '#08080D' : item.card;
+                const previewInset = adminOled ? '#000000' : item.inset;
                 return (
                   <button
                     key={item.id}
@@ -2229,14 +2294,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     onClick={() => selectTheme(item.id)}
                     className="rounded-xl p-2.5 text-left transition"
                     style={{
-                      backgroundColor: item.bg,
+                      backgroundColor: previewBg,
                       border: `1.5px solid ${selected ? item.accent : item.border}`,
                       boxShadow: selected ? `0 0 18px ${item.accentGlow}` : 'none',
                     }}
                   >
                     <div
                       className="rounded-lg p-2"
-                      style={{backgroundColor: item.card, border: `1px solid ${item.border}`}}
+                      style={{backgroundColor: previewCard, border: `1px solid ${item.border}`}}
                     >
                       <div className="flex items-center justify-between">
                         <span
@@ -2249,7 +2314,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </div>
                       </div>
                       <div className="mt-2 grid grid-cols-2 gap-1">
-                        <span className="h-3 rounded" style={{backgroundColor: item.inset}} />
+                        <span className="h-3 rounded" style={{backgroundColor: previewInset}} />
                         <span className="h-3 rounded" style={{backgroundColor: item.accentSoft}} />
                       </div>
                     </div>
@@ -2725,14 +2790,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </button>
                 </div>
 
-                {/* OLED + Screen Effect Flags */}
-                <div className="flex flex-wrap gap-1.5">
+                {/* Screen Effect Flags */}
+                <div className="grid grid-cols-2 gap-1.5">
                   {[
-                    {
-                      active: Boolean(prefs.devOledBlack),
-                      label: tr('OLED Siyah', 'OLED Black'),
-                      onClick: () => onChangePrefs((p) => ({...p, devOledBlack: !p.devOledBlack})),
-                    },
                     {
                       active: Boolean(prefs.devPixelGrid),
                       label: tr('Piksel Izgara', 'Pixel Grid'),
@@ -2749,7 +2809,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       type="button"
                       aria-pressed={flag.active}
                       onClick={flag.onClick}
-                      className="flex min-h-[42px] min-w-[calc(50%-4px)] flex-1 items-center justify-center rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98] sm:min-w-0"
+                      className="flex min-h-[42px] items-center justify-center rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
                       style={{
                         backgroundColor: flag.active ? activeTheme.accentSoft : activeTheme.inset,
                         border: `1px solid ${flag.active ? activeTheme.accent : activeTheme.border}`,

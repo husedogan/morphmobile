@@ -560,6 +560,87 @@ export const THEME_PRESETS: ThemePreset[] = [
       accentEnd: '#374151',
     },
   },
+  {
+    id: 'onyx',
+    nameTr: 'Oniks',
+    nameEn: 'Onyx',
+    dark: {
+      paper: '#000000',
+      sidebar: '#050506',
+      surface: '#111012',
+      inset: '#09090B',
+      ink: '#F7F4EF',
+      muted: '#A8A095',
+      line: '#25221E',
+      accent: '#D6963E',
+      accentEnd: '#B8722B',
+    },
+    light: {
+      paper: '#F3F1ED',
+      sidebar: '#E8E4DD',
+      surface: '#FCFBF8',
+      inset: '#ECE8E1',
+      ink: '#221E18',
+      muted: '#625A4E',
+      line: '#D6CFC4',
+      accent: '#9C621F',
+      accentEnd: '#7D4914',
+    },
+  },
+  {
+    id: 'platinum',
+    nameTr: 'Platin',
+    nameEn: 'Platinum',
+    dark: {
+      paper: '#000000',
+      sidebar: '#040507',
+      surface: '#0F1116',
+      inset: '#080A0D',
+      ink: '#F2F5FA',
+      muted: '#949EAE',
+      line: '#222732',
+      accent: '#7CA3D1',
+      accentEnd: '#577AA6',
+    },
+    light: {
+      paper: '#F1F3F7',
+      sidebar: '#E4E8EF',
+      surface: '#FAFBFD',
+      inset: '#E8ECF2',
+      ink: '#171E29',
+      muted: '#535F70',
+      line: '#CBD2DD',
+      accent: '#3B5C85',
+      accentEnd: '#2B4669',
+    },
+  },
+  {
+    id: 'bordeaux',
+    nameTr: 'Bordo',
+    nameEn: 'Bordeaux',
+    dark: {
+      paper: '#171115',
+      sidebar: '#100B0E',
+      surface: '#23191F',
+      inset: '#1C1419',
+      ink: '#FAF3F5',
+      muted: '#BDA9B0',
+      line: '#3B2B33',
+      accent: '#D4627B',
+      accentEnd: '#A6415E',
+    },
+    light: {
+      paper: '#F4EEF0',
+      sidebar: '#EAE0E4',
+      surface: '#FCF9FA',
+      inset: '#EFE6E9',
+      ink: '#2D1D23',
+      muted: '#6B545D',
+      line: '#D9CBD0',
+      accent: '#A63A55',
+      accentEnd: '#822841',
+    },
+  },
 ];
 
 export function getPreset(id: string): ThemePreset {
@@ -689,19 +770,9 @@ export function applyThemeTokens(
   const customSurface = validHex(appearance?.devCustomSurface);
   const customInk = validHex(appearance?.devCustomInk);
   const customLine = validHex(appearance?.devCustomLine);
-  const oled = Boolean(appearance?.devOledBlack) && isDark;
 
   const palette: Palette = {
     ...basePalette,
-    ...(oled
-      ? {
-          paper: '#000000',
-          sidebar: '#000000',
-          surface: '#08080C',
-          inset: '#101016',
-          line: '#1E202A',
-        }
-      : {}),
     ...(customPaper
       ? {
           paper: customPaper,
