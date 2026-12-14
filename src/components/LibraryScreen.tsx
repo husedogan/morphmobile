@@ -875,6 +875,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       ? 'Tüm Klasörler (Simgeyi değiştirmek için 1 sn basılı tut)'
                       : 'All Folders (Hold 1s to change icon)'
                   }
+                  data-morph-ergo="folder-btn"
                   aria-label={lang === 'tr' ? 'Tüm Klasörler' : 'All Folders'}
                   className={`relative flex min-h-[36px] min-w-[36px] shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
                     showFolderLabels ? 'px-2.5' : ''
@@ -940,6 +941,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                     }
                     setActiveFolder(isActive ? 'all' : f.id);
                   }}
+                  data-morph-ergo="folder-btn"
                   className={`relative flex min-h-[36px] min-w-[36px] shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-[11px] font-bold transition-colors ${
                     showFolderLabels ? 'px-2.5' : ''
                   } ${
@@ -993,6 +995,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 }
               }}
               title={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
+              data-morph-ergo="folder-btn"
               aria-label={lang === 'tr' ? 'Klasör Ekle' : 'Add Folder'}
               className={`flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl border transition-colors ${
                 addingFolder || editingFolderId

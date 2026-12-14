@@ -402,7 +402,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
               <div className={`relative ${cascadingActiveForMenus ? 'overflow-hidden rounded-2xl' : ''}`}>
                 <div
                   aria-hidden={cascadingActiveForMenus || undefined}
-                  className={`grid grid-cols-3 gap-2 transition-all ${
+                  className={`grid grid-cols-2 min-[390px]:grid-cols-3 gap-2 transition-all ${
                     cascadingActiveForMenus ? 'pointer-events-none select-none opacity-45 blur-[3px]' : ''
                   }`}
                 >
@@ -431,7 +431,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                         >
                           {renderWheelMenuStylePreviewSvg(styleItem.id)}
                         </svg>
-                        <span className="whitespace-nowrap break-normal py-[1px] text-[11px] font-semibold leading-snug [hyphens:none]">
+                        <span className="max-w-full truncate break-normal py-[1px] text-[11px] font-semibold leading-snug [hyphens:none]">
                           {styleTitle}
                         </span>
                       </button>
@@ -572,7 +572,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                           togglePinnedItem('pinnedConvert', fmt);
                         }
                       }}
-                      className={`flex h-12 min-w-0 cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-2xl border px-3.5 text-xs font-bold transition-colors ${
+                      className={`flex min-h-[48px] min-w-0 cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-2xl border px-3.5 py-1.5 text-xs font-bold transition-colors ${
                         pinned
                           ? 'border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--ink)]'
                           : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -645,7 +645,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                             togglePinnedItem('pinnedTools', tool.id);
                           }
                         }}
-                        className={`flex h-[60px] min-w-0 cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-2xl border px-3.5 text-left transition-colors ${
+                        className={`flex min-h-[60px] min-w-0 cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-2xl border px-3.5 py-1.5 text-left transition-colors ${
                           pinned
                             ? 'border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--ink)]'
                             : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/45'
@@ -686,7 +686,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                           togglePinnedItem('pinnedActions', act.id);
                         }
                       }}
-                      className={`flex h-12 min-w-0 cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-2xl border px-3.5 transition-colors ${
+                      className={`flex min-h-[48px] min-w-0 cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-2xl border px-3.5 py-1.5 transition-colors ${
                         pinned
                           ? 'border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--ink)]'
                           : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/45'

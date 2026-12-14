@@ -1932,3 +1932,42 @@ code,
   outline-offset: -2px;
   border-radius: 1rem;
 }
+
+/* Experimental Slot 13: Mobile Touch & Control Ergonomics (0px change when OFF) */
+html[data-touch-ergonomics='on'] [data-morph-ergo='folder-btn'] {
+  min-width: 40px !important;
+  min-height: 40px !important;
+}
+html[data-touch-ergonomics='on'] [data-morph-ergo='floating-capsule'] {
+  width: min(272px, calc(100vw - 20px)) !important;
+}
+html[data-touch-ergonomics='on'] [data-morph-ergo='done-pill'] {
+  min-height: 40px !important;
+}
+html[data-touch-ergonomics='on'] [data-morph-ergo='done-close'] {
+  width: 40px !important;
+  height: 40px !important;
+}
+html[data-touch-ergonomics='on'] [data-morph-ergo='tab-scroll'] {
+  mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+}
+html[data-touch-ergonomics='on'] [data-morph-ergo='tab-btn'] {
+  min-width: 40px !important;
+}
+html[data-touch-ergonomics='on'] [data-morph-ergo='audio-modal'] {
+  padding-top: max(0.75rem, var(--morph-safe-top, 0px)) !important;
+  padding-bottom: max(0.75rem, var(--morph-safe-bottom, 0px)) !important;
+}
+html[data-touch-ergonomics='on'] .morph-vertical-eq-slider {
+  padding-left: 12px !important;
+  padding-right: 12px !important;
+  width: 30px !important;
+}
+html[data-touch-ergonomics='on'] [data-morph-ergo='crop-px-input'] {
+  min-width: 68px !important;
+  min-height: 38px !important;
+}
+html[data-touch-ergonomics='on'] [data-morph-ergo='ergo-btn-38'] {
+  min-height: 38px !important;
+}

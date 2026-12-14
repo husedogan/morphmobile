@@ -4956,6 +4956,7 @@ export default function App() {
           >
             <button
               type="button"
+              data-morph-ergo="done-pill"
               onClick={openDownloadNoticeResult}
               className="flex min-h-[34px] min-w-0 flex-1 items-center gap-2 rounded-full pl-0.5 pr-1 text-left transition-colors hover:bg-[var(--inset)]/70 active:scale-[0.98]"
             >
@@ -4984,6 +4985,7 @@ export default function App() {
             </button>
             <button
               type="button"
+              data-morph-ergo="done-close"
               onClick={() => setDownloadReadyNotice(null)}
               aria-label={t('Close', lang)}
               title={t('Close', lang)}

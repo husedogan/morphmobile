@@ -1722,6 +1722,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           }
         }}
         onContextMenu={(e) => e.preventDefault()}
+        data-morph-ergo="floating-capsule"
         aria-label={`${primaryTitle} ${isIndeterminate ? '' : `(%${pct}) `}· ${capsuleAction} — ${
           lang === 'tr' ? 'Ayrıntıları açmak için dokun, taşımak için sürükle' : 'Tap to expand, drag to move'
         }`}

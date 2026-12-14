@@ -498,6 +498,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                       (e.target as HTMLInputElement).blur();
                     }
                   }}
+                  data-morph-ergo="crop-px-input"
                   className="font-mono-num h-9 w-14 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-1.5 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 />
                 <span className="text-xs font-bold text-[var(--muted)]">×</span>
@@ -527,6 +528,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                       (e.target as HTMLInputElement).blur();
                     }
                   }}
+                  data-morph-ergo="crop-px-input"
                   className="font-mono-num h-9 w-14 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-1.5 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 />
                 <span className="font-mono-num text-[10.5px] font-semibold text-[var(--muted)]">px</span>
@@ -583,6 +585,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
             {Math.abs(straightenDeg) >= 0.05 && (
               <button
                 type="button"
+                data-morph-ergo="ergo-btn-38"
                 onClick={() => setStraightenDeg(0)}
                 className="min-h-[30px] shrink-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
               >

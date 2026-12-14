@@ -632,7 +632,7 @@ export const PdfSplitVisualPicker: React.FC<{
                         onClick={() => setZoomPage(pg.pageNum)}
                         aria-label={isTr ? `Sayfa ${pg.pageNum} büyüt` : `Zoom page ${pg.pageNum}`}
                         title={isTr ? 'Sayfayı Oku / Büyüt' : 'Read / Zoom Page'}
-                        className="absolute right-1.5 top-1.5 flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md backdrop-blur-xs transition-transform hover:border-[var(--accent)] active:scale-95"
+                        className="absolute right-1.5 top-1.5 flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md backdrop-blur-xs transition-transform hover:border-[var(--accent)] active:scale-95"
                       >
                         <ZoomIn className="h-4 w-4" />
                       </button>
@@ -858,7 +858,7 @@ export const PdfRemoveVisualPicker: React.FC<{
                     />
                     {marked && (
                       <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--danger-btn,var(--danger))] text-[var(--danger-ink,#ffffff)] shadow">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--danger-btn,var(--danger))] text-[var(--danger-ink,#ffffff)] shadow">
                           <Trash2 className="h-4 w-4" />
                         </span>
                       </div>
@@ -872,7 +872,7 @@ export const PdfRemoveVisualPicker: React.FC<{
                       setZoomPage(pg.pageNum);
                     }}
                     aria-label={isTr ? `Sayfa ${pg.pageNum} büyüt` : `Zoom page ${pg.pageNum}`}
-                    className="absolute right-1.5 top-1.5 flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md backdrop-blur-xs hover:border-[var(--accent)] active:scale-95"
+                    className="absolute right-1.5 top-1.5 flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md backdrop-blur-xs hover:border-[var(--accent)] active:scale-95"
                   >
                     <ZoomIn className="h-4 w-4" />
                   </button>
@@ -1050,7 +1050,7 @@ export const PdfExtractVisualPicker: React.FC<{
                     type="button"
                     onClick={() => setZoomPage(pg.pageNum)}
                     aria-label={isTr ? `Sayfa ${pg.pageNum} büyüt` : `Zoom page ${pg.pageNum}`}
-                    className="absolute right-1.5 top-1.5 flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md hover:border-[var(--accent)]"
+                    className="absolute right-1.5 top-1.5 flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md hover:border-[var(--accent)]"
                   >
                     <ZoomIn className="h-4 w-4" />
                   </button>
@@ -1117,7 +1117,7 @@ export const PdfExtractVisualPicker: React.FC<{
                       onClick={() => moveItem(idx, -1)}
                       disabled={idx === 0}
                       aria-label={isTr ? 'Sola taşı' : 'Move left'}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)] disabled:opacity-30"
+                      className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)] disabled:opacity-30"
                     >
                       <ArrowLeft className="h-3.5 w-3.5" />
                     </button>
@@ -1129,7 +1129,7 @@ export const PdfExtractVisualPicker: React.FC<{
                       onClick={() => moveItem(idx, 1)}
                       disabled={idx === selectedOrder.length - 1}
                       aria-label={isTr ? 'Sağa taşı' : 'Move right'}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)] disabled:opacity-30"
+                      className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--inset)] hover:text-[var(--ink)] disabled:opacity-30"
                     >
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
@@ -1141,7 +1141,7 @@ export const PdfExtractVisualPicker: React.FC<{
                         commitOrder(next);
                       }}
                       aria-label={isTr ? 'Çıkar' : 'Remove'}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--danger)] hover:bg-[var(--danger)]/15"
+                      className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--danger)] hover:bg-[var(--danger)]/15"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -1189,7 +1189,7 @@ export const PdfExtractVisualPicker: React.FC<{
                           setZoomPage(pg.pageNum);
                         }}
                         aria-label={isTr ? `Sayfa ${pg.pageNum} büyüt` : `Zoom page ${pg.pageNum}`}
-                        className="absolute right-1.5 top-1.5 flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md hover:border-[var(--accent)] active:scale-95"
+                        className="absolute right-1.5 top-1.5 flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md hover:border-[var(--accent)] active:scale-95"
                       >
                         <ZoomIn className="h-4 w-4" />
                       </button>
@@ -1372,7 +1372,7 @@ export const PdfRotateVisualPicker: React.FC<{
                       setZoomPage(pg.pageNum);
                     }}
                     aria-label={isTr ? `Sayfa ${pg.pageNum} büyüt` : `Zoom page ${pg.pageNum}`}
-                    className="absolute right-1.5 top-1.5 flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md hover:border-[var(--accent)] active:scale-95"
+                    className="absolute right-1.5 top-1.5 flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md hover:border-[var(--accent)] active:scale-95"
                   >
                     <ZoomIn className="h-4 w-4" />
                   </button>
@@ -1483,7 +1483,7 @@ export const PdfWatermarkVisualPreview: React.FC<{
             onClick={() => setReaderOpen(true)}
             aria-label={isTr ? 'Belgeyi tam ekranda oku' : 'Inspect full PDF'}
             title={isTr ? 'Tam Görüntüle' : 'Full Preview'}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
           >
             <ZoomIn className="h-4 w-4" />
           </button>
@@ -1618,7 +1618,7 @@ export const PdfStampVisualPreview: React.FC<{
           onClick={() => setReaderOpen(true)}
           aria-label={isTr ? 'Belgeyi tam ekranda oku' : 'Inspect full PDF'}
           title={isTr ? 'Tam Görüntüle' : 'Full Preview'}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
         >
           <ZoomIn className="h-4 w-4" />
         </button>
@@ -1731,7 +1731,7 @@ export const PdfNupVisualPreview: React.FC<{
             onClick={() => setZoomPage(1)}
             aria-label={isTr ? 'Belgeyi tam ekranda oku' : 'Inspect full PDF'}
             title={isTr ? 'Tam Görüntüle' : 'Full Preview'}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
           >
             <ZoomIn className="h-4 w-4" />
           </button>
@@ -1826,7 +1826,7 @@ export const PdfQuickPagePreview: React.FC<{
               onClick={() => setZoomPage(1)}
               aria-label={isTr ? 'Belgeyi tam ekranda oku' : 'Inspect full PDF'}
               title={isTr ? 'Tam Görüntüle' : 'Full Preview'}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
             >
               <ZoomIn className="h-4 w-4" />
             </button>
@@ -1863,7 +1863,7 @@ export const PdfQuickPagePreview: React.FC<{
                     type="button"
                     onClick={() => setZoomPage(pg.pageNum)}
                     aria-label={isTr ? `Sayfa ${pg.pageNum} büyüt` : `Zoom page ${pg.pageNum}`}
-                    className="absolute right-1.5 top-1.5 flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md hover:border-[var(--accent)]"
+                    className="absolute right-1.5 top-1.5 flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md hover:border-[var(--accent)]"
                   >
                     <ZoomIn className="h-4 w-4" />
                   </button>

@@ -576,7 +576,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={fileName}
-      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/80 px-safe backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/80 px-safe pt-[max(0.75rem,var(--morph-safe-top))] backdrop-blur-sm sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div

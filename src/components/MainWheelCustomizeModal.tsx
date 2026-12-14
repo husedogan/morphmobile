@@ -227,7 +227,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
               <div className={`relative ${cascadingActiveForMain ? 'overflow-hidden rounded-2xl' : ''}`}>
                 <div
                   aria-hidden={cascadingActiveForMain || undefined}
-                  className={`grid grid-cols-3 gap-2 transition-all ${
+                  className={`grid grid-cols-2 min-[390px]:grid-cols-3 gap-2 transition-all ${
                     cascadingActiveForMain ? 'pointer-events-none select-none opacity-45 blur-[3px]' : ''
                   }`}
                 >
@@ -256,7 +256,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                         >
                           {renderWheelMenuStylePreviewSvg(styleItem.id)}
                         </svg>
-                        <span className="whitespace-nowrap break-normal py-[1px] text-[11px] font-semibold leading-snug [hyphens:none]">
+                        <span className="max-w-full truncate break-normal py-[1px] text-[11px] font-semibold leading-snug [hyphens:none]">
                           {styleTitle}
                         </span>
                       </button>
@@ -374,7 +374,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                         toggleItem(item.id);
                       }
                     }}
-                    className={`flex h-[60px] min-w-0 cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-2xl border px-3.5 text-left transition-colors ${
+                    className={`flex min-h-[60px] min-w-0 cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-2xl border px-3.5 py-1.5 text-left transition-colors ${
                       selected
                         ? 'border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--ink)]'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/45'
