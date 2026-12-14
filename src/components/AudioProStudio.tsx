@@ -933,7 +933,6 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
-      data-morph-ergo="audio-modal"
       aria-label={isTr ? 'Ses Stüdyosu' : 'Audio Studio'}
       tabIndex={-1}
       className="morph-studio-dark fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-3 px-safe sm:p-5 backdrop-blur-sm"

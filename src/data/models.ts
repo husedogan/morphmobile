@@ -832,8 +832,6 @@ export interface Prefs {
   appAutoScaleCorners?: boolean;
   /** Sync Video Editor control sizes automatically alongside appAutoUiScale */
   appAutoSyncVideoEditor?: boolean;
-  /** Experimental Slot 13: Expanded mobile touch targets & control ergonomics (default false) */
-  expMobileTouchErgonomics?: boolean;
   cornerStyle?: CornerStylePref;
   reducedMotion?: boolean;
   hapticsEnabled?: boolean;

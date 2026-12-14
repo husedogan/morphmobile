@@ -389,6 +389,8 @@ export async function cropImageBlob(
   const rawFmt = ENCODABLE_IMAGE_FORMATS.includes(ext.toLowerCase()) ? normalizeImageFormat(ext) : 'jpg';
   const format = ['ico', 'svg'].includes(rawFmt) ? 'png' : rawFmt;
   const decoded = await decodeImage(file);
+  let rotCanvas: HTMLCanvasElement | null = null;
+  let outCanvas: HTMLCanvasElement | null = null;
   try {
     const angleDeg =
       typeof rect.angleDeg === 'number' && Number.isFinite(rect.angleDeg)
@@ -397,11 +399,13 @@ export async function cropImageBlob(
 
     let drawSource: ImageBitmap | HTMLCanvasElement = decoded.bitmap;
     if (Math.abs(angleDeg) >= 0.05) {
-      const {canvas: rotCanvas, ctx: rotCtx} = createCanvas(
+      const createdRot = createCanvas(
         decoded.width,
         decoded.height,
         needsWhiteBackdrop(format)
       );
+      rotCanvas = createdRot.canvas;
+      const rotCtx = createdRot.ctx;
       const scale = computeStraightenScale(decoded.width, decoded.height, angleDeg);
       rotCtx.save();
       rotCtx.translate(decoded.width / 2, decoded.height / 2);
@@ -419,11 +423,20 @@ export async function cropImageBlob(
     const sw = ex - sx;
     const sh = ey - sy;
 
-    const {canvas, ctx} = createCanvas(sw, sh, needsWhiteBackdrop(format));
-    ctx.drawImage(drawSource, sx, sy, sw, sh, 0, 0, sw, sh);
-    return {blob: await canvasToBlob(canvas, format, quality), format};
+    const createdOut = createCanvas(sw, sh, needsWhiteBackdrop(format));
+    outCanvas = createdOut.canvas;
+    createdOut.ctx.drawImage(drawSource, sx, sy, sw, sh, 0, 0, sw, sh);
+    return {blob: await canvasToBlob(outCanvas, format, quality), format};
   } finally {
     decoded.bitmap.close();
+    if (rotCanvas) {
+      rotCanvas.width = 0;
+      rotCanvas.height = 0;
+    }
+    if (outCanvas) {
+      outCanvas.width = 0;
+      outCanvas.height = 0;
+    }
   }
 }
 

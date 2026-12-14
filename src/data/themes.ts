@@ -42,7 +42,6 @@ export interface AppearanceRuntimePrefs {
   reducedMotion?: boolean;
   hapticsEnabled?: boolean;
   expTouchTooltips?: boolean;
-  expMobileTouchErgonomics?: boolean;
   videoEditorSizing?: Partial<VideoEditorSizingPrefs>;
   videoEditorAutoSizing?: boolean;
   devOledBlack?: boolean;
@@ -853,7 +852,6 @@ export function applyThemeTokens(
     root.dataset.corners = effectiveCorners;
     root.dataset.haptics = appearance.hapticsEnabled === false ? 'off' : 'on';
     root.dataset.touchTooltips = appearance.expTouchTooltips ? 'on' : 'off';
-    root.dataset.touchErgonomics = appearance.expMobileTouchErgonomics ? 'on' : 'off';
     root.classList.toggle('reduce-motion', Boolean(appearance.reducedMotion));
 
     // Developer-Only global overrides + Auto App Scale Fine Adjustment

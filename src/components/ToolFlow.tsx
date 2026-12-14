@@ -1934,7 +1934,7 @@ const SliderField: React.FC<{
     <div>
       <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
         <span className="font-semibold text-[var(--muted)]">{label}</span>
-        <div data-morph-ergo="ergo-btn-38" className="inline-flex h-[22px] shrink-0 items-center gap-0.5 rounded-md border border-[var(--line)] bg-[var(--inset)] px-1.5 focus-within:border-[var(--accent)]">
+        <div className="inline-flex h-[22px] shrink-0 items-center gap-0.5 rounded-md border border-[var(--line)] bg-[var(--inset)] px-1.5 focus-within:border-[var(--accent)]">
           <input
             type="number"
             inputMode="numeric"

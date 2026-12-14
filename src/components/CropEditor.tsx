@@ -80,39 +80,78 @@ export const CropEditor: React.FC<CropEditorProps> = ({
     setDecodeError(false);
     setPreviewSrc('');
     setImgSize(null);
-    decodeImage(file.file)
-      .then((decoded) => {
-        if (!active) {
-          decoded.bitmap.close();
-          return;
-        }
-        setImgSize({w: decoded.width, h: decoded.height});
-        const previewMax = 2048;
-        const longest = Math.max(decoded.width, decoded.height);
-        const scale = longest > previewMax ? previewMax / longest : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(decoded.width * scale));
-        canvas.height = Math.max(1, Math.round(decoded.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(decoded.bitmap, 0, 0, canvas.width, canvas.height);
-        }
-        decoded.bitmap.close();
-        canvas.toBlob((blob) => {
-          if (!active) return;
-          if (!blob) {
-            setDecodeError(true);
+
+    const extLower = (file.ext || '').toLowerCase();
+    const mimeLower = (file.file.type || '').toLowerCase();
+    const isHeic =
+      extLower === 'heic' ||
+      extLower === 'heif' ||
+      mimeLower.includes('heic') ||
+      mimeLower.includes('heif');
+
+    const fallbackCanvasDecode = () => {
+      decodeImage(file.file)
+        .then((decoded) => {
+          if (!active) {
+            decoded.bitmap.close();
             return;
           }
-          url = URL.createObjectURL(blob);
+          setImgSize({w: decoded.width, h: decoded.height});
+          const previewMax = 2048;
+          const longest = Math.max(decoded.width, decoded.height);
+          const scale = longest > previewMax ? previewMax / longest : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(decoded.width * scale));
+          canvas.height = Math.max(1, Math.round(decoded.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(decoded.bitmap, 0, 0, canvas.width, canvas.height);
+          }
+          decoded.bitmap.close();
+          canvas.toBlob((blob) => {
+            canvas.width = 0;
+            canvas.height = 0;
+            if (!active) return;
+            if (!blob) {
+              setDecodeError(true);
+              return;
+            }
+            if (url) URL.revokeObjectURL(url);
+            url = URL.createObjectURL(blob);
+            setPreviewSrc(url);
+          }, 'image/jpeg', 0.92);
+        })
+        .catch(() => {
+          if (active) setDecodeError(true);
+        });
+    };
+
+    if (isHeic) {
+      fallbackCanvasDecode();
+    } else {
+      // Fast path: bind ObjectURL directly without slow full-res canvas re-encoding
+      url = URL.createObjectURL(file.file);
+      const probe = new Image();
+      probe.onload = () => {
+        if (!active) return;
+        const w = Math.max(1, probe.naturalWidth || probe.width || 0);
+        const h = Math.max(1, probe.naturalHeight || probe.height || 0);
+        if (w > 1 && h > 1) {
+          setImgSize({w, h});
           setPreviewSrc(url);
-        }, 'image/jpeg', 0.92);
-      })
-      .catch(() => {
-        if (active) setDecodeError(true);
-      });
+        } else {
+          fallbackCanvasDecode();
+        }
+      };
+      probe.onerror = () => {
+        if (!active) return;
+        fallbackCanvasDecode();
+      };
+      probe.src = url;
+    }
+
     return () => {
       active = false;
       if (url) URL.revokeObjectURL(url);
@@ -498,7 +537,6 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                       (e.target as HTMLInputElement).blur();
                     }
                   }}
-                  data-morph-ergo="crop-px-input"
                   className="font-mono-num h-9 w-14 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-1.5 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 />
                 <span className="text-xs font-bold text-[var(--muted)]">×</span>
@@ -528,7 +566,6 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                       (e.target as HTMLInputElement).blur();
                     }
                   }}
-                  data-morph-ergo="crop-px-input"
                   className="font-mono-num h-9 w-14 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-1.5 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 />
                 <span className="font-mono-num text-[10.5px] font-semibold text-[var(--muted)]">px</span>
@@ -585,7 +622,6 @@ export const CropEditor: React.FC<CropEditorProps> = ({
             {Math.abs(straightenDeg) >= 0.05 && (
               <button
                 type="button"
-                data-morph-ergo="ergo-btn-38"
                 onClick={() => setStraightenDeg(0)}
                 className="min-h-[30px] shrink-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
               >

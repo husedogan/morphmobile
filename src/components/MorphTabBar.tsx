@@ -170,7 +170,6 @@ export function MorphTabBar<T extends string = string>({
     <div
       ref={trackRef}
       role="tablist"
-      data-morph-ergo="tab-scroll"
       aria-label={ariaLabel}
       style={trackStyle}
       className={`morph-tabbar-track no-scrollbar relative flex max-w-full flex-nowrap items-center justify-between overflow-x-auto rounded-2xl border border-[var(--line)] bg-[var(--inset)] ${
@@ -228,7 +227,6 @@ export function MorphTabBar<T extends string = string>({
             }}
             type="button"
             role="tab"
-            data-morph-ergo="tab-btn"
             aria-selected={active}
             aria-label={item.label}
             title={item.label}

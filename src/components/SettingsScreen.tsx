@@ -3385,7 +3385,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         onChangePrefs((p) => ({
                           ...p,
                           appAutoUiScale: false,
-                      expMobileTouchErgonomics: false,
                           uiScale: opt.uiScale,
                         }));
                         onShowToast?.(
@@ -3448,7 +3447,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           onChangePrefs((p) => ({
                             ...p,
                             appAutoUiScale: false,
-                      expMobileTouchErgonomics: false,
                             uiScale: scaleSteps[Number(e.target.value)] ?? 'default',
                           }))
                         }
@@ -3475,7 +3473,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               onChangePrefs((p) => ({
                                 ...p,
                                 appAutoUiScale: false,
-                      expMobileTouchErgonomics: false,
                                 uiScale: scaleSteps[i] ?? 'default',
                               }))
                             }
@@ -4919,7 +4916,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expVeUnlimitedPanelTop ||
                 prefs.expVeSkipLookDeleteConfirm ||
                 prefs.appAutoUiScale ||
-                prefs.expMobileTouchErgonomics ||
                 (prefs.appAutoScaleMode && prefs.appAutoScaleMode !== 'balanced') ||
                 (typeof prefs.appAutoScaleFinePct === 'number' && prefs.appAutoScaleFinePct !== 100) ||
                 prefs.appAutoScaleCorners ||
@@ -5008,7 +5004,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expVeUnlimitedPanelTop: false,
                       expVeSkipLookDeleteConfirm: false,
                       appAutoUiScale: false,
-                      expMobileTouchErgonomics: false,
                       appAutoScaleMode: 'balanced',
                       appAutoScaleFinePct: 100,
                       appAutoScaleCorners: false,
@@ -7951,17 +7946,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descTr: 'Ekran boyutuna göre genel ölçeği ayarlar.',
                 descEn: 'Scales general app UI to fit your screen.',
               },
-              {
-                slot: 13,
-                key: 'expMobileTouchErgonomics' as const,
-                Icon: SlidersHorizontal,
-                titleTr: '13 · Mobil Dokunma & Boyut Ergonomisi',
-                titleEn: '13 · Mobile Touch & Control Ergonomics',
-                descTr:
-                  'Klasör simge alt sınırı (40px), geniş yüzen kapsül (272px), 40px kapatma/sekme hedefleri, geniş dikey EQ ve Kırpma/Araç girdi genişletmesini açar.',
-                descEn:
-                  'Enables 40px folder/tab/close touch targets, wider 272px floating capsule, wider vertical EQ touch hitboxes, and wider Crop/Tool inputs.',
-              },
             ] as const;
 
             const activeOtherCount = otherFeatures.filter((item) => Boolean(prefs[item.key])).length;
@@ -7975,8 +7959,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 subtitle={
                   expOtherUnlocked
                     ? lang === 'tr'
-                      ? 'Video Düzenleyici & Genel Boyut deneme özellikleri (1–13)'
-                      : 'Video Editor & App Scale staged test features (1–13)'
+                      ? 'Video Düzenleyici & Genel Boyut deneme özellikleri (1–12)'
+                      : 'Video Editor & App Scale staged test features (1–12)'
                     : lang === 'tr'
                       ? 'Şifre korumalı deneme bölümü'
                       : 'PIN-protected test section'
