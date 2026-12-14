@@ -1716,7 +1716,7 @@ public class MorphEnginesPlugin extends Plugin {
                                 updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                             });
 
-                            emitNewPipeProgress(processId, 76f, useWebmMux ? "WebM birleştiriliyor…" : "MP4 birleştiriliyor…");
+                            emitNewPipeProgress(processId, 76f, useWebmMux ? "WebM izleri analiz ediliyor…" : "MP4 izleri analiz ediliyor…");
                             updateDownloadServiceProgressSafe(appCtx, notifTitle, 78);
                             muxMediaVideoAndAudio(videoPart, audioPart, muxTarget, cancelFlag, (frac, stage) -> {
                                 float pct = 76f + frac * (hasTrimRange ? 12f : 23f);
@@ -2641,7 +2641,7 @@ public class MorphEnginesPlugin extends Plugin {
             int dstVideoTrack = muxer.addTrack(videoFormat);
             int dstAudioTrack = muxer.addTrack(audioFormat);
             muxer.start();
-            if (progressCb != null) progressCb.onProgress(0.18f, containerLabel + " birleştiriliyor…");
+            if (progressCb != null) progressCb.onProgress(0.18f, containerLabel + " birleştiriliyor (%0)…");
 
             ByteBuffer buffer = ByteBuffer.allocate(2 * 1024 * 1024);
             MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
@@ -7670,7 +7670,7 @@ public class MorphEnginesPlugin extends Plugin {
             long ctsShiftUs = vSchedule != null ? vSchedule.ctsShiftUs : 0L;
 
             muxer.start();
-            if (progressCb != null) progressCb.onProgress(0.18f, "MP4 birleştiriliyor…");
+            if (progressCb != null) progressCb.onProgress(0.18f, "MP4 birleştiriliyor (%0)…");
 
             ByteBuffer buffer = ByteBuffer.allocate(2 * 1024 * 1024);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
@@ -7886,9 +7886,13 @@ public class MorphEnginesPlugin extends Plugin {
         float pctOffset,
         float pctSpan,
         AtomicLong totalBytes,
+        long downloadStartMs,
+        int globalSegOffset,
+        int globalTotalSegs,
         boolean hlsResume
     ) throws Exception {
         int totalSegs = pl.segUrls.size();
+        final int displayTotalSegs = Math.max(totalSegs, globalTotalSegs);
         AtomicInteger doneSegs = new AtomicInteger(0);
         List<File> segFiles = new ArrayList<>(totalSegs + 1);
         List<Future<?>> futures = new ArrayList<>(totalSegs);
@@ -7907,7 +7911,7 @@ public class MorphEnginesPlugin extends Plugin {
             segFiles.add(initFile);
         }
 
-        final long trackStartMs = System.currentTimeMillis();
+        final long effectiveStartMs = downloadStartMs > 0L ? downloadStartMs : System.currentTimeMillis();
         for (int i = 0; i < totalSegs; i++) {
             final String segUrl = pl.segUrls.get(i);
             final byte[] sKey = pl.segKeys.get(i);
@@ -7931,11 +7935,12 @@ public class MorphEnginesPlugin extends Plugin {
                 }
                 long curBytes = totalBytes.addAndGet(b);
                 int done = doneSegs.incrementAndGet();
+                int globalDone = Math.min(displayTotalSegs, globalSegOffset + done);
                 float pct = pctOffset + (done * pctSpan) / Math.max(1, totalSegs);
                 if (latestPctHundredths != null) {
                     latestPctHundredths.set(Math.max(100, Math.round(pct * 100f)));
                 }
-                long elapsedMs = Math.max(250L, System.currentTimeMillis() - trackStartMs);
+                long elapsedMs = Math.max(250L, System.currentTimeMillis() - effectiveStartMs);
                 long speedBps = (curBytes * 1000L) / elapsedMs;
                 String sizeMbStr = curBytes >= (1024L * 1024L * 100L)
                     ? ((curBytes / (1024L * 1024L)) + " MB")
@@ -7945,7 +7950,7 @@ public class MorphEnginesPlugin extends Plugin {
                 ev.put("progress", pct);
                 ev.put("bytes", curBytes);
                 ev.put("speedBps", speedBps);
-                ev.put("line", "HLS " + done + "/" + totalSegs + " (" + sizeMbStr + ")");
+                ev.put("line", "HLS " + globalDone + "/" + displayTotalSegs + " (" + sizeMbStr + ")");
                 notifyListeners("newpipeProgress", ev);
                 return null;
             }));
@@ -8168,21 +8173,24 @@ public class MorphEnginesPlugin extends Plugin {
                 newPipePools.put(processId, segPool);
 
                 final AtomicLong totalBytes = new AtomicLong(0);
+                final long hlsTransferStartMs = System.currentTimeMillis();
+                final int videoSegCount = videoPl.segUrls.size();
+                final int combinedTotalSegs = videoSegCount + (audioPl != null ? audioPl.segUrls.size() : 0);
                 String firstVidSeg = videoPl.segUrls.get(0).split("\\?")[0].toLowerCase(Locale.ROOT);
                 String vidExt = videoPl.hasFmp4 ? ".mp4" : (firstVidSeg.endsWith(".aac") ? ".aac" : ".ts");
                 File combinedVideo = new File(stageDir, "combined_v" + vidExt);
                 float vSpan = audioPl != null ? 58f : 80f;
-                downloadHlsTrackFile(videoPl, stageDir, "vseg", combinedVideo, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 0f, vSpan, totalBytes, effectiveHlsResume);
+                downloadHlsTrackFile(videoPl, stageDir, "vseg", combinedVideo, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 0f, vSpan, totalBytes, hlsTransferStartMs, 0, combinedTotalSegs, effectiveHlsResume);
 
                 File combinedAudio = null;
                 if (audioPl != null) {
                     String firstAudSeg = audioPl.segUrls.get(0).split("\\?")[0].toLowerCase(Locale.ROOT);
                     String audExt = audioPl.hasFmp4 ? ".mp4" : (firstAudSeg.endsWith(".aac") ? ".aac" : (firstAudSeg.endsWith(".mp3") ? ".mp3" : ".ts"));
                     combinedAudio = new File(stageDir, "combined_a" + audExt);
-                    downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 58f, 22f, totalBytes, effectiveHlsResume);
+                    downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 58f, 22f, totalBytes, hlsTransferStartMs, videoSegCount, combinedTotalSegs, effectiveHlsResume);
                 }
 
-                emitNewPipeProgress(processId, 80f, "MP4 birleştiriliyor…");
+                emitNewPipeProgress(processId, 80f, "MP4 izleri analiz ediliyor…");
                 final MuxProgressListener hlsMuxCb = (frac, stage) ->
                     emitNewPipeProgress(processId, 80f + frac * 19f, stage);
 
@@ -8335,10 +8343,10 @@ public class MorphEnginesPlugin extends Plugin {
                         final MuxProgressListener streamMuxCb = (frac, stage) ->
                             emitNewPipeProgress(processId, 80f + frac * 19f, stage);
                         if (vHasVideo) {
-                            emitNewPipeProgress(processId, 80f, "Video + ses MP4 olarak birleştiriliyor…");
+                            emitNewPipeProgress(processId, 80f, "MP4 izleri analiz ediliyor…");
                             muxMp4VideoAndAudio(videoPart, audioPart, outFile, cancelFlag, streamMuxCb);
                         } else if (mediaHasVideoTrack(audioPart) && vHasAudio) {
-                            emitNewPipeProgress(processId, 80f, "Video + ses MP4 olarak birleştiriliyor…");
+                            emitNewPipeProgress(processId, 80f, "MP4 izleri analiz ediliyor…");
                             muxMp4VideoAndAudio(audioPart, videoPart, outFile, cancelFlag, streamMuxCb);
                         } else {
                             throw new IOException("Birleştirilecek uyumlu video/ses izi bulunamadı.");
@@ -8656,7 +8664,7 @@ public class MorphEnginesPlugin extends Plugin {
                         emitNewPipeProgress(processId, pct, "DASH Ses: " + formatBytesReadable(dl));
                     });
                     if (integrityGuard) verifyDownloadedMediaIntegrity(audioPart);
-                    emitNewPipeProgress(processId, 84f, "DASH video + ses MP4 olarak birleştiriliyor…");
+                    emitNewPipeProgress(processId, 84f, "MP4 izleri analiz ediliyor…");
                     muxMp4VideoAndAudio(videoPart, audioPart, outFile, cancelFlag, (frac, st) ->
                         emitNewPipeProgress(processId, 84f + frac * 15f, st)
                     );

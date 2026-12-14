@@ -642,16 +642,18 @@ function computeActiveStagePct(
   if (telemetry.subPct !== null) {
     return Math.min(100, Math.max(0, telemetry.subPct));
   }
-  const segDone = meta?.segmentsDone ?? telemetry.segDone;
-  const segTotal = meta?.segmentsTotal ?? telemetry.segTotal;
-  if (segDone !== null && segDone !== undefined && segTotal && segTotal > 0) {
-    return Math.min(100, Math.max(0, Math.round((segDone / segTotal) * 100)));
-  }
-  if (meta?.bytesLoaded !== undefined && meta?.bytesTotal && meta.bytesTotal > 0) {
-    return Math.min(100, Math.max(0, Math.round((meta.bytesLoaded / meta.bytesTotal) * 100)));
-  }
-  if (telemetry.bytesRatioPct !== null) {
-    return Math.min(100, Math.max(0, telemetry.bytesRatioPct));
+  if (kind === 'download' || kind === 'process') {
+    const segDone = meta?.segmentsDone ?? telemetry.segDone;
+    const segTotal = meta?.segmentsTotal ?? telemetry.segTotal;
+    if (segDone !== null && segDone !== undefined && segTotal && segTotal > 0) {
+      return Math.min(100, Math.max(0, Math.round((segDone / segTotal) * 100)));
+    }
+    if (meta?.bytesLoaded !== undefined && meta?.bytesTotal && meta.bytesTotal > 0) {
+      return Math.min(100, Math.max(0, Math.round((meta.bytesLoaded / meta.bytesTotal) * 100)));
+    }
+    if (telemetry.bytesRatioPct !== null) {
+      return Math.min(100, Math.max(0, telemetry.bytesRatioPct));
+    }
   }
   if (kind === 'prepare') {
     return Math.min(100, Math.max(0, Math.round((progress / 0.14) * 100)));
@@ -1057,7 +1059,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     isRunning &&
     (jobMeta?.phase === 'rate_limited' ||
       jobMeta?.httpStatus === 429 ||
-      /429|Too Many Requests|hız sınırı/i.test(jobStep || ''));
+      /\bhttp\s*(?:error\s*)?429\b|too many requests|hız sınırı|rate[- ]?limit/i.test(jobStep || ''));
   const isOfflineWaitState = isRunning && jobMeta?.phase === 'offline_wait';
   const activeStageVisual = getStageVisualMeta(activeStageKind, lang, isRateLimitedState);
   const reducedMotion = prefersReducedMotion();
@@ -1218,25 +1220,25 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-sm rounded-3xl border border-emerald-500/45 bg-[var(--surface)] p-4 text-[var(--ink)] shadow-2xl"
           >
-            <div className="flex items-start gap-3">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-emerald-500/45 bg-emerald-500/14 text-emerald-700 dark:text-emerald-300">
-                <CheckCircle2 className="h-6 w-6" />
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-emerald-500/45 bg-emerald-500/14 text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-5.5 w-5.5" />
               </div>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 text-left">
                 <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                   {lang === 'tr' ? 'TAMAMLANDI' : 'COMPLETE'}
                 </p>
-                <LongPressTruncatedText
-                  text={fileName}
-                  lang={lang}
-                  as="h3"
-                  className="mt-0.5 break-normal py-[1px] text-base font-extrabold leading-snug"
-                />
-                <p className="mt-1 break-normal text-xs text-[var(--muted)]">
+                <p className="mt-0.5 break-normal text-xs text-[var(--muted)]">
                   {sizeLabel ? `${sizeLabel} · ${subText}` : subText}
                 </p>
               </div>
             </div>
+            <LongPressTruncatedText
+              text={fileName}
+              lang={lang}
+              as="h3"
+              className="mt-3 w-full break-normal py-[1px] text-left text-base font-extrabold leading-snug text-[var(--ink)]"
+            />
             <div className="mt-4 flex items-center gap-2 border-t border-[var(--line)]/65 pt-3">
               <button
                 type="button"
@@ -1317,11 +1319,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-sm rounded-3xl border border-amber-500/45 bg-[var(--surface)] p-4 text-[var(--ink)] shadow-2xl"
           >
-            <div className="flex items-start gap-3">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-500/45 bg-amber-500/14 text-amber-700 dark:text-amber-300">
-                <AlertTriangle className="h-6 w-6" />
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-amber-500/45 bg-amber-500/14 text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="h-5.5 w-5.5" />
               </div>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 text-left">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">
                     {lang === 'tr' ? 'İNDİRME BAŞARISIZ' : 'DOWNLOAD FAILED'}
@@ -1332,21 +1334,23 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                     </span>
                   )}
                 </div>
-                <LongPressTruncatedText
-                  text={linkFailedNotice.title}
-                  lang={lang}
-                  as="h3"
-                  className="mt-0.5 break-normal py-[1px] text-base font-extrabold leading-snug"
-                />
-                <p className="mt-1.5 line-clamp-3 break-words text-xs leading-relaxed text-[var(--muted)]">
-                  {linkFailedNotice.message}
-                </p>
-                {linkFailedNotice.nextStep && (
-                  <p className="mt-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink)]">
-                    {linkFailedNotice.nextStep}
-                  </p>
-                )}
               </div>
+            </div>
+            <div className="mt-3 text-left">
+              <LongPressTruncatedText
+                text={linkFailedNotice.title}
+                lang={lang}
+                as="h3"
+                className="w-full break-normal py-[1px] text-left text-base font-extrabold leading-snug text-[var(--ink)]"
+              />
+              <p className="mt-1.5 line-clamp-3 break-words text-xs leading-relaxed text-[var(--muted)]">
+                {linkFailedNotice.message}
+              </p>
+              {linkFailedNotice.nextStep && (
+                <p className="mt-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink)]">
+                  {linkFailedNotice.nextStep}
+                </p>
+              )}
             </div>
             <div className="mt-4 flex items-center gap-2 border-t border-[var(--line)]/65 pt-3">
               <button
@@ -1799,108 +1803,113 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="max-h-[86dvh] w-full max-w-sm overflow-y-auto rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 text-[var(--ink)] shadow-2xl"
       >
-        {/* Header: stage icon + task/file title + >=42px Tier switcher */}
-        <div className="flex items-start gap-3">
-          <div
-            className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border ${activeStageVisual.softClass}`}
-          >
-            <svg className="h-11 w-11" viewBox="0 0 44 44" aria-hidden="true">
-              <circle
-                cx="22"
-                cy="22"
-                r={MODAL_RING_RADIUS}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.75"
-                className="text-[var(--line)] opacity-55"
-              />
-              <circle
-                cx="22"
-                cy="22"
-                r={MODAL_RING_RADIUS}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.75"
-                strokeLinecap="round"
-                strokeDasharray={MODAL_RING_CIRCUMFERENCE}
-                strokeDashoffset={modalRingOffset}
-                transform="rotate(-90 22 22)"
-                className={`${activeStageVisual.textClass} transition-[stroke-dashoffset] duration-200`}
-              />
-              {!reducedMotion && (
-                <g ref={modalSpinnerRef} transform="rotate(0 22 22)">
-                  <circle
-                    cx="22"
-                    cy="22"
-                    r={MODAL_RING_RADIUS}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.75"
-                    strokeLinecap="round"
-                    strokeDasharray={`16 ${(MODAL_RING_CIRCUMFERENCE - 16).toFixed(2)}`}
-                    className="text-[var(--ink)] opacity-80"
-                  />
-                </g>
-              )}
-            </svg>
-            <span
-              ref={modalIconRef}
-              aria-hidden="true"
-              style={{willChange: 'transform'}}
-              className={`pointer-events-none absolute inset-0 flex items-center justify-center ${activeStageVisual.textClass} ${
-                activeStageVisual.pulseIcon && !reducedMotion ? 'animate-pulse' : ''
-              }`}
+        {/* Header: stage icon + stage meta + >=42px Tier switcher, then full-width flush-left filename */}
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div
+              className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border ${activeStageVisual.softClass}`}
             >
-              <ActiveStageIcon className="h-4.5 w-4.5" />
-            </span>
-          </div>
+              <svg className="h-10 w-10" viewBox="0 0 44 44" aria-hidden="true">
+                <circle
+                  cx="22"
+                  cy="22"
+                  r={MODAL_RING_RADIUS}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.75"
+                  className="text-[var(--line)] opacity-55"
+                />
+                <circle
+                  cx="22"
+                  cy="22"
+                  r={MODAL_RING_RADIUS}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.75"
+                  strokeLinecap="round"
+                  strokeDasharray={MODAL_RING_CIRCUMFERENCE}
+                  strokeDashoffset={modalRingOffset}
+                  transform="rotate(-90 22 22)"
+                  className={`${activeStageVisual.textClass} transition-[stroke-dashoffset] duration-200`}
+                />
+                {!reducedMotion && (
+                  <g ref={modalSpinnerRef} transform="rotate(0 22 22)">
+                    <circle
+                      cx="22"
+                      cy="22"
+                      r={MODAL_RING_RADIUS}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.75"
+                      strokeLinecap="round"
+                      strokeDasharray={`16 ${(MODAL_RING_CIRCUMFERENCE - 16).toFixed(2)}`}
+                      className="text-[var(--ink)] opacity-80"
+                    />
+                  </g>
+                )}
+              </svg>
+              <span
+                ref={modalIconRef}
+                aria-hidden="true"
+                style={{willChange: 'transform'}}
+                className={`pointer-events-none absolute inset-0 flex items-center justify-center ${activeStageVisual.textClass} ${
+                  activeStageVisual.pulseIcon && !reducedMotion ? 'animate-pulse' : ''
+                }`}
+              >
+                <ActiveStageIcon className="h-4 w-4" />
+              </span>
+            </div>
 
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+            <div className="min-w-0 flex-1 text-left">
+              <div className="inline-flex min-w-0 items-center gap-1.5">
                 <ActiveStageIcon className={`h-3.5 w-3.5 shrink-0 ${activeStageVisual.textClass}`} />
                 <p className={`break-normal text-[11px] font-extrabold uppercase leading-tight tracking-wide ${activeStageVisual.textClass}`}>
                   {activeStageVisual.label}
                 </p>
               </div>
-              {onChangeDetailLevel && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onChangeDetailLevel(nextDetailLevel);
-                  }}
-                  aria-label={
-                    lang === 'tr'
-                      ? `Görünüm düzeyi: ${detailLevelLabel}`
-                      : `View level: ${detailLevelLabel}`
-                  }
-                  title={lang === 'tr' ? 'Görünüm düzeyini değiştir' : 'Switch view level'}
-                  className="flex min-h-[42px] min-w-0 shrink-0 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
-                >
-                  <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                  <span>{detailLevelLabel}</span>
-                </button>
+              {effectiveDetailLevel !== 'standard' && (
+                <p className="mt-0.5 break-normal text-[11px] leading-tight text-[var(--muted)]">
+                  {lang === 'tr'
+                    ? `Aşama ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`
+                    : `Stage ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`}
+                </p>
               )}
             </div>
-            <LongPressTruncatedText
-              text={primaryTitle}
-              lang={lang}
-              as="h3"
-              className="mt-0.5 break-normal py-[1px] text-base font-extrabold leading-snug"
-            />
-            {effectiveDetailLevel === 'standard' ? (
-              <p className="font-mono-num mt-1 break-normal text-xs leading-snug text-[var(--muted)]">
-                {standardStepDisplay}
-              </p>
-            ) : (
-              <p className="mt-1 break-normal text-xs leading-snug text-[var(--muted)]">
-                {lang === 'tr'
-                  ? `Aşama ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`
-                  : `Stage ${activePipeIdx + 1}/${stageSteps.length} · ${activeStageVisual.label}`}
-              </p>
-            )}
           </div>
+
+          {onChangeDetailLevel && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChangeDetailLevel(nextDetailLevel);
+              }}
+              aria-label={
+                lang === 'tr'
+                  ? `Görünüm düzeyi: ${detailLevelLabel}`
+                  : `View level: ${detailLevelLabel}`
+              }
+              title={lang === 'tr' ? 'Görünüm düzeyini değiştir' : 'Switch view level'}
+              className="flex min-h-[42px] min-w-0 shrink-0 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-95"
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+              <span>{detailLevelLabel}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="mt-3 w-full text-left">
+          <LongPressTruncatedText
+            text={primaryTitle}
+            lang={lang}
+            as="h3"
+            className="w-full break-normal py-[1px] text-left text-base font-extrabold leading-snug text-[var(--ink)]"
+          />
+          {effectiveDetailLevel === 'standard' && (
+            <p className="font-mono-num mt-1 break-normal text-left text-xs leading-snug text-[var(--muted)]">
+              {standardStepDisplay}
+            </p>
+          )}
         </div>
 
         {/* Single stable HTTP 429 or Offline wait line (Morph theme tokens) */}

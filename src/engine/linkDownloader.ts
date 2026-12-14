@@ -96,7 +96,7 @@ export function sanitizeTelemetryStep(raw: string | undefined): string {
 function inferPhaseFromLine(line: string | undefined, fallback: JobPhase = 'downloading'): JobPhase {
   const s = (line || '').toLowerCase();
   if (!s) return fallback;
-  if (/429|hız sınırı|rate[- ]?limit|bekleniyor/.test(s)) return 'rate_limited';
+  if (/\bhttp\s*(?:error\s*)?429\b|too many requests|hız sınırı|rate[- ]?limit/.test(s)) return 'rate_limited';
   if (/zaman damga|analiz|inspect|probe|scan/.test(s)) return 'analyzing';
   if (/birleştir|mux|remux|merge/.test(s)) return 'merging';
   if (/sonlandır|kare zamanlama|mp4 hazır|kaydediliyor|finaliz|ctts/.test(s)) return 'finalizing';
@@ -128,7 +128,7 @@ function parseLineTelemetry(line: string | undefined): Partial<JobTelemetryMeta>
       out.rateLimitUntilMs = Date.now() + sec * 1000;
     }
   }
-  if (/429/.test(s)) {
+  if (/\bhttp\s*(?:error\s*)?429\b|too many requests|hız sınırı|rate[- ]?limit/i.test(s)) {
     out.httpStatus = 429;
     out.phase = 'rate_limited';
   }

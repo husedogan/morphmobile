@@ -17,7 +17,9 @@
 - **Akış Avcısı Gel-Git & Sayfa Adı, 429 İlerleme Görünümü ve Zaman Cetveli Düzeltmeleri (`MorphEnginesPlugin.java`, `WebIdmBrowserModal.tsx`, `LinkDownloaderPro.tsx`, `linkDownloader.ts`, `JobOverlay.tsx`, `MultiTrackTimeline.tsx`):**
   - Yakalanan Akışlar penceresindeki kartların silinip baştan çizilmesinden kaynaklanan gel-git/zıplama ve takılan `"Boyut ölçülüyor"` durumu URL bazlı yerinde kart güncellemesi, probe bitiş durumu ve ağ/DOM yinelenme korumasıyla giderildi.
   - Tarayıcıda yakalanan akışlar gürültülü site ve `İzle` eklerinden arındırılmış sayfa/video başlığını taşır ve dosyalar `"Bağlantıdan indir"` yerine otomatik olarak videonun adıyla kaydedilir.
-  - HTTP 429 hız sınırı beklemesinde ana ilerleme yüzdesi ve inen parça/veri miktarı korunur, canlı geri sayım saniyesi gösterilir; `Ayrıntılı` ve `Teknik` modda üst durum satırındaki yinelenen `(%...)` ve `...` kaldırıldı, `Standart` modda alt aşama yüzdesi satırın en başına (`%32 · ...`) alındı.
+  - HTTP 429 hız sınırı beklemesinde ana ilerleme yüzdesi ve inen parça/veri miktarı korunur, canlı geri sayım saniyesi gösterilir; parça numarası (`429/539`) veya dosya boyutu (`429.9 MB`) kaynaklı sahte HTTP 429 uyarısı ve ekran zıplaması giderildi.
+  - İşlem penceresinde indirilen dosya adı tam genişlikte sola yaslandı; `Ayrıntılı` ve `Teknik` modda üst satırdaki yinelenen `(%...)` kaldırıldı, `Standart` modda alt aşama yüzdesi satırın en başına (`%32 · ...`) alındı.
+  - HLS aktarım sonrası önce `Birleştirme (%100)` görünüp ardından `Analiz (%2)` aşamasına geri dönme hatası ile ses kanalı geçişindeki parça/hız sıçraması (`971 MB/sn` / `%100→%3`) düzeltildi.
   - Video Düzenleyici zaman cetvelindeki adım sayısı gerçek medya piksel alanına göre hesaplanarak `Mono + Büyük` yazı tipi ayarında süre etiketlerinin üst üste binmesi önlendi.
 
 ## [1.3.87] — Beta
