@@ -18,6 +18,7 @@ import {
   Terminal,
   WifiOff,
   X,
+  Zap,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {ExpJobDetailLevel, ExportResult, JobState, JobTelemetryMeta, formatBytes} from '../data/models';
@@ -1932,54 +1933,90 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           </div>
         )}
 
-        {/* Primary Progress Bar */}
-        <div
-          role="progressbar"
-          aria-valuenow={isIndeterminate ? undefined : pct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-[var(--inset)]"
-        >
-          {isIndeterminate ? (
-            <div className={`morph-indeterminate-bar h-full rounded-full ${activeStageVisual.barClass}`} />
-          ) : (
-            <div
-              className="morph-progress-fill relative h-full overflow-hidden rounded-full transition-[width] duration-150"
-              style={{width: `${pct}%`}}
-            >
-              <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
-            </div>
-          )}
-        </div>
+        {/* Progress Bar Zone: Source Domain above, Inside-Right %, Transfer Status + Amber 2x-8x below */}
+        {(() => {
+          const rawAccel = jobMeta?.concurrency;
+          const accelMultiplier =
+            isDlJob && typeof rawAccel === 'number' && rawAccel >= 2 && rawAccel <= 8
+              ? Math.round(rawAccel)
+              : null;
+          const hasBelowStandard =
+            effectiveDetailLevel === 'standard' &&
+            Boolean(bytesSummaryReal || (segDoneReal !== null && segDoneReal !== undefined && segTotalReal));
+          const hasBelowDetailed =
+            effectiveDetailLevel !== 'standard' && !isRateLimitedState && !isOfflineWaitState && Boolean(cleanStepText);
+          const hasBelowRow = Boolean(hasBelowStandard || hasBelowDetailed || accelMultiplier);
 
-        {/* Concise Summary Line (never clips percentage or step status with ellipsis) */}
-        <div className="mt-2.5 space-y-1">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-            <div className="font-mono-num flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="shrink-0 text-sm font-extrabold text-[var(--accent-text)]">
-                {isIndeterminate ? measuringText : `%${pct}`}
-              </span>
-              {effectiveDetailLevel === 'standard' &&
-                (bytesSummaryReal || (segDoneReal !== null && segDoneReal !== undefined && segTotalReal)) && (
-                  <span className="break-normal text-[11px] font-medium text-[var(--muted)]">
-                    {segDoneReal !== null && segDoneReal !== undefined && segTotalReal
-                      ? `HLS ${segDoneReal}/${segTotalReal}${bytesSummaryReal ? ` (${bytesSummaryReal})` : ''}`
-                      : bytesSummaryReal}
+          return (
+            <div className="mt-3">
+              {jobMeta?.sourceDomain && (
+                <div className="mb-1.5 flex items-center justify-end">
+                  <span className="break-all text-right text-[10.5px] font-medium text-[var(--muted)] sm:break-normal">
+                    {jobMeta.sourceDomain}
                   </span>
+                </div>
+              )}
+
+              {/* Primary Progress Bar with Right-Aligned Inside Percentage */}
+              <div
+                role="progressbar"
+                aria-valuenow={isIndeterminate ? undefined : pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="relative flex h-[22px] w-full items-center overflow-hidden rounded-full border border-[var(--line)]/70 bg-[var(--inset)]"
+              >
+                {isIndeterminate ? (
+                  <div className={`morph-indeterminate-bar absolute inset-y-0 left-0 rounded-full ${activeStageVisual.barClass}`} />
+                ) : (
+                  <div
+                    className="morph-progress-fill absolute inset-y-0 left-0 overflow-hidden rounded-full transition-[width] duration-150"
+                    style={{width: `${pct}%`}}
+                  >
+                    <div className="morph-progress-sheen pointer-events-none absolute inset-0" />
+                  </div>
                 )}
+                <span
+                  className={`font-mono-num relative z-10 ml-auto pr-2.5 pl-1.5 text-[11px] font-extrabold leading-none tracking-tight transition-colors ${
+                    !isIndeterminate && pct >= 80
+                      ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.68)]'
+                      : 'text-[var(--ink)]'
+                  }`}
+                >
+                  {isIndeterminate ? measuringText : `%${pct}`}
+                </span>
+              </div>
+
+              {/* Clean Below-Bar Status / Transfer Summary (Left) + Warm Amber Accelerator Multiplier (Right) */}
+              {hasBelowRow && (
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                  {hasBelowStandard ? (
+                    <p className="font-mono-num min-w-0 break-normal text-left text-[11px] font-medium text-[var(--muted)]">
+                      {segDoneReal !== null && segDoneReal !== undefined && segTotalReal
+                        ? `HLS ${segDoneReal}/${segTotalReal}${bytesSummaryReal ? ` (${bytesSummaryReal})` : ''}`
+                        : bytesSummaryReal}
+                    </p>
+                  ) : hasBelowDetailed ? (
+                    <p className="min-w-0 break-normal text-left text-[11.5px] font-medium leading-snug text-[var(--muted)]">
+                      {cleanStepText}
+                    </p>
+                  ) : (
+                    <span aria-hidden="true" />
+                  )}
+
+                  {accelMultiplier && (
+                    <span
+                      className="font-mono-num ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] font-extrabold tracking-tight text-amber-600 dark:text-amber-400"
+                      title={lang === 'tr' ? `Hızlandırıcı: ${accelMultiplier}×` : `Accelerator: ${accelMultiplier}×`}
+                    >
+                      <Zap className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
+                      <span>{accelMultiplier}×</span>
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
-            {jobMeta?.sourceDomain && (
-              <span className="break-all text-[10.5px] font-medium text-[var(--muted)] sm:break-normal">
-                {jobMeta.sourceDomain}
-              </span>
-            )}
-          </div>
-          {effectiveDetailLevel !== 'standard' && !isRateLimitedState && !isOfflineWaitState && cleanStepText && (
-            <p className="break-normal text-[11.5px] font-medium leading-snug text-[var(--muted)]">
-              {cleanStepText}
-            </p>
-          )}
-        </div>
+          );
+        })()}
 
         {/* Tier 2 & Tier 3: Ayrıntılı (+ Teknik if unlocked) */}
         {(effectiveDetailLevel === 'detailed' || effectiveDetailLevel === 'technical') && (

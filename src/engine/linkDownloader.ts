@@ -884,7 +884,11 @@ async function downloadNativeHlsStream(
   await ensureStoragePermission(true);
   const procId = `morph-hls-${Date.now().toString(36)}`;
   const isRateLimited = Boolean(extraOptions?.rateLimited);
-  const concurrency = isRateLimited ? 1 : (prefs.concurrentFragments ?? 4);
+  const concurrency = isRateLimited
+    ? 1
+    : prefs.proDlRangeAccel === false
+      ? 1
+      : (prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4);
   const cleanFileStem = resolvePreferredFileName(
     extraOptions?.preferredFilename || title,
     playlistUrl,
@@ -2765,12 +2769,19 @@ export async function downloadBuiltInLink(
   let trackedAttempt = 1;
   let trackedMaxAttempts = 1;
   let trackedFilename: string | undefined;
+  let trackedConcurrency: number =
+    extraOptions?.rateLimited || effectivePrefs.proDlRangeAccel === false
+      ? 1
+      : Math.min(8, Math.max(1, Math.round(effectivePrefs.proDlRangeConnections ?? effectivePrefs.concurrentFragments ?? 4)));
 
   const onProgress: LinkProgressCallback = (ratio, step, meta) => {
     if (meta?.activeEngine) trackedEngine = meta.activeEngine;
     if (meta?.attempt) trackedAttempt = meta.attempt;
     if (meta?.maxAttempts) trackedMaxAttempts = meta.maxAttempts;
     if (meta?.filename) trackedFilename = meta.filename;
+    if (typeof meta?.concurrency === 'number' && Number.isFinite(meta.concurrency) && meta.concurrency >= 1) {
+      trackedConcurrency = Math.min(8, Math.max(1, Math.round(meta.concurrency)));
+    }
 
     const cleanStep = sanitizeTelemetryStep(step);
     let nextRatio = highWaterRatio;
@@ -2786,6 +2797,7 @@ export async function downloadBuiltInLink(
       activeEngine: trackedEngine,
       attempt: trackedAttempt,
       maxAttempts: trackedMaxAttempts,
+      concurrency: trackedConcurrency,
       sourceDomain,
       filename: trackedFilename,
       ...meta,
