@@ -3100,7 +3100,7 @@ export async function downloadBuiltInLink(
         normalized,
         nativeSplitAudio,
         title,
-        {...extraOptions, strictAudio: Boolean(extraOptions?.audioUrl)},
+        {...extraOptions, strictAudio: Boolean(nativeSplitAudio)},
         onProgress,
         signal
       );

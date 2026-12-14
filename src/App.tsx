@@ -1263,6 +1263,27 @@ export default function App() {
       try {
         const reloaded = await applyPwaUpdateIfWaiting();
         if (reloaded) return;
+        const hasCachedApk =
+          apkReadyOnDevice ||
+          Boolean(info && isUpdateApkDownloaded(info)) ||
+          (info?.hasUpdate
+            ? await syncDownloadedApkStatus(info).catch(() => false)
+            : false);
+        if (!hasCachedApk && prefs.downloadWifiOnly) {
+          const navConn = (
+            navigator as Navigator & {
+              connection?: {type?: string; saveData?: boolean};
+            }
+          ).connection;
+          if (navConn?.type === 'cellular' || navConn?.saveData === true) {
+            showToast(
+              lang === 'tr'
+                ? "Sadece Wi-Fi'da İndir açık. Mobil veri üzerinden APK indirmek için Wi-Fi'a bağlanın veya bu ayarı kapatın."
+                : 'Wi-Fi Only Download is enabled. Connect to Wi-Fi or turn off this setting to download the APK over mobile data.'
+            );
+            return;
+          }
+        }
         const res = await downloadMorphApkInApp(info, (state) => {
           setUpdateDownload(state);
         });
@@ -1299,7 +1320,7 @@ export default function App() {
         updateDownloadBusyRef.current = false;
       }
     },
-    [lang, showToast, updateDownload?.active]
+    [apkReadyOnDevice, lang, prefs.downloadWifiOnly, showToast, updateDownload?.active]
   );
 
   const handleCheckUpdate = useCallback(async () => {

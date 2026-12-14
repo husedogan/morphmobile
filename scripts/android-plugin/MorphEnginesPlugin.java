@@ -2147,7 +2147,7 @@ public class MorphEnginesPlugin extends Plugin {
                                     // Final safety fallback: full mux + local trim (with Android MediaMuxer fallback)
                                     File muxTarget = new File(stageDir, "mux_full" + outExt);
                                     emitNewPipeProgress(processId, 80f, useWebmMux ? "WebM izleri analiz ediliyor…" : "MP4 izleri analiz ediliyor…");
-                                    muxMediaVideoAndAudio(videoPart, audioPart, muxTarget, cancelFlag, (frac, stage) -> {
+                                    muxMediaVideoAndAudioWithFfmpegFallback(appCtx, stageDir, videoPart, audioPart, muxTarget, cancelFlag, (frac, stage) -> {
                                         float pct = 80f + frac * 10f;
                                         emitNewPipeProgress(processId, pct, stage);
                                         updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
@@ -2160,7 +2160,7 @@ public class MorphEnginesPlugin extends Plugin {
                             } else {
                                 emitNewPipeProgress(processId, 76f, useWebmMux ? "WebM izleri analiz ediliyor…" : "MP4 izleri analiz ediliyor…");
                                 updateDownloadServiceProgressSafe(appCtx, notifTitle, 78);
-                                muxMediaVideoAndAudio(videoPart, audioPart, producedFile, cancelFlag, (frac, stage) -> {
+                                muxMediaVideoAndAudioWithFfmpegFallback(appCtx, stageDir, videoPart, audioPart, producedFile, cancelFlag, (frac, stage) -> {
                                     float pct = 76f + frac * 23f;
                                     emitNewPipeProgress(processId, pct, stage);
                                     updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
@@ -2996,6 +2996,115 @@ public class MorphEnginesPlugin extends Plugin {
         AtomicBoolean cancelFlag
     ) throws IOException, InterruptedException {
         muxMp4VideoAndAudio(videoFile, audioFile, outputFile, cancelFlag, null);
+    }
+
+    private void muxMediaVideoAndAudioWithFfmpegFallback(
+        Context appCtx,
+        File workDir,
+        File videoFile,
+        File audioFile,
+        File outputFile,
+        AtomicBoolean cancelFlag,
+        MuxProgressListener progressCb,
+        boolean useWebm
+    ) throws IOException, InterruptedException {
+        boolean muxedOk = false;
+        Exception muxErr = null;
+        try {
+            muxMediaVideoAndAudio(videoFile, audioFile, outputFile, cancelFlag, progressCb, useWebm);
+            muxedOk = outputFile.exists() && outputFile.length() > 1024L
+                && mediaHasVideoTrack(outputFile) && mediaHasAudioTrack(outputFile);
+        } catch (InterruptedException ie) {
+            throw ie;
+        } catch (Exception me) {
+            muxErr = me;
+        }
+
+        // Fallback to bundled native FFmpeg if Android MediaMuxer fails (e.g. 4K WebM/VP9/AV1 or incompatible codec/container)
+        if (!muxedOk) {
+            if (cancelFlag != null && cancelFlag.get()) {
+                throw new InterruptedException("Cancelled");
+            }
+            if (outputFile.exists()) outputFile.delete();
+            if (progressCb != null) {
+                progressCb.onProgress(0.55f, useWebm ? "FFmpeg ile WebM birleştiriliyor…" : "FFmpeg ile MP4 birleştiriliyor…");
+            }
+            List<String> ffCopyArgs = new ArrayList<>();
+            ffCopyArgs.add("-y");
+            ffCopyArgs.add("-nostdin");
+            ffCopyArgs.add("-loglevel");
+            ffCopyArgs.add("error");
+            ffCopyArgs.add("-i");
+            ffCopyArgs.add(videoFile.getAbsolutePath());
+            ffCopyArgs.add("-i");
+            ffCopyArgs.add(audioFile.getAbsolutePath());
+            ffCopyArgs.add("-map");
+            ffCopyArgs.add("0:v:0");
+            ffCopyArgs.add("-map");
+            ffCopyArgs.add("1:a:0");
+            ffCopyArgs.add("-c");
+            ffCopyArgs.add("copy");
+            ffCopyArgs.add("-shortest");
+            if (!useWebm) {
+                ffCopyArgs.add("-movflags");
+                ffCopyArgs.add("+faststart");
+            }
+            ffCopyArgs.add(outputFile.getAbsolutePath());
+            if (runInternalNativeFfmpeg(appCtx, workDir, ffCopyArgs, cancelFlag)
+                && outputFile.exists() && outputFile.length() > 1024L
+                && mediaHasVideoTrack(outputFile) && mediaHasAudioTrack(outputFile)) {
+                muxedOk = true;
+            }
+        }
+
+        if (!muxedOk) {
+            if (cancelFlag != null && cancelFlag.get()) {
+                throw new InterruptedException("Cancelled");
+            }
+            if (outputFile.exists()) outputFile.delete();
+            if (progressCb != null) {
+                progressCb.onProgress(0.75f, useWebm ? "FFmpeg ile ses uyarlanıp birleştiriliyor…" : "FFmpeg ile MP4 ses uyarlanıyor…");
+            }
+            List<String> ffReencArgs = new ArrayList<>();
+            ffReencArgs.add("-y");
+            ffReencArgs.add("-nostdin");
+            ffReencArgs.add("-loglevel");
+            ffReencArgs.add("error");
+            ffReencArgs.add("-i");
+            ffReencArgs.add(videoFile.getAbsolutePath());
+            ffReencArgs.add("-i");
+            ffReencArgs.add(audioFile.getAbsolutePath());
+            ffReencArgs.add("-map");
+            ffReencArgs.add("0:v:0");
+            ffReencArgs.add("-map");
+            ffReencArgs.add("1:a:0");
+            ffReencArgs.add("-c:v");
+            ffReencArgs.add("copy");
+            ffReencArgs.add("-c:a");
+            ffReencArgs.add(useWebm ? "libopus" : "aac");
+            ffReencArgs.add("-b:a");
+            ffReencArgs.add(useWebm ? "128k" : "192k");
+            ffReencArgs.add("-shortest");
+            if (!useWebm) {
+                ffReencArgs.add("-movflags");
+                ffReencArgs.add("+faststart");
+            }
+            ffReencArgs.add(outputFile.getAbsolutePath());
+            if (runInternalNativeFfmpeg(appCtx, workDir, ffReencArgs, cancelFlag)
+                && outputFile.exists() && outputFile.length() > 1024L
+                && mediaHasVideoTrack(outputFile) && mediaHasAudioTrack(outputFile)) {
+                muxedOk = true;
+            }
+        }
+
+        if (!muxedOk) {
+            if (outputFile.exists()) outputFile.delete();
+            String detail = muxErr != null && muxErr.getMessage() != null ? muxErr.getMessage() : "uyumsuz kodek veya kapsayıcı";
+            throw new IOException("Video ve ses izleri birleştirilemedi (sessiz video kaydedilmedi): " + detail, muxErr);
+        }
+        if (progressCb != null) {
+            progressCb.onProgress(1.0f, useWebm ? "WebM birleştirme tamamlandı" : "MP4 birleştirme tamamlandı");
+        }
     }
 
     private static void muxMp4VideoAndAudio(
@@ -4546,17 +4655,31 @@ public class MorphEnginesPlugin extends Plugin {
                         int h = requestedHeight;
                         boolean allowAv1 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
                         if (withSection && hasYtTrimRange && resolvedFfmpegDir != null) {
-                            // Prefer merged video+audio when yt-dlp trims natively so both tracks stay synced
+                            // Prefer merged video+audio when yt-dlp trims natively so both tracks stay synced.
+                            // When requesting >1080p or max (h == 0), match >1080p streams BEFORE any ext=mp4 1080p branch.
                             String hCap = h > 0 ? "[height<=" + h + "]" : "";
-                            String mergedFmt = allowAv1
-                                ? "bestvideo" + hCap + "[ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/bestvideo" + hCap + "+bestaudio/best" + hCap + "[ext=mp4]/best" + hCap + "/best"
-                                : "bestvideo" + hCap + "[ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/best" + hCap + "[ext=mp4]/best" + hCap + "/best";
+                            String mergedFmt;
+                            if (h == 0 || h > 1080) {
+                                String uhdCap = h > 0 ? "[height>1080][height<=" + h + "]" : "[height>1080]";
+                                mergedFmt = allowAv1
+                                    ? "bestvideo" + uhdCap + "[vcodec!^=av01]+bestaudio/bestvideo" + uhdCap + "+bestaudio/bestvideo" + hCap + "[ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/bestvideo" + hCap + "+bestaudio/best" + hCap + "[ext=mp4]/best" + hCap + "/best"
+                                    : "bestvideo" + uhdCap + "[vcodec!^=av01]+bestaudio/bestvideo" + hCap + "[ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/bestvideo" + hCap + "[vcodec!^=av01]+bestaudio/best" + hCap + "[ext=mp4]/best" + hCap + "/best";
+                            } else {
+                                mergedFmt = allowAv1
+                                    ? "bestvideo" + hCap + "[ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/bestvideo" + hCap + "+bestaudio/best" + hCap + "[ext=mp4]/best" + hCap + "/best"
+                                    : "bestvideo" + hCap + "[ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/best" + hCap + "[ext=mp4]/best" + hCap + "/best";
+                            }
                             r.addOption("-f", mergedFmt);
                             r.addOption("--merge-output-format", "mp4");
                         } else if (h == 0) {
                             String fmtSelector = allowAv1
-                                ? "bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[ext=webm]/bestvideo[ext=mp4]/bestvideo/best[ext=mp4]/best"
-                                : "bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[ext=webm][vcodec!^=av01]/best[ext=mp4]/best";
+                                ? "bestvideo[height>1080][vcodec!^=av01]/bestvideo[height>1080]/bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[ext=webm]/bestvideo[ext=mp4]/bestvideo/best[ext=mp4]/best"
+                                : "bestvideo[height>1080][vcodec!^=av01]/bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[ext=webm][vcodec!^=av01]/best[ext=mp4]/best";
+                            r.addOption("-f", fmtSelector);
+                        } else if (h > 1080) {
+                            String fmtSelector = allowAv1
+                                ? "bestvideo[height>1080][height<=" + h + "][vcodec!^=av01]/bestvideo[height>1080][height<=" + h + "]/bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "][ext=webm]/bestvideo[height<=" + h + "][ext=mp4]/bestvideo[height<=" + h + "]/best[height<=" + h + "][ext=mp4]/best[height<=" + h + "]/best"
+                                : "bestvideo[height>1080][height<=" + h + "][vcodec!^=av01]/bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "][ext=webm][vcodec!^=av01]/best[height<=" + h + "][ext=mp4]/best[height<=" + h + "]/best";
                             r.addOption("-f", fmtSelector);
                         } else if (h > 720) {
                             String fmtSelector = allowAv1
@@ -4697,9 +4820,19 @@ public class MorphEnginesPlugin extends Plugin {
                                         : "bestaudio[ext=m4a]/bestaudio"
                                 );
                             } else {
-                                String vf = h > 0
-                                    ? "bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "]"
-                                    : "bestvideo[ext=mp4][vcodec!^=av01]/bestvideo";
+                                boolean allowAv1Pair = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+                                String vf;
+                                if (h == 0) {
+                                    vf = allowAv1Pair
+                                        ? "bestvideo[height>1080][vcodec!^=av01]/bestvideo[height>1080]/bestvideo[ext=mp4][vcodec!^=av01]/bestvideo"
+                                        : "bestvideo[height>1080][vcodec!^=av01]/bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[vcodec!^=av01]/bestvideo";
+                                } else if (h > 1080) {
+                                    vf = allowAv1Pair
+                                        ? "bestvideo[height>1080][height<=" + h + "][vcodec!^=av01]/bestvideo[height>1080][height<=" + h + "]/bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "]"
+                                        : "bestvideo[height>1080][height<=" + h + "][vcodec!^=av01]/bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "][vcodec!^=av01]/bestvideo[height<=" + h + "]";
+                                } else {
+                                    vf = "bestvideo[height<=" + h + "][ext=mp4][vcodec!^=av01]/bestvideo[ext=mp4][vcodec!^=av01]/bestvideo[height<=" + h + "]";
+                                }
                                 pairReq.addOption("-f", vf);
                             }
                             YoutubeDLResponse pairRes = YoutubeDL.getInstance().execute(pairReq, processId + "-pair", null);
@@ -4754,89 +4887,17 @@ public class MorphEnginesPlugin extends Plugin {
                                     );
                                     File vSrc = hasV ? produced : effectiveCompanion;
                                     File aSrc = hasV ? effectiveCompanion : produced;
-                                    boolean muxedOk = false;
-                                    Exception muxErr = null;
-                                    try {
-                                        muxMediaVideoAndAudio(vSrc, aSrc, muxOut, ytCancelFlag, null, isWebmProduced);
-                                        muxedOk = muxOut.exists() && muxOut.length() > 1024L
-                                            && mediaHasVideoTrack(muxOut) && mediaHasAudioTrack(muxOut);
-                                    } catch (InterruptedException ie) {
-                                        throw ie;
-                                    } catch (Exception me) {
-                                        muxErr = me;
-                                    }
-
-                                    // Fallback to bundled native FFmpeg if Android MediaMuxer fails (e.g. incompatible codec/container)
-                                    if (!muxedOk) {
-                                        if (muxOut.exists()) muxOut.delete();
-                                        List<String> ffCopyArgs = new ArrayList<>();
-                                        ffCopyArgs.add("-y");
-                                        ffCopyArgs.add("-nostdin");
-                                        ffCopyArgs.add("-loglevel");
-                                        ffCopyArgs.add("error");
-                                        ffCopyArgs.add("-i");
-                                        ffCopyArgs.add(vSrc.getAbsolutePath());
-                                        ffCopyArgs.add("-i");
-                                        ffCopyArgs.add(aSrc.getAbsolutePath());
-                                        ffCopyArgs.add("-map");
-                                        ffCopyArgs.add("0:v:0");
-                                        ffCopyArgs.add("-map");
-                                        ffCopyArgs.add("1:a:0");
-                                        ffCopyArgs.add("-c");
-                                        ffCopyArgs.add("copy");
-                                        ffCopyArgs.add("-shortest");
-                                        if (!isWebmProduced) {
-                                            ffCopyArgs.add("-movflags");
-                                            ffCopyArgs.add("+faststart");
-                                        }
-                                        ffCopyArgs.add(muxOut.getAbsolutePath());
-                                        if (runInternalNativeFfmpeg(appCtx, stageDir, ffCopyArgs, ytCancelFlag)
-                                            && muxOut.exists() && muxOut.length() > 1024L
-                                            && mediaHasVideoTrack(muxOut) && mediaHasAudioTrack(muxOut)) {
-                                            muxedOk = true;
-                                        }
-                                    }
-
-                                    if (!muxedOk) {
-                                        if (muxOut.exists()) muxOut.delete();
-                                        List<String> ffReencArgs = new ArrayList<>();
-                                        ffReencArgs.add("-y");
-                                        ffReencArgs.add("-nostdin");
-                                        ffReencArgs.add("-loglevel");
-                                        ffReencArgs.add("error");
-                                        ffReencArgs.add("-i");
-                                        ffReencArgs.add(vSrc.getAbsolutePath());
-                                        ffReencArgs.add("-i");
-                                        ffReencArgs.add(aSrc.getAbsolutePath());
-                                        ffReencArgs.add("-map");
-                                        ffReencArgs.add("0:v:0");
-                                        ffReencArgs.add("-map");
-                                        ffReencArgs.add("1:a:0");
-                                        ffReencArgs.add("-c:v");
-                                        ffReencArgs.add("copy");
-                                        ffReencArgs.add("-c:a");
-                                        ffReencArgs.add(isWebmProduced ? "libopus" : "aac");
-                                        ffReencArgs.add("-b:a");
-                                        ffReencArgs.add(isWebmProduced ? "128k" : "192k");
-                                        ffReencArgs.add("-shortest");
-                                        if (!isWebmProduced) {
-                                            ffReencArgs.add("-movflags");
-                                            ffReencArgs.add("+faststart");
-                                        }
-                                        ffReencArgs.add(muxOut.getAbsolutePath());
-                                        if (runInternalNativeFfmpeg(appCtx, stageDir, ffReencArgs, ytCancelFlag)
-                                            && muxOut.exists() && muxOut.length() > 1024L
-                                            && mediaHasVideoTrack(muxOut) && mediaHasAudioTrack(muxOut)) {
-                                            muxedOk = true;
-                                        }
-                                    }
-
-                                    if (muxedOk) {
-                                        produced = muxOut;
-                                    } else {
-                                        String detail = muxErr != null && muxErr.getMessage() != null ? muxErr.getMessage() : "uyumsuz kodek veya kapsayıcı";
-                                        throw new IOException("Video ve ses izleri birleştirilemedi (sessiz video kaydedilmedi): " + detail, muxErr);
-                                    }
+                                    muxMediaVideoAndAudioWithFfmpegFallback(
+                                        appCtx,
+                                        stageDir,
+                                        vSrc,
+                                        aSrc,
+                                        muxOut,
+                                        ytCancelFlag,
+                                        null,
+                                        isWebmProduced
+                                    );
+                                    produced = muxOut;
                                 } else {
                                     throw new IOException("Eşlik eden ses/video izi indirilemedi (sessiz video engellendi).");
                                 }
@@ -8952,6 +9013,9 @@ public class MorphEnginesPlugin extends Plugin {
                         }
                     }
                 } else {
+                    if (strictMux && !vHasAudio) {
+                        throw new IOException("Geçerli bir ses akışı bulunamadı (sessiz video engellendi).");
+                    }
                     moveOrCopyFile(videoPart, outFile);
                 }
 

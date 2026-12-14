@@ -301,7 +301,7 @@ function safeExt(file: PickedFile, fallback: string): string {
 }
 
 async function execSingle(
-  ffmpeg: FFmpeg,
+  ffmpegOrLoader: FFmpeg | (() => Promise<FFmpeg>),
   args: string[],
   inputFiles: Array<{name: string; blob: Blob}>,
   outputNames: string[],
@@ -329,6 +329,9 @@ async function execSingle(
       console.warn('[QA-DIAG] native ffmpeg fallback to WASM:', nativeErr);
     }
   }
+
+  const ffmpeg = typeof ffmpegOrLoader === 'function' ? await ffmpegOrLoader() : ffmpegOrLoader;
+  if (signal?.aborted) throw new Error('Cancelled');
 
   const logTail: string[] = [];
   const logHandler = ({message}: {message: string}) => {
@@ -406,9 +409,12 @@ async function execSingle(
 }
 
 async function probeStreamInfo(
-  ffmpeg: FFmpeg,
+  ffmpeg: FFmpeg | null,
   inputName: string
 ): Promise<{durationSec: number; hasAudio: boolean; width: number; height: number; sampleRate: number}> {
+  if (!ffmpeg || !ffmpeg.loaded) {
+    return {durationSec: 0, hasAudio: false, width: 0, height: 0, sampleRate: 44100};
+  }
   let durationSec = 0;
   let hasAudio = false;
   let width = 0;
@@ -461,6 +467,61 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array | null {
 
 function makeEven(n: number): number {
   return Math.max(2, Math.round(n / 2) * 2);
+}
+
+async function probeVideoDimensionsLite(blob: Blob): Promise<{width: number; height: number}> {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) {
+    return {width: 1280, height: 720};
+  }
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const video = document.createElement('video');
+    let settled = false;
+    const finish = (w: number, h: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
+      resolve({width: makeEven(w || 1280), height: makeEven(h || 720)});
+    };
+    const timer = setTimeout(() => finish(1280, 720), 1500);
+    video.preload = 'metadata';
+    video.muted = true;
+    video.onloadedmetadata = () => finish(video.videoWidth, video.videoHeight);
+    video.onerror = () => finish(1280, 720);
+    video.src = url;
+  });
+}
+
+async function probeAudioDurationLite(blob: Blob): Promise<number> {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) {
+    return 0;
+  }
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const audio = document.createElement('audio');
+    let settled = false;
+    const finish = (dur: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      audio.onloadedmetadata = null;
+      audio.onerror = null;
+      audio.removeAttribute('src');
+      audio.load();
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(dur) && dur > 0 ? dur : 0);
+    };
+    const timer = setTimeout(() => finish(0), 1500);
+    audio.preload = 'metadata';
+    audio.onloadedmetadata = () => finish(audio.duration);
+    audio.onerror = () => finish(0);
+    audio.src = url;
+  });
 }
 
 /**
@@ -1426,13 +1487,12 @@ export async function transcodeAudioBlob(
   signal?: AbortSignal
 ): Promise<Blob> {
   return enqueueFfmpegJob(async () => {
-    const ffmpeg = await getFFmpeg(onStatus);
     if (signal?.aborted) throw new Error('Cancelled');
     const inName = `studio_in_${Date.now()}.wav`;
     const outName = `studio_out_${Date.now()}.${targetFmt}`;
     const args = buildAudioEncodeArgs(inName, targetFmt, outName);
     const results = await execSingle(
-      ffmpeg,
+      () => getFFmpeg(onStatus),
       args,
       [{name: inName, blob: wavBlob}],
       [outName],
@@ -1455,8 +1515,8 @@ export async function muxVideoAndAudioBlobs(
   signal?: AbortSignal
 ): Promise<Blob> {
   return enqueueFfmpegJob(async () => {
-    const ffmpeg = await getFFmpeg((msg) => onProgress?.(0.05, msg));
     if (signal?.aborted) throw new Error('Cancelled');
+    const getWasm = () => getFFmpeg((msg) => onProgress?.(0.05, msg));
     const cleanV = (videoExt || 'ts').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'ts';
     const cleanA = (audioExt || 'ts').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'ts';
     const ts = Date.now();
@@ -1466,7 +1526,7 @@ export async function muxVideoAndAudioBlobs(
 
     if (targetFmt === 'mp3') {
       const results = await execSingle(
-        ffmpeg,
+        getWasm,
         ['-i', aName, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName],
         [{name: aName, blob: audioBlob}],
         [outName],
@@ -1503,7 +1563,7 @@ export async function muxVideoAndAudioBlobs(
     ];
     try {
       const results = await execSingle(
-        ffmpeg,
+        getWasm,
         argsCopy,
         [
           {name: vName, blob: videoBlob},
@@ -1520,7 +1580,7 @@ export async function muxVideoAndAudioBlobs(
 
     // Fallback: copy video, re-encode audio to AAC in case container/codec needs MP4 normalization
     const resultsFallback = await execSingle(
-      ffmpeg,
+      getWasm,
       [
         '-fflags',
         '+genpts',
@@ -1591,8 +1651,15 @@ async function runLocalFfmpegToolInternal(
   signal?: AbortSignal,
   fxClipsOverride?: TimelineFxClip[]
 ): Promise<Array<{name: string; blob: Blob}>> {
-  const ffmpeg = await getFFmpeg((msg) => onProgress(0.05, msg));
   if (signal?.aborted) throw new Error('Cancelled');
+
+  let wasmFfmpeg: FFmpeg | null = null;
+  const ensureWasmFfmpeg = async (): Promise<FFmpeg> => {
+    if (wasmFfmpeg && wasmFfmpeg.loaded) return wasmFfmpeg;
+    wasmFfmpeg = await getFFmpeg((msg) => onProgress(0.05, msg));
+    if (signal?.aborted) throw new Error('Cancelled');
+    return wasmFfmpeg;
+  };
 
   const first = files[0];
   const inExt = safeExt(first, first.kind === 'audio' ? 'mp3' : 'mp4');
@@ -1616,6 +1683,80 @@ async function runLocalFfmpegToolInternal(
 
   if (toolId === 'video_join') {
     const orderedFiles = resolveOrderedFiles();
+    const outName = `${orderedFiles[0].baseName}-joined.mp4`;
+
+    if (hasNativeFfmpeg()) {
+      try {
+        onProgress(0.05, outName);
+        const {width: targetW, height: targetH} = await probeVideoDimensionsLite(orderedFiles[0].file);
+        if (signal?.aborted) throw new Error('Cancelled');
+        const nativeInputs: Array<{name: string; blob: Blob}> = [];
+        const inputArgs: string[] = [];
+        const vfChains: string[] = [];
+        const afChains: string[] = [];
+        const concatPads: string[] = [];
+        for (let i = 0; i < orderedFiles.length; i++) {
+          const fExt = safeExt(orderedFiles[i], 'mp4');
+          const src = `join_in_${i}.${fExt}`;
+          nativeInputs.push({name: src, blob: orderedFiles[i].file});
+          inputArgs.push('-i', src);
+          vfChains.push(
+            `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p[v${i}]`
+          );
+          afChains.push(`[${i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a${i}]`);
+          concatPads.push(`[v${i}][a${i}]`);
+        }
+        const filterComplex = `${vfChains.join(';')};${afChains.join(';')};${concatPads.join('')}concat=n=${orderedFiles.length}:v=1:a=1[outv][outa]`;
+        const nativeOutputs = await runNativeFfmpeg({
+          args: [
+            ...inputArgs,
+            '-filter_complex',
+            filterComplex,
+            '-map',
+            '[outv]',
+            '-map',
+            '[outa]',
+            '-pix_fmt',
+            'yuv420p',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-c:a',
+            'aac',
+            '-ar',
+            '44100',
+            '-ac',
+            '2',
+            '-movflags',
+            '+faststart',
+            '-y',
+            outName,
+          ],
+          inputFiles: nativeInputs,
+          outputNames: [outName],
+          onProgress: (r) => onProgress(r, outName),
+          signal,
+        });
+        const joinedBlob = nativeOutputs?.[0]?.blob;
+        if (joinedBlob && joinedBlob.size > 0) {
+          console.info(`[QA-DIAG] native video_join rc=0 bytes=${joinedBlob.size}`);
+          return [
+            {
+              name: outName,
+              blob: joinedBlob.type ? joinedBlob : new Blob([joinedBlob], {type: 'video/mp4'}),
+            },
+          ];
+        }
+      } catch (nativeErr) {
+        if (signal?.aborted || (nativeErr instanceof Error && nativeErr.message === 'Cancelled')) {
+          throw new Error('Cancelled');
+        }
+        console.warn('[QA-DIAG] native video_join fallback to WASM:', nativeErr);
+      }
+    }
+
+    const ffmpeg = await ensureWasmFfmpeg();
     const inputs: Array<{name: string; blob: Blob}> = [];
     const normalizedNames: string[] = [];
     signal?.addEventListener('abort', onAbortSpecial, {once: true});
@@ -1698,7 +1839,6 @@ async function runLocalFfmpegToolInternal(
         }
         normalizedNames.push(ts);
       }
-      const outName = `${orderedFiles[0].baseName}-joined.mp4`;
       const concatArg = `concat:${normalizedNames.join('|')}`;
       onProgress(0.7, outName);
       const rc = await ffmpeg.exec(['-i', concatArg, '-c', 'copy', '-movflags', '+faststart', '-y', outName]);
@@ -1731,6 +1871,63 @@ async function runLocalFfmpegToolInternal(
     const orderedFiles = resolveOrderedFiles();
     const targetFmt = (options.format || 'mp3').toLowerCase();
     const outName = `${orderedFiles[0].baseName}-joined.${targetFmt}`;
+    const codecArgs =
+      targetFmt === 'wav'
+        ? ['-c:a', 'pcm_s16le']
+        : targetFmt === 'm4a'
+          ? ['-c:a', 'aac', '-b:a', '192k']
+          : ['-c:a', 'libmp3lame', '-q:a', '2'];
+
+    if (hasNativeFfmpeg()) {
+      try {
+        onProgress(0.05, outName);
+        const nativeInputs: Array<{name: string; blob: Blob}> = [];
+        const nativeInputArgs: string[] = [];
+        const nativeNormChains: string[] = [];
+        const nativeConcatPads: string[] = [];
+        for (let i = 0; i < orderedFiles.length; i++) {
+          const fExt = safeExt(orderedFiles[i], 'mp3');
+          const src = `ajoin_${i}.${fExt}`;
+          nativeInputs.push({name: src, blob: orderedFiles[i].file});
+          nativeInputArgs.push('-i', src);
+          nativeNormChains.push(`[${i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a${i}]`);
+          nativeConcatPads.push(`[a${i}]`);
+        }
+        const nativeOutputs = await runNativeFfmpeg({
+          args: [
+            ...nativeInputArgs,
+            '-filter_complex',
+            `${nativeNormChains.join(';')};${nativeConcatPads.join('')}concat=n=${orderedFiles.length}:v=0:a=1[outa]`,
+            '-map',
+            '[outa]',
+            ...codecArgs,
+            '-y',
+            outName,
+          ],
+          inputFiles: nativeInputs,
+          outputNames: [outName],
+          onProgress: (r) => onProgress(r, outName),
+          signal,
+        });
+        const joinedBlob = nativeOutputs?.[0]?.blob;
+        if (joinedBlob && joinedBlob.size > 0) {
+          console.info(`[QA-DIAG] native audio_join rc=0 bytes=${joinedBlob.size}`);
+          return [
+            {
+              name: outName,
+              blob: joinedBlob.type ? joinedBlob : new Blob([joinedBlob], {type: mimeFromExt(targetFmt)}),
+            },
+          ];
+        }
+      } catch (nativeErr) {
+        if (signal?.aborted || (nativeErr instanceof Error && nativeErr.message === 'Cancelled')) {
+          throw new Error('Cancelled');
+        }
+        console.warn('[QA-DIAG] native audio_join fallback to WASM:', nativeErr);
+      }
+    }
+
+    const ffmpeg = await ensureWasmFfmpeg();
     const inputArgs: string[] = [];
     const normChains: string[] = [];
     const concatPads: string[] = [];
@@ -1750,13 +1947,6 @@ async function runLocalFfmpegToolInternal(
         normChains.push(`[${i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a${i}]`);
         concatPads.push(`[a${i}]`);
       }
-
-      const codecArgs =
-        targetFmt === 'wav'
-          ? ['-c:a', 'pcm_s16le']
-          : targetFmt === 'm4a'
-            ? ['-c:a', 'aac', '-b:a', '192k']
-            : ['-c:a', 'libmp3lame', '-q:a', '2'];
 
       onProgress(0.55, outName);
       const rc = await ffmpeg.exec([
@@ -1794,6 +1984,7 @@ async function runLocalFfmpegToolInternal(
   }
 
   if (toolId === 'video_snapshots') {
+    const ffmpeg = await ensureWasmFfmpeg();
     const fmt = options.format === 'png' ? 'png' : 'jpg';
     const interval = Math.max(1, Number(options.interval) || 5);
     signal?.addEventListener('abort', onAbortSpecial, {once: true});
@@ -1830,6 +2021,7 @@ async function runLocalFfmpegToolInternal(
   }
 
   if (toolId === 'video_split') {
+    const ffmpeg = await ensureWasmFfmpeg();
     signal?.addEventListener('abort', onAbortSpecial, {once: true});
     await ffmpeg.writeFile(inName, await fetchFile(first.file));
     const p1 = `${first.baseName}-part1.mp4`;
@@ -2047,6 +2239,7 @@ async function runLocalFfmpegToolInternal(
       ? options.audioBitrate
       : '192k';
 
+    const ffmpeg = await ensureWasmFfmpeg();
     signal?.addEventListener('abort', onAbortSpecial, {once: true});
     assertLocalFfmpegFileSize(first.file, first.name, true);
     await ffmpeg.writeFile(inName, await fetchFile(first.file));
@@ -6836,6 +7029,7 @@ async function runLocalFfmpegToolInternal(
         outName = `${curFile.baseName}-speed.mp4`;
         const speed = Math.min(2, Math.max(0.5, Number(options.speed) || 1.5));
         const setpts = (1 / speed).toFixed(3);
+        const ffmpeg = await ensureWasmFfmpeg();
         assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
         await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
         let hasAudio = false;
@@ -6864,6 +7058,7 @@ async function runLocalFfmpegToolInternal(
       }
       case 'video_reverse': {
         outName = `${curFile.baseName}-reversed.mp4`;
+        const ffmpeg = await ensureWasmFfmpeg();
         assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
         await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
         let hasAudio = false;
@@ -7013,14 +7208,18 @@ async function runLocalFfmpegToolInternal(
         else if (mode === '1.5') af = 'atempo=1.5';
         else if (mode === '2') af = 'atempo=2.0';
         else if (mode === 'slowed' || mode === 'nightcore') {
-          assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
-          await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
           let sr = 44100;
-          try {
-            const info = await probeStreamInfo(ffmpeg, curInName);
-            sr = info.sampleRate || 44100;
-          } finally {
-            await ffmpeg.deleteFile(curInName).catch(() => {});
+          // Non-critical sample-rate probe: skip eager WASM boot when native FFmpeg is active
+          if (!hasNativeFfmpeg() || (ffmpegInstance && ffmpegInstance.loaded)) {
+            const ffmpeg = await ensureWasmFfmpeg();
+            assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
+            await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
+            try {
+              const info = await probeStreamInfo(ffmpeg, curInName);
+              sr = info.sampleRate || 44100;
+            } finally {
+              await ffmpeg.deleteFile(curInName).catch(() => {});
+            }
           }
           const factor = mode === 'slowed' ? 0.86 : 1.22;
           af = `asetrate=${sr}*${factor},aresample=${sr}`;
@@ -7031,14 +7230,19 @@ async function runLocalFfmpegToolInternal(
       case 'audio_fade': {
         const fadeD = Math.min(15, Math.max(0.5, Number(options.fadeSec) || 2));
         outName = `${curFile.baseName}-fade.mp3`;
-        assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
-        await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
         let dur = 0;
-        try {
-          const info = await probeStreamInfo(ffmpeg, curInName);
-          dur = info.durationSec;
-        } finally {
-          await ffmpeg.deleteFile(curInName).catch(() => {});
+        if (hasNativeFfmpeg() && !(ffmpegInstance && ffmpegInstance.loaded)) {
+          dur = await probeAudioDurationLite(curFile.file);
+        } else {
+          const ffmpeg = await ensureWasmFfmpeg();
+          assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
+          await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
+          try {
+            const info = await probeStreamInfo(ffmpeg, curInName);
+            dur = info.durationSec;
+          } finally {
+            await ffmpeg.deleteFile(curInName).catch(() => {});
+          }
         }
         const outStart = dur > fadeD * 2 ? Math.max(0.5, Number((dur - fadeD).toFixed(2))) : 0;
         const af =
@@ -7187,7 +7391,7 @@ async function runLocalFfmpegToolInternal(
 
     onProgress(baseProgress, stepPrefix);
     const itemResults = await execSingle(
-      ffmpeg,
+      ensureWasmFfmpeg,
       args,
       [{name: curInName, blob: curFile.file}],
       [outName],
