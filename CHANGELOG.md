@@ -1,5 +1,18 @@
 # Sürüm Geçmişi
 
+## [1.3.95] — Beta
+- **Faz 1 — YouTube 4K Muxing, A/V Senkron & Dönüştürücü Bellek Düzeltmeleri (`MorphEnginesPlugin.java`, `mediaUrlResolver.ts`, `archiveOps.ts`, `imaging.ts`, `ffmpegOps.ts`):**
+  - Android `MediaMuxer` MP4 için uyumsuz `vp9`/`vp09`/`vp8` kodek koruması eklendi; 4K WebM ve Android 8+ (API 26+) MP4 birleştirmede gereksiz sentetik DTS + ses kaydırması kaldırılarak A/V kayması ve kare takılması giderildi.
+  - `yt-dlp` 4K eşlikçi ses birleştirme hatasının sessizce yutulup sessiz video kaydetmesi kaldırıldı; native FFmpeg (`-c copy` / `-c:a aac`) yedeği ve net hata bildirimi eklendi.
+  - `builtin` motorda 4K/1440p isteklerinde `avc1` filtresinin gizlice 1080p'ye düşürmesi engellendi; ZIP dekompresyon öncesi boyut/zip-bomb koruması (mobilde 250 MB), DPI dönüşümünde 4096 px sınırı + canvas temizliği ve `aac`/`opus` ses dönüştürücü eşitliği eklendi.
+- **Faz 2 — Video Düzenleyici Taslak, OOM, FX Sürükleme & 1 Saat+ Kararlılık (`VideoEditor.tsx`, `MultiTrackTimeline.tsx`, `StyleFxMiniTimeline.tsx`, `autoCaptionEngine.ts`, `filmstripEngine.ts`):**
+  - Yerel Android dosyalarında `loadedmetadata` vs IndexedDB taslak geri yükleme yarış durumu `userEditedRef` ile giderildi.
+  - Animasyonlu altyazı/metin dışa aktarımında temel animasyonlar için tek PNG + yerel FFmpeg ifadesine dönüldü ve kademeli PNG için 72 karelik küresel üst sınır eklendi (Android WebView OOM önlendi).
+  - `MultiTrackTimeline` FX barlarına `touch-none` + `pointerId` kilidi + unmount temizliği eklendi; 1 saat+ videolarda `StyleFxMiniTimeline` manyetik snap yarıçapı `1.5 sn` ile sınırlandı; otomatik altyazıda `Capacitor.isNativePlatform()` ve tek-kopya RAM optimizasyonu; filmstrip için `loadedmetadata` hızlı tetikleyici eklendi.
+- **Faz 3 — Güncelleme Wi-Fi Koruması, Dokunma Kararlılığı & Kontrast (`App.tsx`, `SettingsScreen.tsx`, `SettingsProTab.tsx`, `LibraryScreen.tsx`, `JobOverlay.tsx`, `DocumentViewerModal.tsx`, `QrStudioModal.tsx`, `ImageProStudioModal.tsx`, `ToolFlow.tsx`, `AdminPanel.tsx`, `morphEnginesBridge.ts`, `prepare-android.mjs`, `vite.config.ts`):**
+  - Güncelleme kontrolünde onay/Wi-Fi olmadan otomatik APK indirilmesi kapatıldı; çevrimdışı üst güncelleme butonu kilitlendi; Deneysel sıfırlamaya Slot 12 (`appAutoUiScale`) eklendi.
+  - Light+Monokrom ses kartı görünmez ikon kontrastı (`text-white/90`), ilerleme çubuğu `%` `transition-[clip-path]` senkronu, iptal kapsülünü sürükleme, PDF çift tıklama kilidi, QR `URL.revokeObjectURL` `finally` temizliği, dokunmatik split slider `draggingRef` ve pano kopyalama doğrulaması eklendi *(hiçbir simge veya buton piksel boyutuna dokunulmadı)*.
+
 ## [1.3.93] — Beta
 - **Üst Barla Birebir Uyumlu Alt İlerleme Barı & Kompakt İndirme Tamamlandı Bildirimi (`JobOverlay.tsx`, `App.tsx`, `ToolFlow.tsx`, `CropEditor.tsx`):**
   - İndirme veya araç işlemi başlatıldığında alttan açılan ilerleme çubuğu (Bağlantı İndirici, tüm araçlar ve Kırpma Düzenleyici), genişletilmiş penceredeki en üst ana ilerleme çubuğu tasarımına geçirildi: dolgun yuvarlak kapsül çubuğu (`26px`), üst sağda kaynak alan adı, bar içinde sağda çift katmanlı gündüz/gece kontrast korumalı yüzde göstergesi, barın altında kenarlara hizalı işlem aşaması, geçen süre ve sarı hızlandırıcı oranı (`⚡ 2×–8×`) ile sağda özel **Kapsüle Çevir** ve **İptal** düğmeleri.
