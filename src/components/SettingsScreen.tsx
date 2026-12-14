@@ -3052,8 +3052,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       : '';
                   return (
                     <div className="mt-3.5 border-t border-[var(--line)]/70 pt-3.5">
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
                           <span className="text-xs font-semibold text-[var(--ink)]">
                             {lang === 'tr' ? 'İç Tasarım' : 'Inner Icon'}
                           </span>
@@ -3068,7 +3068,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 expWheelShape: null,
                               }))
                             }
-                            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10.5px] font-bold transition-colors active:scale-[0.96] ${
+                            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10.5px] font-bold transition-colors active:scale-[0.96] ${
                               isAutoInner
                                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                                 : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
@@ -3083,7 +3083,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           </button>
                         </div>
                         {activeDisplayLabel && (
-                          <span className="text-[11px] font-bold text-[var(--accent-text)]">
+                          <span className="break-normal text-[11px] font-bold text-[var(--accent-text)]">
                             {activeDisplayLabel}
                           </span>
                         )}
@@ -6403,16 +6403,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                         {item.key === 'expTimelineAudioLayoutEnabled' && checked && (
                           <div className="border-t border-[var(--line)]/45 bg-[var(--paper)]/45 px-3.5 py-3">
-                            <div className="mb-2 flex items-center justify-between gap-2">
+                            <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
                               <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
-                                <Layers className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                                {lang === 'tr' ? 'Ses-Video Düzeni' : 'Video-Audio Layout'}
+                                <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                                <span className="break-normal">{lang === 'tr' ? 'Ses-Video Düzeni' : 'Video-Audio Layout'}</span>
                               </span>
                               <span className="text-[10px] font-medium text-[var(--muted)]">
                                 {lang === 'tr' ? 'Gizli Öğeler (^) içinde' : 'Inside Hidden Tools (^)'}
                               </span>
                             </div>
-                            <div className="grid grid-cols-3 gap-1.5">
+                            <div className="grid grid-cols-1 gap-1.5 min-[420px]:grid-cols-3">
                               {EXP_TIMELINE_AUDIO_LAYOUTS.map((opt) => {
                                 const isSel = activeTimelineAudioLayout === opt.id;
                                 return (
@@ -6427,7 +6427,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                         expTimelineAudioLayoutMode: opt.id,
                                       }));
                                     }}
-                                    className={`flex min-h-[78px] flex-col items-center justify-between rounded-xl border px-2 py-2 text-center transition active:scale-[0.99] ${
+                                    className={`flex min-h-[78px] min-w-0 flex-col items-center justify-between rounded-xl border px-2 py-2 text-center transition active:scale-[0.99] ${
                                       isSel
                                         ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
@@ -6443,11 +6443,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                       <TimelineAudioLayoutIcon mode={opt.id} className="h-4.5 w-6" />
                                     </span>
                                     <div className="mt-1.5 w-full min-w-0">
-                                      <span className="block truncate break-normal py-[1px] text-[11px] font-bold leading-snug">
+                                      <span className="block break-normal py-[1px] text-[11px] font-bold leading-snug">
                                         {lang === 'tr' ? opt.labelTr : opt.labelEn}
                                       </span>
                                       <span
-                                        className={`mt-0.5 block text-[9.5px] leading-snug ${
+                                        className={`mt-0.5 block break-normal text-[9.5px] leading-snug ${
                                           isSel ? 'text-[var(--ink)]/80' : 'text-[var(--muted)]'
                                         }`}
                                       >
@@ -7096,7 +7096,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   : 'Cobalt'}
                           </span>
                         </div>
-                        <div className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                        <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1 sm:grid-cols-4">
                           {(
                             [
                               {id: 'builtin' as const, Icon: Download, label: 'Morph'},
@@ -7118,7 +7118,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     downloadEngine: eng.id,
                                   }))
                                 }
-                                className={`flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-lg border px-1 py-1.5 text-[10.5px] font-bold transition-all active:scale-[0.97] ${
+                                className={`flex min-h-[46px] min-w-0 flex-col items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[10.5px] font-bold transition-all active:scale-[0.97] ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
@@ -7147,7 +7147,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               : `${accelConnections}×`}
                           </span>
                         </div>
-                        <div className="grid grid-cols-5 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                        <div className="flex flex-wrap gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
                           {([0, 2, 4, 6, 8] as const).map((level) => {
                             const active = accelConnections === level;
                             return (
@@ -7167,7 +7167,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                         }
                                   )
                                 }
-                                className={`flex min-h-[42px] items-center justify-center rounded-lg border px-1 font-mono-num text-[11px] font-bold transition-all active:scale-[0.97] ${
+                                className={`flex min-h-[42px] min-w-[54px] flex-1 items-center justify-center rounded-lg border px-1.5 font-mono-num text-[11px] font-bold transition-all active:scale-[0.97] ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
@@ -7537,7 +7537,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-1.5">
+                        <div className="flex flex-wrap gap-1.5">
                           {(
                             [
                               {
@@ -7579,7 +7579,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     [btn.key]: !isOn,
                                   }))
                                 }
-                                className={`flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border px-1.5 text-[11px] font-bold transition-all active:scale-[0.97] ${
+                                className={`flex min-h-[46px] min-w-[94px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-bold transition-all active:scale-[0.97] ${
                                   isOn
                                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                                     : 'border-[var(--line)]/70 bg-[var(--paper)]/50 text-[var(--muted)]'
@@ -7596,7 +7596,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           })}
                         </div>
 
-                        <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                        <div className="flex flex-wrap gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
                           {(
                             [
                               {
@@ -7626,7 +7626,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     expSnifferBrowserMode: modeOpt.id,
                                   }))
                                 }
-                                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-bold transition-all active:scale-[0.98] ${
+                                className={`flex min-h-[42px] min-w-[132px] flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-bold transition-all active:scale-[0.98] ${
                                   activeMode
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
@@ -8060,11 +8060,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   <ItemIcon className="h-4 w-4" />
                                 </span>
                                 <div className="min-w-0">
-                                  <p
-                                    className={`text-xs font-bold leading-snug text-[var(--ink)] ${
-                                      isAppScaleSlot ? 'whitespace-nowrap' : 'break-normal'
-                                    }`}
-                                  >
+                                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
                                     {lang === 'tr' ? item.titleTr : item.titleEn}
                                   </p>
                                   <p className="mt-0.5 break-normal text-[10.5px] leading-snug text-[var(--muted)]">
@@ -8083,19 +8079,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             {isAppScaleSlot && checked && (
                               <div className="space-y-3 bg-[var(--surface)]/55 px-3.5 py-3.5">
                                 {/* Live Device & Computed Root Metric Readout */}
-                                <div className="flex items-center justify-between gap-1.5">
-                                  <div className="min-w-0 whitespace-nowrap text-[10px] leading-snug text-[var(--muted)] sm:text-[11px]">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <div className="min-w-0 flex-1 break-normal text-[10.5px] leading-snug text-[var(--muted)] sm:text-[11px]">
                                     <span>
                                       {lang === 'tr'
                                         ? detectedAppScale.profileTr
                                         : detectedAppScale.profileEn}
                                     </span>
                                     <span aria-hidden="true"> · </span>
-                                    <span className="font-mono-num">{detectedAppScale.viewportWidthPx}px</span>
+                                    <span className="font-mono-num whitespace-nowrap">{detectedAppScale.viewportWidthPx}px</span>
                                     <span aria-hidden="true"> · </span>
                                     <span className="font-bold text-[var(--accent-text)]">
                                       {scaleModeLabel}{' '}
-                                      <span className="font-mono-num">({effectiveRootPx}px)</span>
+                                      <span className="font-mono-num whitespace-nowrap">({effectiveRootPx}px)</span>
                                     </span>
                                   </div>
                                   {hasCustomDetail && (
@@ -8123,7 +8119,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   <p className="text-[11px] font-bold text-[var(--ink)]">
                                     {lang === 'tr' ? 'Ölçekleme Profili' : 'Scaling Profile'}
                                   </p>
-                                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
+                                  <div className="flex flex-wrap gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
                                     {(
                                       [
                                         {
@@ -8161,7 +8157,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                               ).uiScale,
                                             }))
                                           }
-                                          className={`min-h-[34px] rounded-lg border px-2 text-[11px] font-bold whitespace-nowrap transition-colors ${
+                                          className={`min-h-[36px] min-w-[82px] flex-1 rounded-lg border px-2 text-[11px] font-bold whitespace-nowrap transition-colors ${
                                             active
                                               ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-xs'
                                               : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'

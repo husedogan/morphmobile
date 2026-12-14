@@ -1159,7 +1159,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="grid grid-cols-5 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
+        <div className="flex flex-wrap gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
           {(
             [
               {id: 'pdf_organize' as const, icon: FileText, tr: 'Sayfa', en: 'Pages'},
@@ -1176,7 +1176,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10.5px] font-bold whitespace-nowrap transition-colors sm:flex-row sm:gap-1.5 sm:px-2 sm:text-xs ${
+                className={`flex min-h-[44px] min-w-[88px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[10.5px] font-bold whitespace-nowrap transition-colors sm:min-w-0 sm:flex-row sm:gap-1.5 sm:text-xs ${
                   active ? 'morph-accent-btn shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -1422,7 +1422,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     ? `${pageRedactions.length}/${redactions.length}`
                     : String(pageRedactions.length);
                 return (
-                  <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1.5">
+                  <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1.5">
                     {(
                       [
                         {id: 'redact' as const, icon: ShieldAlert, tr: `Sansür (${redactBadge})`, en: `Redact (${redactBadge})`},
@@ -1437,12 +1437,12 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           key={modeBtn.id}
                           type="button"
                           onClick={() => setSignToolMode(modeBtn.id)}
-                          className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-2 text-[11px] font-bold ${
+                          className={`flex min-h-[40px] min-w-[100px] flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 text-[11px] font-bold break-normal ${
                             active ? 'morph-accent-btn shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
                           }`}
                         >
                           <Icon className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">{isTr ? modeBtn.tr : modeBtn.en}</span>
+                          <span>{isTr ? modeBtn.tr : modeBtn.en}</span>
                         </button>
                       );
                     })}
@@ -2013,20 +2013,20 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                       ~%{pdfAudit.estimatedSavingsPct} {isTr ? 'tasarruf potansiyeli' : 'est. savings'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2">
+                  <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-3">
+                    <div className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2">
                       <p className="text-[10px] text-[var(--muted)]">{isTr ? 'Boyut' : 'Size'}</p>
                       <p className="font-mono-num text-xs font-extrabold text-[var(--ink)]">
                         {formatBytes(pdfAudit.totalBytes)}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2">
+                    <div className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2">
                       <p className="text-[10px] text-[var(--muted)]">{isTr ? 'Sayfa Başına' : 'Per Page'}</p>
                       <p className="font-mono-num text-xs font-extrabold text-[var(--ink)]">
                         {formatBytes(pdfAudit.avgBytesPerPage)}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2">
+                    <div className="col-span-2 min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2 sm:col-span-1">
                       <p className="text-[10px] text-[var(--muted)]">{isTr ? 'Form / Yer İmi' : 'Forms / TOC'}</p>
                       <p className="font-mono-num text-xs font-extrabold text-[var(--ink)]">
                         {pdfAudit.formFieldCount} / {pdfAudit.hasOutlines ? '✓' : '—'}

@@ -382,7 +382,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 pb-[calc(var(--morph-safe-bottom)+1.25rem)] sm:pb-5">
           {tab === 'generate' ? (
             <>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="flex flex-wrap gap-2">
                 {(
                   [
                     {id: 'text', label: isTr ? 'Metin / Link' : 'Text / URL'},
@@ -394,7 +394,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                     key={m.id}
                     type="button"
                     onClick={() => setContentMode(m.id)}
-                    className={`min-h-[44px] rounded-xl border px-2 text-xs font-bold transition-colors ${
+                    className={`min-h-[44px] min-w-[92px] flex-1 rounded-xl border px-2.5 text-xs font-bold break-normal transition-colors ${
                       contentMode === m.id
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -483,8 +483,8 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
               )}
 
               {/* Style & Size Row */}
-              <div className="grid grid-cols-3 gap-2">
-                <label className="flex min-h-[44px] cursor-pointer items-center justify-between rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)]">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <label className="flex min-h-[44px] min-w-0 cursor-pointer items-center justify-between rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)]">
                   <span>{isTr ? 'Kod' : 'Ink'}</span>
                   <input
                     type="color"
@@ -493,7 +493,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                     className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent"
                   />
                 </label>
-                <label className="flex min-h-[44px] cursor-pointer items-center justify-between rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)]">
+                <label className="flex min-h-[44px] min-w-0 cursor-pointer items-center justify-between rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)]">
                   <span>{isTr ? 'Zemin' : 'Bg'}</span>
                   <input
                     type="color"
@@ -506,7 +506,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                   value={qrSize}
                   onChange={(e) => setQrSize(Number(e.target.value))}
                   aria-label={isTr ? 'Çözünürlük' : 'Resolution'}
-                  className="font-mono-num min-h-[44px] rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="font-mono-num col-span-2 min-h-[44px] min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none sm:col-span-1"
                 >
                   <option value={256}>256 px</option>
                   <option value={512}>512 px</option>
@@ -530,12 +530,12 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
               </div>
 
               {/* Action Buttons */}
-              <div className="grid grid-cols-3 gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   disabled={!qrDataUrl}
                   onClick={handleDownloadPng}
-                  className="morph-accent-btn flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold disabled:opacity-40"
+                  className="morph-accent-btn flex min-h-[44px] min-w-[90px] flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold disabled:opacity-40"
                 >
                   <Download className="h-3.5 w-3.5 shrink-0" />
                   <span>PNG</span>
@@ -544,7 +544,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                   type="button"
                   disabled={!qrSvg}
                   onClick={handleDownloadSvg}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                  className="flex min-h-[44px] min-w-[90px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                 >
                   <Download className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                   <span>SVG</span>
@@ -553,7 +553,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                   type="button"
                   disabled={!qrDataUrl}
                   onClick={() => void handleSendToStudio()}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                  className="flex min-h-[44px] min-w-[90px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                 >
                   <Send className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                   <span>{isTr ? 'Stüdyo' : 'Studio'}</span>

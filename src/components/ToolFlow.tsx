@@ -1514,7 +1514,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                         })}
                       </div>
                     ) : (
-                      <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
+                      <div className="grid grid-cols-2 gap-2.5 min-[380px]:grid-cols-3 sm:grid-cols-4">
                         {visibleLocal.map((tool: ToolDef) => {
                           const Icon = iconForTool(tool.id);
                           return (
@@ -1581,7 +1581,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                         })}
                       </div>
                     ) : (
-                      <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
+                      <div className="grid grid-cols-2 gap-2.5 min-[380px]:grid-cols-3 sm:grid-cols-4">
                         {visibleServer.map((tool) => {
                           const ToolIcon = iconForServerTool(tool.id);
                           const fullTitle = lang === 'tr' ? tool.titleTr : tool.titleEn;
@@ -1848,12 +1848,12 @@ const OptionPills: React.FC<{
   onSelect: (v: string) => void;
 }> = ({options, selected, onSelect}) => {
   const isCompactFour =
-    options.length === 4 && options.every((o) => !o.icon && o.label.length <= 8);
+    options.length === 4 && options.every((o) => !o.icon && o.label.length <= 5);
   const layoutCls =
     options.length === 2
       ? 'grid grid-cols-2 gap-2'
       : isCompactFour
-        ? 'grid grid-cols-4 gap-2'
+        ? 'grid grid-cols-2 gap-2 min-[380px]:grid-cols-4'
         : options.length === 4
           ? 'grid grid-cols-2 gap-2'
           : 'flex flex-wrap gap-2';

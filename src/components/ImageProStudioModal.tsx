@@ -421,8 +421,8 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
           </div>
         </div>
 
-        {/* Tabs (3x2 mobile grid -> 5-col desktop grid so nothing clips on the right edge) */}
-        <div className="grid grid-cols-3 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5 sm:grid-cols-5">
+        {/* Tabs (2-col mobile grid -> 5-col desktop grid so Mono + Large scale never truncates) */}
+        <div className="grid grid-cols-2 gap-1.5 border-b border-[var(--line)] bg-[var(--inset)] p-1.5 sm:grid-cols-5">
           {(
             [
               {id: 'compare' as const, icon: SlidersHorizontal, tr: 'Kıyasla', en: 'Compare'},
@@ -431,7 +431,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
               {id: 'bg_palette' as const, icon: Palette, tr: 'Arka Plan', en: 'BG & Pal'},
               {id: 'modern' as const, icon: ImageIcon, tr: 'ICO/AVIF', en: 'ICO/AVIF'},
             ] as const
-          ).map((item) => {
+          ).map((item, idx) => {
             const Icon = item.icon;
             const active = tab === item.id;
             return (
@@ -439,14 +439,16 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex min-h-[40px] min-w-0 items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-xs font-bold whitespace-nowrap ${
+                className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-xs font-bold break-normal ${
+                  idx === 4 ? 'col-span-2 sm:col-span-1' : ''
+                } ${
                   active
                     ? 'morph-accent-btn border-[var(--accent)]/60 shadow-sm'
                     : 'border-[var(--line)]/70 bg-[var(--surface)]/60 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{isTr ? item.tr : item.en}</span>
+                <span>{isTr ? item.tr : item.en}</span>
               </button>
             );
           })}
@@ -499,7 +501,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                       <p className="mb-1.5 text-[11px] font-bold text-[var(--muted)]">
                         {isTr ? 'Çıktı Formatı' : 'Output Format'}
                       </p>
-                      <div className="grid grid-cols-4 gap-1.5">
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                         {(['webp', 'jpeg', 'avif', 'png'] as const).map((fmt) => (
                           <button
                             key={fmt}
@@ -669,7 +671,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                         {isTr ? 'Palet Kartı İndir (PNG)' : 'Export Swatch PNG'}
                       </button>
                     </div>
-                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                    <div className="grid grid-cols-2 gap-2 min-[400px]:grid-cols-3 sm:grid-cols-6">
                       {palette.map((sw) => (
                         <button
                           key={sw.hex}
@@ -680,15 +682,15 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                             onShowToast?.(`${sw.hex} ${isTr ? 'kopyalandı' : 'copied'}`);
                             setTimeout(() => setCopiedHex(''), 1500);
                           }}
-                          className="group overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] text-left"
+                          className="group min-w-0 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] text-left"
                         >
                           <div className="h-10 w-full" style={{backgroundColor: sw.hex}} />
-                          <div className="flex items-center justify-between px-2 py-1.5">
+                          <div className="flex items-center justify-between gap-1 px-2 py-1.5">
                             <span className="font-mono text-[10px] font-bold text-[var(--ink)]">{sw.hex}</span>
                             {copiedHex === sw.hex ? (
-                              <Check className="h-3 w-3 text-[var(--accent-text)]" />
+                              <Check className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
                             ) : (
-                              <Copy className="h-3 w-3 text-[var(--muted)] opacity-60 group-hover:opacity-100" />
+                              <Copy className="h-3 w-3 shrink-0 text-[var(--muted)] opacity-60 group-hover:opacity-100" />
                             )}
                           </div>
                         </button>

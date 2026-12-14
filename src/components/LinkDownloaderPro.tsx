@@ -2908,7 +2908,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                   : 'Cobalt'}
                           </span>
                         </div>
-                        <div className="grid grid-cols-4 gap-1.5">
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                           {(
                             [
                               {id: 'builtin' as const, label: 'Morph'},
@@ -2924,7 +2924,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 type="button"
                                 aria-pressed={active}
                                 onClick={() => onChangePrefs((p) => ({...p, downloadEngine: eng.id}))}
-                                className={`min-h-[42px] rounded-xl border px-1.5 text-[11px] font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
+                                className={`min-h-[42px] min-w-0 rounded-xl border px-2 text-xs font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
                                   active
                                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
                                     : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'

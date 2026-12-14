@@ -1981,7 +1981,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   const doneDur = trState.completedDurations[st.id];
                   const StepIcon = st.Icon;
                   return (
-                    <div key={st.id} className="flex flex-col items-center text-center">
+                    <div key={st.id} className="flex min-w-0 flex-col items-center text-center">
                       <span className="relative flex h-[32px] w-[32px] items-center justify-center rounded-full bg-[var(--surface)] ring-[3px] ring-[var(--inset)]">
                         <span
                           className={`flex h-full w-full items-center justify-center rounded-full border-2 transition-all ${
@@ -2004,7 +2004,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                         </span>
                       </span>
                       <span
-                        className={`mt-1.5 break-normal text-[10px] font-bold leading-tight ${
+                        className={`mt-1.5 max-w-full break-normal text-[9.5px] font-bold leading-tight sm:text-[10px] ${
                           active
                             ? activeStageVisual.textClass
                             : done

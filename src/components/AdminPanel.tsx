@@ -2152,10 +2152,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               const activeCount = quickVisualTools.filter((item) => item.active).length;
               return (
                 <>
-                  <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
-                    <div className="flex items-center gap-1.5">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-0.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
                       <Sparkles className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                      <span className="text-[11px] font-semibold whitespace-nowrap" style={{color: activeTheme.muted}}>
+                      <span className="break-normal text-[11px] font-semibold" style={{color: activeTheme.muted}}>
                         {tr('Görsel Testler', 'Visual Tools')}
                       </span>
                     </div>
@@ -2170,25 +2170,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           if (monoFont) toggleMonoFont();
                           if (instantAnim) toggleInstantAnim();
                         }}
-                        className="inline-flex min-h-[36px] items-center rounded-lg px-2 text-[10.5px] font-bold whitespace-nowrap transition hover:opacity-80"
+                        className="inline-flex min-h-[36px] shrink-0 items-center rounded-lg px-2 text-[10.5px] font-bold whitespace-nowrap transition hover:opacity-80"
                         style={{color: activeTheme.accentText}}
                       >
                         {tr(`Temizle (${activeCount})`, `Clear (${activeCount})`)}
                       </button>
                     ) : (
-                      <span className="text-[10px] font-medium whitespace-nowrap" style={{color: activeTheme.muted}}>
+                      <span className="shrink-0 text-[10px] font-medium whitespace-nowrap" style={{color: activeTheme.muted}}>
                         {tr('Tümü kapalı', 'All off')}
                       </span>
                     )}
                   </div>
-                  <div className="grid grid-cols-3 gap-1 rounded-xl p-1.5 sm:grid-cols-6" style={insetStyle}>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl p-1.5 min-[380px]:grid-cols-3 sm:grid-cols-6" style={insetStyle}>
                     {quickVisualTools.map((btn) => (
                       <button
                         key={btn.label}
                         type="button"
                         aria-pressed={btn.active}
                         onClick={btn.onClick}
-                        className="relative flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-[10px] font-semibold whitespace-nowrap transition active:scale-[0.97]"
+                        className="relative flex min-h-[46px] min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-[10px] font-semibold transition active:scale-[0.97]"
                         style={{
                           backgroundColor: btn.active ? activeTheme.accentSoft : 'transparent',
                           border: `1px solid ${btn.active ? activeTheme.accent : 'transparent'}`,
@@ -2204,7 +2204,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           />
                         )}
                         <btn.Icon className="h-3.5 w-3.5 shrink-0" />
-                        <span className="leading-none">{btn.label}</span>
+                        <span className="break-normal text-center leading-tight">{btn.label}</span>
                       </button>
                     ))}
                   </div>
@@ -2298,10 +2298,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             ];
             return (
               <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
                     <Type className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-                    <span className="text-xs font-bold whitespace-nowrap">
+                    <span className="break-normal text-xs font-bold leading-snug">
                       {tr('Giriş Ekranı Yazıları', 'Home Screen Text')}
                     </span>
                   </div>
@@ -2315,7 +2315,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         devHideStudioHeroSubtitle: !allHidden,
                       }))
                     }
-                    className="flex min-h-[38px] items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition active:scale-95"
+                    className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition active:scale-95"
                     style={{
                       backgroundColor: activeTheme.accentSoft,
                       border: `1px solid ${activeTheme.border}`,
@@ -2376,12 +2376,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           })()}
 
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
                 <SlidersHorizontal className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-                <span className="text-xs font-bold whitespace-nowrap">{tr('Ölçü & Filtre', 'Geometry & Filter')}</span>
+                <span className="break-normal text-xs font-bold leading-snug">{tr('Ölçü & Filtre', 'Geometry & Filter')}</span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
                   onClick={scanHorizontalOverflow}
@@ -2484,18 +2484,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             {/* Color-Vision Segmented Selector Tray (clean dual-tone bars, zero icon clutter) */}
             <div className="mt-3.5">
-              <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
-                <div className="flex items-center gap-1.5">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
+                <div className="flex min-w-0 items-center gap-1.5">
                   <Contrast className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                  <span className="text-[11px] font-semibold whitespace-nowrap" style={{color: activeTheme.muted}}>
+                  <span className="break-normal text-[11px] font-semibold" style={{color: activeTheme.muted}}>
                     {tr('Renk Görüşü', 'Color Vision')}
                   </span>
                 </div>
-                <span className="text-[11px] font-bold whitespace-nowrap" style={{color: activeTheme.accentText}}>
+                <span className="shrink-0 text-[11px] font-bold whitespace-nowrap" style={{color: activeTheme.accentText}}>
                   {visionSwatches.find((v) => v.id === visionMode)?.label ?? tr('Normal', 'Normal')}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5 rounded-xl p-1.5 sm:grid-cols-6" style={insetStyle}>
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl p-1.5 sm:grid-cols-3 md:grid-cols-6" style={insetStyle}>
                 {visionSwatches.map((v) => {
                   const active = visionMode === v.id;
                   return (
@@ -2504,7 +2504,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       type="button"
                       aria-pressed={active}
                       onClick={() => selectVisionMode(v.id)}
-                      className="flex min-h-[44px] flex-col items-center justify-center gap-1.5 rounded-lg px-1.5 py-2 text-[10px] font-semibold whitespace-nowrap transition active:scale-[0.97]"
+                      className="flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-[10.5px] font-semibold transition active:scale-[0.97]"
                       style={{
                         backgroundColor: active ? activeTheme.accentSoft : 'transparent',
                         border: `1px solid ${active ? activeTheme.accent : 'transparent'}`,
@@ -2519,7 +2519,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         <span className="h-full flex-1" style={{backgroundColor: v.c1}} />
                         <span className="h-full flex-1" style={{backgroundColor: v.c2}} />
                       </span>
-                      <span className="leading-none">{v.label}</span>
+                      <span className="break-normal text-center leading-tight">{v.label}</span>
                     </button>
                   );
                 })}
@@ -2562,27 +2562,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       : tr('Standart', 'Standard');
 
               return (
-                <div className="mt-3.5 grid grid-cols-3 gap-2">
+                <div className="mt-3.5 grid grid-cols-3 gap-1.5 sm:gap-2">
                   {/* Screen Dimensions */}
                   <div
-                    className="flex min-w-0 flex-col items-center justify-center rounded-xl px-2 py-2.5 text-center"
+                    className="flex min-w-0 flex-col items-center justify-center overflow-hidden rounded-xl px-1.5 py-2.5 text-center sm:px-2"
                     style={{
                       background: `linear-gradient(180deg, ${activeTheme.card} 0%, ${activeTheme.inset} 100%)`,
                       border: `1px solid ${activeTheme.border}`,
                     }}
                   >
                     <div
-                      className="flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap"
+                      className="flex items-center gap-1 text-[10px] font-semibold"
                       style={{color: activeTheme.muted}}
                     >
                       <Smartphone className="h-3 w-3 shrink-0" style={{color: activeTheme.accent}} />
                       <span>{tr('Ekran', 'Screen')}</span>
                     </div>
-                    <span className="mt-1 font-mono text-[13px] font-extrabold leading-none tabular-nums whitespace-nowrap">
+                    <span className="mt-1 font-mono text-[11.5px] font-extrabold leading-none tabular-nums whitespace-nowrap sm:text-[13px]">
                       {telemetry.viewport}
                     </span>
                     <span
-                      className="mt-1 text-[9.5px] font-medium leading-none whitespace-nowrap opacity-75"
+                      className="mt-1 text-[9.5px] font-medium leading-none opacity-75"
                       style={{color: activeTheme.muted}}
                     >
                       {isPortrait ? tr('Dikey', 'Portrait') : tr('Yatay', 'Landscape')}
@@ -2591,27 +2591,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                   {/* Responsive Scale / Breakpoint (calm read-only stat tile) */}
                   <div
-                    className="flex flex-col items-center justify-center rounded-xl px-2 py-2.5 text-center"
+                    className="flex min-w-0 flex-col items-center justify-center overflow-hidden rounded-xl px-1.5 py-2.5 text-center sm:px-2"
                     style={{
                       background: `linear-gradient(180deg, ${activeTheme.card} 0%, ${activeTheme.inset} 100%)`,
                       border: `1px solid ${activeTheme.border}`,
                     }}
                   >
                     <div
-                      className="flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap"
+                      className="flex items-center gap-1 text-[10px] font-semibold"
                       style={{color: activeTheme.muted}}
                     >
                       <LayoutGrid className="h-3 w-3 shrink-0" style={{color: activeTheme.accent}} />
                       <span>{tr('Ölçek', 'Scale')}</span>
                     </div>
                     <span
-                      className="mt-1 font-mono text-[13px] font-extrabold leading-none tracking-wide whitespace-nowrap"
+                      className="mt-1 font-mono text-[12px] font-extrabold leading-none tracking-wide whitespace-nowrap sm:text-[13px]"
                       style={{color: activeTheme.accentText}}
                     >
                       {bp}
                     </span>
                     <span
-                      className="mt-1 text-[9.5px] font-medium leading-none whitespace-nowrap opacity-75"
+                      className="mt-1 text-[9.5px] font-medium leading-none opacity-75"
                       style={{color: activeTheme.muted}}
                     >
                       {tierLabel}
@@ -2620,24 +2620,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                   {/* Pixel Density (DPR) */}
                   <div
-                    className="flex flex-col items-center justify-center rounded-xl px-2 py-2.5 text-center"
+                    className="flex min-w-0 flex-col items-center justify-center overflow-hidden rounded-xl px-1.5 py-2.5 text-center sm:px-2"
                     style={{
                       background: `linear-gradient(180deg, ${activeTheme.card} 0%, ${activeTheme.inset} 100%)`,
                       border: `1px solid ${activeTheme.border}`,
                     }}
                   >
                     <div
-                      className="flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap"
+                      className="flex items-center gap-1 text-[10px] font-semibold"
                       style={{color: activeTheme.muted}}
                     >
                       <Layers className="h-3 w-3 shrink-0" style={{color: activeTheme.accent}} />
                       <span>DPR</span>
                     </div>
-                    <span className="mt-1 font-mono text-[13px] font-extrabold leading-none tabular-nums whitespace-nowrap">
+                    <span className="mt-1 font-mono text-[12px] font-extrabold leading-none tabular-nums whitespace-nowrap sm:text-[13px]">
                       {telemetry.dpr}×
                     </span>
                     <span
-                      className="mt-1 text-[9.5px] font-medium leading-none whitespace-nowrap opacity-75"
+                      className="mt-1 break-normal text-[9.5px] font-medium leading-tight opacity-75"
                       style={{color: activeTheme.muted}}
                     >
                       {densityLabel}
@@ -2689,11 +2689,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             return (
               <section className="rounded-2xl p-3.5 sm:p-4 space-y-3" style={cardStyle}>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
                     <Palette className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-                    <span className="truncate text-xs font-bold">
-                      {tr('Canlı Uygulama Teması & Tokenlar', 'Live App Theme & Tokens')}
+                    <span className="break-normal text-xs font-bold leading-snug">
+                      {tr('Canlı Tema & Tokenlar', 'Live Theme & Tokens')}
                     </span>
                   </div>
                   <button
@@ -2717,7 +2717,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         devCustomCss: '',
                       }))
                     }
-                    className="flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition active:scale-95"
+                    className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition active:scale-95"
                     style={insetStyle}
                   >
                     <RotateCcw className="h-3 w-3" style={{color: activeTheme.accent}} />
@@ -2726,7 +2726,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
 
                 {/* OLED + Screen Effect Flags */}
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   {[
                     {
                       active: Boolean(prefs.devOledBlack),
@@ -2749,7 +2749,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       type="button"
                       aria-pressed={flag.active}
                       onClick={flag.onClick}
-                      className="min-h-[42px] rounded-xl px-2 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                      className="flex min-h-[42px] min-w-[calc(50%-4px)] flex-1 items-center justify-center rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98] sm:min-w-0"
                       style={{
                         backgroundColor: flag.active ? activeTheme.accentSoft : activeTheme.inset,
                         border: `1px solid ${flag.active ? activeTheme.accent : activeTheme.border}`,
@@ -2767,7 +2767,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <Type className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
                     <span>{tr('Uygulama Yazı Tipi', 'App Font Family')}</span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5 rounded-xl p-1" style={insetStyle}>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl p-1 sm:grid-cols-4" style={insetStyle}>
                     {(
                       [
                         {id: 'default', label: tr('Varsayılan', 'Default')},
@@ -2782,7 +2782,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           key={f.id}
                           type="button"
                           onClick={() => onChangePrefs((p) => ({...p, devFontFamily: f.id}))}
-                          className="min-h-[38px] rounded-lg px-2 text-[11px] font-semibold whitespace-nowrap transition"
+                          className="flex min-h-[38px] items-center justify-center rounded-lg px-2 text-[11px] font-semibold whitespace-nowrap transition"
                           style={{
                             backgroundColor: active ? activeTheme.accentSoft : 'transparent',
                             border: `1px solid ${active ? activeTheme.accent : 'transparent'}`,
@@ -3002,14 +3002,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {activeTab === 'diagnostics' && (
         <div className="space-y-3">
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Stethoscope className="h-4 w-4" style={{color: activeTheme.accent}} />
-                <span className="text-xs font-bold">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Stethoscope className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+                <span className="break-normal text-xs font-bold leading-snug">
                   {tr('Cihaz Yeterliliği & Tanılama', 'Device Readiness & Diagnostics')}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1.5">
                 {readiness && (
                   <button
                     type="button"
@@ -3166,10 +3166,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* TAB 4: MEDIA LAB */}
       {activeTab === 'media' && (
         <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <Film className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-              <span className="truncate break-normal text-xs font-bold">
+              <span className="break-normal text-xs font-bold leading-snug">
                 {tr('Medya Motorları', 'Media Engines')}
               </span>
             </div>
@@ -3185,31 +3185,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </button>
           </div>
 
-          <div className="mt-3 grid grid-cols-3 gap-2">
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
             <div className="flex min-w-0 flex-col items-center justify-center rounded-xl px-2 py-3 text-center" style={insetStyle}>
               <Film className="mx-auto h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-              <div className="font-mono-num mt-1 max-w-full truncate text-xs font-bold">
+              <div className="font-mono-num mt-1 max-w-full text-xs font-bold">
                 {telemetry.filmstripCached} / {telemetry.filmstripRunners}
               </div>
-              <div className="mt-0.5 max-w-full truncate text-[10px]" style={{color: activeTheme.muted}}>
+              <div className="mt-0.5 max-w-full text-[10px]" style={{color: activeTheme.muted}}>
                 Filmstrip
               </div>
             </div>
             <div className="flex min-w-0 flex-col items-center justify-center rounded-xl px-2 py-3 text-center" style={insetStyle}>
               <Layers className="mx-auto h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-              <div className="font-mono-num mt-1 max-w-full truncate text-xs font-bold">
+              <div className="font-mono-num mt-1 max-w-full text-xs font-bold">
                 {mediaBench.canvasMs !== null ? `${mediaBench.canvasMs}ms` : '—'}
               </div>
-              <div className="font-mono-num mt-0.5 max-w-full truncate text-[10px]" style={{color: activeTheme.muted}}>
+              <div className="font-mono-num mt-0.5 max-w-full text-[10px]" style={{color: activeTheme.muted}}>
                 WebP {mediaBench.webpKb ? `${mediaBench.webpKb}KB` : ''}
               </div>
             </div>
-            <div className="flex min-w-0 flex-col items-center justify-center rounded-xl px-2 py-3 text-center" style={insetStyle}>
+            <div className="col-span-2 flex min-w-0 flex-col items-center justify-center rounded-xl px-2 py-3 text-center sm:col-span-1" style={insetStyle}>
               <Volume2 className="mx-auto h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
-              <div className="font-mono-num mt-1 max-w-full truncate text-xs font-bold">
+              <div className="font-mono-num mt-1 max-w-full text-xs font-bold">
                 {mediaBench.audioRate ? `${mediaBench.audioRate}` : '—'}
               </div>
-              <div className="mt-0.5 max-w-full truncate text-[10px]" style={{color: activeTheme.muted}}>
+              <div className="mt-0.5 max-w-full text-[10px]" style={{color: activeTheme.muted}}>
                 Audio Hz
               </div>
             </div>
@@ -3275,16 +3275,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* TAB 5: NETWORK & URL PROBE */}
       {activeTab === 'network' && (
         <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Server className="h-4 w-4" style={{color: activeTheme.accent}} />
-              <span className="text-xs font-bold">{tr('Ağ & URL Testi', 'Network & Probe')}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Server className="h-4 w-4 shrink-0" style={{color: activeTheme.accent}} />
+              <span className="break-normal text-xs font-bold leading-snug">{tr('Ağ & URL Testi', 'Network & Probe')}</span>
             </div>
             <button
               type="button"
               disabled={serverProbe.loading}
               onClick={() => void runServerProbe()}
-              className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/15 px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+              className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-white/15 px-3.5 py-2 text-xs font-bold disabled:opacity-50"
               style={{background: activeTheme.btnGrad, color: activeTheme.btnInk}}
             >
               <Activity className="h-3.5 w-3.5" />
@@ -3606,13 +3606,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <div className="space-y-3">
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
             {/* Clean 2-Tile Status with Integrated Maintenance Actions */}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
               <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={insetStyle}>
                 <div className="flex min-w-0 items-center gap-2">
                   <RefreshCw className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
                   <div className="min-w-0 leading-tight">
                     <div className="font-mono-num text-xs font-extrabold">{swCount}</div>
-                    <div className="text-[10px] whitespace-nowrap" style={{color: activeTheme.muted}}>
+                    <div className="text-[10px]" style={{color: activeTheme.muted}}>
                       SW
                     </div>
                   </div>
@@ -3621,7 +3621,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="button"
                   onClick={handleUnregisterSw}
                   title={tr('Service Worker Kaldır', 'Unregister SW')}
-                  className="min-h-[42px] min-w-[42px] shrink-0 rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
+                  className="min-h-[40px] min-w-[44px] shrink-0 rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
                   style={{
                     backgroundColor: 'rgba(244, 63, 94, 0.14)',
                     border: '1px solid rgba(244, 63, 94, 0.34)',
@@ -3636,7 +3636,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <Database className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
                   <div className="min-w-0 leading-tight">
                     <div className="font-mono-num text-xs font-extrabold">{cacheNames.length}</div>
-                    <div className="text-[10px] whitespace-nowrap" style={{color: activeTheme.muted}}>
+                    <div className="text-[10px]" style={{color: activeTheme.muted}}>
                       Cache
                     </div>
                   </div>
@@ -3645,7 +3645,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="button"
                   onClick={handleClearAppCaches}
                   title={tr('Önbelleği Temizle', 'Clear Cache')}
-                  className="min-h-[36px] min-w-[36px] shrink-0 rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
+                  className="min-h-[40px] min-w-[44px] shrink-0 rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95"
                   style={{
                     backgroundColor: activeTheme.accentSoft,
                     border: `1px solid ${activeTheme.border}`,
@@ -3657,12 +3657,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
 
-            {/* Settings JSON Backup Row (3 comfortable buttons, zero 5-column squeeze) */}
-            <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+            {/* Settings JSON Backup Row (wraps comfortably under Mono / Large scale) */}
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
               <button
                 type="button"
                 onClick={() => setShowImportBox((v) => !v)}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                className="flex min-h-[42px] min-w-[92px] flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
                 style={
                   showImportBox
                     ? {backgroundColor: activeTheme.accentSoft, border: `1px solid ${activeTheme.accent}`, color: activeTheme.accentText}
@@ -3675,7 +3675,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <button
                 type="button"
                 onClick={() => void handleCopyPrefs()}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                className="flex min-h-[42px] min-w-[92px] flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
                 style={insetStyle}
               >
                 {copiedPrefs ? (
@@ -3688,7 +3688,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <button
                 type="button"
                 onClick={handleDownloadPrefsJson}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                className="flex min-h-[42px] min-w-[92px] flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
                 style={insetStyle}
               >
                 <Download className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
@@ -3721,26 +3721,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <button
               type="button"
               onClick={handleResetAllSettings}
-              className="mt-2.5 flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-semibold transition active:scale-[0.98]"
+              className="mt-2.5 flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[11px] font-semibold transition active:scale-[0.98]"
               style={{
                 backgroundColor: 'rgba(244, 63, 94, 0.14)',
                 border: '1px solid rgba(244, 63, 94, 0.34)',
                 color: '#FECDD3',
               }}
             >
-              <span className="flex items-center gap-2">
+              <span className="flex min-w-0 flex-1 items-center gap-2">
                 <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                <span>{tr('Tüm Ayarları Varsayılana Çevir', 'Reset All Settings to Defaults')}</span>
+                <span className="break-normal leading-snug">{tr('Tüm Ayarları Varsayılana Çevir', 'Reset All Settings to Defaults')}</span>
               </span>
               <span
-                className="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase whitespace-nowrap"
+                className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase whitespace-nowrap"
                 style={{backgroundColor: 'rgba(244, 63, 94, 0.24)', color: '#FFF1F2'}}
               >
                 {tr('Sıfırla', 'Reset')}
               </span>
             </button>
 
-            {/* Admin-Only Technical Job Telemetry Unlock (matching H♥S bar alignment) */}
+            {/* Admin-Only Technical Job Telemetry Unlock (wraps safely in Mono + Large scale) */}
             {(() => {
               const active = Boolean(prefs.devJobTechnicalMode);
               return (
@@ -3762,17 +3762,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       };
                     })
                   }
-                  className="mt-2.5 flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                  className="mt-2.5 flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left text-[11px] font-semibold transition active:scale-[0.98]"
                   style={{
                     backgroundColor: active ? activeTheme.accentSoft : activeTheme.inset,
                     border: `1px solid ${active ? activeTheme.accent : activeTheme.border}`,
                     color: active ? activeTheme.accentText : activeTheme.muted,
                   }}
                 >
-                  <span className="inline-flex min-w-0 items-center gap-2">
-                    <Terminal className="h-3.5 w-3.5 shrink-0" />
-                    <span>{tr('Teknik Telemetri', 'Technical Trace')}</span>
-                    <span className="truncate text-[10px] font-normal opacity-75">
+                  <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Terminal className="h-3.5 w-3.5 shrink-0" />
+                      <span>{tr('Teknik Telemetri', 'Technical Trace')}</span>
+                    </span>
+                    <span className="break-normal text-[10px] font-normal opacity-75">
                       {tr('İşlem kod görünümü', 'Job code view')}
                     </span>
                   </span>
@@ -3801,17 +3803,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       devCloudEasterEggEnabled: !(p.devCloudEasterEggEnabled ?? true),
                     }))
                   }
-                  className="mt-2.5 flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                  className="mt-2.5 flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left text-[11px] font-semibold transition active:scale-[0.98]"
                   style={{
                     backgroundColor: active ? activeTheme.accentSoft : activeTheme.inset,
                     border: `1px solid ${active ? activeTheme.accent : activeTheme.border}`,
                     color: active ? activeTheme.accentText : activeTheme.muted,
                   }}
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <Heart className="h-3.5 w-3.5 shrink-0" />
-                    <span>H ♥ S</span>
-                    <span className="text-[10px] font-normal opacity-75">
+                  <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Heart className="h-3.5 w-3.5 shrink-0" />
+                      <span>H ♥ S</span>
+                    </span>
+                    <span className="break-normal text-[10px] font-normal opacity-75">
                       {tr('Bulut Sürprizi', 'Cloud Easter Egg')}
                     </span>
                   </span>

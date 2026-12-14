@@ -1301,7 +1301,7 @@ export const PdfRotateVisualPicker: React.FC<{
         <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
           {isTr ? 'Tüm Sayfaları Döndür' : 'Rotate All Pages'}
         </p>
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {[90, 180, 270, 0].map((deg) => {
             const allMatch =
               effectiveRotations.length > 0 && effectiveRotations.every((r) => r === deg);
@@ -1556,7 +1556,7 @@ export const PdfWatermarkVisualPreview: React.FC<{
         <p className="mb-1.5 text-xs font-semibold text-[var(--muted)]">
           {isTr ? 'Filigran Boyutu' : 'Watermark Size'}
         </p>
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {[0.65, 1, 1.35, 1.7].map((s) => (
             <button
               key={s}
