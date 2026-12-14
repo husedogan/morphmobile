@@ -454,11 +454,12 @@ function normalizeTracePhaseKey(kind: JobStageKind, step: string): string {
 function cleanTraceMessage(step: string): string {
   const sanitized = sanitizeTelemetryStep(step);
   const cleaned = sanitized
-    .replace(/\(\s*%?\s*\d{1,3}\s*%?\s*\)\s*[….·]*$/g, '')
+    .replace(/\(\s*%?\s*\d{1,3}\s*%?\s*\)/g, '')
+    .replace(/\s*[·•-]\s*%\s*\d{1,3}\b|\b%\s*\d{1,3}\b\s*[·•-]?\s*/g, ' ')
     .replace(/\s*[….]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return cleaned || sanitized.trim();
+  return cleaned || sanitized.replace(/\s*[….]+$/g, '').trim();
 }
 
 function getStageVisualMeta(kind: JobStageKind, lang: Lang, isRateLimited = false) {
@@ -1492,6 +1493,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const modalRingOffset = MODAL_RING_CIRCUMFERENCE * (1 - visualPctForRing / 100);
   const ActiveStageIcon = activeStageVisual.Icon;
   const safeDisplayStep = sanitizeTelemetryStep(jobStep).trim() || capsuleAction;
+  const cleanStepText = cleanTraceMessage(safeDisplayStep) || capsuleAction;
+  const standardStepDisplay =
+    telemetry.subPct !== null ? `%${telemetry.subPct} · ${cleanStepText}` : cleanStepText;
   const primaryTitle = (jobMeta?.filename || '').trim() || jobTitle;
 
   const segDoneReal = jobMeta?.segmentsDone ?? telemetry.segDone;
@@ -1886,8 +1890,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               className="mt-0.5 break-normal py-[1px] text-base font-extrabold leading-snug"
             />
             {effectiveDetailLevel === 'standard' ? (
-              <p className="mt-1 break-normal text-xs leading-snug text-[var(--muted)]">
-                {safeDisplayStep}
+              <p className="font-mono-num mt-1 break-normal text-xs leading-snug text-[var(--muted)]">
+                {standardStepDisplay}
               </p>
             ) : (
               <p className="mt-1 break-normal text-xs leading-snug text-[var(--muted)]">
@@ -1961,9 +1965,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               </span>
             )}
           </div>
-          {effectiveDetailLevel !== 'standard' && !isRateLimitedState && !isOfflineWaitState && safeDisplayStep && (
-            <p className="font-mono-num break-normal text-[11.5px] font-medium leading-snug text-[var(--muted)]">
-              {safeDisplayStep}
+          {effectiveDetailLevel !== 'standard' && !isRateLimitedState && !isOfflineWaitState && cleanStepText && (
+            <p className="break-normal text-[11.5px] font-medium leading-snug text-[var(--muted)]">
+              {cleanStepText}
             </p>
           )}
         </div>
