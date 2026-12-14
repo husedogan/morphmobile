@@ -2992,46 +2992,19 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                   accelOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
                                 }`}
                               />
-                              <span className="truncate text-[11px] font-bold text-[var(--muted)]">
+                              <span className="break-normal text-[11px] font-bold text-[var(--muted)]">
                                 {isTr ? 'Hızlandırıcı' : 'Accelerator'}
                               </span>
-                              <span className="font-mono-num shrink-0 text-[10.5px] font-semibold text-[var(--ink)]">
-                                ·{' '}
-                                {accelOn
-                                  ? isTr
-                                    ? `${accelConns}× Çoklu Parça`
-                                    : `${accelConns}× Multi-Part`
-                                  : isTr
-                                    ? 'Kapalı'
-                                    : 'Off'}
-                              </span>
                             </div>
-
-                            <button
-                              type="button"
-                              aria-pressed={autoFolderOn}
-                              aria-label={autoFolderStatusText}
-                              title={autoFolderStatusText}
-                              onClick={() =>
-                                onChangePrefs((p) => ({
-                                  ...p,
-                                  proDlAutoCategorize: p.proDlAutoCategorize === false,
-                                }))
-                              }
-                              className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition-colors active:scale-95 after:absolute after:-inset-1.5 after:content-[''] ${
-                                autoFolderOn
-                                  ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent)]'
-                                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
-                              }`}
-                            >
-                              <FolderOpen className="h-3.5 w-3.5" />
-                              {autoFolderOn && (
-                                <Check
-                                  className="absolute bottom-1 right-1 h-2 w-2 stroke-[3] text-[var(--accent)]"
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </button>
+                            <span className="font-mono-num shrink-0 text-[10.5px] font-semibold text-[var(--ink)]">
+                              {accelOn
+                                ? isTr
+                                  ? `${accelConns}× Çoklu Parça`
+                                  : `${accelConns}× Multi-Part`
+                                : isTr
+                                  ? 'Kapalı'
+                                  : 'Off'}
+                            </span>
                           </div>
 
                           <div
@@ -3079,6 +3052,49 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               );
                             })}
                           </div>
+
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={autoFolderOn}
+                            aria-label={autoFolderStatusText}
+                            title={autoFolderStatusText}
+                            onClick={() =>
+                              onChangePrefs((p) => ({
+                                ...p,
+                                proDlAutoCategorize: p.proDlAutoCategorize === false,
+                              }))
+                            }
+                            className={`mt-2.5 flex min-h-[46px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left transition-colors active:scale-[0.98] ${
+                              autoFolderOn
+                                ? 'border-[var(--accent)]/55 bg-[var(--inset)] text-[var(--ink)]'
+                                : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <FolderOpen
+                                className={`h-4 w-4 shrink-0 ${
+                                  autoFolderOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                                }`}
+                              />
+                              <span className="break-normal text-[11.5px] font-bold text-[var(--ink)]">
+                                {isTr ? 'Oto Klasör' : 'Auto Folder'}
+                              </span>
+                              {autoFolderOn && predictedCategory && (
+                                <span className="break-normal text-[10.5px] font-medium text-[var(--muted)]">
+                                  · {predictedCategory.folderName}
+                                </span>
+                              )}
+                            </div>
+                            <span className="inline-flex min-h-[36px] shrink-0 items-center justify-end">
+                              <span
+                                className="morph-switch origin-right scale-[0.76]"
+                                data-checked={autoFolderOn ? 'true' : 'false'}
+                              >
+                                <span className="morph-switch-thumb" />
+                              </span>
+                            </span>
+                          </button>
                         </div>
                       );
                     })()}

@@ -1229,9 +1229,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   text={fileName}
                   lang={lang}
                   as="h3"
-                  className="mt-0.5 truncate py-[1px] text-base font-extrabold leading-snug"
+                  className="mt-0.5 break-normal py-[1px] text-base font-extrabold leading-snug"
                 />
-                <p className="mt-1 truncate text-xs text-[var(--muted)]">
+                <p className="mt-1 break-normal text-xs text-[var(--muted)]">
                   {sizeLabel ? `${sizeLabel} · ${subText}` : subText}
                 </p>
               </div>
@@ -1335,7 +1335,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   text={linkFailedNotice.title}
                   lang={lang}
                   as="h3"
-                  className="mt-0.5 truncate py-[1px] text-base font-extrabold leading-snug"
+                  className="mt-0.5 break-normal py-[1px] text-base font-extrabold leading-snug"
                 />
                 <p className="mt-1.5 line-clamp-3 break-words text-xs leading-relaxed text-[var(--muted)]">
                   {linkFailedNotice.message}
@@ -1883,7 +1883,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               text={primaryTitle}
               lang={lang}
               as="h3"
-              className="mt-0.5 truncate py-[1px] text-base font-extrabold leading-snug"
+              className="mt-0.5 break-normal py-[1px] text-base font-extrabold leading-snug"
             />
             {effectiveDetailLevel === 'standard' ? (
               <p className="mt-1 break-normal text-xs leading-snug text-[var(--muted)]">
@@ -1939,30 +1939,32 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           )}
         </div>
 
-        {/* Concise Summary Line (zero duplication with Detailed 2x2 grid) */}
-        <div className="mt-2.5 flex items-center justify-between gap-2">
-          <div className="font-mono-num flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
-            <span className="shrink-0 text-sm font-extrabold text-[var(--accent-text)]">
-              {isIndeterminate ? measuringText : `%${pct}`}
-            </span>
-            {effectiveDetailLevel === 'standard' &&
-              (bytesSummaryReal || (segDoneReal !== null && segDoneReal !== undefined && segTotalReal)) && (
-                <span className="break-normal text-[11px] font-medium text-[var(--muted)]">
-                  {segDoneReal !== null && segDoneReal !== undefined && segTotalReal
-                    ? `HLS ${segDoneReal}/${segTotalReal}${bytesSummaryReal ? ` (${bytesSummaryReal})` : ''}`
-                    : bytesSummaryReal}
-                </span>
-              )}
-            {effectiveDetailLevel !== 'standard' && !isRateLimitedState && !isOfflineWaitState && (
-              <span className="truncate text-[11px] font-medium text-[var(--muted)]">
-                {safeDisplayStep}
+        {/* Concise Summary Line (never clips percentage or step status with ellipsis) */}
+        <div className="mt-2.5 space-y-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+            <div className="font-mono-num flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="shrink-0 text-sm font-extrabold text-[var(--accent-text)]">
+                {isIndeterminate ? measuringText : `%${pct}`}
+              </span>
+              {effectiveDetailLevel === 'standard' &&
+                (bytesSummaryReal || (segDoneReal !== null && segDoneReal !== undefined && segTotalReal)) && (
+                  <span className="break-normal text-[11px] font-medium text-[var(--muted)]">
+                    {segDoneReal !== null && segDoneReal !== undefined && segTotalReal
+                      ? `HLS ${segDoneReal}/${segTotalReal}${bytesSummaryReal ? ` (${bytesSummaryReal})` : ''}`
+                      : bytesSummaryReal}
+                  </span>
+                )}
+            </div>
+            {jobMeta?.sourceDomain && (
+              <span className="break-all text-[10.5px] font-medium text-[var(--muted)] sm:break-normal">
+                {jobMeta.sourceDomain}
               </span>
             )}
           </div>
-          {jobMeta?.sourceDomain && (
-            <span className="shrink-0 truncate max-w-[42%] text-[10.5px] font-medium text-[var(--muted)]">
-              {jobMeta.sourceDomain}
-            </span>
+          {effectiveDetailLevel !== 'standard' && !isRateLimitedState && !isOfflineWaitState && safeDisplayStep && (
+            <p className="font-mono-num break-normal text-[11.5px] font-medium leading-snug text-[var(--muted)]">
+              {safeDisplayStep}
+            </p>
           )}
         </div>
 
@@ -2051,7 +2053,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                         activeStageVisual.pulseIcon && !reducedMotion ? 'animate-pulse' : ''
                       }`}
                     />
-                    <span className="truncate text-[11px] font-bold text-[var(--ink)]">
+                    <span className="break-normal text-[11px] font-bold text-[var(--ink)]">
                       {lang === 'tr' ? `${activeStageVisual.label} İlerlemesi` : `${activeStageVisual.label} Progress`}
                     </span>
                   </div>
@@ -2275,7 +2277,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                                   <span className="rounded bg-[var(--surface)] px-1 py-0.5 font-mono text-[8.5px] font-semibold text-[var(--muted)]">
                                     {entry.tag}
                                   </span>
-                                  <span className="truncate">{entry.msg}</span>
+                                  <span className="min-w-0 break-normal leading-snug">{entry.msg}</span>
                                   <span className="font-mono-num text-right text-[9.5px] font-semibold">
                                     %{entry.pct}
                                   </span>

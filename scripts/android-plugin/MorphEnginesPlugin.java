@@ -4941,12 +4941,13 @@ public class MorphEnginesPlugin extends Plugin {
             return "";
         }
         String[] seps = new String[]{" | ", " — ", " – ", " - "};
+        Locale trLocale = new Locale("tr", "TR");
         for (String sep : seps) {
             int idx = s.lastIndexOf(sep);
             if (idx >= 4) {
-                String tail = s.substring(idx + sep.length()).trim().toLowerCase(Locale.ROOT);
+                String tail = s.substring(idx + sep.length()).trim().toLowerCase(trLocale);
                 if (
-                    tail.length() <= 32 ||
+                    tail.length() <= 36 ||
                     tail.matches(".*\\b(izle|watch|online|full|hd|dizipal|film|dizi|stream|video)\\b.*") ||
                     tail.matches(".*\\.(com|net|org|tv|io|me|cc|xyz|co)\\b.*")
                 ) {
@@ -4954,7 +4955,10 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             }
         }
-        String stripped = s.replaceAll("(?i)(?:\\s+(?:full\\s*hd|hd|1080p|720p|türkçe\\s*dublaj|altyazılı|tek\\s*parça|izle))+$", "").trim();
+        String stripped = s.replaceAll(
+            "(?iu)(?:\\s+(?:full\\s*hd|hd|1080p|720p|4k|t[üu]rk[çc]e\\s*dublaj|altyaz[ıi]l[ıi]|tek\\s*par[çc]a|[İiIı]zle|watch))+$",
+            ""
+        ).trim();
         if (stripped.length() >= 4) {
             s = stripped;
         }

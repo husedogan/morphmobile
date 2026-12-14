@@ -11,12 +11,12 @@
 - **Video Düzenleyici Süre Göstergesi & Alt Bar Taşma Düzeltmeleri (`PreviewMonitor.tsx`, `MultiTrackTimeline.tsx`, `VideoEditor.tsx`, `StudioDock.tsx`, `ArmadilloReelDock.tsx`, `themes.ts`):**
   - Zaman cetvelindeki `0:00:00` ve ara zaman etiketlerinin oynatma imleciyle gizlenmesi kaldırıldı; imleç kapağı etiketlerin üst şeridine alınarak çakışma önlendi ve oynatma çubuğundaki süre göstergesinin kırpılması (`truncate`) kaldırıldı.
   - Alt sistem çubuğu (`Alt Sistem Çubuğunu Gizle`) kapatıldığında veya `Büyük + Mono` ayarında dikey önizleme yüksekliği güvenli alana göre sınırlandırıldı, transport/zaman çizelgesi araç çubuğu sabit piksel boşluklarla daraltıldı ve sistem çubuğu geçişinde düzen yeniden senkronlandı.
-- **Bağlantı İndirici Hızlandırıcı Barı & Kompakt Oto-Klasör Simgesi (`LinkDownloaderPro.tsx`):**
-  - `Hızlandırıcı` seçimi tek dokunuşla seçilebilen 5 parçalı yatay bar (`Kapalı / 2× / 4× / 6× / 8×`) hâline getirildi ve `Oto-Klasör` anahtarı barın sağ üst köşesine küçük simge düğme olarak yerleştirildi.
+- **Bağlantı İndirici Hızlandırıcı Barı & Etiketli Oto Klasör Anahtarı (`LinkDownloaderPro.tsx`):**
+  - `Hızlandırıcı` seçimi tek dokunuşla seçilebilen 5 parçalı yatay bar (`Kapalı / 2× / 4× / 6× / 8×`) hâline getirildi ve `Oto Klasör` anahtarı barın hemen altına yanında `Oto Klasör` metniyle birlikte yerleştirildi.
 - **Akış Avcısı Gel-Git & Sayfa Adı, 429 İlerleme Görünümü ve Zaman Cetveli Düzeltmeleri (`MorphEnginesPlugin.java`, `WebIdmBrowserModal.tsx`, `LinkDownloaderPro.tsx`, `linkDownloader.ts`, `JobOverlay.tsx`, `MultiTrackTimeline.tsx`):**
   - Yakalanan Akışlar penceresindeki kartların silinip baştan çizilmesinden kaynaklanan gel-git/zıplama ve takılan `"Boyut ölçülüyor"` durumu URL bazlı yerinde kart güncellemesi, probe bitiş durumu ve ağ/DOM yinelenme korumasıyla giderildi.
-  - Tarayıcıda yakalanan akışlar gürültülü site eklerinden arındırılmış sayfa/video başlığını taşır ve dosyalar `"Bağlantıdan indir"` yerine otomatik olarak videonun adıyla kaydedilir.
-  - HTTP 429 hız sınırı beklemesinde ana ilerleme yüzdesi ve inen parça/veri miktarı korunur, canlı geri sayım saniyesi gösterilir; başlık ve `Parça / Veri` kutusundaki `...` kırpılmaları kaldırıldı.
+  - Tarayıcıda yakalanan akışlar gürültülü site ve `İzle` eklerinden arındırılmış sayfa/video başlığını taşır ve dosyalar `"Bağlantıdan indir"` yerine otomatik olarak videonun adıyla kaydedilir.
+  - HTTP 429 hız sınırı beklemesinde ana ilerleme yüzdesi ve inen parça/veri miktarı korunur, canlı geri sayım saniyesi gösterilir; `Ayrıntılı` görünümdeki başlık ve `(%...)` durum satırı kırpılmaları kaldırılarak tüm yüzdelerin tam görünmesi sağlandı.
   - Video Düzenleyici zaman cetvelindeki adım sayısı gerçek medya piksel alanına göre hesaplanarak `Mono + Büyük` yazı tipi ayarında süre etiketlerinin üst üste binmesi önlendi.
 
 ## [1.3.87] — Beta
