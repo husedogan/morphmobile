@@ -1711,13 +1711,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       prefs: {...prefs},
     };
     const next = [snap, ...snapshots].slice(0, 6);
-    setSnapshots(next);
     try {
       window.localStorage.setItem(SNAPSHOTS_KEY, JSON.stringify(next));
+      setSnapshots(next);
+      onShowToast?.(tr('Anlık görüntü kaydedildi.', 'Snapshot saved.'));
     } catch {
-      // Ignore quota errors
+      onShowToast?.(tr('Anlık görüntü kaydedilemedi (depolama dolu).', 'Could not save snapshot (storage full).'));
     }
-    onShowToast?.(tr('Anlık görüntü kaydedildi.', 'Snapshot saved.'));
   };
 
   const handleRestoreSnapshot = (snap: PrefsSnapshot) => {
@@ -1739,11 +1739,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleDeleteSnapshot = (id: string) => {
     const next = snapshots.filter((s) => s.id !== id);
-    setSnapshots(next);
     try {
       window.localStorage.setItem(SNAPSHOTS_KEY, JSON.stringify(next));
+      setSnapshots(next);
     } catch {
-      // Ignore quota errors
+      onShowToast?.(tr('Anlık görüntü silinemedi (depolama hatası).', 'Could not delete snapshot (storage error).'));
     }
   };
 

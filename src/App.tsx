@@ -1597,8 +1597,10 @@ export default function App() {
                 : 'Could not save output to library.'
           );
         };
-        const markDone = () => {
-          prependLibraryItems(result.items);
+        const markDone = (persistedToLibrary: boolean) => {
+          if (persistedToLibrary) {
+            prependLibraryItems(result.items);
+          }
           if (!prefs.expJobFloatingDefault && toolModeRef.current) {
             setJob({status: 'idle'});
             setAltBarDoneResult(result);
@@ -1608,15 +1610,17 @@ export default function App() {
         };
 
         if (totalBytes > 10 * 1024 * 1024) {
+          let persisted = false;
           try {
             const saveRes = await saveExportItems(result.items);
             warnEphemeralTooLarge(saveRes.ephemeralTooLargeIds);
+            persisted = true;
           } catch (saveErr) {
             showSaveError(saveErr);
           }
-          markDone();
+          markDone(persisted);
         } else {
-          markDone();
+          markDone(true);
           // Persist small outputs to IndexedDB in background so quick tools (like Photo Crop) finish instantaneously
           void saveExportItems(result.items)
             .then((saveRes) => {

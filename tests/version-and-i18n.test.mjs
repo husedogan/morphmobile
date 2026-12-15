@@ -10,13 +10,14 @@ function read(rel) {
   return fs.readFileSync(path.join(root, rel), 'utf8');
 }
 
-test('package.json pins Node >=22.12.0 and defines test + qa:gate scripts', () => {
+test('package.json pins Node >=22.12.0 and defines check:node, test, and qa:gate scripts', () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.engines?.node, '>=22.12.0');
-  assert.equal(pkg.scripts?.test, 'node --test "tests/*.test.mjs"');
+  assert.equal(pkg.scripts?.['check:node'], 'node scripts/check-node.mjs');
+  assert.equal(pkg.scripts?.test, 'node scripts/run-tests.mjs');
   assert.equal(
     pkg.scripts?.['qa:gate'],
-    'npm run check:version && npm run check:i18n && npm run lint && npm test'
+    'npm run check:node && npm run check:version && npm run check:i18n && npm run lint && npm test'
   );
 });
 
@@ -25,9 +26,13 @@ test('.nvmrc pins Node 22 at repository root', () => {
   assert.equal(nvmrc, '22');
 });
 
-test('scripts/check-version.mjs covers README.tr.md and supports --require-tag', () => {
+test('scripts/check-version.mjs covers README.tr.md, android/app/build.gradle, and supports --require-tag', () => {
   const script = read('scripts/check-version.mjs');
   assert.ok(script.includes("file: 'README.tr.md'"), 'check-version.mjs must check README.tr.md');
+  assert.ok(
+    script.includes("file: 'android/app/build.gradle'"),
+    'check-version.mjs must check android/app/build.gradle'
+  );
   assert.ok(script.includes('--require-tag'), 'check-version.mjs must support --require-tag');
   assert.ok(script.includes('--points-at'), 'check-version.mjs must inspect git tags pointing at HEAD');
 });
@@ -49,8 +54,11 @@ test('check-i18n.mjs passes cleanly', () => {
   assert.ok(output.length > 0);
 });
 
-test('build-apk.yml runs version, i18n, lint, test, and build gates', () => {
+test('build-apk.yml runs check:node, version (with --require-tag), i18n, lint, test, build, and npm ci', () => {
   const workflow = read('.github/workflows/build-apk.yml');
+  assert.ok(workflow.includes('npm ci --legacy-peer-deps'));
+  assert.ok(workflow.includes('npm run check:node'));
+  assert.ok(workflow.includes('--require-tag'));
   assert.ok(workflow.includes('npm run check:version'));
   assert.ok(workflow.includes('npm run check:i18n'));
   assert.ok(workflow.includes('npm run lint'));

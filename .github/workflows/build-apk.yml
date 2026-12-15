@@ -107,15 +107,20 @@ jobs:
 
       - name: Install dependencies
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps
-          else
-            npm install --legacy-peer-deps --no-audit --no-fund
+          if [ ! -f package-lock.json ]; then
+            echo "::error::package-lock.json is missing. Commit a lockfile before running CI builds." >&2
+            exit 1
           fi
+          npm ci --legacy-peer-deps
 
       - name: Quality gates, TypeScript check & production web build
         run: |
-          npm run check:version
+          npm run check:node
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            node scripts/check-version.mjs --require-tag
+          else
+            npm run check:version
+          fi
           npm run check:i18n
           npm run lint
           npm test

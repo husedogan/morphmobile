@@ -1,5 +1,6 @@
 import {JobTelemetryMeta, formatBytes} from '../data/models';
 import {isNativeApp} from './nativeBridge';
+import {openVersionedDb} from './openVersionedDb';
 
 /**
  * Morph Native Parallel HTTP Range Chunked Downloader + Shaky-Connection Resume Engine.
@@ -69,37 +70,16 @@ const STORE_CHUNKS = 'chunks';
 
 function openResumeDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open(IDB_NAME, IDB_VERSION);
-      req.onupgradeneeded = (event) => {
-        const db = req.result;
-        switch (event.oldVersion) {
-          case 0:
-            if (!db.objectStoreNames.contains(STORE_META)) {
-              db.createObjectStore(STORE_META, {keyPath: 'key'});
-            }
-            if (!db.objectStoreNames.contains(STORE_CHUNKS)) {
-              db.createObjectStore(STORE_CHUNKS, {keyPath: 'id'});
-            }
-            break;
-          default:
-            // Future schema migrations (v1 -> v2, etc.) go here
-            if (!db.objectStoreNames.contains(STORE_META)) {
-              db.createObjectStore(STORE_META, {keyPath: 'key'});
-            }
-            if (!db.objectStoreNames.contains(STORE_CHUNKS)) {
-              db.createObjectStore(STORE_CHUNKS, {keyPath: 'id'});
-            }
-            break;
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
+  return openVersionedDb(IDB_NAME, IDB_VERSION, {
+    0: (db) => {
+      if (!db.objectStoreNames.contains(STORE_META)) {
+        db.createObjectStore(STORE_META, {keyPath: 'key'});
+      }
+      if (!db.objectStoreNames.contains(STORE_CHUNKS)) {
+        db.createObjectStore(STORE_CHUNKS, {keyPath: 'id'});
+      }
+    },
+  }).catch(() => null);
 }
 
 function makeResumeKey(url: string, totalBytes: number, etag: string, lastModified: string): string {

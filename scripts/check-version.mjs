@@ -42,6 +42,11 @@ const checks = [
     hint: `changelog section [${version}]`,
   },
   {
+    file: 'android/app/build.gradle',
+    ok: read('android/app/build.gradle').includes(`versionName "${version}"`),
+    hint: `versionName "${version}"`,
+  },
+  {
     file: 'vite.config.ts',
     ok: read('vite.config.ts').includes('__MORPH_VERSION__') && read('vite.config.ts').includes('pkg.version'),
     hint: '__MORPH_VERSION__ derived from package.json',

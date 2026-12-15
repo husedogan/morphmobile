@@ -9,10 +9,18 @@ function read(rel) {
   return fs.readFileSync(path.join(root, rel), 'utf8');
 }
 
-test('libraryDb.ts handles tx.onabort, versioned oldVersion migration, and does not silently swallow saveExportItems errors', () => {
+test('libraryDb.ts handles tx.onabort, uses shared openVersionedDb with oldVersion migration, and does not silently swallow saveExportItems errors', () => {
   const src = read('src/engine/libraryDb.ts');
+  const helperSrc = read('src/engine/openVersionedDb.ts');
   assert.ok(src.includes('tx.onabort'), 'libraryDb.ts must handle tx.onabort on IndexedDB transactions');
-  assert.ok(src.includes('oldVersion'), 'libraryDb.ts onupgradeneeded must inspect oldVersion for migrations');
+  assert.ok(
+    src.includes('openVersionedDb'),
+    'libraryDb.ts must use shared openVersionedDb helper for versioned migrations'
+  );
+  assert.ok(
+    helperSrc.includes('oldVersion'),
+    'openVersionedDb.ts onupgradeneeded must inspect oldVersion for migrations'
+  );
   assert.ok(
     !src.includes('// Ignore storage quota errors'),
     'libraryDb.ts saveExportItems must not silently swallow storage quota errors'

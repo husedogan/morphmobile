@@ -1761,6 +1761,7 @@ async function runLocalFfmpegToolInternal(
   if (toolId === 'video_join') {
     const orderedFiles = resolveOrderedFiles();
     const outName = `${orderedFiles[0].baseName}-joined.mp4`;
+    const joinFps = Number(options.fps) === 60 ? 60 : 30;
 
     if (hasNativeFfmpeg()) {
       try {
@@ -1781,7 +1782,7 @@ async function runLocalFfmpegToolInternal(
           nativeInputs.push({name: src, blob: orderedFiles[i].file});
           inputArgs.push('-i', src);
           vfChains.push(
-            `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[v${i}]`
+            `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=${joinFps},format=yuv420p[v${i}]`
           );
           if (audioMeta.hasAudio) {
             afChains.push(`[${i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a${i}]`);
@@ -1803,8 +1804,8 @@ async function runLocalFfmpegToolInternal(
             '[outv]',
             '-map',
             '[outa]',
-            '-vsync',
-            'vfr',
+            '-fps_mode',
+            'cfr',
             '-pix_fmt',
             'yuv420p',
             '-c:v',
@@ -1866,7 +1867,7 @@ async function runLocalFfmpegToolInternal(
           targetW = makeEven(info.width || 1280);
           targetH = makeEven(info.height || 720);
         }
-        const vf = `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
+        const vf = `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=${joinFps}`;
         const normArgs = info.hasAudio
           ? [
               '-i',

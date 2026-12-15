@@ -6,10 +6,11 @@ import dns from 'dns/promises';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
+import https from 'https';
 import net from 'net';
 import os from 'os';
 import path from 'path';
-import {Readable} from 'stream';
+import {Readable, Transform} from 'stream';
 import tls from 'tls';
 import {fileURLToPath} from 'url';
 import {
@@ -46,7 +47,15 @@ const isProd = process.env.NODE_ENV === 'production';
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  const trustProxyHops = Math.max(0, Number.parseInt(process.env.TRUST_PROXY || '0', 10) || 0);
+  app.set('trust proxy', trustProxyHops);
+  const getClientIp = (req: express.Request): string => {
+    if (trustProxyHops === 0) {
+      return req.socket.remoteAddress || 'unknown';
+    }
+    return req.ip || req.socket.remoteAddress || 'unknown';
+  };
+  const configuredApiToken = process.env.MORPH_API_TOKEN?.trim() || '';
   const httpServer = http.createServer(app);
   // Disable Node's default 5-minute requestTimeout so 2-hour video streams never get terminated mid-download
   httpServer.requestTimeout = 0;
@@ -67,28 +76,40 @@ async function startServer() {
     try {
       const originUrl = new URL(origin);
       const originHost = originUrl.host.toLowerCase();
+      const originHostname = originUrl.hostname.toLowerCase();
+      const originNormalized = originUrl.origin.toLowerCase();
       if (
         origin === 'capacitor://localhost' ||
         origin === 'https://localhost' ||
         origin === 'http://localhost' ||
-        originUrl.hostname === 'localhost' ||
-        originUrl.hostname === '127.0.0.1'
+        originHostname === 'localhost' ||
+        originHostname === '127.0.0.1'
       ) {
         return true;
       }
-      const forwardedHost = String(req.headers['x-forwarded-host'] || '')
-        .split(',')[0]
-        .trim()
-        .toLowerCase();
-      const hostHeader = String(req.headers.host || '').trim().toLowerCase();
-      if (forwardedHost && originHost === forwardedHost) return true;
-      if (hostHeader && originHost === hostHeader) return true;
       const configuredAppUrl = process.env.APP_URL?.trim();
       if (configuredAppUrl) {
         try {
           if (new URL(configuredAppUrl).host.toLowerCase() === originHost) return true;
         } catch {
           // Ignore malformed APP_URL
+        }
+      }
+      const allowedOriginsRaw = process.env.MORPH_ALLOWED_ORIGINS?.trim();
+      if (allowedOriginsRaw) {
+        for (const rawEntry of allowedOriginsRaw.split(',')) {
+          const entry = rawEntry.trim();
+          if (!entry) continue;
+          if (entry.includes('://')) {
+            try {
+              if (new URL(entry).origin.toLowerCase() === originNormalized) return true;
+            } catch {
+              // Ignore malformed origin entry
+            }
+          } else {
+            const entryLower = entry.toLowerCase();
+            if (entryLower === originHost || entryLower === originHostname) return true;
+          }
         }
       }
       return false;
@@ -123,6 +144,18 @@ async function startServer() {
         return;
       }
     }
+
+    if (configuredApiToken && req.path !== '/ping') {
+      const providedToken = req.header('x-morph-token')?.trim() || '';
+      const providedBuf = Buffer.from(providedToken, 'utf8');
+      const expectedBuf = Buffer.from(configuredApiToken, 'utf8');
+      const tokenMatches =
+        providedBuf.length === expectedBuf.length && crypto.timingSafeEqual(providedBuf, expectedBuf);
+      if (!tokenMatches) {
+        res.status(401).json({detail: 'Yetkisiz API erişimi (geçersiz veya eksik X-Morph-Token).'});
+        return;
+      }
+    }
     next();
   });
 
@@ -139,10 +172,17 @@ async function startServer() {
         for (const [k, v] of store.entries()) {
           if (now > v.resetAt) store.delete(k);
         }
+        if (store.size > 2000) {
+          for (const k of store.keys()) {
+            store.delete(k);
+            if (store.size <= 2000) break;
+          }
+        }
       }
-      const key = `${bucketName}:${req.ip || 'unknown'}`;
+      const key = `${bucketName}:${getClientIp(req)}`;
       const existing = store.get(key);
       if (!existing || now > existing.resetAt) {
+        store.delete(key);
         store.set(key, {count: 1, resetAt: now + windowMs});
         next();
         return;
@@ -156,6 +196,8 @@ async function startServer() {
         return;
       }
       existing.count += 1;
+      store.delete(key);
+      store.set(key, existing);
       next();
     };
   };
@@ -165,7 +207,7 @@ async function startServer() {
   const aiCaptionLimiter = createApiRateLimiter('captions', 20, 5 * 60_000);
 
   app.get('/api/ping', (_req, res) => {
-    res.json({ok: true});
+    res.json({ok: true, authRequired: Boolean(configuredApiToken)});
   });
 
   const ffmpegCoreDir = path.resolve(__dirname, 'node_modules/@ffmpeg/core/dist/esm');
@@ -227,7 +269,9 @@ async function startServer() {
     return false;
   };
 
-  const assertSafeUrl = async (urlObj: URL): Promise<void> => {
+  type PinnedAddress = {address: string; family: 4 | 6};
+
+  const assertSafeUrl = async (urlObj: URL): Promise<PinnedAddress> => {
     if ((urlObj.protocol !== 'http:' && urlObj.protocol !== 'https:') || isBlockedHost(urlObj.hostname)) {
       throw new Error('Blocked URL');
     }
@@ -235,12 +279,19 @@ async function startServer() {
       throw new Error('Blocked Port');
     }
     const host = urlObj.hostname.replace(/^\[|\]$/g, '');
-    if (!net.isIP(host)) {
-      const records = await dns.lookup(host, {all: true, verbatim: true});
-      if (!records.length || records.some((r) => isPrivateIp(r.address))) {
+    const ipVersion = net.isIP(host);
+    if (ipVersion === 4 || ipVersion === 6) {
+      if (isPrivateIp(host)) {
         throw new Error('Blocked resolved IP');
       }
+      return {address: host, family: ipVersion};
     }
+    const records = await dns.lookup(host, {all: true, verbatim: true});
+    if (!records.length || records.some((r) => isPrivateIp(r.address))) {
+      throw new Error('Blocked resolved IP');
+    }
+    const first = records[0];
+    return {address: first.address, family: first.family === 6 ? 6 : 4};
   };
 
   const readTextWithLimit = async (res: Response, maxBytes = 5 * 1024 * 1024): Promise<string> => {
@@ -321,15 +372,153 @@ async function startServer() {
     return out;
   };
 
+  const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+  const pinnedFetch = (
+    urlObj: URL,
+    pinned: PinnedAddress,
+    init: RequestInit = {}
+  ): Promise<Response> => {
+    return new Promise<Response>((resolve, reject) => {
+      if (init.signal?.aborted) {
+        reject(init.signal.reason ?? new DOMException('The operation was aborted.', 'AbortError'));
+        return;
+      }
+
+      const method = (init.method || 'GET').toUpperCase();
+      const headersObj: Record<string, string> = {};
+      if (init.headers) {
+        if (init.headers instanceof Headers) {
+          init.headers.forEach((v, k) => {
+            headersObj[k] = v;
+          });
+        } else if (Array.isArray(init.headers)) {
+          for (const [k, v] of init.headers) {
+            headersObj[k] = v;
+          }
+        } else {
+          Object.assign(headersObj, init.headers);
+        }
+      }
+
+      const pinnedLookup: net.LookupFunction = (_hostname, options, callback) => {
+        if (typeof options === 'object' && options !== null && 'all' in options && options.all) {
+          (
+            callback as unknown as (
+              err: NodeJS.ErrnoException | null,
+              addresses: Array<{address: string; family: number}>
+            ) => void
+          )(null, [{address: pinned.address, family: pinned.family}]);
+          return;
+        }
+        callback(null, pinned.address, pinned.family);
+      };
+
+      const isHttps = urlObj.protocol === 'https:';
+      const rawHost = urlObj.hostname.replace(/^\[|\]$/g, '');
+      const reqOptions: https.RequestOptions = {
+        method,
+        headers: headersObj,
+        agent: false,
+        lookup: pinnedLookup,
+        signal: init.signal ?? undefined,
+        ...(isHttps && !net.isIP(rawHost) ? {servername: rawHost} : {}),
+      };
+
+      let settled = false;
+      const fail = (err: unknown) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      };
+
+      const req = (isHttps ? https.request : http.request)(urlObj, reqOptions, (res) => {
+        if (settled) {
+          res.resume();
+          return;
+        }
+        settled = true;
+        const status = res.statusCode ?? 500;
+        const responseHeaders = new Headers();
+        for (let i = 0; i < res.rawHeaders.length; i += 2) {
+          const k = res.rawHeaders[i];
+          const v = res.rawHeaders[i + 1];
+          if (k !== undefined && v !== undefined) {
+            try {
+              responseHeaders.append(k, v);
+            } catch {
+              // Ignore malformed header names from non-compliant upstreams
+            }
+          }
+        }
+
+        const hasNoBody = method === 'HEAD' || NULL_BODY_STATUSES.has(status);
+        let webBody: ReadableStream<Uint8Array> | null = null;
+        if (hasNoBody) {
+          res.resume();
+        } else {
+          if (init.signal) {
+            const onAbort = () => {
+              if (!res.destroyed) {
+                res.destroy(init.signal?.reason instanceof Error ? init.signal.reason : undefined);
+              }
+            };
+            init.signal.addEventListener('abort', onAbort, {once: true});
+            const cleanup = () => init.signal?.removeEventListener('abort', onAbort);
+            res.once('end', cleanup);
+            res.once('close', cleanup);
+          }
+          webBody = Readable.toWeb(res) as unknown as ReadableStream<Uint8Array>;
+        }
+
+        const response = new Response(webBody, {
+          status,
+          statusText: res.statusMessage || '',
+          headers: responseHeaders,
+        });
+        Object.defineProperty(response, 'url', {
+          value: urlObj.toString(),
+          configurable: true,
+        });
+        resolve(response);
+      });
+
+      req.on('error', fail);
+
+      const body = init.body;
+      if (body == null) {
+        req.end();
+      } else if (typeof body === 'string' || Buffer.isBuffer(body) || body instanceof Uint8Array) {
+        req.end(body);
+      } else if (body instanceof ArrayBuffer) {
+        req.end(Buffer.from(body));
+      } else if (body instanceof URLSearchParams) {
+        req.end(body.toString());
+      } else if (typeof (body as ReadableStream<Uint8Array>).getReader === 'function') {
+        const nodeBody = Readable.fromWeb(
+          body as unknown as import('stream/web').ReadableStream
+        );
+        nodeBody.on('error', (err) => {
+          req.destroy(err);
+          fail(err);
+        });
+        nodeBody.pipe(req);
+      } else {
+        req.end(String(body));
+      }
+    });
+  };
+
   const safeFetch = async (rawUrl: string, init: RequestInit = {}, maxRedirects = 5): Promise<Response> => {
     let currentUrl = rawUrl;
     const initialOrigin = new URL(rawUrl).origin;
     for (let hop = 0; hop <= maxRedirects; hop += 1) {
       const parsedUrl = new URL(currentUrl);
-      await assertSafeUrl(parsedUrl);
+      const pinned = await assertSafeUrl(parsedUrl);
       const crossOrigin = hop > 0 && parsedUrl.origin !== initialOrigin;
       const safeHeaders = stripCrossOriginAuthHeaders(init.headers, crossOrigin);
-      const res = await fetch(parsedUrl.toString(), {
+      const res = await pinnedFetch(parsedUrl, pinned, {
         ...init,
         ...(safeHeaders ? {headers: safeHeaders} : {}),
         redirect: 'manual',
@@ -337,6 +526,7 @@ async function startServer() {
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get('location');
         if (!loc) return res;
+        await res.body?.cancel().catch(() => {});
         currentUrl = new URL(loc, parsedUrl).toString();
         continue;
       }
@@ -2418,6 +2608,15 @@ async function startServer() {
   });
 
   // Safe proxy for user's optional external Morph Python server (avoids browser CORS / Mixed Content)
+  const maxProxyBodyBytes = Math.max(
+    1024 * 1024,
+    Number.parseInt(process.env.MORPH_PROXY_MAX_BYTES || '', 10) || 100 * 1024 * 1024
+  );
+  const proxyTimeoutMs = Math.max(
+    5_000,
+    Number.parseInt(process.env.MORPH_PROXY_TIMEOUT_MS || '', 10) || 120_000
+  );
+
   app.all('/api/morph-proxy', proxyApiLimiter, async (req, res) => {
     req.setTimeout(0);
     res.setTimeout(0);
@@ -2447,6 +2646,15 @@ async function startServer() {
       return;
     }
 
+    const contentLengthRaw = req.header('content-length');
+    if (contentLengthRaw) {
+      const parsedLen = Number.parseInt(contentLengthRaw, 10);
+      if (Number.isFinite(parsedLen) && parsedLen > maxProxyBodyBytes) {
+        res.status(413).json({detail: 'Proxy istek gövdesi boyut sınırını aşıyor.'});
+        return;
+      }
+    }
+
     try {
       await assertSafeUrl(targetUrlObj);
     } catch {
@@ -2461,6 +2669,13 @@ async function startServer() {
     if (contentType) headers['Content-Type'] = contentType;
 
     const controller = new AbortController();
+    let bodyTooLarge = false;
+    let upstreamTimedOut = false;
+    const timeoutId = setTimeout(() => {
+      upstreamTimedOut = true;
+      controller.abort(new Error('UPSTREAM_TIMEOUT'));
+    }, proxyTimeoutMs);
+
     res.on('close', () => {
       if (!res.writableEnded) controller.abort();
     });
@@ -2473,7 +2688,26 @@ async function startServer() {
         signal: controller.signal,
       };
       if (hasBody) {
-        init.body = Readable.toWeb(req) as unknown as BodyInit;
+        let receivedBytes = 0;
+        const byteCounter = new Transform({
+          transform(chunk: Buffer | Uint8Array | string, _encoding, callback) {
+            const chunkLen = typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength;
+            receivedBytes += chunkLen;
+            if (receivedBytes > maxProxyBodyBytes) {
+              bodyTooLarge = true;
+              const err = new Error('BODY_TOO_LARGE');
+              controller.abort(err);
+              callback(err);
+              return;
+            }
+            callback(null, chunk);
+          },
+        });
+        byteCounter.on('error', () => {
+          // Handled via controller.abort / safeFetch rejection
+        });
+        req.pipe(byteCounter);
+        init.body = Readable.toWeb(byteCounter) as unknown as BodyInit;
         init.duplex = 'half';
       }
 
@@ -2493,10 +2727,19 @@ async function startServer() {
       }
 
       pipeWebStreamToResponse(upstream.body, res);
-    } catch {
+    } catch (err) {
       if (!res.headersSent) {
-        res.status(502).json({detail: 'External Morph server unreachable.'});
+        const errMsg = err instanceof Error ? err.message : '';
+        if (bodyTooLarge || errMsg === 'BODY_TOO_LARGE') {
+          res.status(413).json({detail: 'Proxy istek gövdesi boyut sınırını aşıyor.'});
+        } else if (upstreamTimedOut || errMsg === 'UPSTREAM_TIMEOUT') {
+          res.status(504).json({detail: 'Harici Morph sunucusu zaman aşımına uğradı.'});
+        } else {
+          res.status(502).json({detail: 'External Morph server unreachable.'});
+        }
       }
+    } finally {
+      clearTimeout(timeoutId);
     }
   });
 

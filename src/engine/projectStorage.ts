@@ -19,6 +19,7 @@ import {
   registerMediaAssetBlob,
 } from './mediaLibraryEngine';
 import {APP_VERSION} from './githubUpdater';
+import {openVersionedDb} from './openVersionedDb';
 
 const IDB_NAME = 'morph_nle_studio_db';
 const IDB_VERSION = 1;
@@ -89,65 +90,22 @@ function extFromMimeOrName(name: string, mime: string): string {
 
 function openNleDatabase(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (db: IDBDatabase | null) => {
-      if (settled) return;
-      settled = true;
-      resolve(db);
-    };
-    const timer = globalThis.setTimeout(() => finish(null), 3500);
-    try {
-      const req = indexedDB.open(IDB_NAME, IDB_VERSION);
-      req.onupgradeneeded = (event) => {
-        const db = req.result;
-        switch (event.oldVersion) {
-          case 0:
-            if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
-              db.createObjectStore(STORE_PROJECTS, {keyPath: 'projectId'});
-            }
-            if (!db.objectStoreNames.contains(STORE_MEDIA)) {
-              const mediaStore = db.createObjectStore(STORE_MEDIA, {keyPath: 'mediaKey'});
-              mediaStore.createIndex('projectId', 'projectId', {unique: false});
-            }
-            break;
-          default:
-            // Future schema migrations (v1 -> v2, etc.) go here
-            if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
-              db.createObjectStore(STORE_PROJECTS, {keyPath: 'projectId'});
-            }
-            if (!db.objectStoreNames.contains(STORE_MEDIA)) {
-              const mediaStore = db.createObjectStore(STORE_MEDIA, {keyPath: 'mediaKey'});
-              mediaStore.createIndex('projectId', 'projectId', {unique: false});
-            }
-            break;
+  return openVersionedDb(
+    IDB_NAME,
+    IDB_VERSION,
+    {
+      0: (db) => {
+        if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
+          db.createObjectStore(STORE_PROJECTS, {keyPath: 'projectId'});
         }
-      };
-      req.onsuccess = () => {
-        globalThis.clearTimeout(timer);
-        if (settled) {
-          try {
-            req.result.close();
-          } catch {
-            // Ignore late close error
-          }
-          return;
+        if (!db.objectStoreNames.contains(STORE_MEDIA)) {
+          const mediaStore = db.createObjectStore(STORE_MEDIA, {keyPath: 'mediaKey'});
+          mediaStore.createIndex('projectId', 'projectId', {unique: false});
         }
-        finish(req.result);
-      };
-      req.onerror = () => {
-        globalThis.clearTimeout(timer);
-        finish(null);
-      };
-      req.onblocked = () => {
-        globalThis.clearTimeout(timer);
-        finish(null);
-      };
-    } catch {
-      globalThis.clearTimeout(timer);
-      finish(null);
-    }
-  });
+      },
+    },
+    3500
+  ).catch(() => null);
 }
 
 async function resolveAudioBlobForClip(

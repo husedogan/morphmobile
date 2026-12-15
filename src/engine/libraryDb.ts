@@ -9,6 +9,7 @@ import {
 } from '../data/models';
 import {MorphEnginesNative} from './morphEnginesBridge';
 import {isNativeApp} from './nativeBridge';
+import {openVersionedDb} from './openVersionedDb';
 
 const PREFS_KEY = 'morph_studio_prefs_v1';
 const DB_NAME = 'morph_studio_db';
@@ -227,26 +228,12 @@ export function savePrefs(prefs: Prefs): void {
 }
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = (event) => {
-      const db = req.result;
-      switch (event.oldVersion) {
-        case 0:
-          if (!db.objectStoreNames.contains(STORE_EXPORTS)) {
-            db.createObjectStore(STORE_EXPORTS, {keyPath: 'id'});
-          }
-          break;
-        default:
-          // Future schema migrations (v1 -> v2, etc.) go here
-          if (!db.objectStoreNames.contains(STORE_EXPORTS)) {
-            db.createObjectStore(STORE_EXPORTS, {keyPath: 'id'});
-          }
-          break;
+  return openVersionedDb(DB_NAME, DB_VERSION, {
+    0: (db) => {
+      if (!db.objectStoreNames.contains(STORE_EXPORTS)) {
+        db.createObjectStore(STORE_EXPORTS, {keyPath: 'id'});
       }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    },
   });
 }
 

@@ -1,5 +1,6 @@
 import {FileKind, PickedFile} from '../data/models';
 import {NleProjectState} from './videoTimelineEngine';
+import {openVersionedDb} from './openVersionedDb';
 
 const DRAFT_DB_NAME = 'morph_session_draft_v1';
 const DRAFT_DB_VERSION = 1;
@@ -35,68 +36,18 @@ interface PersistedSessionDraft {
 }
 
 function openDraftDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB unavailable'));
-      return;
-    }
-    let settled = false;
-    const finishResolve = (db: IDBDatabase) => {
-      if (settled) {
-        try {
-          db.close();
-        } catch {
-          // Ignore late close error
+  return openVersionedDb(
+    DRAFT_DB_NAME,
+    DRAFT_DB_VERSION,
+    {
+      0: (db) => {
+        if (!db.objectStoreNames.contains(DRAFT_STORE)) {
+          db.createObjectStore(DRAFT_STORE, {keyPath: 'key'});
         }
-        return;
-      }
-      settled = true;
-      resolve(db);
-    };
-    const finishReject = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      reject(err);
-    };
-    const timer = globalThis.setTimeout(
-      () => finishReject(new Error('Timed out opening draft DB')),
-      3500
-    );
-    try {
-      const req = indexedDB.open(DRAFT_DB_NAME, DRAFT_DB_VERSION);
-      req.onupgradeneeded = (event) => {
-        const db = req.result;
-        switch (event.oldVersion) {
-          case 0:
-            if (!db.objectStoreNames.contains(DRAFT_STORE)) {
-              db.createObjectStore(DRAFT_STORE, {keyPath: 'key'});
-            }
-            break;
-          default:
-            // Future schema migrations (v1 -> v2, etc.) go here
-            if (!db.objectStoreNames.contains(DRAFT_STORE)) {
-              db.createObjectStore(DRAFT_STORE, {keyPath: 'key'});
-            }
-            break;
-        }
-      };
-      req.onsuccess = () => {
-        globalThis.clearTimeout(timer);
-        finishResolve(req.result);
-      };
-      req.onerror = () => {
-        globalThis.clearTimeout(timer);
-        finishReject(req.error || new Error('Failed to open draft DB'));
-      };
-      req.onblocked = () => {
-        globalThis.clearTimeout(timer);
-        finishReject(new Error('Draft DB open blocked'));
-      };
-    } catch (err) {
-      globalThis.clearTimeout(timer);
-      finishReject(err instanceof Error ? err : new Error('Failed to open draft DB'));
-    }
-  });
+      },
+    },
+    3500
+  );
 }
 
 function stripTransientDraftBlobUrls(state: NleProjectState): NleProjectState {

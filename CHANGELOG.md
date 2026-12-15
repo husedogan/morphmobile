@@ -1,5 +1,17 @@
 # Sürüm Geçmişi
 
+## [1.4.5] - Beta
+- **Sunucu Güvenliği & Köken/Hız Sınırı Sertleştirmesi (`server.ts`):**
+  - `trust proxy` yapılandırması ortam değişkeniyle (`TRUST_PROXY`) varsayılan olarak kapatıldı; sahte `X-Forwarded-For` ile hız sınırı aşımı ve `X-Forwarded-Host` / `Host` başlığı sahteciliğiyle CORS/CSRF atlatma engellendi (F-30, F-31).
+  - `/api/idm-proxy` ve `/api/download-range` uç noktaları için isteğe bağlı `MORPH_API_TOKEN` koruması, `POST /api/captions/transcribe` üzerinde gerçek gövde boyutu sınırı ve güvenli istemci IP çözümlemesi eklendi (F-32, F-33, F-34).
+- **Kalıcılık, Video Birleştirme & Bellek/Tanılama İyileştirmeleri (`openVersionedDb.ts`, `libraryDb.ts`, `App.tsx`, `ffmpegOps.ts`, `AdminPanel.tsx`):**
+  - Kitaplık IndexedDB kayıt başarısız olduğunda hayalet öğe oluşumu engellendi ve ortak `openVersionedDb` sürüm göçü yardımcısı tüm IndexedDB mağazalarında birleştirildi (F-22, F-27).
+  - `video_join` işleminde farklı FPS değerine sahip klipler için kaynak tabanlı sabit kare hızı (CFR) normalizasyonu eklendi (F-21).
+  - `AdminPanel` teknik anlık görüntü (`snapshot`) çıktısı güvenli biçimde sınırlandırılıp iyileştirildi (F-29).
+- **Çapraz Platform Test Koşucusu, Davranışsal Testler, Gradle & CI Kilidi (`scripts/check-node.mjs`, `scripts/run-tests.mjs`, `scripts/check-version.mjs`, `android/app/build.gradle`, `.github/workflows/build-apk.yml`, `tests/`):**
+  - Node.js >= 22.12.0 denetleyicisi (`check:node`), Windows/Linux uyumlu `run-tests.mjs` test koşucusu ve gerçek HTTP/IndexedDB davranışsal test paketleri (`tests/idb-behavior.test.mjs`, `tests/server-http-behavior.test.mjs`) eklendi (F-23, F-24).
+  - `android/app/build.gradle` sürümü (`versionCode 200176`, `versionName "1.4.5"`) `check-version.mjs` denetimine bağlandı; CI iş akışı lockfile ve etiket (`--require-tag`) doğrulamasıyla sıkılaştırıldı (F-25, F-28).
+
 ## [1.4.3] - Beta
 - **IndexedDB Kalıcılık & Sürüm Göçü Güvenliği (`libraryDb.ts`, `App.tsx`):**
   - IndexedDB işlemlerinde `tx.onabort` hata yakalaması eklendi, sessiz hata yutan bloklar temizlendi ve şema yükseltmesinde `oldVersion` tabanlı güvenli göç sağlandı; kitaplık kayıt hataları kullanıcıya görünür hâle getirildi.

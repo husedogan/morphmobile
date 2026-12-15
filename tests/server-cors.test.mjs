@@ -14,15 +14,15 @@ function extractApiMiddlewareBlock(source) {
   return source.slice(start, end);
 }
 
-test('server.ts defines isTrustedApiOrigin with localhost, Capacitor, host, and APP_URL checks', () => {
+test('server.ts defines isTrustedApiOrigin with localhost, Capacitor, APP_URL, and MORPH_ALLOWED_ORIGINS checks without trusting spoofable headers', () => {
   assert.match(serverSource, /const isTrustedApiOrigin\s*=\s*\(req:\s*express\.Request\):\s*boolean/);
   assert.ok(serverSource.includes("origin === 'capacitor://localhost'"));
   assert.ok(serverSource.includes("origin === 'https://localhost'"));
   assert.ok(serverSource.includes("origin === 'http://localhost'"));
-  assert.ok(serverSource.includes("originUrl.hostname === 'localhost'"));
-  assert.ok(serverSource.includes("originUrl.hostname === '127.0.0.1'"));
-  assert.ok(serverSource.includes("req.headers['x-forwarded-host']"));
+  assert.ok(serverSource.includes("originHostname === 'localhost'"));
+  assert.ok(serverSource.includes("originHostname === '127.0.0.1'"));
   assert.ok(serverSource.includes('process.env.APP_URL'));
+  assert.ok(serverSource.includes('process.env.MORPH_ALLOWED_ORIGINS'));
 });
 
 test('server.ts /api middleware sets required CORS headers for trusted origins', () => {
