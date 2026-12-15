@@ -41,11 +41,15 @@ const checks = [
     ok: read('CHANGELOG.md').includes(`[${version}]`),
     hint: `changelog section [${version}]`,
   },
-  {
-    file: 'android/app/build.gradle',
-    ok: read('android/app/build.gradle').includes(`versionName "${version}"`),
-    hint: `versionName "${version}"`,
-  },
+  ...(fs.existsSync(path.join(root, 'android/app/build.gradle'))
+    ? [
+        {
+          file: 'android/app/build.gradle',
+          ok: read('android/app/build.gradle').includes(`versionName "${version}"`),
+          hint: `versionName "${version}"`,
+        },
+      ]
+    : []),
   {
     file: 'vite.config.ts',
     ok: read('vite.config.ts').includes('__MORPH_VERSION__') && read('vite.config.ts').includes('pkg.version'),
