@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -31,6 +32,11 @@ const checks = [
     hint: `version ${version} badge/notes`,
   },
   {
+    file: 'README.tr.md',
+    ok: read('README.tr.md').includes(version),
+    hint: `version ${version} badge/notes`,
+  },
+  {
     file: 'CHANGELOG.md',
     ok: read('CHANGELOG.md').includes(`[${version}]`),
     hint: `changelog section [${version}]`,
@@ -49,6 +55,31 @@ if (failed.length > 0) {
     console.error(`  - ${f.file}: missing ${f.hint}`);
   }
   process.exit(1);
+}
+
+if (process.argv.includes('--require-tag')) {
+  const expectedTag = `v${version}`;
+  let tags = [];
+  try {
+    const out = execFileSync('git', ['tag', '--points-at', 'HEAD'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    tags = out
+      .split(/\r?\n/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+  } catch (err) {
+    console.error(`[check-version] Failed to inspect git tags: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+  if (!tags.includes(expectedTag)) {
+    console.error(
+      `[check-version] Expected git tag "${expectedTag}" on HEAD (found: ${tags.length > 0 ? tags.join(', ') : 'none'}).`
+    );
+    process.exit(1);
+  }
 }
 
 console.log(`[check-version] All version references synced cleanly at v${version}.`);

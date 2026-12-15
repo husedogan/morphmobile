@@ -72,13 +72,26 @@ function openResumeDb(): Promise<IDBDatabase | null> {
   return new Promise((resolve) => {
     try {
       const req = indexedDB.open(IDB_NAME, IDB_VERSION);
-      req.onupgradeneeded = () => {
+      req.onupgradeneeded = (event) => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_META)) {
-          db.createObjectStore(STORE_META, {keyPath: 'key'});
-        }
-        if (!db.objectStoreNames.contains(STORE_CHUNKS)) {
-          db.createObjectStore(STORE_CHUNKS, {keyPath: 'id'});
+        switch (event.oldVersion) {
+          case 0:
+            if (!db.objectStoreNames.contains(STORE_META)) {
+              db.createObjectStore(STORE_META, {keyPath: 'key'});
+            }
+            if (!db.objectStoreNames.contains(STORE_CHUNKS)) {
+              db.createObjectStore(STORE_CHUNKS, {keyPath: 'id'});
+            }
+            break;
+          default:
+            // Future schema migrations (v1 -> v2, etc.) go here
+            if (!db.objectStoreNames.contains(STORE_META)) {
+              db.createObjectStore(STORE_META, {keyPath: 'key'});
+            }
+            if (!db.objectStoreNames.contains(STORE_CHUNKS)) {
+              db.createObjectStore(STORE_CHUNKS, {keyPath: 'id'});
+            }
+            break;
         }
       };
       req.onsuccess = () => resolve(req.result);

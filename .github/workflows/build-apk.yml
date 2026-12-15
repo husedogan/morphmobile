@@ -113,9 +113,12 @@ jobs:
             npm install --legacy-peer-deps --no-audit --no-fund
           fi
 
-      - name: TypeScript check & production web build
+      - name: Quality gates, TypeScript check & production web build
         run: |
+          npm run check:version
+          npm run check:i18n
           npm run lint
+          npm test
           npm run build
 
       - name: Prepare CI release signing configuration

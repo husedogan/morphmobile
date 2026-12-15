@@ -99,14 +99,28 @@ function openNleDatabase(): Promise<IDBDatabase | null> {
     const timer = globalThis.setTimeout(() => finish(null), 3500);
     try {
       const req = indexedDB.open(IDB_NAME, IDB_VERSION);
-      req.onupgradeneeded = () => {
+      req.onupgradeneeded = (event) => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
-          db.createObjectStore(STORE_PROJECTS, {keyPath: 'projectId'});
-        }
-        if (!db.objectStoreNames.contains(STORE_MEDIA)) {
-          const mediaStore = db.createObjectStore(STORE_MEDIA, {keyPath: 'mediaKey'});
-          mediaStore.createIndex('projectId', 'projectId', {unique: false});
+        switch (event.oldVersion) {
+          case 0:
+            if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
+              db.createObjectStore(STORE_PROJECTS, {keyPath: 'projectId'});
+            }
+            if (!db.objectStoreNames.contains(STORE_MEDIA)) {
+              const mediaStore = db.createObjectStore(STORE_MEDIA, {keyPath: 'mediaKey'});
+              mediaStore.createIndex('projectId', 'projectId', {unique: false});
+            }
+            break;
+          default:
+            // Future schema migrations (v1 -> v2, etc.) go here
+            if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
+              db.createObjectStore(STORE_PROJECTS, {keyPath: 'projectId'});
+            }
+            if (!db.objectStoreNames.contains(STORE_MEDIA)) {
+              const mediaStore = db.createObjectStore(STORE_MEDIA, {keyPath: 'mediaKey'});
+              mediaStore.createIndex('projectId', 'projectId', {unique: false});
+            }
+            break;
         }
       };
       req.onsuccess = () => {

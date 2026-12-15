@@ -1,5 +1,17 @@
 # Sürüm Geçmişi
 
+## [1.4.3] - Beta
+- **IndexedDB Kalıcılık & Sürüm Göçü Güvenliği (`libraryDb.ts`, `App.tsx`):**
+  - IndexedDB işlemlerinde `tx.onabort` hata yakalaması eklendi, sessiz hata yutan bloklar temizlendi ve şema yükseltmesinde `oldVersion` tabanlı güvenli göç sağlandı; kitaplık kayıt hataları kullanıcıya görünür hâle getirildi.
+- **Native FFmpeg Ses/Video İşleme & Bellek Koruması (`ffmpegOps.ts`, `CropEditor.tsx`):**
+  - `audio_speed` (`slowed`/`nightcore`) filtresi `aresample=44100` ile örnekleme hızından bağımsız hâle getirildi; `video_join` sabit `fps=30` düşürmesi kaldırıldı, boyut yoklama zaman aşımı `3500 ms`'ye çıkarıldı ve sessiz videolarda `anullsrc` ile native birleştirme korundu.
+  - `audio_fade` kısa veya süresi bilinmeyen seslerde `areverse` tabanlı çift yönlü yumuşak geçiş yedeğiyle fade-out kaybını giderdi; tüm `[QA-DIAG]` tanılama günlükleri `import.meta.env.DEV` korumasına alındı.
+  - `CropEditor` normal fotoğraflarda anlık `ObjectURL` yolunu korurken `12 MB` veya `16 MP` üzerindeki görsellerde `2048 px` üst sınırlı güvenli canvas çözümlemesine düşer.
+- **Sunucu CORS, Node 22 Sabitlemesi & CI / Test Kapıları (`server.ts`, `package.json`, `.nvmrc`, `scripts/check-version.mjs`, `.github/workflows/build-apk.yml`, `tests/`):**
+  - `/api` ara katmanı `isTrustedApiOrigin(req)` ile güvenilir kökenlere standart CORS başlıkları ekler, `OPTIONS` ön denetim isteklerini güvenilir kökenler için `204`, yetkisiz kökenler için `403` ile yanıtlar.
+  - `package.json` içine `engines.node >= 22.12.0` ve kök dizine `.nvmrc` (`22`) eklendi; `check-version.mjs` artık `README.tr.md` ve isteğe bağlı `--require-tag` denetimi yapar.
+  - Sıfır bağımlılıklı Node 22 birim testleri (`npm test`, `npm run qa:gate`) eklendi ve `build-apk.yml` CI akışına `check:version`, `check:i18n`, `npm test` kapıları bağlandı.
+
 ## [1.4.1] — Beta
 - **Anlık Fotoğraf Kırpma & Slot 13 Temizliği (`CropEditor.tsx`, `App.tsx`, `imaging.ts`, `SettingsScreen.tsx`, `index.css`):**
   - Fotoğraf Kırp ekranı normal JPEG/PNG/WebP fotoğraflarda gereksiz canvas yeniden kodlaması olmadan doğrudan `ObjectURL` ile anında açılır; kırpma sonrası kitaplık IndexedDB kaydı arka plana alınarak `"İşleniyor"` beklemesi kaldırıldı ve geçici canvas bellek temizliği eklendi.

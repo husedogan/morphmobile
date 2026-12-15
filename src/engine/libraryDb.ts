@@ -229,10 +229,20 @@ export function savePrefs(prefs: Prefs): void {
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (event) => {
       const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_EXPORTS)) {
-        db.createObjectStore(STORE_EXPORTS, {keyPath: 'id'});
+      switch (event.oldVersion) {
+        case 0:
+          if (!db.objectStoreNames.contains(STORE_EXPORTS)) {
+            db.createObjectStore(STORE_EXPORTS, {keyPath: 'id'});
+          }
+          break;
+        default:
+          // Future schema migrations (v1 -> v2, etc.) go here
+          if (!db.objectStoreNames.contains(STORE_EXPORTS)) {
+            db.createObjectStore(STORE_EXPORTS, {keyPath: 'id'});
+          }
+          break;
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -397,18 +407,32 @@ export async function reconcileLibraryWithDisk(): Promise<ExportItem[]> {
   return loadLibraryItems();
 }
 
-export async function saveExportItems(items: ExportItem[]): Promise<void> {
-  if (items.length === 0) return;
+export interface SaveExportItemsResult {
+  persistedIds: string[];
+  ephemeralTooLargeIds: string[];
+}
+
+export async function saveExportItems(items: ExportItem[]): Promise<SaveExportItemsResult> {
+  if (items.length === 0) {
+    return {persistedIds: [], ephemeralTooLargeIds: []};
+  }
+  const persistedIds: string[] = [];
+  const ephemeralTooLargeIds: string[] = [];
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_EXPORTS, 'readwrite');
       const store = tx.objectStore(STORE_EXPORTS);
       for (const item of items) {
-        const safeBlob =
-          item.blob.size > MAX_IDB_BLOB_BYTES
-            ? new Blob([], {type: item.mime || 'application/octet-stream'})
-            : item.blob;
+        const isTooLargeForIdb = (item.blob?.size ?? 0) > MAX_IDB_BLOB_BYTES;
+        if (isTooLargeForIdb && !item.nativeUri && !item.nativePath) {
+          ephemeralTooLargeIds.push(item.id);
+        } else {
+          persistedIds.push(item.id);
+        }
+        const safeBlob = isTooLargeForIdb
+          ? new Blob([], {type: item.mime || 'application/octet-stream'})
+          : item.blob;
         store.put({
           id: item.id,
           name: item.name,
@@ -423,11 +447,22 @@ export async function saveExportItems(items: ExportItem[]): Promise<void> {
         } satisfies StoredExportRecord);
       }
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
     });
     notifyLibraryChanged();
-  } catch {
-    // Ignore storage quota errors
+    return {persistedIds, ephemeralTooLargeIds};
+  } catch (err) {
+    const isQuota =
+      (err instanceof DOMException && err.name === 'QuotaExceededError') ||
+      (err instanceof Error &&
+        (err.name === 'QuotaExceededError' || /quota/i.test(err.message)));
+    if (isQuota) {
+      throw new Error(
+        'Depolama kotası doldu (QuotaExceededError). Kitaplıktan eski öğeleri silip tekrar deneyin.'
+      );
+    }
+    throw err instanceof Error ? err : new Error(String(err || 'IndexedDB save failed'));
   }
 }
 
@@ -438,7 +473,8 @@ export async function deleteExportItem(id: string): Promise<void> {
       const tx = db.transaction(STORE_EXPORTS, 'readwrite');
       tx.objectStore(STORE_EXPORTS).delete(id);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB delete failed'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
     });
     notifyLibraryChanged();
   } catch {

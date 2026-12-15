@@ -229,7 +229,7 @@ async function getFFmpeg(onStatus?: (msg: string) => void): Promise<FFmpeg> {
             return [c, w, wk];
           });
           await ffmpeg.load({coreURL, wasmURL, workerURL});
-          console.info('[QA-DIAG] ffmpeg-mt loaded (crossOriginIsolated=true)');
+          if (import.meta.env.DEV) console.info('[QA-DIAG] ffmpeg-mt loaded (crossOriginIsolated=true)');
           ffmpegInstance = ffmpeg;
           return ffmpeg;
         } catch {
@@ -320,13 +320,13 @@ async function execSingle(
         onProgress,
         signal,
       });
-      console.info(`[QA-DIAG] native ffmpeg rc=0 outs=${nativeOutputs.length}`);
+      if (import.meta.env.DEV) console.info(`[QA-DIAG] native ffmpeg rc=0 outs=${nativeOutputs.length}`);
       return nativeOutputs;
     } catch (nativeErr) {
       if (signal?.aborted || (nativeErr instanceof Error && nativeErr.message === 'Cancelled')) {
         throw new Error('Cancelled');
       }
-      console.warn('[QA-DIAG] native ffmpeg fallback to WASM:', nativeErr);
+      if (import.meta.env.DEV) console.warn('[QA-DIAG] native ffmpeg fallback to WASM:', nativeErr);
     }
   }
 
@@ -488,11 +488,88 @@ async function probeVideoDimensionsLite(blob: Blob): Promise<{width: number; hei
       URL.revokeObjectURL(url);
       resolve({width: makeEven(w || 1280), height: makeEven(h || 720)});
     };
-    const timer = setTimeout(() => finish(1280, 720), 1500);
+    const timer = setTimeout(() => finish(1280, 720), 3500);
     video.preload = 'metadata';
     video.muted = true;
     video.onloadedmetadata = () => finish(video.videoWidth, video.videoHeight);
     video.onerror = () => finish(1280, 720);
+    video.src = url;
+  });
+}
+
+async function probeVideoHasAudioLite(blob: Blob): Promise<{hasAudio: boolean; durationSec: number}> {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) {
+    return {hasAudio: true, durationSec: 0};
+  }
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const video = document.createElement('video') as HTMLVideoElement & {
+      mozHasAudio?: boolean;
+      audioTracks?: {length: number};
+      webkitAudioDecodedByteCount?: number;
+    };
+    let settled = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    const finish = (hasAudio: boolean, durationSec: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (pollTimer) clearInterval(pollTimer);
+      video.onloadedmetadata = null;
+      video.onended = null;
+      video.onerror = null;
+      try {
+        video.pause();
+      } catch {
+        // ignore
+      }
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
+      resolve({
+        hasAudio,
+        durationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0,
+      });
+    };
+    const timer = setTimeout(() => finish(true, video.duration || 0), 3500);
+    video.preload = 'auto';
+    video.muted = true;
+    video.playsInline = true;
+    video.onloadedmetadata = () => {
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+      if (typeof video.mozHasAudio === 'boolean') {
+        finish(video.mozHasAudio, dur);
+        return;
+      }
+      if (video.audioTracks && typeof video.audioTracks.length === 'number') {
+        finish(video.audioTracks.length > 0, dur);
+        return;
+      }
+      if ('webkitAudioDecodedByteCount' in video) {
+        if ((video.webkitAudioDecodedByteCount ?? 0) > 0) {
+          finish(true, dur);
+          return;
+        }
+        const startedAt = Date.now();
+        video.onended = () => {
+          finish((video.webkitAudioDecodedByteCount ?? 0) > 0, dur);
+        };
+        const playPromise = video.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => finish(true, dur));
+        }
+        pollTimer = setInterval(() => {
+          if ((video.webkitAudioDecodedByteCount ?? 0) > 0) {
+            finish(true, dur);
+          } else if ((video.currentTime > 0 && Date.now() - startedAt >= 250) || Date.now() - startedAt >= 900) {
+            finish(false, dur);
+          }
+        }, 60);
+        return;
+      }
+      finish(true, dur);
+    };
+    video.onerror = () => finish(true, 0);
     video.src = url;
   });
 }
@@ -1696,14 +1773,24 @@ async function runLocalFfmpegToolInternal(
         const afChains: string[] = [];
         const concatPads: string[] = [];
         for (let i = 0; i < orderedFiles.length; i++) {
+          if (signal?.aborted) throw new Error('Cancelled');
           const fExt = safeExt(orderedFiles[i], 'mp4');
           const src = `join_in_${i}.${fExt}`;
+          const audioMeta = await probeVideoHasAudioLite(orderedFiles[i].file);
+          if (signal?.aborted) throw new Error('Cancelled');
           nativeInputs.push({name: src, blob: orderedFiles[i].file});
           inputArgs.push('-i', src);
           vfChains.push(
-            `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p[v${i}]`
+            `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[v${i}]`
           );
-          afChains.push(`[${i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a${i}]`);
+          if (audioMeta.hasAudio) {
+            afChains.push(`[${i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a${i}]`);
+          } else if (audioMeta.durationSec > 0) {
+            const dur = Number(audioMeta.durationSec.toFixed(3));
+            afChains.push(`anullsrc=r=44100:cl=stereo,atrim=0:${dur},asetpts=PTS-STARTPTS[a${i}]`);
+          } else {
+            throw new Error('Silent input duration unavailable for native video_join');
+          }
           concatPads.push(`[v${i}][a${i}]`);
         }
         const filterComplex = `${vfChains.join(';')};${afChains.join(';')};${concatPads.join('')}concat=n=${orderedFiles.length}:v=1:a=1[outv][outa]`;
@@ -1716,6 +1803,8 @@ async function runLocalFfmpegToolInternal(
             '[outv]',
             '-map',
             '[outa]',
+            '-vsync',
+            'vfr',
             '-pix_fmt',
             'yuv420p',
             '-c:v',
@@ -1740,7 +1829,7 @@ async function runLocalFfmpegToolInternal(
         });
         const joinedBlob = nativeOutputs?.[0]?.blob;
         if (joinedBlob && joinedBlob.size > 0) {
-          console.info(`[QA-DIAG] native video_join rc=0 bytes=${joinedBlob.size}`);
+          if (import.meta.env.DEV) console.info(`[QA-DIAG] native video_join rc=0 bytes=${joinedBlob.size}`);
           return [
             {
               name: outName,
@@ -1752,7 +1841,7 @@ async function runLocalFfmpegToolInternal(
         if (signal?.aborted || (nativeErr instanceof Error && nativeErr.message === 'Cancelled')) {
           throw new Error('Cancelled');
         }
-        console.warn('[QA-DIAG] native video_join fallback to WASM:', nativeErr);
+        if (import.meta.env.DEV) console.warn('[QA-DIAG] native video_join fallback to WASM:', nativeErr);
       }
     }
 
@@ -1777,7 +1866,7 @@ async function runLocalFfmpegToolInternal(
           targetW = makeEven(info.width || 1280);
           targetH = makeEven(info.height || 720);
         }
-        const vf = `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30`;
+        const vf = `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
         const normArgs = info.hasAudio
           ? [
               '-i',
@@ -1911,7 +2000,7 @@ async function runLocalFfmpegToolInternal(
         });
         const joinedBlob = nativeOutputs?.[0]?.blob;
         if (joinedBlob && joinedBlob.size > 0) {
-          console.info(`[QA-DIAG] native audio_join rc=0 bytes=${joinedBlob.size}`);
+          if (import.meta.env.DEV) console.info(`[QA-DIAG] native audio_join rc=0 bytes=${joinedBlob.size}`);
           return [
             {
               name: outName,
@@ -1923,7 +2012,7 @@ async function runLocalFfmpegToolInternal(
         if (signal?.aborted || (nativeErr instanceof Error && nativeErr.message === 'Cancelled')) {
           throw new Error('Cancelled');
         }
-        console.warn('[QA-DIAG] native audio_join fallback to WASM:', nativeErr);
+        if (import.meta.env.DEV) console.warn('[QA-DIAG] native audio_join fallback to WASM:', nativeErr);
       }
     }
 
@@ -7208,21 +7297,8 @@ async function runLocalFfmpegToolInternal(
         else if (mode === '1.5') af = 'atempo=1.5';
         else if (mode === '2') af = 'atempo=2.0';
         else if (mode === 'slowed' || mode === 'nightcore') {
-          let sr = 44100;
-          // Non-critical sample-rate probe: skip eager WASM boot when native FFmpeg is active
-          if (!hasNativeFfmpeg() || (ffmpegInstance && ffmpegInstance.loaded)) {
-            const ffmpeg = await ensureWasmFfmpeg();
-            assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
-            await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
-            try {
-              const info = await probeStreamInfo(ffmpeg, curInName);
-              sr = info.sampleRate || 44100;
-            } finally {
-              await ffmpeg.deleteFile(curInName).catch(() => {});
-            }
-          }
           const factor = mode === 'slowed' ? 0.86 : 1.22;
-          af = `asetrate=${sr}*${factor},aresample=${sr}`;
+          af = `aresample=44100,asetrate=44100*${factor},aresample=44100`;
         }
         args = buildAudioEncodeArgs(curInName, outExt, outName, ['-af', af]);
         break;
@@ -7248,7 +7324,7 @@ async function runLocalFfmpegToolInternal(
         const af =
           outStart > 0
             ? `afade=t=in:st=0:d=${fadeD},afade=t=out:st=${outStart}:d=${fadeD}`
-            : `afade=t=in:st=0:d=${fadeD}`;
+            : `afade=t=in:st=0:d=${fadeD},areverse,afade=t=in:st=0:d=${fadeD},areverse`;
         args = ['-i', curInName, '-vn', '-af', af, '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
         break;
       }

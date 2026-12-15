@@ -1576,15 +1576,19 @@ export default function App() {
           },
           ctrl.signal
         );
-        prependLibraryItems(result.items);
-        if (!prefs.expJobFloatingDefault && toolModeRef.current) {
-          setJob({status: 'idle'});
-          setAltBarDoneResult(result);
-        } else {
-          setJob({status: 'done', result});
-        }
-        // Persist to IndexedDB in background so quick tools (like Photo Crop) finish instantaneously
-        void saveExportItems(result.items).catch((saveErr) => {
+        const totalBytes = result.items.reduce(
+          (s, it) => s + (it.blob?.size || it.size || 0),
+          0
+        );
+        const warnEphemeralTooLarge = (ephemeralIds: string[]) => {
+          if (ephemeralIds.length === 0) return;
+          showToast(
+            lang === 'tr'
+              ? '100 MB üzeri çıktı yalnızca bu oturumda tutulur; kaybetmemek için cihaza indirin.'
+              : 'Outputs over 100 MB are kept for this session only; download to device to keep them.'
+          );
+        };
+        const showSaveError = (saveErr: unknown) => {
           showToast(
             saveErr instanceof Error
               ? saveErr.message
@@ -1592,7 +1596,36 @@ export default function App() {
                 ? 'Çıktı kitaplığa kaydedilemedi.'
                 : 'Could not save output to library.'
           );
-        });
+        };
+        const markDone = () => {
+          prependLibraryItems(result.items);
+          if (!prefs.expJobFloatingDefault && toolModeRef.current) {
+            setJob({status: 'idle'});
+            setAltBarDoneResult(result);
+          } else {
+            setJob({status: 'done', result});
+          }
+        };
+
+        if (totalBytes > 10 * 1024 * 1024) {
+          try {
+            const saveRes = await saveExportItems(result.items);
+            warnEphemeralTooLarge(saveRes.ephemeralTooLargeIds);
+          } catch (saveErr) {
+            showSaveError(saveErr);
+          }
+          markDone();
+        } else {
+          markDone();
+          // Persist small outputs to IndexedDB in background so quick tools (like Photo Crop) finish instantaneously
+          void saveExportItems(result.items)
+            .then((saveRes) => {
+              warnEphemeralTooLarge(saveRes.ephemeralTooLargeIds);
+            })
+            .catch((saveErr) => {
+              showSaveError(saveErr);
+            });
+        }
       } catch (err) {
         if (ctrl.signal.aborted) {
           setJob({status: 'idle'});

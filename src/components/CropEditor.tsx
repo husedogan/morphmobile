@@ -128,7 +128,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
         });
     };
 
-    if (isHeic) {
+    if (isHeic || file.file.size > 12 * 1024 * 1024) {
       fallbackCanvasDecode();
     } else {
       // Fast path: bind ObjectURL directly without slow full-res canvas re-encoding
@@ -138,7 +138,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
         if (!active) return;
         const w = Math.max(1, probe.naturalWidth || probe.width || 0);
         const h = Math.max(1, probe.naturalHeight || probe.height || 0);
-        if (w > 1 && h > 1) {
+        if (w > 1 && h > 1 && w * h <= 16_000_000) {
           setImgSize({w, h});
           setPreviewSrc(url);
         } else {

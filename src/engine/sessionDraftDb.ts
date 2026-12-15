@@ -64,10 +64,20 @@ function openDraftDb(): Promise<IDBDatabase> {
     );
     try {
       const req = indexedDB.open(DRAFT_DB_NAME, DRAFT_DB_VERSION);
-      req.onupgradeneeded = () => {
+      req.onupgradeneeded = (event) => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(DRAFT_STORE)) {
-          db.createObjectStore(DRAFT_STORE, {keyPath: 'key'});
+        switch (event.oldVersion) {
+          case 0:
+            if (!db.objectStoreNames.contains(DRAFT_STORE)) {
+              db.createObjectStore(DRAFT_STORE, {keyPath: 'key'});
+            }
+            break;
+          default:
+            // Future schema migrations (v1 -> v2, etc.) go here
+            if (!db.objectStoreNames.contains(DRAFT_STORE)) {
+              db.createObjectStore(DRAFT_STORE, {keyPath: 'key'});
+            }
+            break;
         }
       };
       req.onsuccess = () => {

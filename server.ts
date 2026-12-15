@@ -98,8 +98,27 @@ async function startServer() {
   };
 
   app.use('/api', (req, res, next) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
-      if (!isTrustedApiOrigin(req)) {
+    const origin = req.headers.origin;
+    const trusted = isTrustedApiOrigin(req);
+
+    if (origin && trusted) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Morph-Token');
+    }
+
+    if (req.method === 'OPTIONS') {
+      if (!trusted) {
+        res.status(403).json({detail: 'Yetkisiz kaynak (Origin) isteği reddedildi.'});
+        return;
+      }
+      res.status(204).end();
+      return;
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      if (!trusted) {
         res.status(403).json({detail: 'Yetkisiz kaynak (Origin) isteği reddedildi.'});
         return;
       }
