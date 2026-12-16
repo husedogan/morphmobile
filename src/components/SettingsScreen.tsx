@@ -6193,8 +6193,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               {
                 key: 'expArmadilloReel' as const,
                 Icon: Film,
-                titleTr: 'Katlanan Armadillo Sinema Çarkı',
-                titleEn: 'Armadillo Fold Cinema Wheel',
+                titleTr: 'Sinema Çarkı',
+                titleEn: 'Cinema Wheel',
                 descTr:
                   'Dikey mobil video düzenleyicide 3B katlanan sinema çarkı kullanır; varsayılan olarak kapalıdır ve sabit alt çubuk gösterilir.',
                 descEn:
@@ -6204,8 +6204,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 key: 'expArmadilloHideOnFullPreview' as const,
                 Icon: EyeOff,
                 defaultOn: true,
-                titleTr: 'Tam Önizlemede Sinema Çarkını Gizle',
-                titleEn: 'Hide Cinema Wheel in Full Preview',
+                titleTr: 'Tam Ekranda Çarkı Gizle',
+                titleEn: 'Hide Wheel in Full View',
                 descTr:
                   'Önizlemeyi en alta çekip tam görünüm açtığında köşedeki çark otomatik gizlenir.',
                 descEn:
@@ -6215,8 +6215,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 key: 'expArmadilloHideOnPlay' as const,
                 Icon: Eye,
                 defaultOn: true,
-                titleTr: 'Video Oynatırken Sinema Çarkını Gizle',
-                titleEn: 'Hide Cinema Wheel While Playing',
+                titleTr: 'Oynatırken Çarkı Gizle',
+                titleEn: 'Hide Wheel on Play',
                 descTr:
                   'Oynatma sırasında çark gizlenir, duraklattığında anında geri görünür.',
                 descEn:
@@ -6226,8 +6226,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 key: 'expVideoMobileGridInHeader' as const,
                 Icon: Layers,
                 defaultOn: true,
-                titleTr: 'Üst Çubukta 3×3 Izgara & Kıyaslama',
-                titleEn: 'Header 3×3 Grid & Split Compare',
+                titleTr: 'Izgara & Kıyaslama',
+                titleEn: 'Grid & Compare',
                 descTr:
                   'Mobil video düzenleyici üst çubuğunda kadraj ızgarası ve önce/sonra kısayollarını gösterir.',
                 descEn:
@@ -6237,8 +6237,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 key: 'expVideoMobileMuteInTransport' as const,
                 Icon: Volume2,
                 defaultOn: true,
-                titleTr: 'Oynatma Çubuğunda Sessize Al (Mute)',
-                titleEn: 'Transport Bar Master Mute',
+                titleTr: 'Hızlı Sessize Al',
+                titleEn: 'Quick Mute',
                 descTr:
                   'Mobil oynatma çubuğunda kompakt tek dokunuş ana ses kapatma düğmesi gösterir.',
                 descEn:

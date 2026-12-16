@@ -6895,21 +6895,63 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         didMutate = true;
 
         if (mode === 'move-video' && targetId) {
-          // Derive row pitch from the actual rendered bar height so compact mobile (36px) & desktop (52px) both feel exact.
-          const activeLayoutMode: ExpTimelineAudioLayoutMode = expTimelineAudioLayoutEnabled
-            ? normalizeExpTimelineAudioLayoutMode(expTimelineAudioLayoutMode)
-            : 'classic';
-          const rowPitch =
-            activeLayoutMode === 'paired'
-              ? Math.max(54, Math.round(cardHeightPx * 1.65))
-              : activeLayoutMode === 'embedded'
-                ? Math.max(46, Math.round(cardHeightPx * 1.35))
-                : Math.max(36, Math.round(cardHeightPx + 6));
-          const rowDelta = Math.abs(dy) < rowPitch * 0.42 ? 0 : Math.round(dy / rowPitch);
-          const nextTrack = Math.max(0, Math.min(maxPipRowIndex, initRow + rowDelta));
+          // Hit-test actual rendered [data-video-track-row] DOM bands so expanded A1/A2 sub-lanes,
+          // embedded/paired audio docks, compact heights, and scroll position NEVER drift row targeting.
+          const rowNodes = track
+            ? Array.from(track.querySelectorAll<HTMLElement>('[data-video-track-row]'))
+                .map((el) => ({
+                  row: Number(el.dataset.videoTrackRow),
+                  rect: el.getBoundingClientRect(),
+                }))
+                .filter((entry) => Number.isFinite(entry.row) && entry.rect.height > 0)
+                .sort((a, b) => a.row - b.row)
+            : [];
+
+          let nextTrack: number;
+          if (rowNodes.length > 0) {
+            const firstRow = rowNodes[0];
+            const lastRow = rowNodes[rowNodes.length - 1];
+            if (clientY <= firstRow.rect.bottom) {
+              nextTrack = firstRow.row;
+            } else if (clientY > lastRow.rect.bottom + 18 && lastRow.row < maxPipRowIndex) {
+              nextTrack = Math.min(maxPipRowIndex, lastRow.row + 1);
+            } else if (clientY >= lastRow.rect.top) {
+              nextTrack = lastRow.row;
+            } else {
+              // Pick the rendered row containing clientY, or nearest vertical midpoint across gaps/audio sub-lanes
+              let best = rowNodes[0];
+              let bestDist = Infinity;
+              for (const entry of rowNodes) {
+                if (clientY >= entry.rect.top && clientY <= entry.rect.bottom) {
+                  best = entry;
+                  bestDist = 0;
+                  break;
+                }
+                const midY = (entry.rect.top + entry.rect.bottom) / 2;
+                const d = Math.abs(clientY - midY);
+                if (d < bestDist) {
+                  bestDist = d;
+                  best = entry;
+                }
+              }
+              nextTrack = Math.max(0, Math.min(maxPipRowIndex, best.row));
+            }
+          } else {
+            const activeLayoutMode: ExpTimelineAudioLayoutMode = expTimelineAudioLayoutEnabled
+              ? normalizeExpTimelineAudioLayoutMode(expTimelineAudioLayoutMode)
+              : 'classic';
+            const rowPitch =
+              activeLayoutMode === 'paired'
+                ? Math.max(54, Math.round(cardHeightPx * 1.65))
+                : activeLayoutMode === 'embedded'
+                  ? Math.max(46, Math.round(cardHeightPx * 1.35))
+                  : Math.max(36, Math.round(cardHeightPx + 6));
+            const rowDelta = Math.abs(dy) < rowPitch * 0.42 ? 0 : Math.round(dy / rowPitch);
+            nextTrack = Math.max(0, Math.min(maxPipRowIndex, initRow + rowDelta));
+          }
           // Keep horizontal timestamp steady when sliding straight up/down between rows on touch
           const effStart =
-            rowDelta !== 0 && Math.abs(dxPx) < 14 ? initStartSec : snappedStart;
+            nextTrack !== initRow && Math.abs(dxPx) < 16 ? initStartSec : snappedStart;
           triggerRowSwitchHaptic(nextTrack);
           setActiveDragLaneHint({kind: 'video', row: nextTrack});
           applyDragProject((prev) => ({
@@ -7134,10 +7176,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     let prevScrollTouchAction: string | null = null;
     let prevScrollOverflow: string | null = null;
     let touchMoveLocked = false;
+    let pointerCapturedOnTrack = false;
 
     const onActiveTouchMoveLock = (tev: TouchEvent) => {
       // Prevent Android Chrome/WebView from stealing vertical drags for native scroll / pull-to-refresh
-      if (dragActivated && tev.touches.length === 1 && tev.cancelable) {
+      if ((dragActivated || isTouchSelectedInstantDrag) && tev.touches.length === 1 && tev.cancelable) {
         tev.preventDefault();
       }
     };
@@ -7154,6 +7197,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
       dragActivated = true;
       pausePlayback();
+
+      // Capture pointer on the stable timeline track container so moving a clip between V1/V2/V3
+      // (which unmounts the original clip DOM node) NEVER fires pointercancel on Android WebView.
+      if (track && !pointerCapturedOnTrack) {
+        try {
+          track.setPointerCapture(activePointerId);
+          pointerCapturedOnTrack = true;
+        } catch {
+          // Ignore if browser rejects capture during synthetic/delayed activation
+        }
+      }
 
       if (isTouchClipMove || isTouchSelectedInstantDrag || (pointerType === 'touch' && freeTimelineMode)) {
         if (isTouchClipMove) {
@@ -7259,6 +7313,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         window.clearTimeout(longPressTimer);
         longPressTimer = null;
       }
+      if (pointerCapturedOnTrack && track) {
+        pointerCapturedOnTrack = false;
+        try {
+          if (track.hasPointerCapture?.(activePointerId)) {
+            track.releasePointerCapture(activePointerId);
+          }
+        } catch {
+          // Ignore release errors
+        }
+      }
       if (touchMoveLocked) {
         touchMoveLocked = false;
         window.removeEventListener('touchmove', onActiveTouchMoveLock);
@@ -7310,6 +7374,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       scrollEl?.addEventListener('scroll', onScrollDuringHold, {passive: true});
       window.addEventListener('pointerdown', onSecondaryPointerDown, true);
     } else if (isTouchSelectedInstantDrag) {
+      if (!touchMoveLocked) {
+        touchMoveLocked = true;
+        window.addEventListener('touchmove', onActiveTouchMoveLock, {passive: false});
+      }
       window.addEventListener('pointerdown', onSecondaryPointerDown, true);
     }
 
