@@ -39,6 +39,7 @@ jobs:
           echo "tag=v$VERSION" >> $GITHUB_OUTPUT
           echo "prerelease=$PRERELEASE" >> $GITHUB_OUTPUT
           echo "channel=$CHANNEL" >> $GITHUB_OUTPUT
+          case "$VERSION" in *-*) echo "is_pre=true" >> $GITHUB_OUTPUT; echo "latest=false" >> $GITHUB_OUTPUT ;; *) echo "is_pre=false" >> $GITHUB_OUTPUT; echo "latest=true" >> $GITHUB_OUTPUT ;; esac
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -227,8 +228,8 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: Morph ${{ steps.meta.outputs.version }}
-          prerelease: false
-          make_latest: 'true'
+          prerelease: ${{ steps.meta.outputs.is_pre }}
+          make_latest: '${{ steps.meta.outputs.latest }}'
           generate_release_notes: true
           body: |
             ### Morph ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.channel }})
@@ -300,8 +301,8 @@ jobs:
           token: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
           tag_name: ${{ steps.meta.outputs.tag }}
           name: Morph ${{ steps.meta.outputs.version }}
-          prerelease: false
-          make_latest: 'true'
+          prerelease: ${{ steps.meta.outputs.is_pre }}
+          make_latest: '${{ steps.meta.outputs.latest }}'
           generate_release_notes: false
           body: |
             ### Morph ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.channel }})

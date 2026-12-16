@@ -4808,12 +4808,12 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           description: newPipeSteps
                             .map((s) => (isTr ? STEP_LABELS[s.type].tr : STEP_LABELS[s.type].en))
                             .join(' → '),
-                          steps: newPipeSteps,
+                          steps: newPipeSteps as unknown as MorphPipeline['steps'],
                           createdAt: Date.now(),
                         };
                         const next = [created, ...pipelines];
                         setPipelines(next);
-                        savePipelines(next);
+                        savePipelines(next as unknown as MorphPipeline[]);
                         setSelectedPipeId(created.id);
                         setNewPipeName('');
                         setCreatingPipe(false);
@@ -4862,7 +4862,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                         onClick={() => {
                           const next = pipelines.filter((p) => p.id !== pipe.id);
                           setPipelines(next);
-                          savePipelines(next);
+                          savePipelines(next as unknown as MorphPipeline[]);
                         }}
                         aria-label={isTr ? 'Tarifi sil' : 'Delete recipe'}
                         className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--danger)]"

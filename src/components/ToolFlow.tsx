@@ -624,7 +624,7 @@ async function runPdfOcrEngine(
     canvas.height = 0;
   }
 
-  await pdfDoc.destroy();
+  await (pdfDoc as unknown as {destroy?: () => Promise<void>}).destroy?.();
   let pdfBlob: Blob | undefined;
   if (outPdf) {
     const saved = await outPdf.save({useObjectStreams: true});
@@ -1845,9 +1845,9 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                           canvas.height = 0;
                         }
                       }
-                      await doc.destroy();
+                      await (doc as unknown as {destroy?: () => Promise<void>}).destroy?.();
                     } else if (f.kind === 'document') {
-                      const extracted = await extractDocumentText(f.file, f.name);
+                      const extracted = await extractDocumentText(f);
                       if (fmt === 'html') {
                         const esc = extracted.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
                         const html = `<!doctype html><html><head><meta charset="utf-8"><title>${f.baseName}</title></head><body><pre style="white-space:pre-wrap;font-family:system-ui,sans-serif">${esc}</pre></body></html>`;

@@ -1724,7 +1724,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       pendingRelinkSrcRef.current = null;
     }
     setRelinkedVideoUrl(null);
-    const cached = getCachedProxyUrl(file, '540') ?? getCachedProxyUrl(file, '720');
+    const cached = getCachedProxyUrl(file, '480') ?? getCachedProxyUrl(file, '720');
     setProxyUrl(cached?.url ?? null);
     setIsProxyEnabled(false);
     setHasUnsavedChanges(false);
