@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
+  Columns2,
   Download,
   Eye,
   EyeOff,
@@ -361,7 +362,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
           {id: ProSuiteId; icon: React.FC<{className?: string}>; tr: string; en: string; color: string}
         > = {
           audio_studio: {id: 'audio_studio', icon: Music, tr: 'Ses Stüdyosu', en: 'Audio Studio', color: 'text-[var(--accent-text)]'},
-          image_pro: {id: 'image_pro', icon: Sparkles, tr: 'Görsel Kıyasla & KB', en: 'Image Studio', color: 'text-[var(--accent-text)]'},
+          image_pro: {id: 'image_pro', icon: Columns2, tr: 'Görsel Kıyasla & KB', en: 'Image Studio', color: 'text-[var(--accent-text)]'},
           pdf_organize: {id: 'pdf_organize', icon: FileText, tr: 'PDF Sayfa & İmza', en: 'PDF Studio', color: 'text-[var(--accent-text)]'},
           archive: {id: 'archive', icon: FolderArchive, tr: 'Arşiv Gezgini', en: 'ZIP Explorer', color: 'text-[var(--accent-text)]'},
           pipeline: {id: 'pipeline', icon: Workflow, tr: 'Tarif Zinciri', en: 'Pipelines', color: 'text-[var(--accent-text)]'},
@@ -381,11 +382,35 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
         );
         if (!renderSuites && !renderPinned) return null;
 
+        const mergedPinned = [
+          ...pinnedTools,
+          ...recentTools.filter((r) => !pinnedTools.some((p) => p.id === r.id)),
+        ].slice(0, 6);
+
         return (
-          <div className="mb-4 space-y-2">
+          <div className="mb-4 space-y-3">
             {renderSuites && onOpenProSuite && (
-              <div className="flex items-start gap-1.5">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-bold tracking-tight text-[var(--muted)]">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                    <span className="truncate break-normal">
+                      {lang === 'tr' ? 'Stüdyo Araçları' : 'Studio Tools'}
+                    </span>
+                  </span>
+                  {onHideSuitesBar && (
+                    <button
+                      type="button"
+                      onClick={onHideSuitesBar}
+                      title={lang === 'tr' ? 'Stüdyo araç çubuğunu gizle' : 'Hide studio tools bar'}
+                      aria-label={lang === 'tr' ? 'Stüdyo araç çubuğunu gizle' : 'Hide studio tools bar'}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-95"
+                    >
+                      <EyeOff className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {visibleSuites.map((suite) => {
                     const Icon = suite.icon;
                     return (
@@ -393,56 +418,52 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                         key={suite.id}
                         type="button"
                         onClick={() => onOpenProSuite(suite.id)}
-                        className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                        className="flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)]/75 px-2.5 py-2 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface)] active:scale-[0.98]"
                       >
-                        <Icon className={`h-3.5 w-3.5 ${suite.color}`} />
-                        <span>{lang === 'tr' ? suite.tr : suite.en}</span>
+                        <Icon className={`h-3.5 w-3.5 shrink-0 ${suite.color}`} />
+                        <span className="truncate break-normal">{lang === 'tr' ? suite.tr : suite.en}</span>
                       </button>
                     );
                   })}
                 </div>
-                {onHideSuitesBar && (
-                  <button
-                    type="button"
-                    onClick={onHideSuitesBar}
-                    title={lang === 'tr' ? 'Stüdyo araç çubuğunu gizle' : 'Hide studio tools bar'}
-                    aria-label={lang === 'tr' ? 'Stüdyo araç çubuğunu gizle' : 'Hide studio tools bar'}
-                    className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
-                  >
-                    <EyeOff className="h-3.5 w-3.5" />
-                  </button>
-                )}
               </div>
             )}
 
             {renderPinned && onQuickLaunchTool && (
-              <div className="flex items-start gap-1.5">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                  <Pin className="h-3 w-3 shrink-0 text-[var(--muted)]" />
-                  {[...pinnedTools, ...recentTools.filter((r) => !pinnedTools.some((p) => p.id === r.id))]
-                    .slice(0, 7)
-                    .map((entry) => (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        onClick={() => onQuickLaunchTool(entry.id)}
-                        className="flex min-h-[34px] shrink-0 items-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
-                      >
-                        {lang === 'tr' ? entry.labelTr : entry.labelEn}
-                      </button>
-                    ))}
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-bold tracking-tight text-[var(--muted)]">
+                    <Pin className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                    <span className="truncate break-normal">
+                      {lang === 'tr' ? 'Sabitlenenler & Hızlı Erişim' : 'Pinned & Quick Access'}
+                    </span>
+                  </span>
+                  {onHidePinnedStrip && (
+                    <button
+                      type="button"
+                      onClick={onHidePinnedStrip}
+                      title={lang === 'tr' ? 'Kısayol şeridini gizle' : 'Hide shortcuts strip'}
+                      aria-label={lang === 'tr' ? 'Kısayol şeridini gizle' : 'Hide shortcuts strip'}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-95"
+                    >
+                      <EyeOff className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
-                {onHidePinnedStrip && (
-                  <button
-                    type="button"
-                    onClick={onHidePinnedStrip}
-                    title={lang === 'tr' ? 'Kısayol şeridini gizle' : 'Hide shortcuts strip'}
-                    aria-label={lang === 'tr' ? 'Kısayol şeridini gizle' : 'Hide shortcuts strip'}
-                    className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
-                  >
-                    <EyeOff className="h-3.5 w-3.5" />
-                  </button>
-                )}
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {mergedPinned.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => onQuickLaunchTool(entry.id)}
+                      className="flex min-h-[40px] min-w-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-center text-[11.5px] font-semibold text-[var(--ink)]/90 transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-[0.98]"
+                    >
+                      <span className="truncate break-normal">
+                        {lang === 'tr' ? entry.labelTr : entry.labelEn}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>

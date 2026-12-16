@@ -941,8 +941,10 @@ export interface Prefs {
   expTimelineAudioLayoutMode?: ExpTimelineAudioLayoutMode;
   /** Experimental: Enable selectable timeline audio waveform styles (5 styles) */
   expTimelineWaveformStyleEnabled?: boolean;
-  /** Experimental: Active timeline audio waveform rendering style */
+  /** Studio: Active timeline audio waveform rendering style */
   expTimelineWaveformStyle?: ExpTimelineWaveformStyle;
+  /** Studio: Compact timeline track density (slimmer tracks & ruler to fit more lanes) */
+  studioCompactTimeline?: boolean;
   /** Experimental (Diğer 1): Sticky top intensity/duration slider in Video Editor Style & FX */
   expFxStickySlider?: boolean;
   /** Experimental (Diğer 2): Favorite star & recent picks strip in Video Editor FX & Animation */

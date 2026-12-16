@@ -1,10 +1,12 @@
 import React, {useEffect, useState} from 'react';
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
+  Columns2,
   Cookie,
   Download,
   Eye,
@@ -24,6 +26,7 @@ import {
   Plus,
   QrCode,
   RotateCcw,
+  Rows3,
   Shield,
   Sliders,
   Smartphone,
@@ -36,13 +39,21 @@ import {
 import {Lang} from '../data/i18n';
 import {
   DEFAULT_VE_SIZING,
+  EXP_TIMELINE_AUDIO_LAYOUTS,
+  EXP_TIMELINE_WAVEFORM_STYLES,
+  ExpTimelineAudioLayoutMode,
+  ExpTimelineWaveformStyle,
   Prefs,
   VE_SIZING_BOUNDS,
   VE_SIZING_PRESETS,
   VideoEditorSizingPrefs,
   computeDeviceOptimalVeSizing,
+  normalizeExpTimelineAudioLayoutMode,
+  normalizeExpTimelineWaveformStyle,
   resolveEffectiveVideoEditorSizing,
 } from '../data/models';
+import {TimelineAudioLayoutIcon} from './VideoEditor/TimelineAudioLayoutIcon';
+import {TimelineWaveformPreviewIcon} from './VideoEditor/TimelineWaveformSvg';
 import {
   AUDIO_EFFECT_MODELS,
   AudioEffectModelId,
@@ -105,7 +116,7 @@ const SUITE_META: Record<
     en: 'Image Studio',
     descTr: 'Canlı kıyaslama, hedef KB, arka plan silme, renk paleti, ICO/AVIF',
     descEn: 'Live compare, target KB, BG remover, palette, ICO/AVIF',
-    icon: Sparkles,
+    icon: Columns2,
   },
   pdf_organize: {
     tr: 'PDF Sayfa & İmza',
@@ -1177,6 +1188,11 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
       proImageBgTolerance: 34,
       videoEditorSizing: DEFAULT_VE_SIZING,
       videoEditorAutoSizing: false,
+      expTimelineAudioLayoutEnabled: false,
+      expTimelineAudioLayoutMode: 'classic',
+      expTimelineWaveformStyleEnabled: false,
+      expTimelineWaveformStyle: 'mountain',
+      studioCompactTimeline: false,
     }));
     onShowToast?.(
       isTr ? 'Tüm stüdyo varsayılanları sıfırlandı.' : 'All studio defaults restored.'
@@ -1271,6 +1287,21 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
   const videoBadge = isCustomSizing
     ? isTr ? 'Özel Boyut' : 'Custom Size'
     : isTr ? 'Standart Boyut' : 'Standard Size';
+
+  const activeTimelineAudioLayout: ExpTimelineAudioLayoutMode =
+    normalizeExpTimelineAudioLayoutMode(prefs.expTimelineAudioLayoutMode);
+  const activeTimelineWaveformStyle: ExpTimelineWaveformStyle =
+    normalizeExpTimelineWaveformStyle(prefs.expTimelineWaveformStyle);
+  const timelineEnabledCount =
+    (prefs.expTimelineAudioLayoutEnabled ? 1 : 0) +
+    (prefs.expTimelineWaveformStyleEnabled ? 1 : 0) +
+    (prefs.studioCompactTimeline ? 1 : 0);
+  const timelineBadge =
+    timelineEnabledCount > 0
+      ? `${timelineEnabledCount}/3 ${isTr ? 'aktif' : 'on'}`
+      : isTr
+        ? 'Standart'
+        : 'Standard';
 
   const workflowBadge = `${pinned.length} ${isTr ? 'sabit' : 'pinned'} · ${pipelines.length} ${isTr ? 'tarif' : 'recipes'}`;
 
@@ -1497,6 +1528,274 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               data-checked={prefs.videoEditorHideNavBar ? 'true' : 'false'}
             >
               <span className="morph-switch-thumb" />
+            </button>
+          </div>
+        </div>
+      </SettingsAccordionCard>
+
+      {/* 1.5. TIMELINE (Audio-Video Layout, Audio Waveform Style & Compact Density) */}
+      <SettingsAccordionCard
+        settingId="studio-timeline"
+        forceOpenSignal={forceOpenSignals['studio-timeline'] || 0}
+        icon={<Rows3 className="h-4.5 w-4.5" />}
+        title={isTr ? 'Zaman Çizelgesi' : 'Timeline'}
+        subtitle={
+          isTr
+            ? 'Ses-video düzeni, dalga formu görünümü ve kompakt şeritler'
+            : 'Audio-video layout, waveform style & compact track density'
+        }
+        badge={timelineBadge}
+        defaultOpen={false}
+      >
+        <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+          {/* 1) Timeline Video-Audio Layout */}
+          <div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(prefs.expTimelineAudioLayoutEnabled)}
+              data-active={prefs.expTimelineAudioLayoutEnabled ? 'true' : 'false'}
+              onClick={() =>
+                onChangePrefs((p) => ({
+                  ...p,
+                  expTimelineAudioLayoutEnabled: !p.expTimelineAudioLayoutEnabled,
+                }))
+              }
+              className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <span
+                  className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                    prefs.expTimelineAudioLayoutEnabled
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--surface)] text-[var(--muted)]'
+                  }`}
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                    {isTr ? 'Zaman Çizelgesi Ses-Video Düzeni' : 'Timeline Video-Audio Layout'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                    {isTr
+                      ? 'Bağlı sesler için Klasik, Eşleşik veya Bitişik düzenlerini Gizli Öğeler (^) menüsüne ekler.'
+                      : 'Adds Classic, Paired, and Docked attached-audio layouts into Hidden Tools (^).'}
+                  </p>
+                </div>
+              </div>
+              <span
+                className="morph-switch shrink-0"
+                data-checked={prefs.expTimelineAudioLayoutEnabled ? 'true' : 'false'}
+              >
+                <span className="morph-switch-thumb" />
+              </span>
+            </button>
+
+            {prefs.expTimelineAudioLayoutEnabled && (
+              <div className="border-t border-[var(--line)]/45 bg-[var(--paper)]/45 px-3.5 py-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+                    <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                    <span className="break-normal">
+                      {isTr ? 'Ses-Video Düzeni' : 'Video-Audio Layout'}
+                    </span>
+                  </span>
+                  <span className="text-[10px] font-medium text-[var(--muted)]">
+                    {isTr ? 'Gizli Öğeler (^) içinde' : 'Inside Hidden Tools (^)'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 min-[420px]:grid-cols-3">
+                  {EXP_TIMELINE_AUDIO_LAYOUTS.map((opt) => {
+                    const isSel = activeTimelineAudioLayout === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={isSel}
+                        onClick={() =>
+                          onChangePrefs((p) => ({
+                            ...p,
+                            expTimelineAudioLayoutEnabled: true,
+                            expTimelineAudioLayoutMode: opt.id,
+                          }))
+                        }
+                        className={`flex min-h-[78px] min-w-0 flex-col items-center justify-between rounded-xl border px-2 py-2 text-center transition active:scale-[0.99] ${
+                          isSel
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
+                        }`}
+                      >
+                        <span
+                          className={`flex h-7 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                            isSel
+                              ? 'border-[var(--accent)]/45 bg-[var(--surface)]'
+                              : 'border-[var(--line)] bg-[var(--paper)]/75'
+                          }`}
+                        >
+                          <TimelineAudioLayoutIcon mode={opt.id} className="h-4.5 w-6" />
+                        </span>
+                        <div className="mt-1.5 w-full min-w-0">
+                          <span className="block break-normal py-[1px] text-[11px] font-bold leading-snug">
+                            {isTr ? opt.labelTr : opt.labelEn}
+                          </span>
+                          <span
+                            className={`mt-0.5 block break-normal text-[9.5px] leading-snug ${
+                              isSel ? 'text-[var(--ink)]/80' : 'text-[var(--muted)]'
+                            }`}
+                          >
+                            {isTr ? opt.descTr : opt.descEn}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2) Timeline Audio Waveform Style */}
+          <div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(prefs.expTimelineWaveformStyleEnabled)}
+              data-active={prefs.expTimelineWaveformStyleEnabled ? 'true' : 'false'}
+              onClick={() =>
+                onChangePrefs((p) => ({
+                  ...p,
+                  expTimelineWaveformStyleEnabled: !p.expTimelineWaveformStyleEnabled,
+                }))
+              }
+              className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <span
+                  className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                    prefs.expTimelineWaveformStyleEnabled
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--surface)] text-[var(--muted)]'
+                  }`}
+                >
+                  <Activity className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                    {isTr ? 'Zaman Çizelgesi Ses Dalga Formu' : 'Timeline Audio Waveform Style'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                    {isTr
+                      ? 'Ses şeritleri için 6 yüksek çözünürlüklü dalga formu stilinden birini seçip canlı değiştir.'
+                      : 'Choose from 6 high-res audio waveform styles for timeline strips and switch them live.'}
+                  </p>
+                </div>
+              </div>
+              <span
+                className="morph-switch shrink-0"
+                data-checked={prefs.expTimelineWaveformStyleEnabled ? 'true' : 'false'}
+              >
+                <span className="morph-switch-thumb" />
+              </span>
+            </button>
+
+            {prefs.expTimelineWaveformStyleEnabled && (
+              <div className="border-t border-[var(--line)]/45 bg-[var(--paper)]/45 px-3.5 py-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
+                    <Activity className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    {isTr ? 'Ses Dalga Formu (6 Model)' : 'Audio Waveform (6 Styles)'}
+                  </span>
+                  <span className="text-[10px] font-medium text-[var(--muted)]">
+                    {isTr ? 'Gizli Öğeler (^) içinde' : 'Inside Hidden Tools (^)'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {EXP_TIMELINE_WAVEFORM_STYLES.map((opt) => {
+                    const isSel = activeTimelineWaveformStyle === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={isSel}
+                        onClick={() =>
+                          onChangePrefs((p) => ({
+                            ...p,
+                            expTimelineWaveformStyleEnabled: true,
+                            expTimelineWaveformStyle: opt.id,
+                          }))
+                        }
+                        className={`flex min-h-[76px] flex-col items-start justify-between rounded-xl border px-2.5 py-2 text-left transition active:scale-[0.99] ${
+                          isSel
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-center rounded-lg border border-emerald-500/25 bg-[#061813] px-1.5 py-1">
+                          <TimelineWaveformPreviewIcon style={opt.id} className="h-5 w-full" />
+                        </div>
+                        <div className="mt-1.5 w-full min-w-0">
+                          <span className="block truncate break-normal py-[1px] text-[11px] font-bold leading-snug">
+                            {isTr ? opt.labelTr : opt.labelEn}
+                          </span>
+                          <span
+                            className={`mt-0.5 block text-[9.5px] leading-snug ${
+                              isSel ? 'text-[var(--ink)]/80' : 'text-[var(--muted)]'
+                            }`}
+                          >
+                            {isTr ? opt.descTr : opt.descEn}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 3) Compact Timeline Density */}
+          <div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(prefs.studioCompactTimeline)}
+              data-active={prefs.studioCompactTimeline ? 'true' : 'false'}
+              onClick={() =>
+                onChangePrefs((p) => ({
+                  ...p,
+                  studioCompactTimeline: !p.studioCompactTimeline,
+                }))
+              }
+              className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <span
+                  className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                    prefs.studioCompactTimeline
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--surface)] text-[var(--muted)]'
+                  }`}
+                >
+                  <Rows3 className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                    {isTr ? 'Kompakt Zaman Çizelgesi' : 'Compact Timeline View'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                    {isTr
+                      ? 'Video, ses, metin ve efekt şeritlerini daha ince göstererek tek ekranda daha fazla katman sığdırır.'
+                      : 'Uses slimmer video, audio, text, and FX lanes so more tracks fit on screen at once.'}
+                  </p>
+                </div>
+              </div>
+              <span
+                className="morph-switch shrink-0"
+                data-checked={prefs.studioCompactTimeline ? 'true' : 'false'}
+              >
+                <span className="morph-switch-thumb" />
+              </span>
             </button>
           </div>
         </div>

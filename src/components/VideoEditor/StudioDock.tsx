@@ -59,7 +59,7 @@ export const StudioDock: React.FC<StudioDockProps> = ({
   return (
     <div className="w-full max-w-full shrink-0 overflow-x-hidden bg-[#08080A]">
       <nav
-        className={`flex w-full items-stretch gap-0.5 bg-[#08080A] px-1 ${
+        className={`flex w-full items-stretch gap-1 bg-[#08080A] px-2 ${
           isPortraitMode ? 'pt-0.5 pb-[max(2px,var(--morph-safe-bottom))]' : 'py-0.5'
         }`}
       >
@@ -75,11 +75,10 @@ export const StudioDock: React.FC<StudioDockProps> = ({
               onClick={() => onSelectTab(tab.id)}
               style={{
                 borderRadius: '11px',
-                borderColor: isHighlighted ? `${tab.accent}66` : 'transparent',
-                backgroundColor: isHighlighted ? `${tab.accent}24` : 'transparent',
+                backgroundColor: isHighlighted ? `${tab.accent}22` : 'transparent',
                 color: isHighlighted ? tab.accent : undefined,
               }}
-              className={`group relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 border px-0.5 transition-colors sm:px-1 ${
+              className={`group relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 border-0 px-0.5 transition-colors sm:px-1 ${
                 isCompactLandscape
                   ? 'min-h-[36px] py-1'
                   : 'min-h-[var(--ve-dock-h,46px)] py-1.5'
@@ -108,7 +107,7 @@ export const StudioDock: React.FC<StudioDockProps> = ({
               {isHighlighted && !isCompactLandscape && (
                 <span
                   style={{backgroundColor: tab.accent}}
-                  className="absolute bottom-0.5 h-[2px] w-4 rounded-full"
+                  className="absolute bottom-0.5 h-[2.5px] w-5 rounded-full"
                 />
               )}
               {tab.badge && !isHighlighted && (

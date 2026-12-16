@@ -402,7 +402,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
               <div className={`relative ${cascadingActiveForMenus ? 'overflow-hidden rounded-2xl' : ''}`}>
                 <div
                   aria-hidden={cascadingActiveForMenus || undefined}
-                  className={`grid grid-cols-2 min-[390px]:grid-cols-3 gap-2 transition-all ${
+                  className={`grid grid-cols-3 gap-1.5 transition-all sm:gap-2 ${
                     cascadingActiveForMenus ? 'pointer-events-none select-none opacity-45 blur-[3px]' : ''
                   }`}
                 >
@@ -418,7 +418,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                         onClick={() => {
                           if (!cascadingActiveForMenus) setStyleForActiveTab(styleItem.id);
                         }}
-                        className={`flex min-h-[58px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.97] ${
+                        className={`flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-center transition-all active:scale-[0.97] ${
                           selected
                             ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                             : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
@@ -427,11 +427,11 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                         <svg
                           viewBox="0 0 28 28"
                           fill="none"
-                          className={`h-6 w-6 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
+                          className={`h-5 w-5 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
                         >
                           {renderWheelMenuStylePreviewSvg(styleItem.id)}
                         </svg>
-                        <span className="max-w-full truncate break-normal py-[1px] text-[11px] font-semibold leading-snug [hyphens:none]">
+                        <span className="max-w-full truncate break-normal py-[1px] text-[10.5px] font-semibold leading-tight [hyphens:none]">
                           {styleTitle}
                         </span>
                       </button>
@@ -590,7 +590,7 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
             {/* Tab Body: Tools with Category Filters — uniform h-[60px] cards & aligned arrows */}
             {activeTab === 'tools' && (
               <div className="mt-3 space-y-2.5">
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
                   {(
                     [
                       ['all', t('CatAll', lang)],
@@ -606,13 +606,13 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                         key={cid}
                         type="button"
                         onClick={() => setToolCat(cid)}
-                        className={`min-h-[38px] rounded-full border px-3 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        className={`flex min-h-[38px] min-w-0 items-center justify-center rounded-xl border px-2 text-center text-[11px] font-semibold transition-colors break-normal ${
                           active
                             ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--ink)]'
                             : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
                         }`}
                       >
-                        {clabel}
+                        <span className="truncate break-normal">{clabel}</span>
                       </button>
                     );
                   })}

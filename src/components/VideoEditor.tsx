@@ -333,6 +333,7 @@ interface VideoEditorProps {
   expTimelineWaveformStyleEnabled?: boolean;
   expTimelineWaveformStyle?: ExpTimelineWaveformStyle;
   onChangeTimelineWaveformStyle?: (style: ExpTimelineWaveformStyle) => void;
+  compactTimeline?: boolean;
   expFxStickySlider?: boolean;
   expFxFavRecent?: boolean;
   expFxHoldCompare?: boolean;
@@ -687,6 +688,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   expTimelineWaveformStyleEnabled = false,
   expTimelineWaveformStyle = 'mountain',
   onChangeTimelineWaveformStyle,
+  compactTimeline = false,
   expFxStickySlider = false,
   expFxFavRecent = false,
   expFxHoldCompare = false,
@@ -13429,6 +13431,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       expTimelineWaveformStyleEnabled={expTimelineWaveformStyleEnabled}
       expTimelineWaveformStyle={expTimelineWaveformStyle}
       onChangeTimelineWaveformStyle={onChangeTimelineWaveformStyle}
+      compactTimeline={compactTimeline}
       sideHandleTrimMode={sideHandleTrimMode}
       onToggleSideHandleTrimMode={() => {
         setSideHandleTrimMode((prev) => {

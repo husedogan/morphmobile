@@ -1148,6 +1148,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                   }))
               : undefined
           }
+          compactTimeline={Boolean(prefs?.studioCompactTimeline)}
           expVideoExtraTimecodes={!simpleMode && Boolean(prefs?.expVideoExtraTimecodes)}
           expFxStickySlider={!simpleMode && Boolean(prefs?.expFxStickySlider)}
           expFxFavRecent={!simpleMode && Boolean(prefs?.expFxFavRecent)}

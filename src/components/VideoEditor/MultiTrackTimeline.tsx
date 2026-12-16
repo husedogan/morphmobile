@@ -362,6 +362,7 @@ interface MultiTrackTimelineProps {
   expTimelineWaveformStyleEnabled?: boolean;
   expTimelineWaveformStyle?: ExpTimelineWaveformStyle;
   onChangeTimelineWaveformStyle?: (style: ExpTimelineWaveformStyle) => void;
+  compactTimeline?: boolean;
 }
 
 /**
@@ -453,7 +454,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
   expTimelineWaveformStyleEnabled = false,
   expTimelineWaveformStyle = 'mountain',
   onChangeTimelineWaveformStyle,
+  compactTimeline = false,
 }) => {
+  const isDenseTracks = isCompactLandscape || compactTimeline;
   const tr = (t: string, e: string) => (isTr ? t : e);
   const activeAudioLayoutMode: ExpTimelineAudioLayoutMode = expTimelineAudioLayoutEnabled
     ? normalizeExpTimelineAudioLayoutMode(expTimelineAudioLayoutMode)
@@ -737,7 +740,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     if (activeAudioLayoutMode === 'embedded') return Boolean(expandedAttachedRows[trackIdx]);
     return false;
   };
-  const bondedAudioPx = isCompactLandscape ? 16 : 22;
+  const bondedAudioPx = isDenseTracks ? 16 : 22;
   const isRowBondedAudio = (trackIdx: number): boolean =>
     isVideoTrackAudioEmbedded(trackIdx) && (attachedOrigByVideoTrack[trackIdx]?.length ?? 0) > 0;
 
@@ -1002,9 +1005,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       if (ro) ro.disconnect();
       else window.removeEventListener('resize', measure);
     };
-  }, [timelineTrackRef, timelineScrollRef, timelineZoom, isPortraitMode, isCompactLandscape]);
+  }, [timelineTrackRef, timelineScrollRef, timelineZoom, isPortraitMode, isCompactLandscape, compactTimeline]);
 
-  const v1LaneHeightPx = isCompactLandscape ? 36 : 52;
+  const v1LaneHeightPx = isDenseTracks ? 36 : 52;
   // Overlay (V2+) video rows use the SAME lane height as V1 — moving a clip down must not shrink it.
   const pipLaneHeightPx = v1LaneHeightPx;
 
@@ -1440,7 +1443,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       <div
         key={`text-row-${rowIdx}`}
         className={`relative rounded-lg transition-all ${
-          isCompactLandscape ? 'h-6.5' : 'h-8'
+          isDenseTracks ? 'h-6.5' : 'h-8'
         } ${
           isDropTarget
             ? 'bg-[#38BDF8]/18 ring-1 ring-[#38BDF8]'
@@ -3145,7 +3148,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       <div
         key={`paired-audio-${trackIdx}`}
         className={`relative -mt-0.5 rounded-lg transition-all ${
-          isCompactLandscape ? 'h-6.5' : 'h-8.5'
+          isDenseTracks ? 'h-6.5' : 'h-8.5'
         } ${
           isV2Plus
             ? 'bg-[#0B1723]/88 shadow-[inset_2px_0_0_rgba(56,189,248,0.7)]'
@@ -3495,15 +3498,15 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
           ref={timelineTrackRef}
           style={{width: `${Math.max(1, timelineZoom) * 100}%`, minWidth: '100%'}}
           className={`relative flex flex-col pr-1 ${
-            isCompactLandscape
-              ? 'gap-1 pb-1.5'
+            isDenseTracks
+              ? `gap-1 ${isExpandedWheelMode && !isCompactLandscape ? 'pb-16' : 'pb-2'}`
               : `gap-1.5 ${isExpandedWheelMode ? 'pb-16' : 'pb-5'}`
           }`}
         >
           {/* Tight tracks wrapper so the vertical playhead & snap guide end cleanly below the lowest track bar */}
           <div
             className={`relative flex flex-col ${
-              isCompactLandscape
+              isDenseTracks
                 ? `gap-1 ${canSplitActiveLayer ? 'pb-5' : 'pb-1.5'}`
                 : `gap-1.5 ${canSplitActiveLayer ? 'pb-6' : 'pb-2'}`
             }`}
@@ -3513,7 +3516,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             onPointerDown={beginPlayheadScrubWithPopup}
             title={tr('Zamanı kaydırmak için cetveli sürükleyin', 'Drag ruler to scrub playhead')}
             className={`font-mono-num sticky top-0 z-30 cursor-ew-resize touch-none overflow-hidden border-b border-white/[0.08] bg-[#0B0B0E]/95 text-[9.5px] font-medium text-white/70 backdrop-blur-xs hover:bg-white/[0.04] ${
-              isCompactLandscape ? 'h-6' : 'h-7'
+              isDenseTracks ? 'h-6' : 'h-7'
             }`}
           >
             {rulerTicks.map((tk, idx) => {
@@ -3609,7 +3612,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                     <div
                       key={`fx-row-${fxRowIdx}`}
                       className={`relative rounded-lg bg-[#1A0D2E]/80 ring-1 ring-inset ring-[#A855F7]/25 ${
-                        isCompactLandscape ? 'h-6.5' : 'h-7.5'
+                        isDenseTracks ? 'h-6.5' : 'h-7.5'
                       }`}
                     >
                       <div className="pointer-events-none sticky left-1.5 z-10 inline-flex h-full items-center">
@@ -3720,7 +3723,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                 : undefined
             }
             className={`relative rounded-lg transition-all ${
-              isRowBondedAudio(0) ? '' : isCompactLandscape ? 'h-9' : 'h-13'
+              isRowBondedAudio(0) ? '' : isDenseTracks ? 'h-9' : 'h-13'
             } ${
               activeDragLaneHint?.kind === 'video' && activeDragLaneHint.row === 0
                 ? 'bg-[#F43F5E]/15 ring-1 ring-[#F43F5E]'
@@ -4195,7 +4198,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               <div
                 style={rowBonded ? {height: `${pipLaneHeightPx + bondedAudioPx}px`} : undefined}
                 className={`relative rounded-lg transition-all ${
-                  rowBonded ? '' : isCompactLandscape ? 'h-9' : 'h-13'
+                  rowBonded ? '' : isDenseTracks ? 'h-9' : 'h-13'
                 } ${
                   isDropTarget
                     ? 'bg-[#A855F7]/22 ring-1 ring-[#C084FC]'
@@ -4580,7 +4583,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
 
           {/* DYNAMIC TEXT LANES (T1..T6) & WATERMARK (W1) */}
           {(textRowIndices.length > 0 || hasWatermark) && (
-            <div className={`flex flex-col ${isCompactLandscape ? 'gap-1' : 'gap-1.5'}`}>
+            <div className={`flex flex-col ${isDenseTracks ? 'gap-1' : 'gap-1.5'}`}>
           {textRowIndices.map((rowIdx) => {
             const rowClips = project.textClips
               .filter((t) => (t.trackRow ?? 0) === rowIdx)
@@ -4593,7 +4596,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
           {hasWatermark && (
             <div
               className={`relative rounded-lg bg-white/[0.025] transition-opacity ${
-                isCompactLandscape ? 'h-6.5' : 'h-7.5'
+                isDenseTracks ? 'h-6.5' : 'h-7.5'
               } ${
                 trackVisibility.w1 ? 'opacity-100' : 'opacity-30'
               }`}
@@ -4691,7 +4694,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
           )}
 
           {/* LANE A1 + DYNAMIC EXTRA AUDIO LANES (Full A1..A6 in Classic; Independent/Detached Audio in Paired/Bonded/Toggle) */}
-          <div className={`flex flex-col ${isCompactLandscape ? 'gap-1' : 'gap-1.5'}`}>
+          <div className={`flex flex-col ${isDenseTracks ? 'gap-1' : 'gap-1.5'}`}>
           {(() => {
             const a1AttachedOrig = isAttachedHandledByVideoLanes ? [] : (attachedOrigByAudioRow[0] ?? []);
             const a1HasContent = a1Audios.length > 0 || a1AttachedOrig.length > 0;
@@ -4711,7 +4714,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                   className={`relative rounded-lg transition-all ${
                     isCompactIndependentEmpty
                       ? 'h-7'
-                      : isCompactLandscape
+                      : isDenseTracks
                         ? 'h-7'
                         : 'h-9'
                   } ${
@@ -4803,7 +4806,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                     <div
                       key={`audio-row-${rowIdx}`}
                       className={`relative rounded-lg transition-all ${
-                        isCompactLandscape ? 'h-7' : 'h-9'
+                        isDenseTracks ? 'h-7' : 'h-9'
                       } ${
                         isDropTarget
                           ? 'bg-[#818CF8]/22 ring-1 ring-[#818CF8]'

@@ -227,7 +227,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
               <div className={`relative ${cascadingActiveForMain ? 'overflow-hidden rounded-2xl' : ''}`}>
                 <div
                   aria-hidden={cascadingActiveForMain || undefined}
-                  className={`grid grid-cols-2 min-[390px]:grid-cols-3 gap-2 transition-all ${
+                  className={`grid grid-cols-3 gap-1.5 transition-all sm:gap-2 ${
                     cascadingActiveForMain ? 'pointer-events-none select-none opacity-45 blur-[3px]' : ''
                   }`}
                 >
@@ -243,7 +243,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                         onClick={() => {
                           if (!cascadingActiveForMain) onChangeMenuStyle(styleItem.id);
                         }}
-                        className={`flex min-h-[58px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.97] ${
+                        className={`flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-center transition-all active:scale-[0.97] ${
                           selected
                             ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                             : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
@@ -252,11 +252,11 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                         <svg
                           viewBox="0 0 28 28"
                           fill="none"
-                          className={`h-6 w-6 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
+                          className={`h-5 w-5 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
                         >
                           {renderWheelMenuStylePreviewSvg(styleItem.id)}
                         </svg>
-                        <span className="max-w-full truncate break-normal py-[1px] text-[11px] font-semibold leading-snug [hyphens:none]">
+                        <span className="max-w-full truncate break-normal py-[1px] text-[10.5px] font-semibold leading-tight [hyphens:none]">
                           {styleTitle}
                         </span>
                       </button>
@@ -294,7 +294,7 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
               <p className="text-xs font-medium text-[var(--accent)]">{notice}</p>
             )}
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
               {activeItems.map((id, idx) => {
                 const def = catalogById.get(id);
                 if (!def) return null;
@@ -303,14 +303,16 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                     key={id}
                     type="button"
                     onClick={() => toggleItem(id)}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-3 py-1.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-rose-500/60 hover:bg-rose-500/12"
+                    className="flex min-h-[40px] min-w-0 items-center justify-between gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 py-1.5 text-left text-xs font-bold text-[var(--ink)] transition-colors hover:border-rose-500/60 hover:bg-rose-500/12 active:scale-[0.98]"
                     title={lang === 'tr' ? 'Çarktan çıkar' : 'Remove from wheel'}
                   >
-                    <span className="font-mono-num text-[11px] font-extrabold text-[var(--accent)]">
-                      #{idx + 1}
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="font-mono-num shrink-0 text-[10.5px] font-extrabold text-[var(--accent)]">
+                        #{idx + 1}
+                      </span>
+                      <span className="truncate break-normal">{t(def.labelKey, lang)}</span>
                     </span>
-                    <span>{t(def.labelKey, lang)}</span>
-                    <X className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    <X className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                   </button>
                 );
               })}

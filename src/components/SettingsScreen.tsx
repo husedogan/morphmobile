@@ -72,17 +72,11 @@ import {
   DownloadEngineId,
   isDownloadShieldOn,
   EXP_TAB_TRANSITIONS,
-  EXP_TIMELINE_AUDIO_LAYOUTS,
-  EXP_TIMELINE_WAVEFORM_STYLES,
   ExpJobDetailLevel,
   ExpLauncherLabelMode,
   ExpLauncherStyle,
   ExpLauncherTextSize,
   ExpTabTransitionPref,
-  ExpTimelineAudioLayoutMode,
-  ExpTimelineWaveformStyle,
-  normalizeExpTimelineAudioLayoutMode,
-  normalizeExpTimelineWaveformStyle,
   ExportItem,
   Prefs,
   ScreenOrientationPref,
@@ -114,8 +108,6 @@ import {
 } from '../data/models';
 import {previewUiTouchSound} from './ExperimentalFxLayer';
 import {MorphTabBar} from './MorphTabBar';
-import {TimelineAudioLayoutIcon} from './VideoEditor/TimelineAudioLayoutIcon';
-import {TimelineWaveformPreviewIcon} from './VideoEditor/TimelineWaveformSvg';
 import {
   EXP_LAUNCHER_LABEL_MODES,
   EXP_LAUNCHER_STYLES,
@@ -1417,7 +1409,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   }> = [
     {id: 'appearance', label: t('SetCatAppearance', lang), Icon: Palette},
     ...(!simpleMode
-      ? [{id: 'studio' as const, label: lang === 'tr' ? 'Stüdyo' : 'Studio', Icon: Layers}]
+      ? [{id: 'studio' as const, label: lang === 'tr' ? 'Stüdyo' : 'Studio', Icon: Sparkles}]
       : []),
     {id: 'downloads', label: t('SetCatDownloads', lang), Icon: Download},
     {id: 'permissions', label: t('SetCatPermissions', lang), Icon: ShieldCheck},
@@ -2084,6 +2076,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             keywordsTr: 'stüdyo video düzenleyici sinema çarkı armadillo oynatma boyut',
             keywordsEn: 'studio video editor cinema wheel armadillo controls',
             accordionKey: 'studio-video',
+          },
+          {
+            id: 'studio-timeline',
+            tab: 'studio',
+            tabLabelTr: 'Stüdyo',
+            tabLabelEn: 'Studio',
+            titleTr: 'Zaman Çizelgesi (Ses-Video, Dalga Formu & Kompakt)',
+            titleEn: 'Timeline (Audio-Video, Waveform & Compact)',
+            keywordsTr: 'stüdyo zaman çizelgesi timeline ses dalga formu waveform düzen kompakt video',
+            keywordsEn: 'studio timeline audio waveform layout compact video',
+            accordionKey: 'studio-timeline',
           },
           {
             id: 'studio-audio',
@@ -3174,7 +3177,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       <div className={`relative ${allReplaced ? 'mt-2 overflow-hidden rounded-2xl' : ''}`}>
                         <div
                           aria-hidden={allReplaced || undefined}
-                          className={`grid grid-cols-3 gap-2 transition-all ${
+                          className={`grid grid-cols-3 gap-1.5 transition-all sm:gap-2 ${
                             allReplaced ? 'pointer-events-none select-none opacity-45 blur-[3px]' : ''
                           }`}
                         >
@@ -3235,7 +3238,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                       : undefined,
                                   }));
                                 }}
-                                className={`no-touch-callout touch-none flex min-h-[60px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-center select-none transition-all active:scale-[0.96] ${
+                                className={`no-touch-callout touch-none flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-center select-none transition-all active:scale-[0.96] ${
                                   selected
                                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                                     : 'border-[var(--line)] bg-[var(--inset)]/75 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
@@ -3244,11 +3247,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 <svg
                                   viewBox="0 0 28 28"
                                   fill="none"
-                                  className={`h-6 w-6 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
+                                  className={`h-5 w-5 shrink-0 ${selected ? 'text-[var(--accent)]' : ''}`}
                                 >
                                   {renderWheelMenuStylePreviewSvg(styleItem.id)}
                                 </svg>
-                                <span className="whitespace-nowrap break-normal py-[1px] text-[11px] font-semibold leading-snug [hyphens:none]">
+                                <span className="whitespace-nowrap break-normal py-[1px] text-[10.5px] font-semibold leading-tight [hyphens:none]">
                                   {styleTitle}
                                 </span>
                               </button>
@@ -4900,10 +4903,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expArmadilloHideOnPlay === false ||
                 prefs.expVideoMobileGridInHeader === false ||
                 prefs.expVideoMobileMuteInTransport === false ||
-                prefs.expTimelineAudioLayoutEnabled ||
-                (prefs.expTimelineAudioLayoutMode && prefs.expTimelineAudioLayoutMode !== 'classic') ||
-                prefs.expTimelineWaveformStyleEnabled ||
-                (prefs.expTimelineWaveformStyle && prefs.expTimelineWaveformStyle !== 'mountain') ||
                 prefs.expFxStickySlider ||
                 prefs.expFxFavRecent ||
                 prefs.expFxHoldCompare ||
@@ -4988,10 +4987,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expArmadilloHideOnPlay: true,
                       expVideoMobileGridInHeader: true,
                       expVideoMobileMuteInTransport: true,
-                      expTimelineAudioLayoutEnabled: false,
-                      expTimelineAudioLayoutMode: 'classic',
-                      expTimelineWaveformStyleEnabled: false,
-                      expTimelineWaveformStyle: 'mountain',
                       expFxStickySlider: false,
                       expFxFavRecent: false,
                       expFxHoldCompare: false,
@@ -6242,35 +6237,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Shows a compact Master Mute toggle directly in the mobile transport bar.',
               },
-              {
-                key: 'expTimelineAudioLayoutEnabled' as const,
-                Icon: Layers,
-                titleTr: 'Zaman Çizelgesi Ses-Video Düzeni',
-                titleEn: 'Timeline Video-Audio Layout',
-                descTr:
-                  'Bölünen kliplerin bağlı sesleri için Klasik, Eşleşik veya Bitişik düzenlerini Video Düzenleyici Gizli Öğeler (^) menüsüne ekler.',
-                descEn:
-                  'Adds Classic, Paired, and Docked attached-audio layouts into the Video Editor Hidden Tools (^) menu.',
-              },
-              {
-                key: 'expTimelineWaveformStyleEnabled' as const,
-                Icon: Activity,
-                titleTr: 'Zaman Çizelgesi Ses Dalga Formu',
-                titleEn: 'Timeline Audio Waveform Style',
-                descTr:
-                  'Ses şeritleri için 6 farklı yüksek çözünürlüklü dalga formu görünümü seçmeni ve Gizli Öğeler (^) menüsünden canlı değiştirmeni sağlar.',
-                descEn:
-                  'Pick from 6 distinct high-res audio waveform styles for timeline strips and switch them live inside Hidden Tools (^).',
-              },
             ] as const;
             const activeUiCount = uiExpItems.filter((it) =>
               'defaultOn' in it && it.defaultOn ? prefs[it.key] !== false : Boolean(prefs[it.key])
             ).length;
             const activeSoundProfile: UiSoundProfilePref = prefs.expUiSoundProfile || 'mechanical';
-            const activeTimelineAudioLayout: ExpTimelineAudioLayoutMode =
-              normalizeExpTimelineAudioLayoutMode(prefs.expTimelineAudioLayoutMode);
-            const activeTimelineWaveformStyle: ExpTimelineWaveformStyle =
-              normalizeExpTimelineWaveformStyle(prefs.expTimelineWaveformStyle);
             return (
               <SettingsAccordionCard
                 settingId="experimental-ui"
@@ -6410,123 +6381,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             </div>
                           </div>
                         )}
-
-                        {item.key === 'expTimelineAudioLayoutEnabled' && checked && (
-                          <div className="border-t border-[var(--line)]/45 bg-[var(--paper)]/45 px-3.5 py-3">
-                            <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
-                              <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
-                                <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                                <span className="break-normal">{lang === 'tr' ? 'Ses-Video Düzeni' : 'Video-Audio Layout'}</span>
-                              </span>
-                              <span className="text-[10px] font-medium text-[var(--muted)]">
-                                {lang === 'tr' ? 'Gizli Öğeler (^) içinde' : 'Inside Hidden Tools (^)'}
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-1 gap-1.5 min-[420px]:grid-cols-3">
-                              {EXP_TIMELINE_AUDIO_LAYOUTS.map((opt) => {
-                                const isSel = activeTimelineAudioLayout === opt.id;
-                                return (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    aria-pressed={isSel}
-                                    onClick={() => {
-                                      onChangePrefs((p) => ({
-                                        ...p,
-                                        expTimelineAudioLayoutEnabled: true,
-                                        expTimelineAudioLayoutMode: opt.id,
-                                      }));
-                                    }}
-                                    className={`flex min-h-[78px] min-w-0 flex-col items-center justify-between rounded-xl border px-2 py-2 text-center transition active:scale-[0.99] ${
-                                      isSel
-                                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
-                                    }`}
-                                  >
-                                    <span
-                                      className={`flex h-7 w-9 shrink-0 items-center justify-center rounded-lg border ${
-                                        isSel
-                                          ? 'border-[var(--accent)]/45 bg-[var(--surface)]'
-                                          : 'border-[var(--line)] bg-[var(--paper)]/75'
-                                      }`}
-                                    >
-                                      <TimelineAudioLayoutIcon mode={opt.id} className="h-4.5 w-6" />
-                                    </span>
-                                    <div className="mt-1.5 w-full min-w-0">
-                                      <span className="block break-normal py-[1px] text-[11px] font-bold leading-snug">
-                                        {lang === 'tr' ? opt.labelTr : opt.labelEn}
-                                      </span>
-                                      <span
-                                        className={`mt-0.5 block break-normal text-[9.5px] leading-snug ${
-                                          isSel ? 'text-[var(--ink)]/80' : 'text-[var(--muted)]'
-                                        }`}
-                                      >
-                                        {lang === 'tr' ? opt.descTr : opt.descEn}
-                                      </span>
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        {item.key === 'expTimelineWaveformStyleEnabled' && checked && (
-                          <div className="border-t border-[var(--line)]/45 bg-[var(--paper)]/45 px-3.5 py-3">
-                            <div className="mb-2 flex items-center justify-between gap-2">
-                              <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
-                                <Activity className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                                {lang === 'tr' ? 'Ses Dalga Formu (6 Model)' : 'Audio Waveform (6 Styles)'}
-                              </span>
-                              <span className="text-[10px] font-medium text-[var(--muted)]">
-                                {lang === 'tr' ? 'Gizli Öğeler (^) içinde' : 'Inside Hidden Tools (^)'}
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                              {EXP_TIMELINE_WAVEFORM_STYLES.map((opt) => {
-                                const isSel = activeTimelineWaveformStyle === opt.id;
-                                return (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    aria-pressed={isSel}
-                                    onClick={() => {
-                                      onChangePrefs((p) => ({
-                                        ...p,
-                                        expTimelineWaveformStyleEnabled: true,
-                                        expTimelineWaveformStyle: opt.id,
-                                      }));
-                                    }}
-                                    className={`flex min-h-[76px] flex-col items-start justify-between rounded-xl border px-2.5 py-2 text-left transition active:scale-[0.99] ${
-                                      isSel
-                                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
-                                    }`}
-                                  >
-                                    <div className="flex w-full items-center justify-center rounded-lg border border-emerald-500/25 bg-[#061813] px-1.5 py-1">
-                                      <TimelineWaveformPreviewIcon
-                                        style={opt.id}
-                                        className="h-5 w-full"
-                                      />
-                                    </div>
-                                    <div className="mt-1.5 w-full min-w-0">
-                                      <span className="block truncate break-normal py-[1px] text-[11px] font-bold leading-snug">
-                                        {lang === 'tr' ? opt.labelTr : opt.labelEn}
-                                      </span>
-                                      <span
-                                        className={`mt-0.5 block text-[9.5px] leading-snug ${
-                                          isSel ? 'text-[var(--ink)]/80' : 'text-[var(--muted)]'
-                                        }`}
-                                      >
-                                        {lang === 'tr' ? opt.descTr : opt.descEn}
-                                      </span>
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
                       </div>
                     );
                   })}
@@ -6563,7 +6417,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           onChange={setExpTabPreviewId}
                           items={[
                             {id: 'appearance', label: lang === 'tr' ? 'Görünüm' : 'Look', Icon: Palette},
-                            {id: 'studio', label: lang === 'tr' ? 'Stüdyo' : 'Studio', Icon: Layers},
+                            {id: 'studio', label: lang === 'tr' ? 'Stüdyo' : 'Studio', Icon: Sparkles},
                             {id: 'downloads', label: lang === 'tr' ? 'İndirme' : 'Downloads', Icon: Download},
                             {id: 'system', label: lang === 'tr' ? 'Sistem' : 'System', Icon: Smartphone},
                           ]}
@@ -6933,8 +6787,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     ariaLabel={lang === 'tr' ? 'İndirici bölümleri' : 'Downloader sections'}
                     activeId={expDlBranch}
                     onChange={setExpDlBranch}
-                    alwaysShowLabels
-                    fullWidthOnDesktop
+                    expandAllOnWide={false}
                     transitionMode={prefs.expTabTransition ?? 'instant'}
                     items={branches.map((br) => ({
                       id: br.id,
