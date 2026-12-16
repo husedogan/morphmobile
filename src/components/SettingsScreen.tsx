@@ -3591,14 +3591,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <p className="break-normal text-xs font-bold text-[var(--ink)]">
                   {lang === 'tr' ? 'İlerleme yerleşimi' : 'Progress placement'}
                 </p>
-                <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
                   {lang === 'tr'
                     ? 'Araçlarda alt bar (ana ekranda kapsül) veya her yerde kapsül'
                     : 'Bottom bar in tools (capsule on Home) or capsule everywhere'}
                 </p>
               </div>
               <div
-                className="grid shrink-0 grid-cols-2 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1"
+                className="grid shrink-0 grid-cols-1 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1"
                 role="radiogroup"
                 aria-label={lang === 'tr' ? 'İlerleme yerleşimi' : 'Progress placement'}
               >
@@ -3621,7 +3621,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           expJobFloatingDefault: opt.isFloating,
                         }))
                       }
-                      className={`min-h-[38px] rounded-lg border px-3 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
+                      className={`min-h-[38px] min-w-[82px] rounded-lg border px-3 text-xs font-bold whitespace-nowrap break-normal transition-all active:scale-[0.97] ${
                         active
                           ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                           : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
