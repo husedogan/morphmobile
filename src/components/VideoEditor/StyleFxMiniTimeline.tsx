@@ -691,7 +691,6 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
 
       {/* Interactive Studio Rail (Ruler + Multi-Lane FX + Filmstrip Video Track + Playhead) */}
       <div
-        ref={railRef}
         style={
           dragPayload
             ? {borderColor: dragPayload.accent, boxShadow: `0 0 0 1px ${dragPayload.accent}66`}
@@ -699,14 +698,15 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
               ? {borderColor: `${paintAccent}CC`, boxShadow: `0 0 0 1px ${paintAccent}40`}
               : undefined
         }
-        className={`relative w-full overflow-hidden rounded-xl border bg-[#07070B] transition-colors ${
+        className={`relative w-full overflow-hidden rounded-xl border bg-[#07070B] px-1.5 py-1 transition-colors ${
           !dragPayload && !(paintEnabled && paintActive) ? 'border-white/[0.11]' : ''
         }`}
       >
+        <div ref={railRef} className="relative w-full overflow-hidden rounded-lg bg-[#08080E]">
         {/* Micro Time Ruler */}
         <div
           onPointerDown={handleVideoLanePointerDown}
-          className="relative h-[14px] w-full cursor-pointer border-b border-white/[0.06] bg-[#0B0B11] touch-none"
+          className="relative h-[15px] w-full cursor-pointer border-b border-white/[0.06] bg-[#0B0B11] touch-none"
         >
           {rulerTicks.map((tick, idx) => (
             <div
@@ -977,7 +977,8 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
           style={{left: `${playheadPct}%`}}
           className="pointer-events-none absolute inset-y-0 z-30 w-[2px] -translate-x-1/2 bg-[var(--accent)] shadow-[0_0_8px_var(--accent)]"
         >
-          <span className="absolute -top-[1px] left-1/2 h-[7px] w-[7px] -translate-x-1/2 rotate-45 rounded-[1px] bg-[var(--accent)] shadow-sm" />
+          <span className="absolute top-[1px] left-1/2 h-[6px] w-[6px] -translate-x-1/2 rotate-45 rounded-[1px] bg-[var(--accent)] shadow-sm" />
+        </div>
         </div>
       </div>
 

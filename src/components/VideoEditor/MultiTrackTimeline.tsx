@@ -1339,9 +1339,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     .filter(Boolean)
     .join(' · ');
 
-  const rulerSpanSec = Math.max(0.1, Math.min(safeCanvasDur, totalTimelineDur));
+  const rulerSpanSec = Math.max(0.1, safeCanvasDur);
   const safeTrackWidthPx = Math.max(1, trackWidthPx);
-  const rulerSpanPx = (rulerSpanSec / Math.max(0.1, safeCanvasDur)) * safeTrackWidthPx;
+  const rulerSpanPx = safeTrackWidthPx;
   const showHours = safeCanvasDur >= 3600;
   const approxTickCount = Math.min(48, Math.max(2, Math.round(rulerSpanPx / 84)));
   const approxTickStepSec = rulerSpanSec / Math.max(1, approxTickCount - 1);
@@ -1530,7 +1530,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                   width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
                 }}
                 className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md text-left text-[10px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
-                  freeTimelineMode ? 'touch-none' : isSelected ? 'touch-pan-y' : 'touch-pan-x touch-pan-y'
+                  freeTimelineMode || isSelected ? 'touch-none' : 'touch-pan-x touch-pan-y'
                 } ${
                   isSelected
                     ? `z-20 cursor-grab bg-[#163B54] text-[#E0F2FE] shadow-[0_0_12px_rgba(56,189,248,0.4)] ring-[1.5px] ring-inset ${
@@ -1660,10 +1660,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         (aItem.transitionIn && aItem.transitionIn !== 'none') || aItem.fadeInSec > 0.05
       );
 
-      const touchModeClass = freeTimelineMode
-        ? 'touch-none'
-        : isSelected
-          ? 'touch-pan-y'
+      const touchModeClass =
+        freeTimelineMode || isSelected
+          ? 'touch-none'
           : 'touch-pan-x touch-pan-y';
       const themeClasses = isSelected
         ? isDetachedVideoAudio
@@ -3568,25 +3567,68 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             ) => {
               if (e.button !== 0 && e.pointerType === 'mouse') return;
               e.stopPropagation();
-              e.preventDefault();
+              if (e.pointerType !== 'touch') {
+                e.preventDefault();
+              }
               const trackEl = timelineTrackRef.current;
+              const scrollEl = timelineScrollRef.current;
               if (!trackEl) return;
               fxDragCleanupRef.current?.();
               const pointerId = e.pointerId;
               const startX = e.clientX;
+              const startY = e.clientY;
               const trackW = Math.max(120, trackEl.getBoundingClientRect().width);
+              const cardH = Math.max(24, (e.currentTarget as HTMLElement).getBoundingClientRect().height || 28);
+              const fxRowPitch = Math.max(28, Math.round(cardH + 4));
               const initStart = fx.timelineStart;
               const initEnd = fx.timelineStart + fx.durationSec;
+              const initFxRow = Math.max(0, fx.trackRow ?? 0);
+              const maxFxRowTarget = Math.min(4, Math.max(1, maxFxRow + 1));
+              let lastFxRow = initFxRow;
               let moved = false;
+              let prevScrollOverflow: string | null = null;
+              let prevScrollTouchAction: string | null = null;
+
+              const onTouchMoveBlock = (tev: TouchEvent) => {
+                if (tev.touches.length === 1 && tev.cancelable) {
+                  tev.preventDefault();
+                }
+              };
 
               const onMove = (ev: PointerEvent) => {
                 if (ev.pointerId !== pointerId) return;
                 const dx = ev.clientX - startX;
-                if (Math.abs(dx) > 3) moved = true;
+                const dy = ev.clientY - startY;
+                if (!moved && Math.hypot(dx, dy) > 4) {
+                  moved = true;
+                  if (scrollEl) {
+                    prevScrollOverflow = scrollEl.style.overflow;
+                    prevScrollTouchAction = scrollEl.style.touchAction;
+                    scrollEl.style.overflow = 'hidden';
+                    scrollEl.style.touchAction = 'none';
+                  }
+                  window.addEventListener('touchmove', onTouchMoveBlock, {passive: false});
+                }
                 if (!moved) return;
+                if (ev.cancelable) ev.preventDefault();
                 const deltaSec = (dx / trackW) * safeCanvasDur;
                 if (dragKind === 'move') {
-                  onMoveFxClip?.(fx.id, Math.max(0, initStart + deltaSec), fx.trackRow ?? 0);
+                  const rowDelta =
+                    Math.abs(dy) < fxRowPitch * 0.42 ? 0 : Math.round(dy / fxRowPitch);
+                  const nextFxRow = Math.max(0, Math.min(maxFxRowTarget, initFxRow + rowDelta));
+                  if (nextFxRow !== lastFxRow) {
+                    lastFxRow = nextFxRow;
+                    try {
+                      navigator.vibrate?.(10);
+                    } catch {
+                      // ignore
+                    }
+                  }
+                  const nextStart =
+                    rowDelta !== 0 && Math.abs(dx) < 14
+                      ? initStart
+                      : Math.max(0, initStart + deltaSec);
+                  onMoveFxClip?.(fx.id, nextStart, nextFxRow);
                 } else if (dragKind === 'trim-left') {
                   onTrimFxClip?.(fx.id, 'left', Math.max(0, initStart + deltaSec));
                 } else {
@@ -3597,6 +3639,15 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                 window.removeEventListener('pointermove', onMove);
                 window.removeEventListener('pointerup', onUp);
                 window.removeEventListener('pointercancel', onUp);
+                window.removeEventListener('touchmove', onTouchMoveBlock);
+                if (scrollEl && prevScrollOverflow !== null) {
+                  scrollEl.style.overflow = prevScrollOverflow;
+                  prevScrollOverflow = null;
+                }
+                if (scrollEl && prevScrollTouchAction !== null) {
+                  scrollEl.style.touchAction = prevScrollTouchAction;
+                  prevScrollTouchAction = null;
+                }
                 if (fxDragCleanupRef.current === cleanup) {
                   fxDragCleanupRef.current = null;
                 }
@@ -3607,7 +3658,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                 if (moved) onCommitFxDrag?.();
               };
               fxDragCleanupRef.current = cleanup;
-              window.addEventListener('pointermove', onMove);
+              window.addEventListener('pointermove', onMove, {passive: false});
               window.addEventListener('pointerup', onUp);
               window.addEventListener('pointercancel', onUp);
             };
@@ -3835,7 +3886,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         : `${v1LaneHeightPx}px`,
                     }}
                     className={`absolute top-0 flex flex-col focus-visible:outline-none ${
-                      freeTimelineMode ? 'touch-none' : isSelected ? 'touch-pan-y' : 'touch-pan-x touch-pan-y'
+                      freeTimelineMode || isSelected ? 'touch-none' : 'touch-pan-x touch-pan-y'
                     } ${
                       isBondedAudSel
                         ? 'z-25 cursor-grab'
@@ -4324,7 +4375,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                             : `${pipLaneHeightPx}px`,
                         }}
                         className={`absolute top-0 flex flex-col focus-visible:outline-none ${
-                          freeTimelineMode ? 'touch-none' : isSelected ? 'touch-pan-y' : 'touch-pan-x touch-pan-y'
+                          freeTimelineMode || isSelected ? 'touch-none' : 'touch-pan-x touch-pan-y'
                         } ${
                           isBondedAudSel
                             ? 'z-25 cursor-grab'
@@ -4646,7 +4697,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                       width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
                     }}
                     className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md text-[10px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FB923C] ${
-                      freeTimelineMode ? 'touch-none' : isSelected ? 'touch-pan-y' : 'touch-pan-x touch-pan-y'
+                      freeTimelineMode || isSelected ? 'touch-none' : 'touch-pan-x touch-pan-y'
                     } ${
                       isSelected
                         ? `z-20 cursor-grab bg-[#F97316]/35 text-[#FFEDD5] ring-[1.5px] ring-inset ${
