@@ -1957,6 +1957,8 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
   const pipRowIndices = Array.from({length: pipRowCount}, (_, i) => i + 1); // e.g. [1, 2] -> V2, V3 below V1
   const textRowIndices = Array.from({length: textRowCount}, (_, i) => i); // 0..textRowCount-1 -> T1..Tn
   const extraAudioRowIndices = Array.from({length: Math.max(0, audioRowCount - 1)}, (_, i) => i + 1); // 1..audioRowCount-1 -> A2..An
+  const allowImmediateVerticalVideoDrag =
+    pipRowCount <= 2 && textRowCount === 0 && audioRowCount <= 1;
   const a1Audios = independentAudios
     .filter((a) => (a.trackRow ?? 0) === 0)
     .sort((a, b) => a.timelineStart - b.timelineStart);
@@ -2834,7 +2836,6 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         <div
           role="button"
           tabIndex={0}
-          onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
             if (isRecentScrollPan()) return;
@@ -2947,9 +2948,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             >
               <button
                 type="button"
-                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (isRecentScrollPan()) return;
                   onOpenItemPopup('audio', origVirtualId);
                 }}
                 title={tr('Ses İşlemleri', 'Audio Actions')}
@@ -3888,7 +3889,11 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         : `${v1LaneHeightPx}px`,
                     }}
                     className={`absolute top-0 flex flex-col focus-visible:outline-none ${
-                      freeTimelineMode || isSelected ? 'touch-none' : 'touch-pan-x touch-pan-y'
+                      freeTimelineMode || isSelected
+                        ? 'touch-none'
+                        : allowImmediateVerticalVideoDrag
+                          ? 'touch-pan-x'
+                          : 'touch-pan-x touch-pan-y'
                     } ${
                       isBondedAudSel
                         ? 'z-25 cursor-grab'
@@ -4051,18 +4056,18 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         </span>
                       </div>
 
-                      {/* Floating Quick-Actions Dots on Selected Clip */}
-                      {isSelected && widthPct >= 11 && (
+                      {/* Floating Quick-Actions Dots on Selected Clip (taps open menu; drags bubble smoothly to move clip) */}
+                      {isSelected && renderedWidthPx >= 84 && (
                         <button
                           type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (isRecentScrollPan()) return;
                             onOpenItemPopup('video', clip.id);
                           }}
                           title={tr('Klip İşlemleri', 'Clip Actions')}
                           aria-label={tr('Klip İşlemleri', 'Clip Actions')}
-                          className="absolute bottom-1 right-4 z-25 flex h-4 w-5 items-center justify-center rounded bg-black/80 text-[#FB7185] ring-1 ring-[#F43F5E]/55 hover:bg-black after:absolute after:-inset-2 after:content-['']"
+                          className="absolute bottom-1 right-4 z-25 flex h-4 w-5 items-center justify-center rounded bg-black/80 text-[#FB7185] ring-1 ring-[#F43F5E]/55 hover:bg-black after:absolute after:-inset-0.5 after:content-['']"
                         >
                           <MoreHorizontal className="h-3 w-3" />
                         </button>
@@ -4091,7 +4096,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                       {isSelected && (
                         <div
                           onPointerDown={(e) => {
-                            if (!sideHandleTrimMode && renderedWidthPx < 44) return;
+                            if (!sideHandleTrimMode && renderedWidthPx < 76) return;
                             e.stopPropagation();
                             onStartTimelineDrag(e, 'trim-left', clip.id);
                           }}
@@ -4108,9 +4113,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                             minWidth: 0,
                           }}
                           className={`absolute inset-y-0 left-0 z-25 flex items-center justify-center transition-colors after:absolute after:inset-y-0 after:content-[''] ${
-                            !sideHandleTrimMode && renderedWidthPx < 44
+                            !sideHandleTrimMode && renderedWidthPx < 76
                               ? 'pointer-events-none after:inset-x-0'
-                              : renderedWidthPx < 44
+                              : !sideHandleTrimMode || renderedWidthPx < 44
                                 ? 'cursor-ew-resize touch-none after:inset-x-0'
                                 : 'cursor-ew-resize touch-none after:-inset-x-1.5'
                           } ${hasBondedAudio ? 'rounded-tl-md' : 'rounded-l-md'} ${
@@ -4125,7 +4130,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                       {isSelected && (
                         <div
                           onPointerDown={(e) => {
-                            if (!sideHandleTrimMode && renderedWidthPx < 44) return;
+                            if (!sideHandleTrimMode && renderedWidthPx < 76) return;
                             e.stopPropagation();
                             onStartTimelineDrag(e, 'trim-right', clip.id);
                           }}
@@ -4142,9 +4147,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                             minWidth: 0,
                           }}
                           className={`absolute inset-y-0 right-0 z-30 flex items-center justify-center transition-colors after:absolute after:inset-y-0 after:content-[''] ${
-                            !sideHandleTrimMode && renderedWidthPx < 44
+                            !sideHandleTrimMode && renderedWidthPx < 76
                               ? 'pointer-events-none after:inset-x-0'
-                              : renderedWidthPx < 44
+                              : !sideHandleTrimMode || renderedWidthPx < 44
                                 ? 'cursor-ew-resize touch-none after:inset-x-0'
                                 : 'cursor-ew-resize touch-none after:-inset-x-1.5'
                           } ${hasBondedAudio ? 'rounded-tr-md' : 'rounded-r-md'} ${
@@ -4388,7 +4393,11 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                             : `${pipLaneHeightPx}px`,
                         }}
                         className={`absolute top-0 flex flex-col focus-visible:outline-none ${
-                          freeTimelineMode || isSelected ? 'touch-none' : 'touch-pan-x touch-pan-y'
+                          freeTimelineMode || isSelected
+                            ? 'touch-none'
+                            : allowImmediateVerticalVideoDrag
+                              ? 'touch-pan-x'
+                              : 'touch-pan-x touch-pan-y'
                         } ${
                           isBondedAudSel
                             ? 'z-25 cursor-grab'
@@ -4426,7 +4435,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                             className={`pointer-events-none absolute inset-0 flex items-center gap-1 overflow-hidden text-[9px] font-bold ${
                               isSelected ? 'pl-4' : 'pl-2'
                             } ${
-                              isSelected && widthPct >= 20 ? 'pr-9' : isSelected ? 'pr-4' : 'pr-2'
+                              isSelected && renderedWidthPx >= 84 ? 'pr-9' : isSelected ? 'pr-4' : 'pr-2'
                             } ${
                               isPip
                                 ? 'bg-gradient-to-r from-[#3B0764]/85 via-[#3B0764]/40 to-transparent text-purple-100'
@@ -4464,17 +4473,17 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                               </span>
                             )}
                           </div>
-                          {isSelected && widthPct >= 20 && (
+                          {isSelected && renderedWidthPx >= 84 && (
                             <button
                               type="button"
-                              onPointerDown={(e) => e.stopPropagation()}
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (isRecentScrollPan()) return;
                                 onOpenItemPopup('video', clip.id);
                               }}
                               title={tr('Klip İşlemleri', 'Clip Actions')}
                               aria-label={tr('Klip İşlemleri', 'Clip Actions')}
-                              className={`absolute right-4 top-1/2 z-30 flex h-4.5 w-4.5 -translate-y-1/2 items-center justify-center rounded bg-black/80 ring-1 hover:bg-[#F43F5E] hover:text-white after:absolute after:-inset-2 after:content-[''] ${
+                              className={`absolute right-4 top-1/2 z-30 flex h-4.5 w-4.5 -translate-y-1/2 items-center justify-center rounded bg-black/80 ring-1 hover:bg-[#F43F5E] hover:text-white after:absolute after:-inset-0.5 after:content-[''] ${
                                 isPip
                                   ? 'text-[#D8B4FE] ring-[#C084FC]/45'
                                   : 'text-[#FB7185] ring-[#F43F5E]/45'
@@ -4486,7 +4495,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                           {isSelected && (
                             <div
                               onPointerDown={(e) => {
-                                if (!sideHandleTrimMode && renderedWidthPx < 44) return;
+                                if (!sideHandleTrimMode && renderedWidthPx < 76) return;
                                 e.stopPropagation();
                                 onStartTimelineDrag(e, 'trim-left', clip.id);
                               }}
@@ -4500,9 +4509,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                               }
                               style={{width: `min(11px, max(5px, ${renderedWidthPx / 4}px))`}}
                               className={`absolute inset-y-0 left-0 z-25 flex items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${
-                                !sideHandleTrimMode && renderedWidthPx < 44
+                                !sideHandleTrimMode && renderedWidthPx < 76
                                   ? 'pointer-events-none after:inset-x-0'
-                                  : renderedWidthPx < 44
+                                  : !sideHandleTrimMode || renderedWidthPx < 44
                                     ? 'cursor-ew-resize touch-none after:inset-x-0'
                                     : 'cursor-ew-resize touch-none after:-inset-x-1.5'
                               } ${hasBondedAudio ? 'rounded-tl-md' : 'rounded-l-md'} ${
@@ -4519,7 +4528,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                           {isSelected && (
                             <div
                               onPointerDown={(e) => {
-                                if (!sideHandleTrimMode && renderedWidthPx < 44) return;
+                                if (!sideHandleTrimMode && renderedWidthPx < 76) return;
                                 e.stopPropagation();
                                 onStartTimelineDrag(e, 'trim-right', clip.id);
                               }}
@@ -4533,9 +4542,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                               }
                               style={{width: `min(11px, max(5px, ${renderedWidthPx / 4}px))`}}
                               className={`absolute inset-y-0 right-0 z-30 flex items-center justify-center after:absolute after:inset-y-0 after:content-[''] ${
-                                !sideHandleTrimMode && renderedWidthPx < 44
+                                !sideHandleTrimMode && renderedWidthPx < 76
                                   ? 'pointer-events-none after:inset-x-0'
-                                  : renderedWidthPx < 44
+                                  : !sideHandleTrimMode || renderedWidthPx < 44
                                     ? 'cursor-ew-resize touch-none after:inset-x-0'
                                     : 'cursor-ew-resize touch-none after:-inset-x-1.5'
                               } ${hasBondedAudio ? 'rounded-tr-md' : 'rounded-r-md'} ${

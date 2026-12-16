@@ -6913,28 +6913,32 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             const lastRow = rowNodes[rowNodes.length - 1];
             if (clientY <= firstRow.rect.bottom) {
               nextTrack = firstRow.row;
-            } else if (clientY > lastRow.rect.bottom + 18 && lastRow.row < maxPipRowIndex) {
+            } else if (clientY > lastRow.rect.bottom + 10 && lastRow.row < maxPipRowIndex) {
               nextTrack = Math.min(maxPipRowIndex, lastRow.row + 1);
             } else if (clientY >= lastRow.rect.top) {
               nextTrack = lastRow.row;
             } else {
-              // Pick the rendered row containing clientY, or nearest vertical midpoint across gaps/audio sub-lanes
-              let best = rowNodes[0];
-              let bestDist = Infinity;
+              // Exact band containment first; otherwise gap/sub-lane midpoint with 6px hysteresis toward lastRowHint
+              let picked: number | null = null;
               for (const entry of rowNodes) {
                 if (clientY >= entry.rect.top && clientY <= entry.rect.bottom) {
-                  best = entry;
-                  bestDist = 0;
+                  picked = entry.row;
                   break;
                 }
-                const midY = (entry.rect.top + entry.rect.bottom) / 2;
-                const d = Math.abs(clientY - midY);
-                if (d < bestDist) {
-                  bestDist = d;
-                  best = entry;
+              }
+              if (picked === null) {
+                for (let i = 0; i < rowNodes.length - 1; i++) {
+                  const upper = rowNodes[i];
+                  const lower = rowNodes[i + 1];
+                  if (clientY > upper.rect.bottom && clientY < lower.rect.top) {
+                    const gapMid = (upper.rect.bottom + lower.rect.top) / 2;
+                    const bias = lastRowHint === upper.row ? 6 : lastRowHint === lower.row ? -6 : 0;
+                    picked = clientY >= gapMid + bias ? lower.row : upper.row;
+                    break;
+                  }
                 }
               }
-              nextTrack = Math.max(0, Math.min(maxPipRowIndex, best.row));
+              nextTrack = Math.max(0, Math.min(maxPipRowIndex, picked ?? lastRowHint));
             }
           } else {
             const activeLayoutMode: ExpTimelineAudioLayoutMode = expTimelineAudioLayoutEnabled
@@ -7185,7 +7189,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
     };
 
-    const activateMoveDrag = () => {
+    const activateMoveDrag = (fromHold = false) => {
       if (dragActivated) return;
       // Never silently detach video-bound original audio when dragged: keep it synced with its video clip!
       if (mode === 'move-audio' && targetId && targetId.startsWith('orig:')) {
@@ -7210,7 +7214,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
 
       if (isTouchClipMove || isTouchSelectedInstantDrag || (pointerType === 'touch' && freeTimelineMode)) {
-        if (isTouchClipMove) {
+        if (isTouchClipMove && fromHold) {
           // Re-anchor origin to finger position at hold completion so there is zero jump
           startClientX = lastClientX;
           startClientY = lastClientY;
@@ -7225,7 +7229,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           touchMoveLocked = true;
           window.addEventListener('touchmove', onActiveTouchMoveLock, {passive: false});
         }
-        if (isTouchClipMove) {
+        if (isTouchClipMove && fromHold) {
           try {
             if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
               navigator.vibrate(14);
@@ -7279,26 +7283,41 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         const dist = Math.hypot(dx, dy);
 
         // Selected timeline bars on touch have full 2D (left/right + up/down) instant drag freedom;
-        // unselected bars and empty canvas scroll normally.
+        // unselected bars and empty canvas scroll normally, except vertical pull on non-overflowing video lanes.
         if (isTouchSelectedInstantDrag) {
-          if (dist >= 6) {
-            activateMoveDrag();
+          if (dist >= 5) {
+            activateMoveDrag(false);
             if (!dragActivated) return;
           } else {
             return;
           }
         } else if (isTouchClipMove) {
-          // Unselected touch clip bodies: allow natural finger tremor up to 12px while holding,
-          // and yield cleanly to native scroll if user swipes further.
-          if (dist > 12) {
-            cleanup();
+          const canScrollY = Boolean(scrollEl && scrollEl.scrollHeight > scrollEl.clientHeight + 12);
+          if (
+            mode === 'move-video' &&
+            !canScrollY &&
+            Math.abs(dy) >= 10 &&
+            Math.abs(dy) > Math.abs(dx) * 1.35
+          ) {
+            if (longPressTimer !== null) {
+              window.clearTimeout(longPressTimer);
+              longPressTimer = null;
+            }
+            activateMoveDrag(false);
+            if (!dragActivated) return;
+          } else {
+            // Unselected touch clip bodies: allow natural finger tremor up to 14px while holding,
+            // and yield cleanly to native scroll if user swipes further.
+            if (dist > 14) {
+              cleanup();
+            }
+            return;
           }
-          return;
         } else {
           const threshold = isSelectedCard || freeTimelineMode ? 4 : 8;
           if (dist < threshold) return;
 
-          activateMoveDrag();
+          activateMoveDrag(false);
           if (!dragActivated) return;
         }
       }
@@ -7369,7 +7388,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           cleanup();
           return;
         }
-        activateMoveDrag();
+        activateMoveDrag(true);
       }, 110);
       scrollEl?.addEventListener('scroll', onScrollDuringHold, {passive: true});
       window.addEventListener('pointerdown', onSecondaryPointerDown, true);
