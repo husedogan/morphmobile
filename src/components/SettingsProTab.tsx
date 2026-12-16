@@ -1430,6 +1430,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
       proImageBgTolerance: 34,
       videoEditorSizing: DEFAULT_VE_SIZING,
       videoEditorAutoSizing: false,
+      expVeSmartInspectorPreview: false,
       expTimelineAudioLayoutEnabled: false,
       expTimelineAudioLayoutMode: 'classic',
       expTimelineWaveformStyleEnabled: false,
@@ -1441,10 +1442,9 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
     );
   };
 
-  const veAutoSyncedFromApp = Boolean(prefs.appAutoUiScale && prefs.appAutoSyncVideoEditor);
   const [autoViewportTick, setAutoViewportTick] = useState(0);
   useEffect(() => {
-    if (!prefs.videoEditorAutoSizing && !veAutoSyncedFromApp) return;
+    if (!prefs.videoEditorAutoSizing) return;
     let timer: number | null = null;
     const onResize = () => {
       if (timer !== null) window.clearTimeout(timer);
@@ -1462,7 +1462,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
       window.removeEventListener('orientationchange', onResize);
       window.visualViewport?.removeEventListener('resize', onResize);
     };
-  }, [prefs.videoEditorAutoSizing, veAutoSyncedFromApp]);
+  }, [prefs.videoEditorAutoSizing]);
   void autoViewportTick;
 
   const silenceDb = prefs.proAudioSilenceThresholdDb ?? -36;
@@ -1475,8 +1475,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
   const detectedDeviceSizing = computeDeviceOptimalVeSizing();
   const veSizing = resolveEffectiveVideoEditorSizing(
     prefs.videoEditorSizing,
-    Boolean(prefs.videoEditorAutoSizing || veAutoSyncedFromApp),
-    prefs.appAutoUiScale ? prefs.appAutoScaleMode : undefined
+    Boolean(prefs.videoEditorAutoSizing)
   );
   const isDeviceOptimized =
     veSizing.dockTabHeight === detectedDeviceSizing.sizing.dockTabHeight &&
@@ -1492,7 +1491,6 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
     onChangePrefs((p) => ({
       ...p,
       videoEditorAutoSizing: false,
-      appAutoSyncVideoEditor: false,
       videoEditorSizing: {...(p.videoEditorSizing ?? DEFAULT_VE_SIZING), ...veSizing, ...patch},
     }));
   const handleOptimizeToDevice = () => {
@@ -1500,7 +1498,6 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
     onChangePrefs((p) => ({
       ...p,
       videoEditorAutoSizing: false,
-      appAutoSyncVideoEditor: false,
       videoEditorSizing: res.sizing,
     }));
     onShowToast?.(
@@ -1743,33 +1740,68 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
             </div>
           </div>
 
-          {/* Immersive Bottom Navigation Bar Toggle (Default OFF: system bar visible) */}
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
-                {isTr ? 'Alt Sistem Çubuğunu Gizle' : 'Hide Bottom System Bar'}
-              </p>
-              <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
-                {isTr
-                  ? 'Video düzenleyici açıkken Android alt gezinme çizgisini gizler; kapalıyken varsayılan olarak görünür kalır.'
-                  : 'Hides the Android bottom gesture bar while Video Editor is open; stays visible by default when off.'}
-              </p>
-            </div>
+          {/* Video Editor Behavior Toggles */}
+          <div className="divide-y divide-[var(--line)]/55 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(prefs.expVeSmartInspectorPreview)}
+              data-active={prefs.expVeSmartInspectorPreview ? 'true' : 'false'}
+              onClick={() =>
+                onChangePrefs((prev) => ({
+                  ...prev,
+                  expVeSmartInspectorPreview: !prev.expVeSmartInspectorPreview,
+                }))
+              }
+              className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                  {isTr ? 'Akıllı Panel Önizleme Yüksekliği' : 'Smart Panel Preview Height'}
+                </p>
+                <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
+                  {isTr
+                    ? 'Alt araç paneli açıldığında video önizlemesi varsayılandan küçükse mevcut boyutu korur, büyükse varsayılan yüksekliğe çeker.'
+                    : 'Keeps a smaller preview height when opening bottom Video Editor panels, and shrinks down to default if larger.'}
+                </p>
+              </div>
+              <span
+                className="morph-switch shrink-0"
+                data-checked={prefs.expVeSmartInspectorPreview ? 'true' : 'false'}
+              >
+                <span className="morph-switch-thumb" />
+              </span>
+            </button>
+
             <button
               type="button"
               role="switch"
               aria-checked={Boolean(prefs.videoEditorHideNavBar)}
-              aria-label={isTr ? 'Alt Sistem Çubuğunu Gizle' : 'Hide Bottom System Bar'}
+              data-active={prefs.videoEditorHideNavBar ? 'true' : 'false'}
               onClick={() =>
                 onChangePrefs((prev) => ({
                   ...prev,
                   videoEditorHideNavBar: !prev.videoEditorHideNavBar,
                 }))
               }
-              className="morph-switch shrink-0"
-              data-checked={prefs.videoEditorHideNavBar ? 'true' : 'false'}
+              className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
             >
-              <span className="morph-switch-thumb" />
+              <div className="min-w-0 flex-1">
+                <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                  {isTr ? 'Alt Sistem Çubuğunu Gizle' : 'Hide Bottom System Bar'}
+                </p>
+                <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
+                  {isTr
+                    ? 'Video düzenleyici açıkken Android alt gezinme çizgisini gizler; kapalıyken varsayılan olarak görünür kalır.'
+                    : 'Hides the Android bottom gesture bar while Video Editor is open; stays visible by default when off.'}
+                </p>
+              </div>
+              <span
+                className="morph-switch shrink-0"
+                data-checked={prefs.videoEditorHideNavBar ? 'true' : 'false'}
+              >
+                <span className="morph-switch-thumb" />
+              </span>
             </button>
           </div>
         </div>

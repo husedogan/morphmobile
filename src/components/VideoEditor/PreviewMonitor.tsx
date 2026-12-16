@@ -872,7 +872,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
               }
           : undefined
       }
-      className={`flex w-full min-w-0 max-w-full flex-col overflow-x-hidden bg-[#08080A] ${
+      className={`flex w-full min-w-0 max-w-full flex-col overflow-hidden bg-[#08080A] ${
         isResizingPreview || isResizingInspector ? '' : 'transition-[height] duration-150'
       } ${
         isFullscreenPreview
@@ -2303,13 +2303,16 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
         const transportBtnSizeClass = isCompactLandscape
           ? 'h-7 w-[min(28px,var(--ve-tr-btn-w,28px))]'
           : "relative h-9 w-[var(--ve-tr-btn-w,26px)] sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)] sm:rounded-xl after:absolute after:-inset-x-1 after:inset-y-0 after:content-['']";
+        const playBtnSizeClass = isCompactLandscape
+          ? 'h-7 w-7 shrink-0'
+          : 'h-8 w-8 shrink-0 min-[390px]:h-9 min-[390px]:w-9 sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)] sm:rounded-xl';
         const transportIconSizeClass = isCompactLandscape
           ? 'h-3.5 w-3.5'
           : 'h-3.5 w-3.5 min-[390px]:h-4 min-[390px]:w-4';
 
         return (
           <div
-            className={`no-scrollbar relative z-30 flex w-full min-w-0 max-w-full shrink-0 flex-nowrap items-center justify-between gap-[2px] overflow-x-hidden bg-[#09090B] sm:overflow-visible ${
+            className={`no-scrollbar relative z-30 flex w-full min-w-0 max-w-full shrink-0 flex-nowrap items-center justify-between gap-[2px] overflow-hidden bg-[#09090B] sm:overflow-visible ${
               isCompactLandscape
                 ? 'h-8 border-y border-white/[0.08] px-[6px]'
                 : isPortraitMode && !isFullscreenPreview && !(isInspectorOpen && !isExpandedWheelMode)
@@ -2322,7 +2325,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 tooltip={isPlaying ? tr('Duraklat', 'Pause') : tr('Oynat', 'Play')}
                 align="left"
                 onClick={onTogglePlay}
-                className={`flex items-center justify-center rounded-lg border border-white/[0.12] bg-[#16161A] text-white transition-colors hover:bg-white/[0.14] active:scale-95 ${transportBtnSizeClass}`}
+                className={`flex items-center justify-center rounded-lg border border-white/[0.12] bg-[#16161A] text-white transition-colors hover:bg-white/[0.14] active:scale-95 ${playBtnSizeClass}`}
               >
                 {isPlaying ? (
                   <Pause className={`${transportIconSizeClass} fill-current`} />
@@ -2480,7 +2483,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     )
                   : tr('Önizleme yüksekliğini ayarlamak için sürükleyin', 'Drag to resize preview height')
               }
-              className={`group relative z-20 flex shrink-0 cursor-ns-resize touch-none select-none items-center justify-center gap-2 border-b border-white/[0.08] px-2 transition-[height,background-color] duration-150 after:absolute after:-top-3.5 after:-bottom-3.5 after:inset-x-4 after:content-[''] ${
+              className={`group relative z-20 flex shrink-0 cursor-ns-resize touch-none select-none items-center justify-center gap-2 border-b border-white/[0.08] px-2 transition-[height,background-color] duration-150 after:absolute after:-top-3.5 after:bottom-0 after:inset-x-4 after:content-[''] ${
                 hasInlineControls ? 'h-9' : 'h-3.5'
               } ${
                 floorLockUnlocked

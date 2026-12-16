@@ -1160,7 +1160,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           expFxDragToTimeline={!simpleMode && Boolean(prefs?.expFxDragToTimeline)}
           expFxRangePainter={!simpleMode && Boolean(prefs?.expFxRangePainter)}
           expVeUnlimitedPanelTop={!simpleMode && Boolean(prefs?.expVeUnlimitedPanelTop)}
-          expVeSmartInspectorPreview={!simpleMode && Boolean(prefs?.expVeSmartInspectorPreview)}
+          expVeSmartInspectorPreview={Boolean(prefs?.expVeSmartInspectorPreview)}
           expVeSkipLookDeleteConfirm={!simpleMode && Boolean(prefs?.expVeSkipLookDeleteConfirm)}
           expAltLauncher={!simpleMode && Boolean(prefs?.expAltLauncher) && prefs?.expAltLauncherForVideo !== false}
           expAltLauncherStyle={prefs?.expAltLauncherStyle ?? 'cascade_sheet'}
@@ -1169,10 +1169,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           expAltLauncherShowDesc={prefs?.expAltLauncherShowDesc !== false}
           expAltLauncherTextSize={prefs?.expAltLauncherTextSize ?? 'md'}
           videoEditorSizing={prefs?.videoEditorSizing}
-          videoEditorAutoSizing={Boolean(
-            prefs?.videoEditorAutoSizing ||
-              (prefs?.appAutoUiScale && prefs?.appAutoSyncVideoEditor)
-          )}
+          videoEditorAutoSizing={Boolean(prefs?.videoEditorAutoSizing)}
           hideSystemNavBar={Boolean(prefs?.videoEditorHideNavBar)}
           onChangeVideoEditorSizing={
             onChangePrefs
@@ -1180,7 +1177,6 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                   onChangePrefs((prev) => ({
                     ...prev,
                     videoEditorAutoSizing: false,
-                    appAutoSyncVideoEditor: false,
                     videoEditorSizing: {...prev.videoEditorSizing, ...patch},
                   }))
               : undefined
@@ -1204,7 +1200,6 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                   onChangePrefs((prev) => ({
                     ...prev,
                     videoEditorAutoSizing: false,
-                    appAutoSyncVideoEditor: false,
                     videoEditorSizing: res.sizing,
                   }));
                   return res;

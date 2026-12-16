@@ -722,12 +722,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const tr = useCallback((trText: string, enText: string) => (isTr ? trText : enText), [isTr]);
   const [autoSizingViewportTick, setAutoSizingViewportTick] = useState(0);
   const autoSizingSync = useMemo(() => {
-    const prefs = loadPrefs();
-    const effectiveAutoSizing = Boolean(
-      videoEditorAutoSizing || (prefs.appAutoUiScale && prefs.appAutoSyncVideoEditor)
-    );
-    const scaleBias = prefs.appAutoUiScale ? prefs.appAutoScaleMode : undefined;
-    return {effectiveAutoSizing, scaleBias};
+    const effectiveAutoSizing = Boolean(videoEditorAutoSizing);
+    return {effectiveAutoSizing, scaleBias: undefined};
   }, [videoEditorAutoSizing, videoEditorSizing, autoSizingViewportTick]);
   useEffect(() => {
     if (!autoSizingSync.effectiveAutoSizing) return;
@@ -4170,13 +4166,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   useEffect(() => {
     const wasOpen = prevInspectorOpenRef.current;
     prevInspectorOpenRef.current = isInspectorOpen;
+    const smartBaseLiftVh = expVeSmartInspectorPreview
+      ? Math.min(36, Math.max(18, previewHeightVhRef.current))
+      : 36;
     if (!isInspectorOpen) {
       setInspectorRevealPx(0);
-      setInspectorTopLiftVh(36);
+      setInspectorTopLiftVh(smartBaseLiftVh);
       setInspectorDismissArmed(false);
     } else if (!wasOpen && expVeSmartInspectorPreview) {
-      const curVh = previewHeightVhRef.current;
-      setInspectorTopLiftVh(curVh < 36 ? Math.max(18, curVh) : 36);
+      setInspectorTopLiftVh(smartBaseLiftVh);
     }
   }, [isInspectorOpen, expVeSmartInspectorPreview]);
 
@@ -4214,11 +4212,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     );
     const maxRevealPx = Math.max(120, workspaceH - 64);
     const dismissPx = Math.max(110, workspaceH * 0.68);
+    const smartBaseLiftVh = expVeSmartInspectorPreview
+      ? Math.min(36, Math.max(18, previewHeightVhRef.current))
+      : 36;
     const startY = e.clientY;
     const startPx = inspectorRevealPxRef.current;
-    const startLiftVh = inspectorTopLiftVhRef.current;
+    const startLiftVh = Math.min(smartBaseLiftVh, inspectorTopLiftVhRef.current);
     const baseOffsetPx = expVeUnlimitedPanelTop
-      ? startPx - ((36 - startLiftVh) / 100) * viewportH
+      ? startPx - ((smartBaseLiftVh - startLiftVh) / 100) * viewportH
       : startPx;
     const startTime = performance.now();
     let latestPx = startPx;
@@ -4242,12 +4243,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           nextPx = 0;
           const nextLiftVh = Math.max(
             18,
-            Math.min(36, Number((36 + (totalOffsetPx / viewportH) * 100).toFixed(1)))
+            Math.min(
+              smartBaseLiftVh,
+              Number((smartBaseLiftVh + (totalOffsetPx / viewportH) * 100).toFixed(1))
+            )
           );
           setInspectorTopLiftVh(nextLiftVh);
         } else {
-          if (inspectorTopLiftVhRef.current !== 36) {
-            setInspectorTopLiftVh(36);
+          if (inspectorTopLiftVhRef.current !== smartBaseLiftVh) {
+            setInspectorTopLiftVh(smartBaseLiftVh);
           }
           nextPx = Math.min(maxRevealPx, Math.round(totalOffsetPx));
         }
@@ -4304,12 +4308,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         }
         setIsInspectorOpen(false);
         setInspectorRevealPx(0);
-        setInspectorTopLiftVh(36);
+        setInspectorTopLiftVh(smartBaseLiftVh);
       } else if (latestPx < 24) {
         // Snap cleanly back to full inspector when near top
         setInspectorRevealPx(0);
-        if (inspectorTopLiftVhRef.current > 34.5) {
-          setInspectorTopLiftVh(36);
+        if (inspectorTopLiftVhRef.current > smartBaseLiftVh - 1.5) {
+          setInspectorTopLiftVh(smartBaseLiftVh);
         }
       }
     };
@@ -4321,8 +4325,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   };
 
   const cycleInspectorHeight = () => {
-    if (expVeUnlimitedPanelTop && inspectorTopLiftVhRef.current < 35.5) {
-      setInspectorTopLiftVh(36);
+    const smartBaseLiftVh = expVeSmartInspectorPreview
+      ? Math.min(36, Math.max(18, previewHeightVhRef.current))
+      : 36;
+    if (expVeUnlimitedPanelTop && inspectorTopLiftVhRef.current < smartBaseLiftVh - 0.5) {
+      setInspectorTopLiftVh(smartBaseLiftVh);
       setInspectorRevealPx(0);
       return;
     }

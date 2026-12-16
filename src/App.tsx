@@ -495,7 +495,7 @@ export default function App() {
   }, [prefs]);
 
   useEffect(() => {
-    if (!prefs.videoEditorAutoSizing && !prefs.appAutoUiScale) return;
+    if (!prefs.videoEditorAutoSizing) return;
     let timer: number | null = null;
     const syncAutoSizing = () => {
       if (timer !== null) window.clearTimeout(timer);
