@@ -347,40 +347,40 @@ export const PdfSplitVisualPicker: React.FC<{
               onChangeMode('ranges');
             }
           }}
-          className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold transition-colors ${
+          className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl px-1.5 text-[10.5px] font-bold tracking-tight transition-colors sm:px-2 sm:text-[11px] ${
             viewTab === 'select'
               ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
               : 'text-[var(--muted)] hover:text-[var(--ink)]'
           }`}
         >
           <Scissors className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{isTr ? 'Sayfa Seç' : 'Visual Split'}</span>
+          <span className="whitespace-nowrap">{isTr ? 'Sayfa Seç' : 'Visual Split'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setViewTab('range')}
-          className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold transition-colors ${
+          className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl px-1.5 text-[10.5px] font-bold tracking-tight transition-colors sm:px-2 sm:text-[11px] ${
             viewTab === 'range'
               ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
               : 'text-[var(--muted)] hover:text-[var(--ink)]'
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{isTr ? 'Aralık / Her N' : 'Range / Every N'}</span>
+          <span className="whitespace-nowrap">{isTr ? 'Aralık' : 'Range'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setViewTab('reader')}
-          className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold transition-colors ${
+          className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl px-1.5 text-[10.5px] font-bold tracking-tight transition-colors sm:px-2 sm:text-[11px] ${
             viewTab === 'reader'
               ? 'bg-[var(--accent-btn-start,var(--accent))] text-[var(--accent-ink)] shadow-sm'
               : 'text-[var(--muted)] hover:text-[var(--ink)]'
           }`}
         >
           <BookOpen className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{isTr ? 'Tam İncele' : 'Full Reader'}</span>
+          <span className="whitespace-nowrap">{isTr ? 'Tam İncele' : 'Full Reader'}</span>
         </button>
       </div>
 
@@ -1467,8 +1467,8 @@ export const PdfWatermarkVisualPreview: React.FC<{
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <p className="min-w-0 truncate text-xs font-semibold text-[var(--muted)]">
-          {isTr ? 'Sayfa Üzerinde Sürükleyerek Konumlandır' : 'Drag on Page to Position'}
+        <p className="min-w-0 whitespace-nowrap text-xs font-semibold text-[var(--muted)]">
+          {isTr ? 'Sürükleyerek konumlandır' : 'Drag to position'}
         </p>
         <div className="flex shrink-0 items-center gap-1.5">
           <button
@@ -1608,10 +1608,10 @@ export const PdfStampVisualPreview: React.FC<{
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <p className="min-w-0 truncate text-xs font-semibold text-[var(--muted)]">
+        <p className="min-w-0 whitespace-nowrap text-xs font-semibold text-[var(--muted)]">
           {isTr
-            ? 'Canlı Önizleme · Üst veya Alt Alana Dokun'
-            : 'Live Preview · Tap Top or Bottom Edge'}
+            ? 'Üst veya alt alana dokun'
+            : 'Tap top or bottom edge'}
         </p>
         <button
           type="button"
@@ -1713,14 +1713,14 @@ export const PdfNupVisualPreview: React.FC<{
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
-        <span className="min-w-0 truncate font-semibold">
+        <span className="min-w-0 whitespace-nowrap font-semibold">
           {pagesPerSheet === 2
             ? isTr
-              ? 'A4 Yatay (2 Sayfa / Yaprak)'
-              : 'A4 Landscape (2-Up)'
+              ? 'A4 Yatay · 2 Sayfa'
+              : 'A4 Landscape · 2-Up'
             : isTr
-              ? 'A4 Dikey (4 Sayfa / Yaprak)'
-              : 'A4 Portrait (4-Up)'}
+              ? 'A4 Dikey · 4 Sayfa'
+              : 'A4 Portrait · 4-Up'}
         </span>
         <div className="flex shrink-0 items-center gap-2">
           <span className="font-mono-num">

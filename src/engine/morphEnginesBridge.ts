@@ -1022,7 +1022,7 @@ export async function runEngineSelfTest(
         reportCode: rep.id,
         summary:
           lang === 'tr'
-            ? `Morph Dahili Motor sağlıklı · ${rep.elapsedMs} ms`
+            ? `Morph Motoru sağlıklı · ${rep.elapsedMs} ms`
             : `Morph Built-in healthy · ${rep.elapsedMs} ms`,
       };
     }
@@ -1031,8 +1031,8 @@ export async function runEngineSelfTest(
       if (!(prefs.cobaltUrl || '').trim()) {
         const msg =
           lang === 'tr'
-            ? 'Cobalt sunucu adresi henüz girilmedi'
-            : 'Cobalt server URL not configured yet';
+            ? 'Cobalt sunucu URL’si girilmedi'
+            : 'Cobalt server URL not set';
         diag.step('cobalt', msg);
         const rep = diag.finish('blocked', {error: msg});
         return {
@@ -1066,8 +1066,8 @@ export async function runEngineSelfTest(
       const engLabel = engineId === 'ytdlp_native' ? 'yt-dlp' : 'NewPipe';
       const msg =
         lang === 'tr'
-          ? `${engLabel} yalnızca Android APK için uygundur`
-          : `${engLabel} is available on Android APK only`;
+          ? `${engLabel} yalnızca Android APK’da çalışır`
+          : `${engLabel} requires Android APK`;
       diag.step(engineId, msg);
       const rep = diag.finish('blocked', {error: msg});
       return {ok: false, tone: 'warning', reportCode: rep.id, summary: msg};
@@ -1078,8 +1078,8 @@ export async function runEngineSelfTest(
       if (st && st.newpipeReady === false) {
         const msg =
           lang === 'tr'
-            ? 'NewPipe motoru henüz kurulu değil'
-            : 'NewPipe engine is not installed yet';
+            ? 'NewPipe henüz kurulu değil'
+            : 'NewPipe not installed yet';
         diag.step('newpipe', msg);
         const rep = diag.finish('blocked', {error: msg});
         return {ok: false, tone: 'warning', reportCode: rep.id, summary: msg};
@@ -1111,8 +1111,8 @@ export async function runEngineSelfTest(
     if (!st.ytdlpInstalled) {
       const msg =
         lang === 'tr'
-          ? 'yt-dlp motoru henüz kurulu değil'
-          : 'yt-dlp engine is not installed yet';
+          ? 'yt-dlp henüz kurulu değil'
+          : 'yt-dlp not installed yet';
       diag.step('ytdlp_native', msg);
       const rep = diag.finish('blocked', {error: msg});
       return {ok: false, tone: 'warning', reportCode: rep.id, summary: msg};

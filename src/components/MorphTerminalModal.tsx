@@ -1042,7 +1042,7 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
             autoCorrect="off"
             autoComplete="off"
             spellCheck={false}
-            placeholder={isTr ? 'komut yaz… (help, neofetch, open video, dl https://...)' : 'enter command… (help, neofetch, open video, dl https://...)'}
+            placeholder={isTr ? 'komut yaz… (help, open, dl)' : 'enter command… (help, open, dl)'}
             className="w-full bg-transparent font-mono text-xs text-white placeholder:text-white/30 focus:outline-none"
           />
           <button

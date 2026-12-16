@@ -1028,7 +1028,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 type="text"
                 value={srtQuery}
                 onChange={(e) => setSrtQuery(e.target.value)}
-                placeholder={isTr ? 'Altyazılarda ara veya zaman kodu yaz...' : 'Search subtitles or timestamps...'}
+                placeholder={isTr ? 'Altyazı veya zaman kodu ara' : 'Search subtitles or timecode'}
                 className="min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
               {srtCues.length === 0 ? (

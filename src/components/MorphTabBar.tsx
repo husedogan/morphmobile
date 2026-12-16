@@ -249,8 +249,8 @@ export function MorphTabBar<T extends string = string>({
               active
                 ? customTheme
                   ? 'border shadow-sm'
-                  : 'border border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                : 'border border-transparent text-[var(--muted)] hover:bg-[var(--surface)]/45 hover:text-[var(--ink)]'
+                  : 'border border-[var(--accent)] bg-[var(--surface)] text-[var(--accent-text)] shadow-sm ring-1 ring-[var(--accent)]/25'
+                : 'border border-transparent text-[var(--muted)] hover:bg-[var(--surface)]/55 hover:text-[var(--ink)]'
             }`}
           >
             <span className="relative inline-flex shrink-0 items-center justify-center">

@@ -382,11 +382,11 @@ export const MainWheelCustomizeModal: React.FC<MainWheelCustomizeModalProps> = (
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/45'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-[var(--ink)]">
+                    <div className="min-w-0 py-0.5">
+                      <p className="text-balance text-xs font-bold leading-snug text-[var(--ink)]">
                         {t(item.labelKey, lang)}
                       </p>
-                      <p className="truncate text-[11px] text-[var(--muted)]">
+                      <p className="mt-0.5 text-pretty text-[11px] leading-snug text-[var(--muted)]">
                         {t(item.descKey, lang)}
                       </p>
                     </div>

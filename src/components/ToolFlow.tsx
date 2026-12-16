@@ -1542,7 +1542,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                               <div className="min-w-0 flex-1">
                                 <p className="text-sm font-bold text-[var(--ink)]">{t(tool.titleKey, lang)}</p>
                                 {!simpleMode && (
-                                  <p className="truncate text-xs text-[var(--muted)]">{t(tool.descKey, lang)}</p>
+                                  <p className="text-pretty text-xs leading-snug text-[var(--muted)]">{t(tool.descKey, lang)}</p>
                                 )}
                               </div>
                             </button>
@@ -1607,7 +1607,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                                   {lang === 'tr' ? tool.titleTr : tool.titleEn}
                                 </p>
                                 {!simpleMode && (
-                                  <p className="truncate text-xs text-[var(--muted)]">
+                                  <p className="text-pretty text-xs leading-snug text-[var(--muted)]">
                                     {lang === 'tr' ? tool.descTr : tool.descEn}
                                   </p>
                                 )}
@@ -1681,8 +1681,8 @@ const TopSubBar: React.FC<{
       <ArrowLeft className="h-5 w-5" />
     </button>
     <div className="min-w-0 flex-1">
-      <h2 className="truncate text-xl font-extrabold text-[var(--ink)]">{title}</h2>
-      <p className="truncate text-xs text-[var(--muted)]">{subtitle}</p>
+      <h2 className="text-balance text-[17px] font-extrabold leading-tight tracking-tight text-[var(--ink)] sm:text-xl">{title}</h2>
+      <p className="mt-0.5 text-pretty text-xs leading-snug text-[var(--muted)]">{subtitle}</p>
     </div>
     {rightAction}
   </div>
@@ -1797,10 +1797,10 @@ const ConfigShell: React.FC<{
               <button
                 type="button"
                 onClick={activeJobBar.onDownloadDone}
-                className="flex min-h-[50px] min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 px-5 text-sm font-bold text-emerald-700 shadow-lg transition-transform active:scale-[0.98] dark:text-emerald-300"
+                className="flex min-h-[50px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-700 shadow-lg transition-transform active:scale-[0.98] dark:text-emerald-300 sm:gap-2 sm:px-5 sm:text-sm"
               >
                 <Check className="h-4 w-4 shrink-0" />
-                <span className="truncate">
+                <span className="whitespace-nowrap">
                   {isNativeApp()
                     ? lang === 'tr'
                       ? 'Tamamlandı · Klasöre Kaydet'
@@ -4158,10 +4158,10 @@ const LocalToolConfig: React.FC<{
       >
         <div className="space-y-3 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-xs font-semibold text-[var(--muted)]">
+            <span className="whitespace-nowrap text-xs font-semibold text-[var(--muted)]">
               {isTr
-                ? `Hücre #${selectedCollageCell + 1} · Sürükle/Çimdikle`
-                : `Cell #${selectedCollageCell + 1} · Drag / Pinch`}
+                ? `Hücre #${selectedCollageCell + 1} · Sürükle`
+                : `Cell #${selectedCollageCell + 1} · Drag`}
             </span>
             <button
               type="button"
@@ -4360,8 +4360,8 @@ const LocalToolConfig: React.FC<{
           >
             <span className="flex min-w-0 items-center gap-2 truncate">
               <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-              <span className="truncate">
-                {lang === 'tr' ? 'PDF Stüdyosu (İmza & Sansür)' : 'PDF Studio (Sign & Redact)'}
+              <span className="whitespace-nowrap">
+                {lang === 'tr' ? 'PDF Stüdyosu · İmza & Sansür' : 'PDF Studio · Sign & Redact'}
               </span>
             </span>
             <span className="shrink-0">→</span>
@@ -4594,8 +4594,8 @@ const LocalToolConfig: React.FC<{
           >
             <span className="flex min-w-0 items-center gap-2 truncate">
               <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-              <span className="truncate">
-                {lang === 'tr' ? 'PDF Stüdyosu (İmza & Sansür)' : 'PDF Studio (Sign & Redact)'}
+              <span className="whitespace-nowrap">
+                {lang === 'tr' ? 'PDF Stüdyosu · İmza & Sansür' : 'PDF Studio · Sign & Redact'}
               </span>
             </span>
             <span className="shrink-0">→</span>
@@ -4795,8 +4795,8 @@ const LocalToolConfig: React.FC<{
       >
         <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <p className="truncate text-xs font-semibold text-[var(--muted)]">
-              {lang === 'tr' ? 'Filigranı parmakla sürükleyip yerleştir' : 'Drag watermark on preview to position'}
+            <p className="whitespace-nowrap text-xs font-semibold text-[var(--muted)]">
+              {lang === 'tr' ? 'Filigranı sürükleyip yerleştir' : 'Drag watermark to position'}
             </p>
             {wmPos === 'custom' && (
               <span className="font-mono-num shrink-0 text-[10px] font-bold text-[var(--accent-text)]">

@@ -651,11 +651,11 @@ export const WheelCustomizeModal: React.FC<WheelCustomizeModalProps> = ({
                             : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/45'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-bold text-[var(--ink)]">
+                        <div className="min-w-0 py-0.5">
+                          <p className="text-balance text-xs font-bold leading-snug text-[var(--ink)]">
                             {tool.fullTitle}
                           </p>
-                          <p className="truncate text-[11px] text-[var(--muted)]">
+                          <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
                             {tool.shortLabel}
                           </p>
                         </div>

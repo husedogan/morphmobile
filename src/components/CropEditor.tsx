@@ -649,10 +649,10 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                 <button
                   type="button"
                   onClick={bottomJobBar.onDownloadDone}
-                  className="flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 px-5 text-sm font-bold text-emerald-700 shadow-lg transition-transform active:scale-[0.98] dark:text-emerald-300"
+                  className="flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-700 shadow-lg transition-transform active:scale-[0.98] dark:text-emerald-300 sm:gap-2 sm:px-5 sm:text-sm"
                 >
                   <Check className="h-4 w-4 shrink-0" />
-                  <span className="truncate">
+                  <span className="whitespace-nowrap">
                     {isNativeApp()
                       ? lang === 'tr'
                         ? 'Tamamlandı · Klasöre Kaydet'

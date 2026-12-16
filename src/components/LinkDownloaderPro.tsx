@@ -12,7 +12,6 @@ import {
   Clapperboard,
   Clipboard,
   Cloud,
-  Cookie,
   Copy,
   Download,
   Eye,
@@ -23,6 +22,7 @@ import {
   Globe,
   History,
   Image as ImageIcon,
+  KeyRound,
   Link2,
   ListVideo,
   Loader2,
@@ -1814,7 +1814,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 }}
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
               >
-                <Cookie className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                <KeyRound className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                 <span>{isTr ? 'Çerez Profilini Aç' : 'Open Cookie Profile'}</span>
               </button>
             )}
@@ -2547,11 +2547,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         className="mt-0.5 line-clamp-1 text-xs font-medium text-[var(--ink)]"
                       />
                     ) : (
-                      <p className="mt-0.5 line-clamp-1 text-xs font-medium text-[var(--ink)]">
+                      <p className="mt-0.5 text-xs font-medium text-[var(--ink)]">
                         {metaLoading
                           ? isTr
-                            ? 'İçerik bilgisi kontrol ediliyor…'
-                            : 'Inspecting link metadata…'
+                            ? 'Bilgi alınıyor…'
+                            : 'Loading info…'
                           : isTr
                             ? 'İçerik bilgisi alınamadı'
                             : 'Metadata unavailable'}
@@ -2630,10 +2630,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     <p className="text-[11px] font-medium text-[var(--muted)]">
                       {isTr ? 'Kaynak kalitesi' : 'Source quality'}
                     </p>
-                    <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
+                    <p className="mt-0.5 whitespace-nowrap text-xs font-bold text-[var(--ink)]">
                       {isTr
-                        ? 'Doğrudan dosya — özgün kalitede indirilir'
-                        : 'Direct media — downloads at original quality'}
+                        ? 'Doğrudan dosya · özgün kalite'
+                        : 'Direct media · original quality'}
                     </p>
                   </div>
                   <span className="font-mono-num shrink-0 text-xs font-bold text-[var(--accent-text)]">
@@ -3450,7 +3450,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
                         <div>
                           <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)]">
-                            <Cookie className="h-3.5 w-3.5" />
+                            <KeyRound className="h-3.5 w-3.5" />
                             {isTr
                               ? 'Çerez (Cookie) Profili (isteğe bağlı)'
                               : 'Cookie Profile (optional)'}
@@ -4010,14 +4010,14 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         ? `Yakalanan Öğeler (${filteredStreams.length}/${sniffedItems.length})`
                         : `Captured Items (${filteredStreams.length}/${sniffedItems.length})`}
                     </p>
-                    <p className="truncate text-[10px] text-[var(--muted)]">
+                    <p className="whitespace-nowrap text-[10px] text-[var(--muted)]">
                       {isTr
                         ? isMultiPartActive
-                          ? `Akışlar hazır · Çoklu Parça (${dlConns}×) · Oturum korumalı`
-                          : 'Akışlar hazır · Tekli Akış (1×) · Oturum korumalı'
+                          ? `Çoklu (${dlConns}×) · Oturum korumalı`
+                          : 'Tekli akış (1×) · Oturum korumalı'
                         : isMultiPartActive
-                          ? `Streams ready · Multi-Part (${dlConns}×) · Session preserved`
-                          : 'Streams ready · Single Stream (1×) · Session preserved'}
+                          ? `Multi-Part (${dlConns}×) · Session kept`
+                          : 'Single stream (1×) · Session kept'}
                     </p>
                   </div>
                   <button

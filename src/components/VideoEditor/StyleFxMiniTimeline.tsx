@@ -559,7 +559,7 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
             style={{backgroundColor: gestureHud.canceling ? '#F43F5E' : gestureHud.accent}}
             className="h-2 w-2 shrink-0 rounded-full"
           />
-          <span className="max-w-[100px] truncate text-[10px] font-bold text-white">
+          <span className="whitespace-nowrap text-[10px] font-bold text-white">
             {gestureHud.canceling ? tr('İptal için bırak', 'Release to cancel') : gestureHud.label}
           </span>
           {!gestureHud.canceling && (
@@ -675,7 +675,7 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
                     className="h-3 w-3 shrink-0"
                     style={{color: paintActive ? paintAccent : '#D8B4FE'}}
                   />
-                  <span className="max-w-[116px] truncate whitespace-nowrap break-normal">
+                  <span className="whitespace-nowrap break-normal">
                     {paintActive
                       ? activePaintFxLabel
                         ? activePaintFxLabel
@@ -744,10 +744,10 @@ export const StyleFxMiniTimeline: React.FC<StyleFxMiniTimelineProps> = ({
             {/* Empty paint/drop lane guide */}
             {fxClips.length === 0 && !dragPayload && paintEnabled && paintActive && (
               <div className="pointer-events-none flex h-full items-center justify-center px-2">
-                <span className="truncate text-[9.5px] font-semibold text-white/50">
+                <span className="whitespace-nowrap text-[9.5px] font-semibold text-white/50">
                   {tr(
-                    'Parmağınla soldan sağa sürükleyip efekt aralığı çiz',
-                    'Drag across the rail to paint an effect range'
+                    'Efekt aralığı çizmek için sürükle',
+                    'Drag across rail to paint FX range'
                   )}
                 </span>
               </div>

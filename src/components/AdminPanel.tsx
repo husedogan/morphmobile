@@ -3191,11 +3191,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   };
                   const DiagIcon = diagIconMap[r.id] ?? Square;
                   return (
-                    <div key={r.id} className="flex min-w-0 flex-col justify-between gap-2 overflow-hidden rounded-xl p-2.5 text-xs" style={insetStyle}>
-                      <div className="flex min-w-0 items-center justify-between gap-1.5">
-                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <div key={r.id} className="flex min-w-0 flex-col justify-between gap-2 overflow-hidden rounded-xl p-2 text-xs sm:p-2.5" style={insetStyle}>
+                      <div className="flex min-w-0 items-center justify-between gap-1 sm:gap-1.5">
+                        <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-1.5">
                           <DiagIcon className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                          <span className="truncate text-[11.5px] font-bold leading-tight">{r.name}</span>
+                          <span className="whitespace-nowrap text-[10.5px] font-bold leading-tight tracking-tight sm:text-[11.5px]">{r.name}</span>
                         </div>
                         {r.ok ? (
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
@@ -3204,7 +3204,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         )}
                       </div>
                       <div className="flex min-w-0 flex-wrap items-center justify-between gap-1">
-                        <span className="min-w-0 truncate text-[10px] leading-tight" style={{color: activeTheme.muted}}>
+                        <span className="min-w-0 break-normal text-[10px] leading-tight" style={{color: activeTheme.muted}}>
                           {r.detail}
                         </span>
                         <span
@@ -3314,10 +3314,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               return caps.map((c) => (
                 <div
                   key={c.name}
-                  className="flex min-w-0 items-center justify-between gap-2 overflow-hidden rounded-xl px-3 py-2 text-xs"
+                  className="flex min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-xl px-2 py-2 text-[10.5px] sm:gap-2 sm:px-3 sm:text-xs"
                   style={insetStyle}
                 >
-                  <span title={c.name} className="min-w-0 flex-1 truncate font-semibold">
+                  <span title={c.name} className="min-w-0 flex-1 whitespace-nowrap font-semibold tracking-tight">
                     {c.name}
                   </span>
                   {c.ok ? (
@@ -3439,7 +3439,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <div className="text-[10px]" style={{color: activeTheme.muted}}>
                   {item.k}
                 </div>
-                <div className="mt-0.5 truncate text-xs font-bold">{item.v}</div>
+                <div className="mt-0.5 whitespace-nowrap text-[11px] font-bold tracking-tight sm:text-xs">{item.v}</div>
               </div>
             ))}
           </div>

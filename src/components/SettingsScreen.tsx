@@ -2410,8 +2410,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     handleJumpToSearchHit(matchedItems[0]);
                   }
                 }}
-                placeholder={lang === 'tr' ? 'Ayar ara…' : 'Search settings…'}
-                aria-label={lang === 'tr' ? 'Ayar ara…' : 'Search settings…'}
+                placeholder={lang === 'tr' ? 'Ayarlarda ara…' : 'Search settings…'}
+                aria-label={lang === 'tr' ? 'Ayarlarda ara…' : 'Search settings…'}
                 className="morph-search-clean min-h-[44px] min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
               />
               {settingsSearchQuery.length > 0 && (
@@ -2620,8 +2620,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     aria-label={t('ThemeModeSystem', lang)}
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-95 ${
                       prefs.theme === 'system'
-                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                        : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
+                        : 'border-transparent bg-transparent text-[var(--muted)] hover:border-[var(--line)] hover:bg-[var(--surface)]/60 hover:text-[var(--ink)]'
                     }`}
                   >
                     <Monitor className="h-4 w-4" />
@@ -2635,8 +2635,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     aria-label={dayNightActionLabel}
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-95 ${
                       dayNightSelected
-                        ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
-                        : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
+                        : 'border-transparent bg-transparent text-[var(--muted)] hover:border-[var(--line)] hover:bg-[var(--surface)]/60 hover:text-[var(--ink)]'
                     }`}
                   >
                     {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -2692,7 +2692,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   >
                     <div
                       className={`relative flex aspect-[4/3] w-full flex-col overflow-hidden rounded-xl border-2 transition-transform duration-150 group-active:scale-[0.97] ${
-                        selected ? 'border-[var(--accent)] shadow-md' : 'border-[var(--line)]'
+                        selected
+                          ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/35 shadow-md'
+                          : 'border-[var(--line)] hover:border-[var(--accent)]/50'
                       }`}
                       style={{
                         background: `linear-gradient(180deg, ${pal.paper} 0%, ${pal.sidebar} 100%)`,
@@ -2736,8 +2738,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       )}
                     </div>
                     <p
-                      className={`mt-1 break-normal text-center text-[10.5px] font-semibold leading-tight ${
-                        selected ? 'text-[var(--ink)]' : 'text-[var(--muted)]'
+                      className={`mt-1 break-normal text-center text-[10.5px] leading-tight ${
+                        selected ? 'font-extrabold text-[var(--accent-text)]' : 'font-semibold text-[var(--muted)]'
                       }`}
                     >
                       {presetLabel}
@@ -3079,8 +3081,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               }))
                             }
                             className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10.5px] font-bold transition-colors active:scale-[0.96] ${
-                              isAutoInner
-                                ? 'morph-orbit-border border-[var(--line)]/60 bg-[var(--inset)]/80 text-[var(--ink)]'
+                                isAutoInner
+                                ? 'morph-orbit-border border-transparent bg-[var(--inset)] text-[var(--ink)]'
                                 : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                             }`}
                           >
@@ -3123,9 +3125,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               }
                               className={`flex min-h-[44px] items-center justify-center rounded-xl border p-2 transition-colors active:scale-[0.95] ${
                                 isManualSelected
-                                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                                   : isAutoMatched
-                                    ? 'morph-orbit-border border-[var(--line)]/60 bg-[var(--inset)]/80 text-[var(--ink)]'
+                                    ? 'morph-orbit-border border-transparent bg-[var(--inset)] text-[var(--ink)]'
                                     : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                               }`}
                             >
@@ -3403,13 +3405,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             : `Optimized for device: ${opt.profileEn}`
                         );
                       }}
-                      className={`flex min-h-[48px] w-full items-center justify-between gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.99] ${
+                      className={`flex min-h-[48px] w-full items-center justify-between gap-2 rounded-2xl border px-2.5 py-2 text-left transition-colors active:scale-[0.99] sm:px-3 ${
                         isScaleDeviceOptimized
                           ? 'border-[var(--accent)]/45 bg-[var(--accent-soft)]/35'
                           : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/50'
                       }`}
                     >
-                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
                         <span
                           className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
                             isScaleDeviceOptimized
@@ -3419,8 +3421,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         >
                           <Smartphone className="h-3.5 w-3.5" />
                         </span>
-                        <div className="min-w-0 flex-1 overflow-hidden">
-                          <p className="truncate text-xs font-bold leading-snug text-[var(--ink)]">
+                        <div className="min-w-0 flex-1">
+                          <p className="whitespace-nowrap text-[11.5px] font-bold leading-snug tracking-tight text-[var(--ink)] sm:text-xs">
                             {lang === 'tr' ? 'Cihaza Göre Optimize Et' : 'Optimize for This Device'}
                           </p>
                           <p className="truncate text-[10.5px] leading-snug text-[var(--muted)]">
@@ -3430,7 +3432,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           </p>
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1 text-[11px] font-bold text-[var(--accent-text)]">
+                      <div className="flex shrink-0 items-center gap-1 text-[10.5px] font-bold text-[var(--accent-text)] sm:text-[11px]">
                         {isScaleDeviceOptimized ? (
                           <>
                             <Check className="h-3.5 w-3.5" />
@@ -3887,7 +3889,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             {testBanner && (
               <div
                 title={testBanner.text}
-                className={`mt-3 flex items-center gap-2 overflow-hidden rounded-xl border px-3 py-2 text-xs font-semibold ${
+                className={`mt-3 flex items-center gap-1.5 overflow-hidden rounded-xl border px-2.5 py-2 text-[11px] font-semibold tracking-tight sm:gap-2 sm:px-3 sm:text-xs ${
                   testBanner.tone === 'success'
                     ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-200'
                     : testBanner.tone === 'warning'

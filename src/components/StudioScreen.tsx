@@ -418,10 +418,10 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                         key={suite.id}
                         type="button"
                         onClick={() => onOpenProSuite(suite.id)}
-                        className="flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)]/75 px-2.5 py-2 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface)] active:scale-[0.98]"
+                        className="flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)]/75 px-1.5 py-2 text-[10.5px] font-bold tracking-tight text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface)] active:scale-[0.98] sm:gap-1.5 sm:px-2.5 sm:text-xs"
                       >
                         <Icon className={`h-3.5 w-3.5 shrink-0 ${suite.color}`} />
-                        <span className="truncate break-normal">{lang === 'tr' ? suite.tr : suite.en}</span>
+                        <span className="whitespace-nowrap break-normal">{lang === 'tr' ? suite.tr : suite.en}</span>
                       </button>
                     );
                   })}
@@ -456,9 +456,9 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                       key={entry.id}
                       type="button"
                       onClick={() => onQuickLaunchTool(entry.id)}
-                      className="flex min-h-[40px] min-w-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-center text-[11.5px] font-semibold text-[var(--ink)]/90 transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-[0.98]"
+                      className="flex min-h-[40px] min-w-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 py-1.5 text-center text-[11px] font-semibold tracking-tight text-[var(--ink)]/90 transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-[0.98] sm:px-2.5 sm:text-[11.5px]"
                     >
-                      <span className="truncate break-normal">
+                      <span className="whitespace-nowrap break-normal">
                         {lang === 'tr' ? entry.labelTr : entry.labelEn}
                       </span>
                     </button>

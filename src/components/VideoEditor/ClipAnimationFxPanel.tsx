@@ -1951,7 +1951,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                       type="text"
                       value={textAnimQuery}
                       onChange={(e) => setTextAnimQuery(e.target.value)}
-                      placeholder={tr('Metin animasyonu ara...', 'Search text animation...')}
+                      placeholder={tr('Metin animasyonu ara', 'Search text animation')}
                       className="min-h-[34px] w-full rounded-lg border border-[var(--line)] bg-[var(--inset)] pl-8 pr-8 text-[11px] font-semibold text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:border-[#A855F7] focus:outline-none"
                     />
                     {textAnimQuery && (
@@ -2037,7 +2037,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                               )}
                             </div>
                             <span
-                              className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
+                              className={`w-full text-balance break-normal px-0.5 text-[9.5px] font-bold leading-[1.2] sm:text-[10.5px] ${
                                 active ? 'text-white' : 'text-[var(--muted)]'
                               }`}
                             >
@@ -2082,7 +2082,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                               )}
                             </div>
                             <span
-                              className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
+                              className={`w-full text-balance break-normal px-0.5 text-[9.5px] font-bold leading-[1.2] sm:text-[10.5px] ${
                                 active ? 'text-white' : 'text-[var(--muted)]'
                               }`}
                             >
@@ -2127,7 +2127,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                               )}
                             </div>
                             <span
-                              className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
+                              className={`w-full text-balance break-normal px-0.5 text-[9.5px] font-bold leading-[1.2] sm:text-[10.5px] ${
                                 active ? 'text-white' : 'text-[var(--muted)]'
                               }`}
                             >
@@ -2348,7 +2348,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                       type="text"
                       value={clipAnimQuery}
                       onChange={(e) => setClipAnimQuery(e.target.value)}
-                      placeholder={tr('Animasyon ara (örn: kaydır, zoom, 3D)...', 'Search animations (e.g. slide, zoom, 3D)...')}
+                      placeholder={tr('Animasyon ara', 'Search animations')}
                       className="min-h-[34px] w-full rounded-lg border border-[var(--line)] bg-[var(--inset)] pl-8 pr-8 text-[11px] font-semibold text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:border-[#38BDF8] focus:outline-none"
                     />
                     {clipAnimQuery && (
@@ -2388,17 +2388,12 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                   ((animMode === 'in' && currentAnimIn !== 'none') ||
                     (animMode === 'out' && currentAnimOut !== 'none') ||
                     (animMode === 'combo' && currentAnimCombo !== 'none')) && (
-                    <div className="sticky top-0 z-20 space-y-1 rounded-xl border border-[#38BDF8]/40 bg-[#0D1119]/95 px-3 py-2 shadow-md backdrop-blur-md">
+                    <div className="sticky top-0 z-20 flex min-h-[34px] items-center gap-2.5 rounded-lg border border-[#38BDF8]/40 bg-[var(--surface)]/95 px-2.5 py-1.5 shadow-sm backdrop-blur-md">
                       {animMode === 'in' && currentAnimIn !== 'none' && (
                         <>
-                          <div className="flex items-center justify-between text-[11px] font-bold">
-                            <span className="text-[#BAE6FD]">
-                              {tr('Giriş Süresi', 'In Duration')}
-                            </span>
-                            <span className="font-mono-num text-[#38BDF8]">
-                              {currentInDur.toFixed(1)}s
-                            </span>
-                          </div>
+                          <span className="shrink-0 whitespace-nowrap text-[10.5px] font-bold text-[var(--ink)]">
+                            {tr('Giriş Süresi', 'In Duration')}
+                          </span>
                           <input
                             type="range"
                             aria-label={tr('Giriş Süresi', 'In Duration')}
@@ -2412,20 +2407,18 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                             style={{
                               '--nle-pct': `${Math.max(0, Math.min(100, ((currentInDur - 0.2) / Math.max(0.1, maxAnimDur - 0.2)) * 100))}%`,
                             } as React.CSSProperties}
-                            className="morph-nle-range w-full"
+                            className="morph-nle-range min-w-0 flex-1"
                           />
+                          <span className="font-mono-num min-w-[2.2rem] shrink-0 text-right text-[10.5px] font-bold text-[#38BDF8]">
+                            {currentInDur.toFixed(1)}s
+                          </span>
                         </>
                       )}
                       {animMode === 'out' && currentAnimOut !== 'none' && (
                         <>
-                          <div className="flex items-center justify-between text-[11px] font-bold">
-                            <span className="text-[#BAE6FD]">
-                              {tr('Çıkış Süresi', 'Out Duration')}
-                            </span>
-                            <span className="font-mono-num text-[#38BDF8]">
-                              {currentOutDur.toFixed(1)}s
-                            </span>
-                          </div>
+                          <span className="shrink-0 whitespace-nowrap text-[10.5px] font-bold text-[var(--ink)]">
+                            {tr('Çıkış Süresi', 'Out Duration')}
+                          </span>
                           <input
                             type="range"
                             aria-label={tr('Çıkış Süresi', 'Out Duration')}
@@ -2439,20 +2432,18 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                             style={{
                               '--nle-pct': `${Math.max(0, Math.min(100, ((currentOutDur - 0.2) / Math.max(0.1, maxAnimDur - 0.2)) * 100))}%`,
                             } as React.CSSProperties}
-                            className="morph-nle-range w-full"
+                            className="morph-nle-range min-w-0 flex-1"
                           />
+                          <span className="font-mono-num min-w-[2.2rem] shrink-0 text-right text-[10.5px] font-bold text-[#38BDF8]">
+                            {currentOutDur.toFixed(1)}s
+                          </span>
                         </>
                       )}
                       {animMode === 'combo' && currentAnimCombo !== 'none' && (
                         <>
-                          <div className="flex items-center justify-between text-[11px] font-bold">
-                            <span className="text-[#BAE6FD]">
-                              {tr('Karma Yoğunluğu', 'Combo Intensity')}
-                            </span>
-                            <span className="font-mono-num text-[#38BDF8]">
-                              {currentComboIntensity}%
-                            </span>
-                          </div>
+                          <span className="shrink-0 whitespace-nowrap text-[10.5px] font-bold text-[var(--ink)]">
+                            {tr('Yoğunluk', 'Intensity')}
+                          </span>
                           <input
                             type="range"
                             aria-label={tr('Karma Yoğunluğu', 'Combo Intensity')}
@@ -2466,8 +2457,11 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                             style={{
                               '--nle-pct': `${Math.max(0, Math.min(100, ((currentComboIntensity - 20) / 80) * 100))}%`,
                             } as React.CSSProperties}
-                            className="morph-nle-range w-full"
+                            className="morph-nle-range min-w-0 flex-1"
                           />
+                          <span className="font-mono-num min-w-[2.2rem] shrink-0 text-right text-[10.5px] font-bold text-[#38BDF8]">
+                            {currentComboIntensity}%
+                          </span>
                         </>
                       )}
                     </div>
@@ -2620,7 +2614,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                                 )}
                               </div>
                               <span
-                                className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
+                                className={`w-full text-balance break-normal px-0.5 text-[9.5px] font-bold leading-[1.2] sm:text-[10.5px] ${
                                   active ? 'text-white' : 'text-[var(--muted)]'
                                 }`}
                               >
@@ -2704,7 +2698,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                                 )}
                               </div>
                               <span
-                                className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
+                                className={`w-full text-balance break-normal px-0.5 text-[9.5px] font-bold leading-[1.2] sm:text-[10.5px] ${
                                   active ? 'text-white' : 'text-[var(--muted)]'
                                 }`}
                               >
@@ -2788,7 +2782,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                                 )}
                               </div>
                               <span
-                                className={`w-full truncate px-0.5 text-[10.5px] font-bold leading-tight ${
+                                className={`w-full text-balance break-normal px-0.5 text-[9.5px] font-bold leading-[1.2] sm:text-[10.5px] ${
                                   active ? 'text-white' : 'text-[var(--muted)]'
                                 }`}
                               >
@@ -2816,17 +2810,12 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                   </div>
                 )}
 
-                {/* Duration / Intensity Control */}
-                {animMode === 'in' && currentAnimIn !== 'none' && (
-                  <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/25 px-3 py-2.5">
-                    <div className="flex items-center justify-between text-[11px] font-bold">
-                      <span className="text-[var(--muted)]">
-                        {tr('Giriş Süresi', 'In Duration')}
-                      </span>
-                      <span className="font-mono-num text-[#38BDF8]">
-                        {currentInDur.toFixed(1)}s
-                      </span>
-                    </div>
+                {/* Duration / Intensity Control (shown inline when sticky top slider is off) */}
+                {!expFxStickySlider && animMode === 'in' && currentAnimIn !== 'none' && (
+                  <div className="flex min-h-[34px] items-center gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
+                    <span className="shrink-0 whitespace-nowrap text-[10.5px] font-bold text-[var(--muted)]">
+                      {tr('Giriş Süresi', 'In Duration')}
+                    </span>
                     <input
                       type="range"
                       aria-label={tr('Giriş Süresi', 'In Duration')}
@@ -2840,21 +2829,19 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                       style={{
                         '--nle-pct': `${Math.max(0, Math.min(100, ((currentInDur - 0.2) / Math.max(0.1, maxAnimDur - 0.2)) * 100))}%`,
                       } as React.CSSProperties}
-                      className="morph-nle-range w-full"
+                      className="morph-nle-range min-w-0 flex-1"
                     />
+                    <span className="font-mono-num min-w-[2.2rem] shrink-0 text-right text-[10.5px] font-bold text-[#38BDF8]">
+                      {currentInDur.toFixed(1)}s
+                    </span>
                   </div>
                 )}
 
-                {animMode === 'out' && currentAnimOut !== 'none' && (
-                  <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/25 px-3 py-2.5">
-                    <div className="flex items-center justify-between text-[11px] font-bold">
-                      <span className="text-[var(--muted)]">
-                        {tr('Çıkış Süresi', 'Out Duration')}
-                      </span>
-                      <span className="font-mono-num text-[#38BDF8]">
-                        {currentOutDur.toFixed(1)}s
-                      </span>
-                    </div>
+                {!expFxStickySlider && animMode === 'out' && currentAnimOut !== 'none' && (
+                  <div className="flex min-h-[34px] items-center gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
+                    <span className="shrink-0 whitespace-nowrap text-[10.5px] font-bold text-[var(--muted)]">
+                      {tr('Çıkış Süresi', 'Out Duration')}
+                    </span>
                     <input
                       type="range"
                       aria-label={tr('Çıkış Süresi', 'Out Duration')}
@@ -2868,21 +2855,19 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                       style={{
                         '--nle-pct': `${Math.max(0, Math.min(100, ((currentOutDur - 0.2) / Math.max(0.1, maxAnimDur - 0.2)) * 100))}%`,
                       } as React.CSSProperties}
-                      className="morph-nle-range w-full"
+                      className="morph-nle-range min-w-0 flex-1"
                     />
+                    <span className="font-mono-num min-w-[2.2rem] shrink-0 text-right text-[10.5px] font-bold text-[#38BDF8]">
+                      {currentOutDur.toFixed(1)}s
+                    </span>
                   </div>
                 )}
 
-                {animMode === 'combo' && currentAnimCombo !== 'none' && (
-                  <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/25 px-3 py-2.5">
-                    <div className="flex items-center justify-between text-[11px] font-bold">
-                      <span className="text-[var(--muted)]">
-                        {tr('Karma Yoğunluğu', 'Combo Intensity')}
-                      </span>
-                      <span className="font-mono-num text-[#38BDF8]">
-                        {currentComboIntensity}%
-                      </span>
-                    </div>
+                {!expFxStickySlider && animMode === 'combo' && currentAnimCombo !== 'none' && (
+                  <div className="flex min-h-[34px] items-center gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
+                    <span className="shrink-0 whitespace-nowrap text-[10.5px] font-bold text-[var(--muted)]">
+                      {tr('Yoğunluk', 'Intensity')}
+                    </span>
                     <input
                       type="range"
                       aria-label={tr('Karma Yoğunluğu', 'Combo Intensity')}
@@ -2896,8 +2881,11 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                       style={{
                         '--nle-pct': `${Math.max(0, Math.min(100, ((currentComboIntensity - 20) / 80) * 100))}%`,
                       } as React.CSSProperties}
-                      className="morph-nle-range w-full"
+                      className="morph-nle-range min-w-0 flex-1"
                     />
+                    <span className="font-mono-num min-w-[2.2rem] shrink-0 text-right text-[10.5px] font-bold text-[#38BDF8]">
+                      {currentComboIntensity}%
+                    </span>
                   </div>
                 )}
               </>
@@ -3147,7 +3135,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
             type="text"
             value={fxQuery}
             onChange={(e) => setFxQuery(e.target.value)}
-            placeholder={tr('89 efekt içinde ara (yağmur, glitch, neon, retro)...', 'Search 89 effects (rain, glitch, neon, retro)...')}
+            placeholder={tr('Efekt ara', 'Search effects')}
             className="min-h-[34px] w-full rounded-lg border border-[var(--line)] bg-[var(--inset)] pl-8 pr-8 text-[11px] font-semibold text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:border-[#A855F7] focus:outline-none"
           />
           {fxQuery && (
@@ -3215,17 +3203,10 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
 
       {/* Diğer 1: Sticky Top FX Intensity Control Bar */}
       {expFxStickySlider && (activeVisualFx !== 'none' || Boolean(activeTimelineFxClip)) && (
-        <div className="sticky top-0 z-20 space-y-1 rounded-xl border border-[#A855F7]/45 bg-[#120D1B]/95 px-3 py-2 shadow-md backdrop-blur-md">
-          <div className="flex items-center justify-between text-[11px] font-bold">
-            <span className="truncate text-[#E9D5FF]">
-              {activeTimelineFxClip
-                ? `${activeTimelineFxClip.label} · ${tr('Yoğunluk', 'Intensity')}`
-                : tr('Efekt Yoğunluğu', 'FX Intensity')}
-            </span>
-            <span className="font-mono-num text-[#C084FC]">
-              {Math.round(activeTimelineFxClip ? activeTimelineFxClip.intensity : visualFxIntensity)}%
-            </span>
-          </div>
+        <div className="sticky top-0 z-20 flex min-h-[34px] items-center gap-2.5 rounded-lg border border-[#A855F7]/45 bg-[var(--surface)]/95 px-2.5 py-1.5 shadow-sm backdrop-blur-md">
+          <span className="shrink-0 whitespace-nowrap text-[10.5px] font-bold text-[var(--ink)]">
+            {activeTimelineFxClip ? activeTimelineFxClip.label : tr('Yoğunluk', 'Intensity')}
+          </span>
           <input
             type="range"
             aria-label={tr('Efekt Yoğunluğu', 'FX Intensity')}
@@ -3252,8 +3233,11 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                 )
               )}%`,
             } as React.CSSProperties}
-            className="morph-nle-range w-full"
+            className="morph-nle-range min-w-0 flex-1"
           />
+          <span className="font-mono-num min-w-[2.2rem] shrink-0 text-right text-[10.5px] font-bold text-[#C084FC]">
+            {Math.round(activeTimelineFxClip ? activeTimelineFxClip.intensity : visualFxIntensity)}%
+          </span>
         </div>
       )}
 
@@ -3392,7 +3376,7 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                     )}
                   </div>
                   <span
-                    className={`truncate px-1 py-1 text-center text-[10px] font-bold ${
+                    className={`w-full text-balance break-normal px-1 py-1 text-center text-[9.5px] font-bold leading-[1.2] sm:text-[10px] ${
                       active ? 'text-[#D8B4FE]' : 'text-[var(--muted)]'
                     }`}
                   >
@@ -3442,17 +3426,10 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
       )}
 
       {!expFxStickySlider && (activeVisualFx !== 'none' || Boolean(activeTimelineFxClip)) && (
-        <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/25 px-3 py-2.5">
-          <div className="flex items-center justify-between text-[11px] font-bold">
-            <span className="truncate text-[var(--muted)]">
-              {activeTimelineFxClip
-                ? `${activeTimelineFxClip.label} · ${tr('Yoğunluk', 'Intensity')}`
-                : tr('Efekt Yoğunluğu', 'FX Intensity')}
-            </span>
-            <span className="font-mono-num text-[#C084FC]">
-              {Math.round(activeTimelineFxClip ? activeTimelineFxClip.intensity : visualFxIntensity)}%
-            </span>
-          </div>
+        <div className="flex min-h-[34px] items-center gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
+          <span className="shrink-0 whitespace-nowrap text-[10.5px] font-bold text-[var(--muted)]">
+            {activeTimelineFxClip ? activeTimelineFxClip.label : tr('Yoğunluk', 'Intensity')}
+          </span>
           <input
             type="range"
             aria-label={tr('Efekt Yoğunluğu', 'FX Intensity')}
@@ -3479,8 +3456,11 @@ const ClipAnimationFxPanelInner: React.FC<ClipAnimationFxPanelProps> = ({
                 )
               )}%`,
             } as React.CSSProperties}
-            className="morph-nle-range w-full"
+            className="morph-nle-range min-w-0 flex-1"
           />
+          <span className="font-mono-num min-w-[2.2rem] shrink-0 text-right text-[10.5px] font-bold text-[#C084FC]">
+            {Math.round(activeTimelineFxClip ? activeTimelineFxClip.intensity : visualFxIntensity)}%
+          </span>
         </div>
       )}
     </div>

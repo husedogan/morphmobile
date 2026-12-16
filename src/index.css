@@ -2,17 +2,17 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --paper: #101722;
-  --sidebar: #0B111B;
-  --surface: #182333;
-  --inset: #131D2B;
+  --paper: #0D1320;
+  --sidebar: #080C15;
+  --surface: #162033;
+  --inset: #101828;
   --ink: #F4F7FC;
-  --muted: #AAB8CC;
-  --line: #283648;
-  --accent: #E94F78;
-  --accent-end: #42C9D9;
-  --accent-soft: rgba(233, 79, 120, 0.16);
-  --accent-end-soft: rgba(66, 201, 217, 0.16);
+  --muted: #A6B7CE;
+  --line: #2A3A52;
+  --accent: #F04E7A;
+  --accent-end: #38D4E6;
+  --accent-soft: rgba(240, 78, 122, 0.22);
+  --accent-end-soft: rgba(56, 212, 230, 0.2);
   --accent-btn-start: #CF446A;
   --accent-btn-end: #298090;
   --accent-ink: #FFFFFF;
@@ -34,28 +34,28 @@
 }
 
 html:not(.dark) {
-  --paper: #EDEFF3;
-  --sidebar: #E2E7EE;
-  --surface: #F8FAFC;
-  --inset: #E7ECF2;
-  --ink: #182230;
-  --muted: #526072;
-  --line: #CBD3DD;
-  --accent: #C83C60;
-  --accent-end: #2B7A8E;
-  --accent-soft: rgba(200, 60, 96, 0.12);
-  --accent-end-soft: rgba(43, 122, 142, 0.12);
-  --accent-btn-start: #C83C60;
-  --accent-btn-end: #2B7A8E;
+  --paper: #EAEFF6;
+  --sidebar: #DFE6F0;
+  --surface: #FFFFFF;
+  --inset: #E4EAF3;
+  --ink: #131D2B;
+  --muted: #4B5B70;
+  --line: #BFCAD8;
+  --accent: #C93059;
+  --accent-end: #0E7C90;
+  --accent-soft: rgba(201, 48, 89, 0.18);
+  --accent-end-soft: rgba(14, 124, 144, 0.16);
+  --accent-btn-start: #C93059;
+  --accent-btn-end: #0E7C90;
   --accent-ink: #FFFFFF;
   --accent-single-ink: #FFFFFF;
-  --accent-text: #B83053;
+  --accent-text: #B4234B;
   --danger: #DC2626;
   --danger-btn: #DC2626;
   --danger-ink: #FFFFFF;
   --slider-thumb-border: #FFFFFF;
-  --warn-bg: rgba(217, 119, 6, 0.12);
-  --warn-border: rgba(217, 119, 6, 0.35);
+  --warn-bg: rgba(217, 119, 6, 0.14);
+  --warn-border: rgba(217, 119, 6, 0.42);
   --warn-text: #92400E;
   color-scheme: light;
 }
@@ -1010,15 +1010,15 @@ html.reduce-motion *::after {
 }
 
 .morph-setting-row[data-active='true'] {
-  background-color: color-mix(in srgb, var(--accent) 6%, transparent);
+  background-color: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 .morph-setting-row[data-active='true']:hover {
-  background-color: color-mix(in srgb, var(--accent) 9%, transparent);
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .morph-setting-row[data-active='true']:active {
-  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+  background-color: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 /* Cinema Radial Wheel mechanical aperture bloom */
@@ -1948,20 +1948,23 @@ code,
 .morph-orbit-border {
   position: relative;
   isolation: isolate;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
 .morph-orbit-border::before {
   content: '';
   position: absolute;
-  inset: -1px;
+  inset: -1.5px;
   border-radius: inherit;
-  padding: 1.5px;
+  padding: 2px;
   background: conic-gradient(
     from var(--morph-orbit-angle),
     var(--accent) 0deg,
-    var(--accent-end) 115deg,
-    color-mix(in srgb, var(--accent-end) 18%, transparent) 205deg,
-    color-mix(in srgb, var(--accent) 22%, transparent) 275deg,
+    color-mix(in srgb, var(--accent) 72%, var(--accent-end)) 55deg,
+    var(--accent-end) 125deg,
+    color-mix(in srgb, var(--accent-end) 70%, var(--ink)) 175deg,
+    color-mix(in srgb, var(--accent-end) 24%, transparent) 230deg,
+    color-mix(in srgb, var(--accent) 28%, transparent) 295deg,
     var(--accent) 360deg
   );
   -webkit-mask:
@@ -1986,8 +1989,8 @@ code,
 .morph-orbit-fill {
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--accent) 26%, var(--inset)),
-    color-mix(in srgb, var(--accent-end) 26%, var(--inset))
+    color-mix(in srgb, var(--accent) 28%, var(--inset)),
+    color-mix(in srgb, var(--accent-end) 28%, var(--inset))
   );
 }
 

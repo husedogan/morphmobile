@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Clock,
   Columns2,
-  Cookie,
   Copy,
   Download,
   Eye,
@@ -20,6 +19,7 @@ import {
   FolderPlus,
   HardDrive,
   Image as ImageIcon,
+  KeyRound,
   Layers,
   ListVideo,
   Minus,
@@ -55,6 +55,7 @@ import {
   normalizeExpTimelineWaveformStyle,
   resolveEffectiveVideoEditorSizing,
 } from '../data/models';
+import {MorphTabBar} from './MorphTabBar';
 import {TimelineAudioLayoutIcon} from './VideoEditor/TimelineAudioLayoutIcon';
 import {TimelineWaveformPreviewIcon} from './VideoEditor/TimelineWaveformSvg';
 import {
@@ -729,7 +730,7 @@ export const SettingsDownloadsExtra: React.FC<{
               htmlFor="morph-pro-cookie-profile"
               className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]"
             >
-              <Cookie className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" />
               {isTr ? 'Kayıtlı Çerez (Cookie) Profili' : 'Saved Cookie Profile'}
             </label>
             <div className="flex gap-2">
@@ -738,7 +739,7 @@ export const SettingsDownloadsExtra: React.FC<{
                 type="password"
                 value={cookieDraft}
                 onChange={(e) => setCookieDraft(e.target.value)}
-                placeholder="sessionid=...; csrftoken=..."
+                placeholder="sessionid=...; token=..."
                 aria-label={isTr ? 'Kayıtlı Çerez (Cookie) Profili' : 'Saved Cookie Profile'}
                 className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
@@ -765,10 +766,10 @@ export const SettingsDownloadsExtra: React.FC<{
                   }
                   setConfirmClearTarget('history');
                 }}
-                className="flex min-h-[40px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11.5px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] active:scale-[0.98]"
+                className="flex min-h-[40px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-1.5 text-[10.5px] font-semibold tracking-tight text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] active:scale-[0.98] sm:gap-1.5 sm:px-2.5 sm:text-[11.5px]"
               >
-                <Trash2 className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-                <span className="font-mono-num truncate whitespace-nowrap">
+                <Trash2 className="h-3 w-3 shrink-0 text-[var(--muted)] sm:h-3.5 sm:w-3.5" />
+                <span className="font-mono-num whitespace-nowrap">
                   {isTr ? `Geçmişi Sil (${historyCount})` : `Clear History (${historyCount})`}
                 </span>
               </button>
@@ -781,10 +782,10 @@ export const SettingsDownloadsExtra: React.FC<{
                   }
                   setConfirmClearTarget('queue');
                 }}
-                className="flex min-h-[40px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11.5px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] active:scale-[0.98]"
+                className="flex min-h-[40px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-1.5 text-[10.5px] font-semibold tracking-tight text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] active:scale-[0.98] sm:gap-1.5 sm:px-2.5 sm:text-[11.5px]"
               >
-                <ListVideo className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-                <span className="font-mono-num truncate whitespace-nowrap">
+                <ListVideo className="h-3 w-3 shrink-0 text-[var(--muted)] sm:h-3.5 sm:w-3.5" />
+                <span className="font-mono-num whitespace-nowrap">
                   {isTr ? `Kuyruğu Sil (${queueCount})` : `Clear Queue (${queueCount})`}
                 </span>
               </button>
@@ -825,52 +826,43 @@ export const SettingsDownloadsExtra: React.FC<{
 
               return (
                 <div className="space-y-2 border-t border-[var(--line)]/60 pt-2">
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        {
-                          id: 'history' as const,
-                          Icon: Clock,
-                          label: isTr ? `Geçmiş (${historyCount})` : `History (${historyCount})`,
-                        },
-                        {
-                          id: 'queue' as const,
-                          Icon: ListVideo,
-                          label: isTr ? `Kuyruk (${queueCount})` : `Queue (${queueCount})`,
-                        },
-                        {
-                          id: 'cookie' as const,
-                          Icon: Cookie,
-                          label: isTr ? `Çerez (${parsedCookies.length})` : `Cookie (${parsedCookies.length})`,
-                        },
-                      ] as const
-                    ).map((tab) => {
-                      const open = inspectTab === tab.id;
-                      const TabIcon = tab.Icon;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          aria-pressed={open}
-                          onClick={() => {
-                            if (!open) {
-                              setHistoryItems(loadDownloadHistory());
-                              setQueueItems(loadDownloadQueue());
-                            }
-                            setInspectTab(open ? null : tab.id);
-                          }}
-                          className={`flex min-h-[38px] min-w-0 items-center justify-center gap-1 rounded-xl border px-2 text-[11px] font-semibold transition-colors active:scale-[0.98] ${
-                            open
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
-                              : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          <TabIcon className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                          <span className="font-mono-num truncate whitespace-nowrap">{tab.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <MorphTabBar
+                    ariaLabel={isTr ? 'İndirme verileri' : 'Download data'}
+                    dense
+                    expandAllOnWide={false}
+                    transitionMode={prefs.expTabTransition ?? 'instant'}
+                    activeId={inspectTab ?? ''}
+                    onChange={(id) => {
+                      const nextTab = id as 'history' | 'queue' | 'cookie';
+                      const isSame = inspectTab === nextTab;
+                      if (!isSame) {
+                        setHistoryItems(loadDownloadHistory());
+                        setQueueItems(loadDownloadQueue());
+                      }
+                      setInspectTab(isSame ? null : nextTab);
+                    }}
+                    items={[
+                      {
+                        id: 'history',
+                        Icon: Clock,
+                        label: isTr ? 'Geçmiş' : 'History',
+                        badge: historyCount,
+                      },
+                      {
+                        id: 'queue',
+                        Icon: ListVideo,
+                        label: isTr ? 'Kuyruk' : 'Queue',
+                        badge: queueCount,
+                      },
+                      {
+                        id: 'cookie',
+                        Icon: KeyRound,
+                        label: isTr ? 'Oturum Çerezi' : 'Session Cookie',
+                        badge: parsedCookies.length,
+                      },
+                    ]}
+                    className="w-full"
+                  />
 
                   {inspectTab === 'history' && (
                     <div className="max-h-52 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--surface)]/85 p-2">
@@ -1316,8 +1308,8 @@ export const SettingsStudioLayoutCard: React.FC<{
 
           <div className="space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono-num min-w-0 truncate whitespace-nowrap text-[11.5px] font-bold text-[var(--ink)]">
-                {isTr ? `Kayıtlı Proje Klasörleri (${folders.length})` : `Saved Project Folders (${folders.length})`}
+              <span className="font-mono-num min-w-0 whitespace-nowrap text-[11.5px] font-bold text-[var(--ink)]">
+                {isTr ? `Proje Klasörleri (${folders.length})` : `Project Folders (${folders.length})`}
               </span>
               <button
                 type="button"
@@ -1325,7 +1317,7 @@ export const SettingsStudioLayoutCard: React.FC<{
                   saveLibraryFolders(DEFAULT_LIB_FOLDERS);
                   setFolders(DEFAULT_LIB_FOLDERS);
                 }}
-                className="min-h-[34px] shrink-0 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] active:scale-[0.97]"
+                className="min-h-[34px] shrink-0 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] active:scale-[0.97] sm:px-2.5"
               >
                 {isTr ? 'Varsayılanlar' : 'Defaults'}
               </button>

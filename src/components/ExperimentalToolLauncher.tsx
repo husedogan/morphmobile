@@ -1790,7 +1790,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleSearchKeyDown}
-              placeholder={tr('Araç veya efekt ara… (örn. ses, hız, renk)', 'Search tools or effects…')}
+              placeholder={tr('Araç veya efekt ara…', 'Search tools or effects…')}
               className="w-full bg-transparent text-xs font-medium outline-none placeholder:opacity-55"
             />
             {query && (

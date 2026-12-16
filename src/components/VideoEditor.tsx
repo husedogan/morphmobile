@@ -29,6 +29,7 @@ import {
   RotateCw,
   Save,
   Scissors,
+  Search,
   Sliders,
   SlidersHorizontal,
   Smartphone,
@@ -1075,12 +1076,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const isCoarsePointer =
     typeof window !== 'undefined' &&
     Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  const shortestViewportSide = Math.min(viewportWidth, viewportHeight);
+  // Tablets (Android sw600dp+ / iPad Mini 744px+ / 8-13" tablets) must NEVER be forced into portrait mode
+  const isTabletViewport = shortestViewportSide >= 600;
   const isMobileEditorContext =
-    isNativeApp() || isCoarsePointer || viewportWidth < 1024 || viewportHeight < 620;
+    !isTabletViewport &&
+    (isNativeApp() || isCoarsePointer || viewportWidth < 900 || viewportHeight < 600);
   const isMobileLandscapeBlocked =
+    !isTabletViewport &&
     !isPortraitMode &&
     (isNativeApp() ||
-      (viewportWidth < 1024 && viewportHeight < 620) ||
+      viewportHeight < 600 ||
       (isCoarsePointer && viewportWidth < 1024));
   const isCompactLandscape = !isPortraitMode && viewportHeight < 560;
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
@@ -1633,14 +1639,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     };
   }, []);
 
-  // Automatically lock screen orientation to Portrait while Video Editor is open on mobile/native,
+  // Automatically lock screen orientation to Portrait ONLY on compact phones (never tablets sw600dp+),
   // and restore the user's global orientation preference cleanly on exit.
   useEffect(() => {
+    const initW = window.visualViewport?.width ?? window.innerWidth;
+    const initH = window.visualViewport?.height ?? window.innerHeight;
+    const isTabletDevice = Math.min(initW, initH) >= 600;
     const shouldLockPortrait =
-      isNativeApp() ||
-      window.innerWidth < 1024 ||
-      window.innerHeight < 620 ||
-      Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+      !isTabletDevice &&
+      (isNativeApp() ||
+        initW < 900 ||
+        initH < 600 ||
+        Boolean(window.matchMedia?.('(pointer: coarse)').matches));
     if (!shouldLockPortrait) return;
     applyScreenOrientationPref('portrait').catch(() => {});
     return () => {
@@ -2213,7 +2223,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           // Ignore seek errors
         }
         if (pending.autoplay) {
-          lockSeamHop(90);
+          lockSeamHop(280);
+          const onSeekDone = () => {
+            seamHopLockRef.current = false;
+          };
+          v.addEventListener('seeked', onSeekDone, {once: true});
           void v.play().catch(() => {});
         } else {
           seamHopLockRef.current = false;
@@ -2286,14 +2300,24 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const handleTimeUpdate = (forceAtEnd = false) => {
     const v = videoRef.current;
     if (!v || !isPlaying || isInGap) return;
-    // A seam hop already scheduled setPlayhead/currentTime or the element is mid-seek; wait until it lands.
-    if (!forceAtEnd && (seamHopLockRef.current || v.seeking)) return;
-    // GUARD: On a seam the playhead jumps to the next clip's timelineStart while the <video>
-    // still holds the previous clip's sourceEnd. activeTimelineClip is derived from playhead, so
-    // it flips to the NEXT clip at that instant — srcTime is then BELOW nextClip.sourceStart and
-    // srcTime >= currentClip.sourceEnd can never become true again, freezing every V1 split at
-    // the seam (playhead pinned, stale seek storm). The element's own source range is the ground
-    // truth: pick any main clip whose [sourceStart, sourceEnd] contains currentTime.
+    // A seam hop or cross-source swap is still in flight or the element is mid-seek; wait until it lands.
+    if (!forceAtEnd && (seamHopLockRef.current || v.seeking || pendingSourceSeekRef.current !== null)) {
+      return;
+    }
+    const loadedSrc = v.currentSrc || v.src || '';
+    const clipMatchesLoadedSrc = (c: TimelineVideoClip) => {
+      const expected = resolveClipVideoSrc(c);
+      if (!expected || !loadedSrc) return true;
+      return loadedSrc === expected || loadedSrc.endsWith(expected);
+    };
+    // GUARD: On a cross-source seam, activeTimelineClip switches to the NEXT clip immediately via
+    // setPlayhead, while the <video> element still holds the OUTGOING clip's src & currentTime (e.g. 1:40).
+    // Never map the outgoing video's currentTime onto the incoming clip's timelineStart!
+    if (activeTimelineClip && !clipMatchesLoadedSrc(activeTimelineClip)) {
+      return;
+    }
+    // GUARD: On a same-source seam the playhead jumps to the next clip's timelineStart while the <video>
+    // still holds the previous clip's sourceEnd. The element's own source range is the ground truth.
     const srcNow = v.currentTime;
     const isInsideSource = (c: TimelineVideoClip) =>
       srcNow >= c.sourceStart - 0.05 && srcNow <= c.sourceEnd + 0.05;
@@ -2313,11 +2337,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       // Keep currentClip = activeTimelineClip so the end-of-clip / seam-hop / pause branch below runs!
     } else if (!currentClip || !isInsideSource(currentClip)) {
       const srcMatches = project.videoClips
-        .filter((c) => !isClipPipOverlay(c) && !c.isFreezeFrame && isInsideSource(c))
+        .filter(
+          (c) =>
+            !isClipPipOverlay(c) &&
+            !c.isFreezeFrame &&
+            clipMatchesLoadedSrc(c) &&
+            isInsideSource(c)
+        )
         .sort((a, b) => a.timelineStart - b.timelineStart);
       const mapped = timelineToSourceTime(project.videoClips, playhead, 0);
       currentClip =
-        srcMatches.find((c) => c.id === mapped.clip?.id) ?? srcMatches[0] ?? mapped.clip ?? null;
+        srcMatches.find((c) => c.id === mapped.clip?.id) ??
+        srcMatches[0] ??
+        (mapped.clip && clipMatchesLoadedSrc(mapped.clip) ? mapped.clip : null);
       if (!currentClip || srcNow < currentClip.sourceStart - 0.05) {
         // Only guard against stale pre-start seeks; past-end must fall through to stop/hop!
         return;
@@ -2365,7 +2397,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             );
 
       captureOutgoingFrameForClip(v, targetClip.id, curMid !== nextMid);
-      lockSeamHop(curMid !== nextMid ? 900 : 120);
+      lockSeamHop(curMid !== nextMid ? 2400 : 140);
+      if (curMid !== nextMid) {
+        // Stop outgoing <video> immediately so it never fires stale timeupdate ticks while incoming src loads
+        pauseVideoForSpecialClock(v);
+      }
       setSelectedClipId(targetClip.id);
       setPlayhead(targetTimelinePos);
       v.playbackRate = nextRate;
@@ -2565,9 +2601,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     let rafId = 0;
     const pollEnd = () => {
       const v = videoRef.current;
-      if (v && !v.paused && !v.seeking && !seamHopLockRef.current) {
+      if (
+        v &&
+        !v.paused &&
+        !v.seeking &&
+        !seamHopLockRef.current &&
+        pendingSourceSeekRef.current === null
+      ) {
         const clip = activeTimelineClip;
-        if (clip && (v.ended || v.currentTime >= clip.sourceEnd - 0.025)) {
+        const expectedUrl = clip ? resolveClipVideoSrc(clip) : null;
+        const loadedUrl = v.currentSrc || v.src || '';
+        const srcSynced = !expectedUrl || !loadedUrl || loadedUrl === expectedUrl || loadedUrl.endsWith(expectedUrl);
+        if (clip && srcSynced && (v.ended || v.currentTime >= clip.sourceEnd - 0.025)) {
           handleTimeUpdateRef.current(v.ended);
         }
       }
@@ -2655,8 +2700,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const v = videoRef.current;
       let liveTimelineTime = playheadRef.current;
       const clip = activeTimelineClip;
+      const expectedAnimUrl = clip ? resolveClipVideoSrc(clip) : null;
+      const loadedAnimUrl = v ? v.currentSrc || v.src || '' : '';
+      const animSrcSynced =
+        !expectedAnimUrl ||
+        !loadedAnimUrl ||
+        loadedAnimUrl === expectedAnimUrl ||
+        loadedAnimUrl.endsWith(expectedAnimUrl);
       if (
         !isSpecialClockActiveRef.current &&
+        pendingSourceSeekRef.current === null &&
+        animSrcSynced &&
         v &&
         clip &&
         !clip.isFreezeFrame &&
@@ -2944,11 +2998,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       if (!v) return;
       const mapped = timelineToSourceTime(project.videoClips, clamped, 0);
       if (mapped.clip) {
-        const targetMid = getClipMediaId(mapped.clip);
-        const curMid = activeTimelineClip ? getClipMediaId(activeTimelineClip) : PRIMARY_MEDIA_ID;
-        if (targetMid !== curMid) {
+        const expectedSrc = resolveClipVideoSrc(mapped.clip) || '';
+        const loadedSrc = v.currentSrc || v.src || '';
+        const srcMatchesLoaded =
+          !expectedSrc || !loadedSrc || loadedSrc === expectedSrc || loadedSrc.endsWith(expectedSrc);
+        if (!srcMatchesLoaded) {
           pendingSourceSeekRef.current = {time: mapped.sourceTime, autoplay: isPlaying};
         } else {
+          pendingSourceSeekRef.current = null;
           try {
             v.currentTime = Math.max(0, Math.min(v.duration || duration || 3600, mapped.sourceTime));
           } catch {
@@ -2963,8 +3020,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         );
       }
     },
-    [totalTimelineDur, project.fps, project.videoClips, duration, activeTimelineClip, isPlaying]
+    [totalTimelineDur, project.fps, project.videoClips, duration, resolveClipVideoSrc, isPlaying]
   );
+
+  const seekTimelineToRef = useRef(seekTimelineTo);
+  seekTimelineToRef.current = seekTimelineTo;
 
   // Sync audio & playback rate whenever project or selected clip settings change
   useEffect(() => {
@@ -3142,10 +3202,24 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   const syncPlayheadFromLiveVideo = useCallback((): number => {
     const v = videoRef.current;
-    if (!v || isSpecialClockActiveRef.current || isInGap) return playhead;
+    if (
+      !v ||
+      isSpecialClockActiveRef.current ||
+      isInGap ||
+      seamHopLockRef.current ||
+      pendingSourceSeekRef.current !== null ||
+      v.seeking
+    ) {
+      return playhead;
+    }
     const clip =
       activeTimelineClip ?? findMainVideoClipAtTime(projectRef.current.videoClips, playhead);
     if (!clip || clip.isFreezeFrame || clip.reversed) return playhead;
+    const expectedUrl = resolveClipVideoSrc(clip);
+    const loadedUrl = v.currentSrc || v.src || '';
+    if (expectedUrl && loadedUrl && loadedUrl !== expectedUrl && !loadedUrl.endsWith(expectedUrl)) {
+      return playhead;
+    }
     const srcTime = v.currentTime;
     if (!Number.isFinite(srcTime)) return playhead;
     if (srcTime < clip.sourceStart - 0.1 || srcTime > clip.sourceEnd + 0.1) return playhead;
@@ -3159,7 +3233,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     );
     setPlayhead(liveTimelineTime);
     return liveTimelineTime;
-  }, [playhead, isInGap, activeTimelineClip, totalTimelineDur]);
+  }, [playhead, isInGap, activeTimelineClip, totalTimelineDur, resolveClipVideoSrc]);
 
   const togglePlay = () => {
     const v = videoRef.current;
@@ -6473,8 +6547,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         setSnapGuideTime(null);
         return snapToFrame(clamped, project.fps);
       }
-      // Forgiving responsive threshold (~2.6% of visible timeline span, min 0.14s) so snapping feels crisp on touch & desktop
-      const snapThresholdSec = Math.max(0.14, refSpan * 0.026);
+      // Screen-pixel-based snap (~8px on current zoomed track), capped to [0.04s, 0.18s]
+      // so zoomed-in or long timelines never teleport across clip seams.
+      const trackPx = Math.max(180, timelineTrackRef.current?.getBoundingClientRect().width || 360);
+      const snapThresholdSec = Math.min(0.18, Math.max(0.04, (8 / trackPx) * Math.max(0.5, refSpan)));
       const targets: number[] = [0];
       if (excludeClipId !== '__playhead__') {
         targets.push(playhead);
@@ -6557,12 +6633,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
     const pointerType = e.pointerType;
     const activePointerId = e.pointerId;
-    const isTouchClipMove = pointerType === 'touch' && isMoveMode && !freeTimelineMode;
+    // Selected bars on touch respond immediately to horizontal drags (zero multi-second wait!);
+    // unselected bars use a short 110ms hold so vertical/horizontal timeline scrolling stays effortless.
+    const isTouchSelectedInstantDrag =
+      pointerType === 'touch' && isMoveMode && !freeTimelineMode && isSelectedCard;
+    const isTouchClipMove =
+      pointerType === 'touch' && isMoveMode && !freeTimelineMode && !isSelectedCard;
 
-    // Trim handles, playhead ruler, Free Timeline Mode, and non-touch pointer drags capture immediately.
-    // On mobile touch clip bodies (when not in Free Timeline Mode), NEVER block native timeline scroll;
-    // require a deliberate 240ms hold before picking up the clip so horizontal/vertical swipes glide cleanly!
-    if (!isMoveMode || freeTimelineMode || (isSelectedCard && !isTouchClipMove)) {
+    if (!isMoveMode || freeTimelineMode || (isSelectedCard && pointerType !== 'touch')) {
       e.preventDefault();
       e.stopPropagation();
     }
@@ -6765,12 +6843,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
     const applyAt = (clientX: number, clientY: number) => {
       if (mode === 'playhead') {
-        const ratio = Math.min(1, Math.max(0, (clientX - trackLeftPx) / trackWidthPx));
-        const targetSec = Math.min(
-          Math.max(totalTimelineDur, 0.5),
-          snapTimelineSec(ratio * dragCanvasDur, '__playhead__', dragCanvasDur, freeTimelineMode)
-        );
-        seekTimelineTo(targetSec);
+        const liveRect = track?.getBoundingClientRect();
+        const liveLeft = liveRect ? liveRect.left : trackLeftPx;
+        const liveWidth = Math.max(140, liveRect?.width || trackWidthPx);
+        const ratio = Math.min(1, Math.max(0, (clientX - liveLeft) / liveWidth));
+        // Playhead scrubbing tracks the pointer 1:1 smoothly without magnetic jumping across clip seams
+        setSnapGuideTime(null);
+        const rawSec = Math.min(Math.max(totalTimelineDur, 0.5), ratio * dragCanvasDur);
+        seekTimelineToRef.current(snapToFrame(rawSec, project.fps));
         return;
       }
 
@@ -7092,21 +7172,37 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         const dy = ev.clientY - startClientY;
         const dist = Math.hypot(dx, dy);
 
-        // Mobile touch clip bodies: any directional swipe > 8px yields immediately to native horizontal/vertical timeline scroll!
-        if (isTouchClipMove) {
-          if (dist > 8) {
+        // Selected timeline bars on touch: horizontal swipe activates move IMMEDIATELY;
+        // clearly vertical swipe yields to vertical track scroll.
+        if (isTouchSelectedInstantDrag) {
+          if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+            cleanup();
+            return;
+          }
+          if (Math.abs(dx) >= 5) {
+            startClientX = ev.clientX;
+            startClientY = ev.clientY;
+            activateMoveDrag();
+            if (!dragActivated) return;
+          } else {
+            return;
+          }
+        } else if (isTouchClipMove) {
+          // Unselected touch clip bodies: allow natural finger tremor up to 12px while holding,
+          // and yield cleanly to native scroll if user swipes further.
+          if (dist > 12) {
             cleanup();
           }
           return;
+        } else {
+          const threshold = isSelectedCard || freeTimelineMode ? 4 : 8;
+          if (dist < threshold) return;
+
+          activateMoveDrag();
+          if (!dragActivated) return;
         }
-
-        const threshold = isSelectedCard || freeTimelineMode ? 4 : 8;
-        if (dist < threshold) return;
-
-        activateMoveDrag();
-        if (!dragActivated) return;
       }
-      if (isTouchClipMove) {
+      if (isTouchClipMove || isTouchSelectedInstantDrag) {
         ev.preventDefault();
       }
       applyAt(ev.clientX, ev.clientY);
@@ -7160,7 +7256,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           return;
         }
         activateMoveDrag();
-      }, 240);
+      }, 110);
+      scrollEl?.addEventListener('scroll', onScrollDuringHold, {passive: true});
+      window.addEventListener('pointerdown', onSecondaryPointerDown, true);
+    } else if (isTouchSelectedInstantDrag) {
       scrollEl?.addEventListener('scroll', onScrollDuringHold, {passive: true});
       window.addEventListener('pointerdown', onSecondaryPointerDown, true);
     }
@@ -9759,8 +9858,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 {/* Clip Transition Picker WITH VISUAL PREVIEW CARDS */}
                 <div>
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate text-[11px] font-bold text-[var(--muted)]">
-                      {tr('Klip Giriş Geçişi (Transition · FFmpeg xfade)', 'Clip In Transition (xfade)')}
+                    <span className="min-w-0 whitespace-nowrap text-[11px] font-bold text-[var(--muted)]">
+                      {tr('Klip Giriş Geçişi (xfade)', 'Clip In Transition (xfade)')}
                     </span>
                     <span className="font-mono-num shrink-0 whitespace-nowrap text-[10px] font-bold text-[var(--accent-text)]">
                       {selectedClip.transitionDurationSec.toFixed(1)}s
@@ -10882,20 +10981,33 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   </button>
                 </div>
                 <div className="flex w-full min-w-0 items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={customLookNameInput}
-                    onChange={(e) => setCustomLookNameInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleSaveCustomFilterPreset();
-                      }
-                    }}
-                    placeholder={tr('Stil adı…', 'Look name…')}
-                    aria-label={tr('Özel renk stili adı', 'Custom color look name')}
-                    className="min-h-[36px] min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[#61C995] focus:outline-none"
-                  />
+                  <div className="relative min-w-0 flex-1">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+                    <input
+                      type="text"
+                      value={customLookNameInput}
+                      onChange={(e) => setCustomLookNameInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveCustomFilterPreset();
+                        }
+                      }}
+                      placeholder={tr('Filtre ara', 'Search filters')}
+                      aria-label={tr('Filtre ara veya özel stil adı yaz', 'Search filters or name custom look')}
+                      className="min-h-[36px] w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--inset)] pl-8 pr-7 py-1 text-[11px] font-semibold text-[var(--ink)] placeholder:text-[var(--muted)]/75 focus:border-[var(--accent)] focus:outline-none"
+                    />
+                    {customLookNameInput && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomLookNameInput('')}
+                        aria-label={tr('Aramayı temizle', 'Clear search')}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--muted)] hover:text-[var(--ink)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={handleSaveCustomFilterPreset}
@@ -10908,114 +11020,144 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               </div>
 
               {/* Visual LUT Thumbnail Grid */}
-              <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
-                {(Object.keys(COLOR_PRESET_VALUES) as ColorFilterPreset[]).map((key) => {
-                  const item = COLOR_PRESET_VALUES[key];
-                  const active = project.colorFilter === key && !activeCustomPresetId;
-                  const presetCss = buildCssFilterFromGrading(item.grading);
-                  const vig = item.grading.vignette ?? 0;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => {
-                        setActiveCustomPresetId(null);
-                        commitProject((prev) => ({
-                          ...prev,
-                          colorFilter: key,
-                          colorGrading: {
-                            ...prev.colorGrading,
-                            ...item.grading,
-                          },
-                        }));
-                      }}
-                      className={`group flex min-w-0 flex-col overflow-hidden rounded-xl border transition-all ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent)]/15 ring-1 ring-[var(--accent)]'
-                          : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/55'
-                      }`}
-                    >
-                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-black">
-                        <img
-                          src={previewThumbSrc}
-                          alt={isTr ? item.labelTr : item.labelEn}
-                          style={{filter: presetCss}}
-                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                          draggable={false}
-                        />
-                        {vig > 5 && (
-                          <div
-                            className="pointer-events-none absolute inset-0"
-                            style={{
-                              background: `radial-gradient(circle, transparent 45%, rgba(0,0,0,${(
-                                vig / 100
-                              ).toFixed(2)}) 100%)`,
-                            }}
-                          />
-                        )}
-                        {active && (
-                          <span className="morph-accent-solid absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full shadow">
-                            <Check className="h-2.5 w-2.5" />
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={`w-full whitespace-nowrap break-normal px-0.5 py-1 text-center text-[9.5px] font-bold leading-tight ${
-                          active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                        }`}
-                      >
-                        {isTr ? item.labelTr : item.labelEn}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              {(() => {
+                const q = customLookNameInput.trim().toLocaleLowerCase('tr');
+                const allKeys = Object.keys(COLOR_PRESET_VALUES) as ColorFilterPreset[];
+                const filteredKeys = q
+                  ? allKeys.filter((key) => {
+                      const item = COLOR_PRESET_VALUES[key];
+                      const hay = `${key} ${item.labelTr} ${item.labelEn}`.toLocaleLowerCase('tr');
+                      return hay.includes(q);
+                    })
+                  : allKeys;
+                const filteredCustomPresets = q
+                  ? customColorPresets.filter((cp) =>
+                      cp.name.toLocaleLowerCase('tr').includes(q)
+                    )
+                  : customColorPresets;
 
-              {/* Saved Custom Filters & Imported .cube LUTs */}
-              {customColorPresets.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--line)] pt-2">
-                  {customColorPresets.map((cp) => {
-                    const isAct = activeCustomPresetId === cp.id;
-                    return (
-                      <div
-                        key={cp.id}
-                        className={`flex items-center rounded-lg border text-[10px] font-bold ${
-                          isAct
-                            ? 'border-[#45C5D7] bg-[#45C5D7]/18 text-[#45C5D7]'
-                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveCustomPresetId(cp.id);
-                            commitProject((prev) => ({
-                              ...prev,
-                              colorFilter: 'orig',
-                              colorGrading: {...cp.grading},
-                            }));
-                          }}
-                          className="min-h-[36px] px-2.5 py-1"
-                        >
-                          {cp.source === 'cube' ? 'LUT · ' : ''}
-                          {cp.name}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={tr('Özel stili sil', 'Delete custom preset')}
-                          onClick={() => {
-                            setCustomColorPresets(deleteCustomColorPreset(cp.id));
-                            if (activeCustomPresetId === cp.id) setActiveCustomPresetId(null);
-                          }}
-                          className="relative flex min-h-[36px] min-w-[36px] items-center justify-center border-l border-[var(--line)] text-sm text-[var(--muted)] hover:text-rose-400"
-                        >
-                          ×
-                        </button>
+                return (
+                  <>
+                    {filteredKeys.length > 0 ? (
+                      <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+                        {filteredKeys.map((key) => {
+                          const item = COLOR_PRESET_VALUES[key];
+                          const active = project.colorFilter === key && !activeCustomPresetId;
+                          const presetCss = buildCssFilterFromGrading(item.grading);
+                          const vig = item.grading.vignette ?? 0;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => {
+                                setActiveCustomPresetId(null);
+                                commitProject((prev) => ({
+                                  ...prev,
+                                  colorFilter: key,
+                                  colorGrading: {
+                                    ...prev.colorGrading,
+                                    ...item.grading,
+                                  },
+                                }));
+                              }}
+                              className={`group flex min-w-0 flex-col overflow-hidden rounded-xl border transition-all ${
+                                active
+                                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 ring-1 ring-[var(--accent)]'
+                                  : 'border-[var(--line)] bg-[var(--inset)] hover:border-[var(--accent)]/55'
+                              }`}
+                            >
+                              <div className="relative aspect-[4/3] w-full overflow-hidden bg-black">
+                                <img
+                                  src={previewThumbSrc}
+                                  alt={isTr ? item.labelTr : item.labelEn}
+                                  style={{filter: presetCss}}
+                                  className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                                  draggable={false}
+                                />
+                                {vig > 5 && (
+                                  <div
+                                    className="pointer-events-none absolute inset-0"
+                                    style={{
+                                      background: `radial-gradient(circle, transparent 45%, rgba(0,0,0,${(
+                                        vig / 100
+                                      ).toFixed(2)}) 100%)`,
+                                    }}
+                                  />
+                                )}
+                                {active && (
+                                  <span className="morph-accent-solid absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full shadow">
+                                    <Check className="h-2.5 w-2.5" />
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`w-full whitespace-nowrap break-normal px-0.5 py-1 text-center text-[9.5px] font-bold leading-tight ${
+                                  active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {isTr ? item.labelTr : item.labelEn}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+                    ) : (
+                      <p className="rounded-lg border border-dashed border-[var(--line)] bg-[var(--inset)]/60 px-3 py-2.5 text-center text-[11px] font-medium text-[var(--muted)]">
+                        {tr(
+                          'Eşleşen filtre yok — bu adla özel stil kaydetmek için Kaydet\'e basın.',
+                          'No matching filter — tap Save to store this name as a custom look.'
+                        )}
+                      </p>
+                    )}
+
+                    {/* Saved Custom Filters & Imported .cube LUTs */}
+                    {filteredCustomPresets.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--line)] pt-2">
+                        {filteredCustomPresets.map((cp) => {
+                          const isAct = activeCustomPresetId === cp.id;
+                          return (
+                            <div
+                              key={cp.id}
+                              className={`flex items-center rounded-lg border text-[10px] font-bold ${
+                                isAct
+                                  ? 'border-[#45C5D7] bg-[#45C5D7]/18 text-[#45C5D7]'
+                                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveCustomPresetId(cp.id);
+                                  commitProject((prev) => ({
+                                    ...prev,
+                                    colorFilter: 'orig',
+                                    colorGrading: {...cp.grading},
+                                  }));
+                                }}
+                                className="min-h-[36px] px-2.5 py-1"
+                              >
+                                {cp.source === 'cube' ? 'LUT · ' : ''}
+                                {cp.name}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={tr('Özel stili sil', 'Delete custom preset')}
+                                onClick={() => {
+                                  setCustomColorPresets(deleteCustomColorPreset(cp.id));
+                                  if (activeCustomPresetId === cp.id) setActiveCustomPresetId(null);
+                                }}
+                                className="relative flex min-h-[36px] min-w-[36px] items-center justify-center border-l border-[var(--line)] text-sm text-[var(--muted)] hover:text-rose-400"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
 
             {/* Live RGB Histogram & Luma Scope (Color Grading Visual Reference) */}

@@ -1530,7 +1530,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                   width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
                 }}
                 className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md text-left text-[10px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
-                  freeTimelineMode ? 'touch-none' : 'touch-pan-x touch-pan-y'
+                  freeTimelineMode ? 'touch-none' : isSelected ? 'touch-pan-y' : 'touch-pan-x touch-pan-y'
                 } ${
                   isSelected
                     ? `z-20 cursor-grab bg-[#163B54] text-[#E0F2FE] shadow-[0_0_12px_rgba(56,189,248,0.4)] ring-[1.5px] ring-inset ${
@@ -1660,7 +1660,11 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         (aItem.transitionIn && aItem.transitionIn !== 'none') || aItem.fadeInSec > 0.05
       );
 
-      const touchModeClass = freeTimelineMode ? 'touch-none' : 'touch-pan-x touch-pan-y';
+      const touchModeClass = freeTimelineMode
+        ? 'touch-none'
+        : isSelected
+          ? 'touch-pan-y'
+          : 'touch-pan-x touch-pan-y';
       const themeClasses = isSelected
         ? isDetachedVideoAudio
           ? `z-20 cursor-grab ${touchModeClass} bg-[#12382D] text-[#A7F3D0] ring-[1.5px] ring-inset ${sideHandleTrimMode ? 'ring-[#FB923C]' : 'ring-[#34D399]'} shadow-[0_0_12px_rgba(52,211,153,0.35)] active:cursor-grabbing`
@@ -2168,7 +2172,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         : id === 'snap' && meta.active
           ? 'border-[#F43F5E]/45 bg-[#F43F5E]/18 text-[#FB7185]'
           : id === 'delete'
-            ? 'border-white/[0.08] bg-white/[0.03] text-white/55 hover:border-rose-500/35 hover:bg-rose-500/12 hover:text-rose-400'
+            ? meta.disabled
+              ? 'border-white/[0.06] bg-white/[0.015] text-white/25 cursor-not-allowed'
+              : 'border-rose-500/50 bg-rose-500/20 text-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.2)] hover:border-rose-400/70 hover:bg-rose-500/30 hover:text-rose-300'
             : 'border-white/[0.08] bg-white/[0.03] text-white/55 hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white';
 
     return (
@@ -2177,7 +2183,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         tooltip={tr(meta.labelTr, meta.labelEn)}
         onClick={meta.onRun}
         disabled={meta.disabled}
-        className={`flex shrink-0 items-center justify-center rounded-lg border transition-colors disabled:opacity-30 ${
+        className={`flex shrink-0 items-center justify-center rounded-lg border transition-colors ${
+          id === 'delete' ? 'disabled:opacity-100' : 'disabled:opacity-30'
+        } ${
           isCompactLandscape
             ? 'h-7 w-7'
             : 'h-[var(--ve-tl-btn,30px)] w-[var(--ve-tl-btn-w,30px)] sm:w-[var(--ve-tl-btn,30px)]'
@@ -2263,16 +2271,18 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                           e.stopPropagation();
                           meta.onRun(e);
                         }}
-                        className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1.5 text-center transition-all disabled:opacity-30 ${
+                        className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1.5 text-center transition-all disabled:cursor-not-allowed disabled:opacity-30 ${
                           meta.active
                             ? id === 'free_timeline'
                               ? 'border-[#38BDF8]/55 bg-[#38BDF8]/18 text-[#38BDF8]'
                               : 'border-[#F43F5E]/50 bg-[#F43F5E]/16 text-[#FB7185]'
-                            : 'border-white/[0.06] bg-white/[0.03] text-white/80 hover:border-white/[0.16] hover:bg-white/[0.08]'
+                            : id === 'delete' && !meta.disabled
+                              ? 'border-rose-500/45 bg-rose-500/18 text-rose-300 hover:bg-rose-500/28'
+                              : 'border-white/[0.06] bg-white/[0.03] text-white/80 hover:border-white/[0.16] hover:bg-white/[0.08]'
                         }`}
                       >
                         <Icon className={`h-3 w-3 ${meta.active ? '' : meta.accentClass}`} />
-                        <span className="w-full truncate py-[1px] text-[8.5px] font-bold leading-[1.3]">
+                        <span className="w-full whitespace-nowrap py-[1px] text-[8.5px] font-bold leading-[1.3] tracking-tight">
                           {tr(meta.shortTr, meta.shortEn)}
                         </span>
                       </button>
@@ -2418,7 +2428,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         }`}
                       >
                         <TimelineAudioLayoutIcon mode={opt.id} className="h-3.5 w-5 shrink-0" />
-                        <span className="w-full truncate break-normal py-[1px] text-[8.5px] font-bold leading-[1.3]">
+                        <span className="w-full whitespace-nowrap break-normal py-[1px] text-[8.5px] font-bold leading-[1.3] tracking-tight">
                           {isTr ? opt.shortTr : opt.shortEn}
                         </span>
                       </button>
@@ -2492,7 +2502,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                           color={isSel ? '#6EE7B7' : '#34D399'}
                           className="h-3 w-full"
                         />
-                        <span className="w-full truncate break-normal py-[1px] text-[8.5px] font-bold leading-[1.3]">
+                        <span className="w-full whitespace-nowrap break-normal py-[1px] text-[8.5px] font-bold leading-[1.3] tracking-tight">
                           {isTr ? opt.shortTr : opt.shortEn}
                         </span>
                       </button>
@@ -3825,7 +3835,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         : `${v1LaneHeightPx}px`,
                     }}
                     className={`absolute top-0 flex flex-col focus-visible:outline-none ${
-                      freeTimelineMode ? 'touch-none' : 'touch-pan-x touch-pan-y'
+                      freeTimelineMode ? 'touch-none' : isSelected ? 'touch-pan-y' : 'touch-pan-x touch-pan-y'
                     } ${
                       isBondedAudSel
                         ? 'z-25 cursor-grab'
@@ -4314,7 +4324,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                             : `${pipLaneHeightPx}px`,
                         }}
                         className={`absolute top-0 flex flex-col focus-visible:outline-none ${
-                          freeTimelineMode ? 'touch-none' : 'touch-pan-x touch-pan-y'
+                          freeTimelineMode ? 'touch-none' : isSelected ? 'touch-pan-y' : 'touch-pan-x touch-pan-y'
                         } ${
                           isBondedAudSel
                             ? 'z-25 cursor-grab'
@@ -4636,7 +4646,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                       width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
                     }}
                     className={`absolute inset-y-0.5 flex items-center overflow-hidden rounded-md text-[10px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FB923C] ${
-                      freeTimelineMode ? 'touch-none' : 'touch-pan-x touch-pan-y'
+                      freeTimelineMode ? 'touch-none' : isSelected ? 'touch-pan-y' : 'touch-pan-x touch-pan-y'
                     } ${
                       isSelected
                         ? `z-20 cursor-grab bg-[#F97316]/35 text-[#FFEDD5] ring-[1.5px] ring-inset ${

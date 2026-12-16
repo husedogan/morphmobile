@@ -1469,7 +1469,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                                     #{idx + 1}
                                   </span>
                                   <span
-                                    className={`truncate text-xs font-bold ${
+                                    className={`text-balance break-normal text-xs font-bold leading-snug ${
                                       fx.enabled ? 'text-[var(--ink)]' : 'text-[var(--muted)] line-through'
                                     }`}
                                   >
@@ -1813,12 +1813,14 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <Upload className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
-                        <span className="truncate text-xs font-bold text-[var(--ink)]">
+                        <span
+                          className={`${mixFile ? 'truncate' : 'whitespace-nowrap'} text-xs font-bold text-[var(--ink)]`}
+                        >
                           {mixFile
                             ? `${mixFile.name} · ${formatBytes(mixFile.size)}`
                             : isTr
-                              ? 'İkinci Ses Dosyası Seç (MP3, WAV, M4A, OGG)'
-                              : 'Pick Secondary Audio (MP3, WAV, M4A, OGG)'}
+                              ? 'İkinci Ses Dosyası Seç'
+                              : 'Pick Secondary Audio'}
                         </span>
                       </div>
                       <span className="shrink-0 text-[11px] font-bold text-[var(--accent-text)]">

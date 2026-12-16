@@ -889,14 +889,14 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                       · {displayStreams.length}
                     </span>
                   </div>
-                  <p className="mt-0.5 truncate text-[11px] font-medium text-[var(--muted)]">
+                  <p className="mt-0.5 whitespace-nowrap text-[11px] font-medium text-[var(--muted)]">
                     {displayStreams.length > 0
                       ? isTr
-                        ? `${displayStreams.length} akış hazır · İndirmek için seç`
-                        : `${displayStreams.length} streams ready · Tap to download`
+                        ? `${displayStreams.length} akış hazır`
+                        : `${displayStreams.length} streams ready`
                       : isTr
-                        ? 'Kalite seç veya tek dokunuşla indir'
-                        : 'Pick quality or download in one tap'}
+                        ? 'Kalite seç veya indir'
+                        : 'Pick quality or download'}
                   </p>
                 </div>
 

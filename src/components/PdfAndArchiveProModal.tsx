@@ -2240,7 +2240,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                   type="text"
                   value={subjectNote}
                   onChange={(e) => setSubjectNote(e.target.value)}
-                  placeholder={isTr ? 'Örn: Dahili Belge — İnceleme Kopyası' : 'e.g. Internal Document — Review Copy'}
+                  placeholder={isTr ? 'Örn: Dahili Belge' : 'e.g. Internal Document'}
                   className="mt-2 min-h-[40px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs text-[var(--ink)]"
                 />
                 <p className="mt-1.5 text-[10px] leading-snug text-[var(--muted)]">
@@ -2468,7 +2468,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     type="text"
                     value={newPipeName}
                     onChange={(e) => setNewPipeName(e.target.value)}
-                    placeholder={isTr ? 'Tarif adı (örn. Instagram Paketim)' : 'Recipe name'}
+                    placeholder={isTr ? 'Tarif adı (örn. Reels Paketi)' : 'Recipe name (e.g. Reels Pack)'}
                     className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs font-bold text-[var(--ink)]"
                   />
                   <div className="space-y-1.5">
