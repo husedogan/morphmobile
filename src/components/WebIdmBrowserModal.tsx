@@ -22,6 +22,7 @@ import {
   Search,
   ShieldAlert,
   Smartphone,
+  Star,
   Terminal,
   Trash2,
   Volume2,
@@ -72,6 +73,38 @@ function sortBrowserStreams(list: SniffedMediaItem[]): SniffedMediaItem[] {
     if (rDiff !== 0) return rDiff;
     return (b.sizeBytes || 0) - (a.sizeBytes || 0);
   });
+}
+
+// [Roadmap 4] Quick Bookmarks presets & storage for WebView/Browser Sniffer
+const SNIFFER_BOOKMARKS_KEY = 'morph_sniffer_bookmarks_v1';
+interface SnifferBookmark {
+  label: string;
+  url: string;
+  custom?: boolean;
+}
+const DEFAULT_SNIFFER_BOOKMARKS: SnifferBookmark[] = [
+  {label: 'YouTube', url: 'https://m.youtube.com'},
+  {label: 'Instagram', url: 'https://www.instagram.com'},
+  {label: 'TikTok', url: 'https://www.tiktok.com'},
+  {label: 'X', url: 'https://x.com'},
+  {label: 'Reddit', url: 'https://www.reddit.com'},
+  {label: 'Vimeo', url: 'https://vimeo.com'},
+  {label: 'SoundCloud', url: 'https://soundcloud.com'},
+];
+
+function loadCustomSnifferBookmarks(): SnifferBookmark[] {
+  try {
+    const raw = localStorage.getItem(SNIFFER_BOOKMARKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x) => x && typeof x.url === 'string' && typeof x.label === 'string')
+      .slice(0, 16)
+      .map((x) => ({label: String(x.label).slice(0, 28), url: String(x.url), custom: true}));
+  } catch {
+    return [];
+  }
 }
 
 function normalizeNavUrl(raw: string): string {
@@ -134,6 +167,51 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
   const [curlPanelOpen, setCurlPanelOpen] = useState(false);
   const [curlInput, setCurlInput] = useState('');
   const [curlError, setCurlError] = useState('');
+  // [Roadmap 4] Quick Bookmarks state
+  const [customBookmarks, setCustomBookmarks] = useState<SnifferBookmark[]>(() => loadCustomSnifferBookmarks());
+  const allBookmarks = useMemo<SnifferBookmark[]>(() => {
+    const seen = new Set<string>();
+    const out: SnifferBookmark[] = [];
+    for (const bm of [...customBookmarks, ...DEFAULT_SNIFFER_BOOKMARKS]) {
+      const key = bm.url.replace(/\/+$/, '').toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(bm);
+    }
+    return out;
+  }, [customBookmarks]);
+  const isCurrentUrlBookmarked = useMemo(() => {
+    if (!activeUrl) return false;
+    const key = activeUrl.replace(/\/+$/, '').toLowerCase();
+    return customBookmarks.some((b) => b.url.replace(/\/+$/, '').toLowerCase() === key);
+  }, [activeUrl, customBookmarks]);
+  const toggleCurrentBookmark = () => {
+    if (!activeUrl) return;
+    const key = activeUrl.replace(/\/+$/, '').toLowerCase();
+    setCustomBookmarks((prev) => {
+      const exists = prev.some((b) => b.url.replace(/\/+$/, '').toLowerCase() === key);
+      let next: SnifferBookmark[];
+      if (exists) {
+        next = prev.filter((b) => b.url.replace(/\/+$/, '').toLowerCase() !== key);
+      } else {
+        let hostLabel = pageTitle.trim();
+        if (!hostLabel) {
+          try {
+            hostLabel = new URL(activeUrl).hostname.replace(/^www\./i, '');
+          } catch {
+            hostLabel = activeUrl.slice(0, 20);
+          }
+        }
+        next = [{label: hostLabel.slice(0, 24), url: activeUrl, custom: true}, ...prev].slice(0, 16);
+      }
+      try {
+        localStorage.setItem(SNIFFER_BOOKMARKS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   const seenUrlsRef = useRef<Set<string>>(new Set());
   const pageTitleRef = useRef<string>('');
@@ -515,9 +593,9 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
             }`}
           >
             {addressFocused ? (
-              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
             ) : isSecureUrl ? (
-              <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
             ) : activeUrl ? (
               <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
             ) : (
@@ -643,6 +721,46 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
           </div>
         )}
 
+        {/* [Roadmap 4] Quick Bookmarks Bar */}
+        <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[var(--line)]/50 bg-[var(--inset)]/35 px-2.5 py-1.5 sm:px-3.5">
+          {activeUrl && (
+            <button
+              type="button"
+              onClick={toggleCurrentBookmark}
+              aria-label={isCurrentUrlBookmarked ? (isTr ? 'Yer iminden çıkar' : 'Remove bookmark') : (isTr ? 'Yer imlerine ekle' : 'Bookmark page')}
+              title={isCurrentUrlBookmarked ? (isTr ? 'Yer iminden çıkar' : 'Remove bookmark') : (isTr ? 'Yer imlerine ekle' : 'Bookmark page')}
+              className={`flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[10.5px] font-bold transition-colors ${
+                isCurrentUrlBookmarked
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <Star className={`h-3 w-3 shrink-0 ${isCurrentUrlBookmarked ? 'fill-current' : ''}`} />
+              <span className="whitespace-nowrap break-normal">
+                {isCurrentUrlBookmarked ? (isTr ? 'Kayıtlı' : 'Saved') : (isTr ? 'Kaydet' : 'Save')}
+              </span>
+            </button>
+          )}
+          {allBookmarks.map((bm) => {
+            const activeBm = activeUrl && activeUrl.toLowerCase().startsWith(bm.url.toLowerCase());
+            return (
+              <button
+                key={bm.url}
+                type="button"
+                onClick={() => navigateTo(bm.url)}
+                className={`flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+                  activeBm
+                    ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                    : 'border-[var(--line)] bg-[var(--surface)]/80 text-[var(--ink)] hover:border-[var(--accent)]/50'
+                }`}
+              >
+                {bm.custom && <Star className="h-2.5 w-2.5 shrink-0 fill-current text-amber-700 dark:text-amber-400" />}
+                <span className="break-normal">{bm.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* Slim Modern Progress Track */}
         {loadingPage && activeUrl && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-[var(--line)]/40">
@@ -713,7 +831,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
             <div className="flex h-full items-center justify-center p-4">
               <div className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-2xl">
                 <div className="flex items-start gap-3.5">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-400">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-400">
                     <ShieldAlert className="h-6 w-6" />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -793,7 +911,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--paper)]/92 p-4 backdrop-blur-md">
             <div className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-2xl">
               <div className="flex items-start gap-3.5">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-400">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-400">
                   <ShieldAlert className="h-6 w-6" />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -930,7 +1048,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                         }}
                         aria-label={isTr ? 'Tümünü Listeye Aktar' : 'Export All to List'}
                         title={isTr ? 'Tümünü Aktar' : 'Export All'}
-                        className="flex h-[42px] w-[42px] items-center justify-center rounded-2xl border border-[var(--accent)]/45 bg-[var(--accent-soft)] text-[var(--accent)] transition-colors hover:border-[var(--accent)] active:scale-95"
+                        className="flex h-[42px] w-[42px] items-center justify-center rounded-2xl border border-[var(--accent)]/45 bg-[var(--accent-soft)] text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] active:scale-95"
                       >
                         <FolderDown className="h-4 w-4" />
                       </button>
@@ -1094,7 +1212,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                                 ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
                                 : isAudio
                                   ? 'border-[var(--accent)]/45 bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                                  : 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)]'
+                                  : 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent-text)]'
                             }`}
                           >
                             {isAudio ? (
@@ -1184,7 +1302,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                             className="flex min-h-[42px] min-w-[96px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs font-bold break-normal text-[var(--ink)] hover:border-[var(--accent)]"
                           >
                             {copiedUrl === item.url ? (
-                              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
                             ) : (
                               <Copy className="h-3.5 w-3.5 shrink-0" />
                             )}
@@ -1208,10 +1326,10 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
             <Radar
               className={`h-3.5 w-3.5 shrink-0 ${
                 streams.length > 0
-                  ? 'text-emerald-600 dark:text-emerald-400'
+                  ? 'text-emerald-700 dark:text-emerald-400'
                   : challengeWarning
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : 'text-[var(--accent)]'
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-[var(--accent-text)]'
               }`}
             />
             <span

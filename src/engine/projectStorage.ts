@@ -132,6 +132,73 @@ async function resolveAudioBlobForClip(
   return null;
 }
 
+// [Roadmap Stage 2 #7] IndexedDB Orphan Media Blob Garbage Collector
+async function garbageCollectOrphanMediaBlobs(
+  db: IDBDatabase
+): Promise<{deletedCount: number; freedBytes: number}> {
+  try {
+    const projects = await new Promise<StoredProjectRecord[]>((resolve) => {
+      const tx = db.transaction(STORE_PROJECTS, 'readonly');
+      const req = tx.objectStore(STORE_PROJECTS).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    });
+
+    const referencedKeys = new Set<string>();
+    for (const p of projects) {
+      if (p.sourceMediaKey) referencedKeys.add(p.sourceMediaKey);
+      if (p.audioMediaKeys) {
+        for (const k of Object.values(p.audioMediaKeys)) {
+          if (k) referencedKeys.add(k);
+        }
+      }
+      if (p.videoMediaKeys) {
+        for (const k of Object.values(p.videoMediaKeys)) {
+          if (k) referencedKeys.add(k);
+        }
+      }
+    }
+
+    let deletedCount = 0;
+    let freedBytes = 0;
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_MEDIA, 'readwrite');
+      const store = tx.objectStore(STORE_MEDIA);
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor) return;
+        const rec = cursor.value as StoredMediaBlobRecord;
+        if (!rec?.mediaKey || !referencedKeys.has(rec.mediaKey)) {
+          freedBytes += rec?.size || rec?.blob?.size || 0;
+          deletedCount += 1;
+          cursor.delete();
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+
+    return {deletedCount, freedBytes};
+  } catch {
+    return {deletedCount: 0, freedBytes: 0};
+  }
+}
+
+export async function cleanupOrphanMediaBlobsIdb(): Promise<{
+  deletedCount: number;
+  freedBytes: number;
+}> {
+  const db = await openNleDatabase();
+  if (!db) return {deletedCount: 0, freedBytes: 0};
+  try {
+    return await garbageCollectOrphanMediaBlobs(db);
+  } finally {
+    db.close();
+  }
+}
+
 export async function listNleProjectsIdb(): Promise<SavedNleProjectSummary[]> {
   const legacy = loadSavedNleProjects();
   const db = await openNleDatabase();
@@ -287,6 +354,9 @@ export async function saveNleProjectIdb(
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
     });
+
+    // [Roadmap Stage 2 #7] Remove stale/orphan media blobs from previous saves or deleted clips
+    await garbageCollectOrphanMediaBlobs(db);
 
     const list = await listNleProjectsIdb();
     return {projects: list, savedAudioCount, savedVideoCount, savedInIdb: true};
@@ -465,7 +535,8 @@ export async function duplicateNleProjectIdb(projectId: string): Promise<SavedNl
     if (rec.sourceMediaKey) {
       const sRec = await readMediaRecord(rec.sourceMediaKey);
       if (sRec) {
-        newSourceMediaKey = `${copyId}::source`;
+        // [Roadmap Stage 2 #7] Use identical `::source_video` key as saveNleProjectIdb to prevent 180 MB duplicate storage
+        newSourceMediaKey = `${copyId}::source_video`;
         mediaRecordsToWrite.push({...sRec, mediaKey: newSourceMediaKey, projectId: copyId, updatedAt: now});
       }
     }
@@ -528,6 +599,8 @@ export async function deleteNleProjectIdb(projectId: string): Promise<SavedNlePr
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     });
+    // [Roadmap Stage 2 #7] Sweep any lingering orphan blobs across STORE_MEDIA on project deletion
+    await garbageCollectOrphanMediaBlobs(db);
     return await listNleProjectsIdb();
   } finally {
     db.close();

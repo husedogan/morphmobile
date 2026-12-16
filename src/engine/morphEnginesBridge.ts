@@ -38,6 +38,28 @@ export interface NativeYtDlpDownloadResult {
   requestedHeight?: number;
   resolution?: string;
   durationSec?: number;
+  extraFiles?: Array<{
+    fileName: string;
+    filePath: string;
+    uri: string;
+    size: number;
+    mimeType: string;
+  }>;
+}
+
+// [Roadmap 1.9] Real Playlist Expander types
+export interface NativePlaylistItem {
+  url: string;
+  title: string;
+  durationSec: number;
+  thumbnail?: string;
+}
+
+export interface NativePlaylistExpandResult {
+  title: string;
+  count: number;
+  items: NativePlaylistItem[];
+  engine?: 'newpipe' | 'ytdlp' | string;
 }
 
 export interface NativeProbedVideoFormat {
@@ -163,7 +185,12 @@ export interface MorphEnginesPlugin {
     processId: string;
     trimStart?: string;
     trimEnd?: string;
+    autoSubFolder?: boolean;
   }): Promise<NativeNewPipeDownloadResult>;
+  expandPlaylist(options: {
+    url: string;
+    maxItems?: number;
+  }): Promise<NativePlaylistExpandResult>;
   cancelNewPipe(options: {processId: string}): Promise<{cancelled: boolean}>;
   downloadWithYtDlp(options: {
     url: string;
@@ -184,6 +211,14 @@ export interface MorphEnginesPlugin {
     subtitles?: string | boolean;
     embedChapters?: boolean;
     embedMetadata?: boolean;
+    rateLimitKbps?: number;
+    poToken?: string;
+    proxyUrl?: string;
+    forceH264?: boolean;
+    filenameTemplate?: string;
+    autoSubFolder?: boolean;
+    separateSrt?: boolean;
+    splitChapters?: boolean;
   }): Promise<NativeYtDlpDownloadResult>;
   downloadHlsToMp4(options: {
     url: string;
@@ -201,6 +236,8 @@ export interface MorphEnginesPlugin {
     autoNetworkResume?: boolean;
     concurrentFragments?: number;
     rateLimited?: boolean;
+    rateLimitKbps?: number;
+    autoSubFolder?: boolean;
     processId: string;
   }): Promise<NativeNewPipeDownloadResult>;
   downloadDashToMp4(options: {
@@ -248,6 +285,9 @@ export interface MorphEnginesPlugin {
     autoNetworkResume?: boolean;
     tokenRefresh?: boolean;
     connections?: number;
+    rateLimitKbps?: number;
+    resumeHashKey?: string;
+    autoSubFolder?: boolean;
     processId: string;
   }): Promise<{
     filePath: string;
@@ -496,9 +536,11 @@ export interface EngineCardInfo {
 
 const YTDLP_LATEST_CACHE_KEY = 'morph_ytdlp_latest_cache_v1';
 
-async function getCachedLatestYtDlpTag(): Promise<string | null> {
+// [Roadmap 2.13] Respect ytDlpUpdateChannel ('stable' | 'nightly') when checking latest release tag
+async function getCachedLatestYtDlpTag(channel: 'stable' | 'nightly' = 'stable'): Promise<string | null> {
+  const cacheKey = `${YTDLP_LATEST_CACHE_KEY}_${channel}`;
   try {
-    const raw = localStorage.getItem(YTDLP_LATEST_CACHE_KEY);
+    const raw = localStorage.getItem(cacheKey);
     if (raw) {
       const parsed = JSON.parse(raw) as {tag?: string; ts?: number};
       if (parsed.tag && parsed.ts && Date.now() - parsed.ts < 30 * 60 * 1000) {
@@ -509,8 +551,9 @@ async function getCachedLatestYtDlpTag(): Promise<string | null> {
     // Ignore storage read errors
   }
 
+  const repo = channel === 'nightly' ? 'yt-dlp/yt-dlp-nightly-builds' : 'yt-dlp/yt-dlp';
   try {
-    const res = await fetch('https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest', {
+    const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
       headers: {Accept: 'application/vnd.github+json'},
       signal: AbortSignal.timeout(3500),
     });
@@ -519,7 +562,7 @@ async function getCachedLatestYtDlpTag(): Promise<string | null> {
       if (typeof data.tag_name === 'string' && data.tag_name.trim()) {
         const tag = data.tag_name.trim();
         try {
-          localStorage.setItem(YTDLP_LATEST_CACHE_KEY, JSON.stringify({tag, ts: Date.now()}));
+          localStorage.setItem(cacheKey, JSON.stringify({tag, ts: Date.now()}));
         } catch {
           // Ignore
         }
@@ -686,7 +729,8 @@ export async function getAllEnginesStatus(prefs: Prefs): Promise<Record<Download
   }
 
   const cobaltConfigured = Boolean((prefs.cobaltUrl || '').trim());
-  const latestYtDlp = native ? await getCachedLatestYtDlpTag() : null;
+  const ytdlpChannel: 'stable' | 'nightly' = prefs.ytDlpUpdateChannel === 'nightly' ? 'nightly' : 'stable';
+  const latestYtDlp = native ? await getCachedLatestYtDlpTag(ytdlpChannel) : null;
   const ytdlpIsBundledOrStale =
     !ytdlpInstalled ||
     ytdlpVersion === '0.18.1' ||
@@ -767,12 +811,14 @@ export async function installOrUpdateEngineModule(
         diag.finish('failed', {error: msg});
         return {ok: false, version: prevStored.ytdlpVersion || '—', message: msg};
       }
-      const res = await MorphEnginesNative.installOrUpdateYtDlp({channel: 'stable'});
+      // [Roadmap 2.13] Honor user-selected yt-dlp channel (stable vs nightly)
+      const updateChannel: 'stable' | 'nightly' = prefs.ytDlpUpdateChannel === 'nightly' ? 'nightly' : 'stable';
+      const res = await MorphEnginesNative.installOrUpdateYtDlp({channel: updateChannel});
       const ver = res.version || 'güncel';
       const statusUpper = String(res.status || '').toUpperCase();
       saveStoredEngineState({ytdlpReady: true, ytdlpVersion: ver});
       try {
-        localStorage.setItem(YTDLP_LATEST_CACHE_KEY, JSON.stringify({tag: ver, ts: Date.now()}));
+        localStorage.setItem(`${YTDLP_LATEST_CACHE_KEY}_${updateChannel}`, JSON.stringify({tag: ver, ts: Date.now()}));
       } catch {
         // Ignore storage write error
       }

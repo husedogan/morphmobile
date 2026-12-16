@@ -76,9 +76,6 @@ export const DEFAULT_PREFS: Prefs = {
   devHideStudioWorkspaceLabel: false,
   devHideStudioHeroTitle: false,
   devHideStudioHeroSubtitle: false,
-  showIntegratedEngines: false,
-  lastEngineAction: 'update',
-  lastEngineSegment: null,
   downloadEngine: 'builtin',
   downloadWifiOnly: false,
   cellularLimitMb: 150,
@@ -87,11 +84,38 @@ export const DEFAULT_PREFS: Prefs = {
   concurrentFragments: 4,
   cobaltUrl: '',
   cobaltApiKey: '',
-  quickEnginePicker: false,
   wheelConfig: DEFAULT_WHEEL_CONFIG,
+  veSmartInspectorPreview: false,
+  timelineAudioLayoutEnabled: false,
+  timelineAudioLayoutMode: 'classic',
+  timelineWaveformStyleEnabled: false,
+  timelineWaveformStyle: 'bars',
+  jobFloatingDefault: false,
+  jobDetailedMetrics: false,
+  jobDetailLevel: 'standard',
+  dlRecommendedEngineGlow: false,
+  dlRateLimitKbps: 0,
+  ytDlpUpdateChannel: 'stable',
+  dlAutoSubFolder: false,
+  dlFilenameTemplate: '%(title).80B.%(ext)s',
+  dlPoToken: '',
+  dlProxyUrl: '',
+  dlForceH264: false,
+  dlSkipDuplicates: true,
+  dlScheduleChargeWifiOnly: false,
+  defaultFilenameTemplate: '{name}_{tool}',
+  autoStripExifOnExport: false,
+  libraryAutoCleanDays: 0,
+  defaultOcrLang: 'tur+eng',
+  qrDefaultEcc: 'M',
+  veDefaultBitrateMbps: 0,
+  veEncoderPreset: 'ultrafast',
+  veLoudnormEnabled: false,
+  veHardwareEncodeEnabled: true,
+  studioDiscoveryDismissed: false,
   proShowStudioSuitesBar: false,
   proShowPinnedRecentStrip: false,
-  proShowResultChainBar: false,
+  proShowResultChainBar: true,
   proShowClipboardBanner: false,
   expDlSmartDetect: true,
   expDlQualitySheet: true,
@@ -105,9 +129,7 @@ export const DEFAULT_PREFS: Prefs = {
   expSnifferCustomHeaders: false,
   expSnifferNativeFetch: false,
   expSnifferHlsMux: false,
-  expSnifferInAppBrowser: false,
   expSnifferSizeProbe: false,
-  expSnifferMiniPreview: false,
   expSnifferKeepResults: false,
   expSnifferShowUaToggle: false,
   expSnifferShowCurlTool: false,
@@ -135,19 +157,50 @@ export function loadPrefs(): Prefs {
       studioLayoutDefaultOffV1?: boolean;
       jobFloatingDefaultOffV1?: boolean;
     };
-    const showIntegratedEngines = parsed.enginesDefaultV2
-      ? Boolean(parsed.showIntegratedEngines)
-      : false;
     const studioMigrated = Boolean(parsed.studioLayoutDefaultOffV1);
     const proShowStudioSuitesBar = studioMigrated ? Boolean(parsed.proShowStudioSuitesBar) : false;
     const proShowPinnedRecentStrip = studioMigrated
       ? Boolean(parsed.proShowPinnedRecentStrip)
       : false;
-    const proShowResultChainBar = studioMigrated ? Boolean(parsed.proShowResultChainBar) : false;
+    const proShowResultChainBar =
+      typeof parsed.proShowResultChainBar === 'boolean'
+        ? studioMigrated
+          ? parsed.proShowResultChainBar
+          : true
+        : true;
     const proShowClipboardBanner = studioMigrated ? Boolean(parsed.proShowClipboardBanner) : false;
-    const expJobFloatingDefault = parsed.jobFloatingDefaultOffV1
-      ? Boolean(parsed.expJobFloatingDefault)
-      : false;
+    const jobFloatingDefault =
+      typeof parsed.jobFloatingDefault === 'boolean'
+        ? parsed.jobFloatingDefault
+        : parsed.jobFloatingDefaultOffV1
+          ? Boolean(parsed.expJobFloatingDefault)
+          : false;
+    const jobDetailedMetrics =
+      typeof parsed.jobDetailedMetrics === 'boolean'
+        ? parsed.jobDetailedMetrics
+        : Boolean(parsed.expJobDetailedMetrics);
+    const jobDetailLevel = parsed.jobDetailLevel ?? parsed.expJobDetailLevel ?? 'standard';
+    const veSmartInspectorPreview =
+      typeof parsed.veSmartInspectorPreview === 'boolean'
+        ? parsed.veSmartInspectorPreview
+        : Boolean(parsed.expVeSmartInspectorPreview);
+    const timelineAudioLayoutEnabled =
+      typeof parsed.timelineAudioLayoutEnabled === 'boolean'
+        ? parsed.timelineAudioLayoutEnabled
+        : Boolean(parsed.expTimelineAudioLayoutEnabled);
+    const timelineAudioLayoutMode =
+      parsed.timelineAudioLayoutMode ?? parsed.expTimelineAudioLayoutMode ?? 'classic';
+    const timelineWaveformStyleEnabled =
+      typeof parsed.timelineWaveformStyleEnabled === 'boolean'
+        ? parsed.timelineWaveformStyleEnabled
+        : Boolean(parsed.expTimelineWaveformStyleEnabled);
+    const timelineWaveformStyle =
+      parsed.timelineWaveformStyle ?? parsed.expTimelineWaveformStyle ?? 'bars';
+    const dlRecommendedEngineGlow =
+      typeof parsed.dlRecommendedEngineGlow === 'boolean'
+        ? parsed.dlRecommendedEngineGlow
+        : Boolean(parsed.expDlRecommendedEngineGlow);
+    const expJobFloatingDefault = jobFloatingDefault;
     const expSettingsSearch = parsed.expSettingsSearch !== false;
     const isAccidental8 =
       Array.isArray(parsed.mainWheelItems) &&
@@ -186,12 +239,28 @@ export function loadPrefs(): Prefs {
       showQuickWheel: parsed.showQuickWheel !== false,
       devCloudEasterEggEnabled: parsed.devCloudEasterEggEnabled !== false,
       mainWheelItems,
-      showIntegratedEngines,
       proShowStudioSuitesBar,
       proShowPinnedRecentStrip,
       proShowResultChainBar,
       proShowClipboardBanner,
+      jobFloatingDefault,
+      jobDetailedMetrics,
+      jobDetailLevel,
+      veSmartInspectorPreview,
+      timelineAudioLayoutEnabled,
+      timelineAudioLayoutMode,
+      timelineWaveformStyleEnabled,
+      timelineWaveformStyle,
+      dlRecommendedEngineGlow,
       expJobFloatingDefault,
+      expJobDetailedMetrics: jobDetailedMetrics,
+      expJobDetailLevel: jobDetailLevel,
+      expVeSmartInspectorPreview: veSmartInspectorPreview,
+      expTimelineAudioLayoutEnabled: timelineAudioLayoutEnabled,
+      expTimelineAudioLayoutMode: timelineAudioLayoutMode,
+      expTimelineWaveformStyleEnabled: timelineWaveformStyleEnabled,
+      expTimelineWaveformStyle: timelineWaveformStyle,
+      expDlRecommendedEngineGlow: dlRecommendedEngineGlow,
       expSettingsSearch,
       wheelConfig: {
         ...DEFAULT_WHEEL_CONFIG,

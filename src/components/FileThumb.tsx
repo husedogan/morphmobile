@@ -9,6 +9,7 @@ interface FileThumbProps {
   sizeClass?: string;
 }
 
+/* Roadmap Stage 3D: Upgrade Light Mode semantic colors to -700 for WCAG AA contrast */
 const KIND_STYLE: Record<
   FileKind,
   {
@@ -21,24 +22,24 @@ const KIND_STYLE: Record<
   image: {
     bg: 'bg-sky-500/12 dark:bg-sky-400/15',
     border: 'border-sky-500/25',
-    text: 'text-sky-600 dark:text-sky-300',
+    text: 'text-sky-700 dark:text-sky-300',
   },
   pdf: {
     bg: 'bg-rose-500/12 dark:bg-rose-500/15',
     border: 'border-rose-500/25',
-    text: 'text-rose-600 dark:text-rose-300',
+    text: 'text-rose-700 dark:text-rose-300',
     badge: 'PDF',
   },
   video: {
     bg: 'bg-violet-500/12 dark:bg-violet-500/16',
     border: 'border-violet-500/25',
-    text: 'text-violet-600 dark:text-violet-300',
+    text: 'text-violet-700 dark:text-violet-300',
     badge: 'VID',
   },
   audio: {
     bg: 'bg-emerald-500/12 dark:bg-emerald-500/15',
     border: 'border-emerald-500/25',
-    text: 'text-emerald-600 dark:text-emerald-300',
+    text: 'text-emerald-700 dark:text-emerald-300',
     badge: 'SES',
   },
   archive: {
@@ -50,7 +51,7 @@ const KIND_STYLE: Record<
   document: {
     bg: 'bg-blue-500/12 dark:bg-blue-500/15',
     border: 'border-blue-500/25',
-    text: 'text-blue-600 dark:text-blue-300',
+    text: 'text-blue-700 dark:text-blue-300',
     badge: 'DOC',
   },
   other: {
