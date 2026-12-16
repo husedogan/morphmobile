@@ -778,8 +778,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         if (!ctrl.signal.aborted) {
           setMeta(fetched);
           if (fetched?.durationSec && fetched.durationSec > 0 && !trimUserEditedRef.current) {
-            setTrimStart('00:00');
-            setTrimEnd(fmtSec(fetched.durationSec));
+            const forceHours = fetched.durationSec >= 3600;
+            setTrimStart(fmtTrimField(0, forceHours));
+            setTrimEnd(fmtTrimField(fetched.durationSec, forceHours));
           }
           if (fetched?.videoId) {
             const segs = await fetchSponsorBlockSegments(fetched.videoId, sbCats, ctrl.signal);
@@ -3221,125 +3222,127 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         if (toolId === 'trim') {
                           return trimEnabled ? (
                             <div className="space-y-2">
-                              <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-[11px]">
-                                <span className="break-normal text-[var(--muted)]">
-                                  {isTr ? 'Video süresi:' : 'Video length:'}{' '}
-                                  <strong className="font-mono-num text-[var(--ink)]">
-                                    {trimAnalysis.totalSec > 0
-                                      ? fmtSec(trimAnalysis.totalSec)
-                                      : metaLoading
-                                        ? isTr
-                                          ? 'Hesaplanıyor…'
-                                          : 'Calculating…'
-                                        : '—'}
-                                  </strong>
-                                </span>
-                                <div className="flex items-center gap-2">
-                                  {trimAnalysis.valid ? (
-                                    <span className="font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
-                                      {isTr ? 'Kesit:' : 'Clip:'}{' '}
-                                      {trimAnalysis.openEnded && trimAnalysis.clipDurationSec <= 0
-                                        ? `${trimAnalysis.normalizedStart || trimStart}–∞`
-                                        : fmtSec(trimAnalysis.clipDurationSec)}
-                                    </span>
-                                  ) : trimAnalysis.invalid ? (
-                                    <span className="break-normal font-semibold text-rose-500">
-                                      {isTr ? 'Bitiş, başlangıçtan büyük olmalı' : 'End must be after start'}
-                                    </span>
-                                  ) : null}
-                                  {trimAnalysis.totalSec > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        trimUserEditedRef.current = false;
-                                        setTrimStart(fmtTrimField(0, trimAnalysis.forceHours));
-                                        setTrimEnd(fmtTrimField(trimAnalysis.totalSec, trimAnalysis.forceHours));
-                                      }}
-                                      className="min-h-[30px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
-                                    >
-                                      {isTr ? 'Tamamı' : 'Full'}
-                                    </button>
+                              <div className="flex items-center justify-between gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-[10.5px]">
+                                <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+                                  <span className="truncate text-[var(--muted)]">
+                                    {isTr ? 'Süre' : 'Length'}{' '}
+                                    <strong className="font-mono-num text-[var(--ink)]">
+                                      {trimAnalysis.totalSec > 0
+                                        ? fmtSec(trimAnalysis.totalSec)
+                                        : metaLoading
+                                          ? '…'
+                                          : '—'}
+                                    </strong>
+                                  </span>
+                                  {trimAnalysis.valid && (
+                                    <>
+                                      <span className="text-[var(--muted)]/60">·</span>
+                                      <span className="font-mono-num truncate font-bold text-emerald-700 dark:text-emerald-400">
+                                        {isTr ? 'Kesit' : 'Clip'}{' '}
+                                        {trimAnalysis.openEnded && trimAnalysis.clipDurationSec <= 0
+                                          ? `${trimAnalysis.normalizedStart || trimStart}–∞`
+                                          : fmtSec(trimAnalysis.clipDurationSec)}
+                                      </span>
+                                    </>
                                   )}
                                 </div>
+                                {trimAnalysis.totalSec > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      trimUserEditedRef.current = false;
+                                      setTrimStart(fmtTrimField(0, trimAnalysis.forceHours));
+                                      setTrimEnd(fmtTrimField(trimAnalysis.totalSec, trimAnalysis.forceHours));
+                                    }}
+                                    className="min-h-[28px] shrink-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10px] font-bold whitespace-nowrap text-[var(--ink)] hover:border-[var(--accent)]"
+                                  >
+                                    {isTr ? 'Tamamı' : 'Full'}
+                                  </button>
+                                )}
                               </div>
+                              {trimAnalysis.invalid && (
+                                <p className="break-normal text-[10.5px] font-semibold text-rose-500">
+                                  {isTr ? 'Bitiş, başlangıçtan büyük olmalı' : 'End must be after start'}
+                                </p>
+                              )}
                               <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                  <label className="text-[11px] font-semibold text-[var(--muted)]">
-                                    {trimAnalysis.forceHours
-                                      ? isTr
-                                        ? 'Başlangıç (sa:dk:sn)'
-                                        : 'Start (hh:mm:ss)'
-                                      : isTr
-                                        ? 'Başlangıç (dk:sn)'
-                                        : 'Start (mm:ss)'}
-                                  </label>
-                                  <div className="relative mt-1">
-                                    <input
-                                      type="text"
-                                      inputMode="decimal"
-                                      value={trimStart}
-                                      onChange={(e) => {
-                                        trimUserEditedRef.current = true;
-                                        setTrimStart(e.target.value.replace(/[^\d:.,\s]/g, '').slice(0, 10));
-                                      }}
-                                      onBlur={() => commitTrimField('start')}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                          e.preventDefault();
-                                          commitTrimField('start');
-                                          e.currentTarget.blur();
-                                        }
-                                      }}
-                                      placeholder={trimAnalysis.forceHours ? '00:00:00' : '00:00'}
-                                      className="font-mono-num min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 pr-16 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                                    />
+                                <div className="min-w-0">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <label className="truncate text-[10.5px] font-semibold text-[var(--muted)]">
+                                      {trimAnalysis.forceHours
+                                        ? isTr
+                                          ? 'Başlangıç (sa:dk:sn)'
+                                          : 'Start (hh:mm:ss)'
+                                        : isTr
+                                          ? 'Başlangıç (dk:sn)'
+                                          : 'Start (mm:ss)'}
+                                    </label>
                                     {trimAnalysis.normalizedStart && trimStart.trim() !== trimAnalysis.normalizedStart && (
-                                      <span className="font-mono-num pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10px] font-semibold text-[var(--muted)]">
+                                      <span className="font-mono-num shrink-0 text-[10px] font-semibold text-[var(--accent-text)]">
                                         → {trimAnalysis.normalizedStart}
                                       </span>
                                     )}
                                   </div>
-                                </div>
-                                <div>
-                                  <label className="text-[11px] font-semibold text-[var(--muted)]">
-                                    {trimAnalysis.forceHours
-                                      ? isTr
-                                        ? 'Bitiş (sa:dk:sn)'
-                                        : 'End (hh:mm:ss)'
-                                      : isTr
-                                        ? 'Bitiş (dk:sn)'
-                                        : 'End (mm:ss)'}
-                                  </label>
-                                  <div className="relative mt-1">
-                                    <input
-                                      type="text"
-                                      inputMode="decimal"
-                                      value={trimEnd}
-                                      onChange={(e) => {
-                                        trimUserEditedRef.current = true;
-                                        setTrimEnd(e.target.value.replace(/[^\d:.,\s]/g, '').slice(0, 10));
-                                      }}
-                                      onBlur={() => commitTrimField('end')}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                          e.preventDefault();
-                                          commitTrimField('end');
-                                          e.currentTarget.blur();
-                                        }
-                                      }}
-                                      placeholder={
-                                        trimAnalysis.totalSec > 0
-                                          ? fmtTrimField(trimAnalysis.totalSec, trimAnalysis.forceHours)
-                                          : '01:00'
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={trimStart}
+                                    onChange={(e) => {
+                                      trimUserEditedRef.current = true;
+                                      setTrimStart(e.target.value.replace(/[^\d:.,\s]/g, '').slice(0, 10));
+                                    }}
+                                    onBlur={() => commitTrimField('start')}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        commitTrimField('start');
+                                        e.currentTarget.blur();
                                       }
-                                      className="font-mono-num min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 pr-16 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                                    />
+                                    }}
+                                    placeholder={trimAnalysis.forceHours ? '00:00:00' : '00:00'}
+                                    className="font-mono-num mt-1 min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                                  />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <label className="truncate text-[10.5px] font-semibold text-[var(--muted)]">
+                                      {trimAnalysis.forceHours
+                                        ? isTr
+                                          ? 'Bitiş (sa:dk:sn)'
+                                          : 'End (hh:mm:ss)'
+                                        : isTr
+                                          ? 'Bitiş (dk:sn)'
+                                          : 'End (mm:ss)'}
+                                    </label>
                                     {trimAnalysis.normalizedEnd && trimEnd.trim() !== trimAnalysis.normalizedEnd && (
-                                      <span className="font-mono-num pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10px] font-semibold text-[var(--muted)]">
+                                      <span className="font-mono-num shrink-0 text-[10px] font-semibold text-[var(--accent-text)]">
                                         → {trimAnalysis.normalizedEnd}
                                       </span>
                                     )}
                                   </div>
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={trimEnd}
+                                    onChange={(e) => {
+                                      trimUserEditedRef.current = true;
+                                      setTrimEnd(e.target.value.replace(/[^\d:.,\s]/g, '').slice(0, 10));
+                                    }}
+                                    onBlur={() => commitTrimField('end')}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        commitTrimField('end');
+                                        e.currentTarget.blur();
+                                      }
+                                    }}
+                                    placeholder={
+                                      trimAnalysis.totalSec > 0
+                                        ? fmtTrimField(trimAnalysis.totalSec, trimAnalysis.forceHours)
+                                        : '01:00'
+                                    }
+                                    className="font-mono-num mt-1 min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                                  />
                                 </div>
                               </div>
                               {trimAnalysis.clampedToTotal && (
