@@ -344,6 +344,7 @@ interface VideoEditorProps {
   expFxDragToTimeline?: boolean;
   expFxRangePainter?: boolean;
   expVeUnlimitedPanelTop?: boolean;
+  expVeSmartInspectorPreview?: boolean;
   expVeSkipLookDeleteConfirm?: boolean;
   expAltLauncher?: boolean;
   expAltLauncherStyle?: ExpLauncherStyle;
@@ -699,6 +700,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   expFxDragToTimeline = false,
   expFxRangePainter = false,
   expVeUnlimitedPanelTop = false,
+  expVeSmartInspectorPreview = false,
   expVeSkipLookDeleteConfirm = false,
   expAltLauncher = false,
   expAltLauncherStyle = 'cascade_sheet',
@@ -4090,20 +4092,28 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     startPreviewResizeFromY(e.clientY, false, e.pointerId, e.currentTarget as HTMLElement);
   };
 
+  const prevInspectorOpenRef = useRef<boolean>(isInspectorOpen);
   useEffect(() => {
+    const wasOpen = prevInspectorOpenRef.current;
+    prevInspectorOpenRef.current = isInspectorOpen;
     if (!isInspectorOpen) {
       setInspectorRevealPx(0);
       setInspectorTopLiftVh(36);
       setInspectorDismissArmed(false);
+    } else if (!wasOpen && expVeSmartInspectorPreview) {
+      const curVh = previewHeightVhRef.current;
+      setInspectorTopLiftVh(curVh < 36 ? Math.max(18, curVh) : 36);
     }
-  }, [isInspectorOpen]);
+  }, [isInspectorOpen, expVeSmartInspectorPreview]);
 
   useEffect(() => {
     if (!expVeUnlimitedPanelTop) {
-      setInspectorTopLiftVh(36);
+      if (!expVeSmartInspectorPreview) {
+        setInspectorTopLiftVh(36);
+      }
       setPreviewHeightVh((prev) => (prev < 34 ? 34 : prev));
     }
-  }, [expVeUnlimitedPanelTop]);
+  }, [expVeUnlimitedPanelTop, expVeSmartInspectorPreview]);
 
   const startInspectorResize = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -13281,6 +13291,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       previewHeightVh={previewHeightVh}
       isResizingPreview={isResizingPreview || isSnappingPreview}
       expVeUnlimitedPanelTop={expVeUnlimitedPanelTop}
+      expVeSmartInspectorPreview={expVeSmartInspectorPreview}
       inspectorTopLiftVh={inspectorTopLiftVh}
       isResizingInspector={isResizingInspector}
       showFloorLock={

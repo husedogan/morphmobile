@@ -1932,3 +1932,62 @@ code,
   outline-offset: -2px;
   border-radius: 1rem;
 }
+
+@property --morph-orbit-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes morphOrbitSpin {
+  to {
+    --morph-orbit-angle: 360deg;
+  }
+}
+
+.morph-orbit-border {
+  position: relative;
+  isolation: isolate;
+}
+
+.morph-orbit-border::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--morph-orbit-angle),
+    var(--accent) 0deg,
+    var(--accent-end) 115deg,
+    color-mix(in srgb, var(--accent-end) 18%, transparent) 205deg,
+    color-mix(in srgb, var(--accent) 22%, transparent) 275deg,
+    var(--accent) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+  animation: morphOrbitSpin 3.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .morph-orbit-border::before {
+    animation: none;
+  }
+}
+
+.morph-orbit-fill {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 26%, var(--inset)),
+    color-mix(in srgb, var(--accent-end) 26%, var(--inset))
+  );
+}
+

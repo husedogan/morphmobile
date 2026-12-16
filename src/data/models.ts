@@ -965,6 +965,12 @@ export interface Prefs {
   expFxRangePainter?: boolean;
   /** Experimental (Diğer 10): Remove default upper ceiling on Video Editor timeline & bottom panels */
   expVeUnlimitedPanelTop?: boolean;
+  /** Experimental (Diğer 13): Preserve smaller preview height when opening Video Editor bottom panels; shrink to default if larger */
+  expVeSmartInspectorPreview?: boolean;
+  /** Experimental (Diğer 14): Show History, Queue & Cookie live inspect buttons in Settings -> Downloads */
+  expSettingsDlInspectButtons?: boolean;
+  /** Experimental (Diğer 15): Orbiting theme border & gradient fill on recommended download engine in Link Downloader */
+  expDlRecommendedEngineGlow?: boolean;
   /** Experimental (Diğer 11): Skip confirmation modal when press-and-holding active filter/FX bar to delete */
   expVeSkipLookDeleteConfirm?: boolean;
   /** Optional extra timecode badges in Video Editor experimental bars & wheel top strip (wheel center timecode always stays ON) */

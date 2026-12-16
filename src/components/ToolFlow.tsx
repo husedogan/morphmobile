@@ -1160,6 +1160,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           expFxDragToTimeline={!simpleMode && Boolean(prefs?.expFxDragToTimeline)}
           expFxRangePainter={!simpleMode && Boolean(prefs?.expFxRangePainter)}
           expVeUnlimitedPanelTop={!simpleMode && Boolean(prefs?.expVeUnlimitedPanelTop)}
+          expVeSmartInspectorPreview={!simpleMode && Boolean(prefs?.expVeSmartInspectorPreview)}
           expVeSkipLookDeleteConfirm={!simpleMode && Boolean(prefs?.expVeSkipLookDeleteConfirm)}
           expAltLauncher={!simpleMode && Boolean(prefs?.expAltLauncher) && prefs?.expAltLauncherForVideo !== false}
           expAltLauncherStyle={prefs?.expAltLauncherStyle ?? 'cascade_sheet'}

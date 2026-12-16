@@ -3191,11 +3191,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   };
                   const DiagIcon = diagIconMap[r.id] ?? Square;
                   return (
-                    <div key={r.id} className="flex flex-col justify-between gap-2 rounded-xl p-2.5 text-xs" style={insetStyle}>
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5">
+                    <div key={r.id} className="flex min-w-0 flex-col justify-between gap-2 overflow-hidden rounded-xl p-2.5 text-xs" style={insetStyle}>
+                      <div className="flex min-w-0 items-center justify-between gap-1.5">
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
                           <DiagIcon className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
-                          <span className="font-bold leading-tight break-normal">{r.name}</span>
+                          <span className="truncate text-[11.5px] font-bold leading-tight">{r.name}</span>
                         </div>
                         {r.ok ? (
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{color: activeTheme.accent}} />
@@ -3203,12 +3203,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center justify-between gap-1">
-                        <span className="text-[10px] leading-tight" style={{color: activeTheme.muted}}>
+                      <div className="flex min-w-0 flex-wrap items-center justify-between gap-1">
+                        <span className="min-w-0 truncate text-[10px] leading-tight" style={{color: activeTheme.muted}}>
                           {r.detail}
                         </span>
                         <span
-                          className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                          className="font-mono-num shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
                           style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                         >
                           {r.ms}ms

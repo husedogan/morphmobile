@@ -804,6 +804,51 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     () => (smartDetectEnabled ? analyzeSmartLink(url) : null),
     [url, smartDetectEnabled]
   );
+  const recommendedEngineGlowOn = Boolean(prefs?.expDlRecommendedEngineGlow);
+  const recommendedEngineId = useMemo<DownloadEngineId | null>(() => {
+    if (!recommendedEngineGlowOn) return null;
+    const analysis = smartAnalysis ?? analyzeSmartLink(url);
+    if (!analysis || !analysis.valid) return null;
+    const pid = analysis.platformId;
+    const native = isNativeApp();
+    const hasCobalt = Boolean((prefs?.cobaltUrl || '').trim());
+
+    if (
+      analysis.linkKind === 'DIRECT_FILE' ||
+      pid === 'cloud' ||
+      pid === 'direct_audio' ||
+      pid === 'direct_file' ||
+      pid === 'direct_image' ||
+      pid === 'direct_video'
+    ) {
+      return 'builtin';
+    }
+    if (pid === 'youtube' || pid === 'youtube_music' || pid === 'soundcloud') {
+      if (native) return 'newpipe';
+      return hasCobalt ? 'cobalt' : 'builtin';
+    }
+    if (
+      pid === 'tiktok' ||
+      pid === 'instagram' ||
+      pid === 'twitter' ||
+      pid === 'reddit' ||
+      pid === 'facebook' ||
+      pid === 'pinterest'
+    ) {
+      if (hasCobalt) return 'cobalt';
+      return native ? 'ytdlp_native' : 'builtin';
+    }
+    if (
+      pid === 'twitch' ||
+      pid === 'vimeo' ||
+      pid === 'dailymotion' ||
+      pid === 'spotify' ||
+      analysis.linkKind === 'PLAYLIST'
+    ) {
+      return native ? 'ytdlp_native' : hasCobalt ? 'cobalt' : 'builtin';
+    }
+    return native ? 'ytdlp_native' : 'builtin';
+  }, [recommendedEngineGlowOn, smartAnalysis, url, prefs?.cobaltUrl]);
   const lastAutoFormatUrlRef = useRef<string>('');
 
   // Auto-select suggested format once per distinct URL & enforce allowedFormats (e.g. YouTube Post -> thumbnail only)
@@ -2936,17 +2981,29 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             ] as const
                           ).map((eng) => {
                             const active = activeEngine === eng.id;
+                            const isRecommended = recommendedEngineId === eng.id;
                             return (
                               <button
                                 key={eng.id}
                                 type="button"
                                 aria-pressed={active}
+                                title={
+                                  isRecommended
+                                    ? isTr
+                                      ? `${eng.label} · Bu bağlantı için önerilen motor`
+                                      : `${eng.label} · Recommended for this link`
+                                    : eng.label
+                                }
                                 onClick={() => onChangePrefs((p) => ({...p, downloadEngine: eng.id}))}
                                 className={`min-h-[42px] min-w-0 rounded-xl border px-2 text-xs font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
-                                  active
-                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
-                                    : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
-                                }`}
+                                  active && isRecommended
+                                    ? 'border-[var(--line)]/60 morph-orbit-fill text-[var(--ink)]'
+                                    : active
+                                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                                      : isRecommended
+                                        ? 'border-[var(--line)]/60 bg-[var(--inset)] text-[var(--ink)] hover:text-[var(--ink)]'
+                                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                                } ${isRecommended ? 'morph-orbit-border' : ''}`}
                               >
                                 {eng.label}
                               </button>

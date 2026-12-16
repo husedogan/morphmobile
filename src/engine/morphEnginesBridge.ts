@@ -977,7 +977,7 @@ export async function runEngineSelfTest(
   engineId: DownloadEngineId,
   prefs: Prefs,
   lang: Lang
-): Promise<{ok: boolean; reportCode: string; summary: string}> {
+): Promise<{ok: boolean; tone: 'success' | 'warning' | 'error'; reportCode: string; summary: string}> {
   const net = await getLiveNetworkStatus();
   const sampleUrl = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; // Blender Foundation Big Buck Bunny Official
   const diag = new DiagnosticSession({
@@ -1018,15 +1018,30 @@ export async function runEngineSelfTest(
       const rep = diag.finish('success');
       return {
         ok: true,
+        tone: 'success',
         reportCode: rep.id,
         summary:
           lang === 'tr'
-            ? `Morph Dahili Motor sağlıklı (${rep.elapsedMs} ms · ${rep.id}).`
-            : `Morph Built-in Engine healthy (${rep.elapsedMs} ms · ${rep.id}).`,
+            ? `Morph Dahili Motor sağlıklı · ${rep.elapsedMs} ms`
+            : `Morph Built-in healthy · ${rep.elapsedMs} ms`,
       };
     }
 
     if (engineId === 'cobalt') {
+      if (!(prefs.cobaltUrl || '').trim()) {
+        const msg =
+          lang === 'tr'
+            ? 'Cobalt sunucu adresi henüz girilmedi'
+            : 'Cobalt server URL not configured yet';
+        diag.step('cobalt', msg);
+        const rep = diag.finish('blocked', {error: msg});
+        return {
+          ok: false,
+          tone: 'warning',
+          reportCode: rep.id,
+          summary: msg,
+        };
+      }
       const target = await resolveViaCobaltEngine(
         sampleUrl,
         'video',
@@ -1038,25 +1053,37 @@ export async function runEngineSelfTest(
       const rep = diag.finish('success');
       return {
         ok: true,
+        tone: 'success',
         reportCode: rep.id,
         summary:
           lang === 'tr'
-            ? `Cobalt API bağlantısı başarılı (${rep.elapsedMs} ms · ${rep.id}).`
-            : `Cobalt API verified (${rep.elapsedMs} ms · ${rep.id}).`,
+            ? `Cobalt API sağlıklı · ${rep.elapsedMs} ms`
+            : `Cobalt API verified · ${rep.elapsedMs} ms`,
       };
     }
 
     if (!isNativeApp()) {
+      const engLabel = engineId === 'ytdlp_native' ? 'yt-dlp' : 'NewPipe';
       const msg =
         lang === 'tr'
-          ? `${engineId === 'ytdlp_native' ? 'yt-dlp Yerel Motor' : 'NewPipe Extractor'} yalnızca Android APK içinde çalışır (Web ortamında yedek motor devreye girer).`
-          : 'This native engine runs inside the Android APK.';
+          ? `${engLabel} yalnızca Android APK için uygundur`
+          : `${engLabel} is available on Android APK only`;
       diag.step(engineId, msg);
       const rep = diag.finish('blocked', {error: msg});
-      return {ok: false, reportCode: rep.id, summary: `${msg} [${rep.id}]`};
+      return {ok: false, tone: 'warning', reportCode: rep.id, summary: msg};
     }
 
     if (engineId === 'newpipe') {
+      const st = await MorphEnginesNative.getEnginesStatus().catch(() => null);
+      if (st && st.newpipeReady === false) {
+        const msg =
+          lang === 'tr'
+            ? 'NewPipe motoru henüz kurulu değil'
+            : 'NewPipe engine is not installed yet';
+        diag.step('newpipe', msg);
+        const rep = diag.finish('blocked', {error: msg});
+        return {ok: false, tone: 'warning', reportCode: rep.id, summary: msg};
+      }
       const initRes = await MorphEnginesNative.initNewPipe();
       diag.setEffectiveEngine('newpipe', initRes.version);
       const extracted = await MorphEnginesNative.extractWithNewPipe({
@@ -1064,50 +1091,57 @@ export async function runEngineSelfTest(
         mode: 'video',
         quality: prefs.preferredVideoQuality || '720p',
       });
-      const muxTag = extracted.adaptiveMuxRequired ? 'DASH + MediaMuxer' : 'Doğrudan MP4';
-      const resTag = extracted.resolution ? `${extracted.resolution} · ` : '';
+      const muxTag = extracted.adaptiveMuxRequired ? 'DASH' : 'MP4';
+      const resTag = extracted.resolution ? `${extracted.resolution} ` : '';
       diag.step('newpipe', `Çözümlendi: ${extracted.title} (${resTag}${muxTag})`);
       const rep = diag.finish('success');
       return {
         ok: true,
+        tone: 'success',
         reportCode: rep.id,
         summary:
           lang === 'tr'
-            ? `NewPipe hazır: ${resTag}${muxTag} (${rep.elapsedMs} ms · ${rep.id}).`
-            : `NewPipe ready: ${resTag}${muxTag} (${rep.elapsedMs} ms · ${rep.id}).`,
+            ? `NewPipe hazır (${resTag}${muxTag}) · ${rep.elapsedMs} ms`
+            : `NewPipe ready (${resTag}${muxTag}) · ${rep.elapsedMs} ms`,
       };
     }
 
     // ytdlp_native
     const st = await MorphEnginesNative.getEnginesStatus();
     if (!st.ytdlpInstalled) {
-      diag.step('ytdlp_native', 'Motor henüz kurulmamış -> otomatik başlatılıyor');
-      const inst = await MorphEnginesNative.installOrUpdateYtDlp({channel: 'stable'});
-      diag.setEffectiveEngine('ytdlp_native', inst.version);
-    } else {
-      diag.setEffectiveEngine('ytdlp_native', st.ytdlpVersion);
+      const msg =
+        lang === 'tr'
+          ? 'yt-dlp motoru henüz kurulu değil'
+          : 'yt-dlp engine is not installed yet';
+      diag.step('ytdlp_native', msg);
+      const rep = diag.finish('blocked', {error: msg});
+      return {ok: false, tone: 'warning', reportCode: rep.id, summary: msg};
     }
+    diag.setEffectiveEngine('ytdlp_native', st.ytdlpVersion);
     diag.step('ytdlp_native', 'Python ve yt-dlp ikilisi doğrulandı');
     const rep = diag.finish('success');
     return {
       ok: true,
+      tone: 'success',
       reportCode: rep.id,
       summary:
         lang === 'tr'
-          ? `yt-dlp Yerel Motor hazır (${rep.engineVersion} · ${rep.id}).`
-          : `Native yt-dlp ready (${rep.engineVersion} · ${rep.id}).`,
+          ? `yt-dlp hazır (${rep.engineVersion || 'ok'}) · ${rep.elapsedMs} ms`
+          : `yt-dlp ready (${rep.engineVersion || 'ok'}) · ${rep.elapsedMs} ms`,
     };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
     diag.step(engineId, `Test hatası: ${errMsg}`);
     const rep = diag.finish('failed', {error: errMsg});
+    const isNotInstalled = /kurulu değil|not installed|missing|yapılandırılmadı|not configured/i.test(errMsg);
     return {
       ok: false,
+      tone: isNotInstalled ? 'warning' : 'error',
       reportCode: rep.id,
       summary:
         lang === 'tr'
-          ? `Test başarısız (${rep.id}): ${errMsg}`
-          : `Test failed (${rep.id}): ${errMsg}`,
+          ? `Test başarısız · ${errMsg}`
+          : `Test failed · ${errMsg}`,
     };
   }
 }

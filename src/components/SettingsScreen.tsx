@@ -1,12 +1,14 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   Activity,
+  AlertTriangle,
   Archive,
   ArrowLeft,
   ArrowUp,
   BarChart3,
   Bell,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
@@ -62,6 +64,7 @@ import {
   Wifi,
   Wrench,
   X,
+  XCircle,
   Zap,
 } from 'lucide-react';
 import {Lang, t} from '../data/i18n';
@@ -540,7 +543,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [enginesCheckedOnce, setEnginesCheckedOnce] = useState(false);
   const [installingEngineId, setInstallingEngineId] = useState<DownloadEngineId | null>(null);
   const [testingEngine, setTestingEngine] = useState(false);
-  const [testBanner, setTestBanner] = useState<{ok: boolean; text: string} | null>(null);
+  const [testBanner, setTestBanner] = useState<{
+    ok: boolean;
+    tone: 'success' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
 
   // Diagnostics & Collapsible Panels
   const [reports, setReports] = useState<DownloadDiagnosticReport[]>(() => loadDiagnosticReports());
@@ -1113,7 +1120,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     setTestBanner(null);
     try {
       const res = await runEngineSelfTest(selected, prefs, lang);
-      setTestBanner({ok: res.ok, text: res.summary});
+      setTestBanner({ok: res.ok, tone: res.tone, text: res.summary});
       onShowToast?.(res.summary);
       await refreshNetworkAndEngines();
     } finally {
@@ -3073,7 +3080,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             }
                             className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10.5px] font-bold transition-colors active:scale-[0.96] ${
                               isAutoInner
-                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
+                                ? 'morph-orbit-border border-[var(--line)]/60 bg-[var(--inset)]/80 text-[var(--ink)]'
                                 : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                             }`}
                           >
@@ -3118,7 +3125,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 isManualSelected
                                   ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                                   : isAutoMatched
-                                    ? 'border-dashed border-[var(--accent)]/85 bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-[var(--accent)]/25'
+                                    ? 'morph-orbit-border border-[var(--line)]/60 bg-[var(--inset)]/80 text-[var(--ink)]'
                                     : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
                               }`}
                             >
@@ -3879,13 +3886,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
             {testBanner && (
               <div
-                className={`mt-3.5 rounded-2xl border px-3.5 py-2.5 text-xs font-medium leading-relaxed ${
-                  testBanner.ok
-                    ? 'border-[var(--accent-end)]/45 bg-[var(--accent-end)]/12 text-[var(--ink)]'
-                    : 'border-[var(--accent)]/50 bg-[var(--accent)]/12 text-[var(--ink)]'
+                title={testBanner.text}
+                className={`mt-3 flex items-center gap-2 overflow-hidden rounded-xl border px-3 py-2 text-xs font-semibold ${
+                  testBanner.tone === 'success'
+                    ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-200'
+                    : testBanner.tone === 'warning'
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                      : 'border-rose-500/50 bg-rose-500/15 text-rose-700 dark:text-rose-200'
                 }`}
               >
-                {testBanner.text}
+                {testBanner.tone === 'success' ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500 dark:text-emerald-300" />
+                ) : testBanner.tone === 'warning' ? (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-300" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-500 dark:text-rose-300" />
+                )}
+                <span className="font-mono-num min-w-0 flex-1 truncate whitespace-nowrap">
+                  {testBanner.text}
+                </span>
               </div>
             )}
 
@@ -4913,6 +4932,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expFxDragToTimeline ||
                 prefs.expFxRangePainter ||
                 prefs.expVeUnlimitedPanelTop ||
+                prefs.expVeSmartInspectorPreview ||
+                prefs.expSettingsDlInspectButtons ||
+                prefs.expDlRecommendedEngineGlow ||
                 prefs.expVeSkipLookDeleteConfirm ||
                 prefs.appAutoUiScale ||
                 (prefs.appAutoScaleMode && prefs.appAutoScaleMode !== 'balanced') ||
@@ -4997,6 +5019,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expFxDragToTimeline: false,
                       expFxRangePainter: false,
                       expVeUnlimitedPanelTop: false,
+                      expVeSmartInspectorPreview: false,
+                      expSettingsDlInspectButtons: false,
+                      expDlRecommendedEngineGlow: false,
                       expVeSkipLookDeleteConfirm: false,
                       appAutoUiScale: false,
                       appAutoScaleMode: 'balanced',
@@ -7799,6 +7824,39 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descTr: 'Ekran boyutuna göre genel ölçeği ayarlar.',
                 descEn: 'Scales general app UI to fit your screen.',
               },
+              {
+                slot: 13,
+                key: 'expVeSmartInspectorPreview' as const,
+                Icon: PanelBottom,
+                titleTr: '13 · Akıllı Panel Önizleme Yüksekliği',
+                titleEn: '13 · Smart Panel Preview Height',
+                descTr:
+                  'Alt araç paneli açıldığında video önizlemesi varsayılandan küçükse mevcut boyutu korur, büyükse varsayılan yüksekliğe çeker.',
+                descEn:
+                  'Keeps a smaller preview height when opening bottom Video Editor panels, and shrinks down to default if larger.',
+              },
+              {
+                slot: 14,
+                key: 'expSettingsDlInspectButtons' as const,
+                Icon: ListChecks,
+                titleTr: '14 · Geçmiş, Kuyruk & Çerez İnceleyici',
+                titleEn: '14 · History, Queue & Cookie Inspector',
+                descTr:
+                  'Ayarlar → İndirmeler çerez kartına kayıtlı geçmiş, kuyruk ve çerez içeriklerini görüntüleme butonları ekler.',
+                descEn:
+                  'Adds live History, Queue, and Cookie inspection buttons inside the Settings → Downloads cookie card.',
+              },
+              {
+                slot: 15,
+                key: 'expDlRecommendedEngineGlow' as const,
+                Icon: Sparkles,
+                titleTr: '15 · Önerilen Motor Gradyan Vurgusu',
+                titleEn: '15 · Recommended Engine Gradient Glow',
+                descTr:
+                  'Bağlantı İndiricide linke uygun indirme motorunun çevresinde dönen tema çizgisi ve seçiliyken yumuşak iç gradyan gösterir.',
+                descEn:
+                  'Highlights the link-matched download engine with an orbiting theme border and soft inner gradient when selected.',
+              },
             ] as const;
 
             const activeOtherCount = otherFeatures.filter((item) => Boolean(prefs[item.key])).length;
@@ -7812,8 +7870,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 subtitle={
                   expOtherUnlocked
                     ? lang === 'tr'
-                      ? 'Video Düzenleyici & Genel Boyut deneme özellikleri (1–12)'
-                      : 'Video Editor & App Scale staged test features (1–12)'
+                      ? 'Video Düzenleyici & İndirici deneme özellikleri (1–15)'
+                      : 'Video Editor & Downloader staged test features (1–15)'
                     : lang === 'tr'
                       ? 'Şifre korumalı deneme bölümü'
                       : 'PIN-protected test section'

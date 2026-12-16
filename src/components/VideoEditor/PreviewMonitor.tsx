@@ -176,6 +176,7 @@ interface PreviewMonitorProps {
   previewHeightVh: number;
   isResizingPreview: boolean;
   expVeUnlimitedPanelTop?: boolean;
+  expVeSmartInspectorPreview?: boolean;
   inspectorTopLiftVh?: number;
   isResizingInspector?: boolean;
   showFloorLock?: boolean;
@@ -286,6 +287,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   previewHeightVh,
   isResizingPreview,
   expVeUnlimitedPanelTop = false,
+  expVeSmartInspectorPreview = false,
   inspectorTopLiftVh = 36,
   isResizingInspector = false,
   showFloorLock = false,
@@ -858,7 +860,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
       style={
         !isFullscreenPreview && isPortraitMode
           ? isInspectorOpen && !isExpandedWheelMode
-            ? expVeUnlimitedPanelTop
+            ? expVeUnlimitedPanelTop || (expVeSmartInspectorPreview && inspectorTopLiftVh < 36)
               ? {height: `${inspectorTopLiftVh}dvh`, minHeight: '132px', maxHeight: '290px'}
               : {height: 'clamp(216px, 36dvh, 290px)', minHeight: '216px', maxHeight: '290px'}
             : {

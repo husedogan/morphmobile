@@ -6,8 +6,10 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   Columns2,
   Cookie,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -34,6 +36,7 @@ import {
   Trash2,
   Volume2,
   Workflow,
+  X,
   Zap,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
@@ -61,6 +64,9 @@ import {
   getAudioEffectModel,
 } from '../engine/audioProOps';
 import {
+  DL_HISTORY_KEY,
+  DownloadHistoryEntry,
+  DownloadQueueItem,
   clearDownloadHistory,
   loadDownloadHistory,
   loadDownloadQueue,
@@ -326,10 +332,15 @@ export const SettingsDownloadsExtra: React.FC<{
   forceOpenSignals?: Record<string, number>;
 }> = ({prefs, lang, onChangePrefs, onShowToast, forceOpenSignals = {}}) => {
   const isTr = lang === 'tr';
-  const [historyCount, setHistoryCount] = useState(() => loadDownloadHistory().length);
-  const [queueCount, setQueueCount] = useState(() => loadDownloadQueue().length);
+  const [historyItems, setHistoryItems] = useState<DownloadHistoryEntry[]>(() => loadDownloadHistory());
+  const [queueItems, setQueueItems] = useState<DownloadQueueItem[]>(() => loadDownloadQueue());
+  const historyCount = historyItems.length;
+  const queueCount = queueItems.length;
+  const [inspectTab, setInspectTab] = useState<'history' | 'queue' | 'cookie' | null>(null);
+  const [revealCookieValues, setRevealCookieValues] = useState(false);
   const [confirmClearTarget, setConfirmClearTarget] = useState<'history' | 'queue' | null>(null);
   const [cookieDraft, setCookieDraft] = useState(() => loadSavedCookieProfile());
+  const [savedCookieProfile, setSavedCookieProfile] = useState(() => loadSavedCookieProfile());
   const [resumeCacheCount, setResumeCacheCount] = useState(0);
   const [folders] = useState<LibraryFolder[]>(() => loadLibraryFolders());
   const [autoCatRules, setAutoCatRules] = useState<DownloadAutoCategoryRule[]>(() => loadAutoCategoryRules());
@@ -735,6 +746,7 @@ export const SettingsDownloadsExtra: React.FC<{
                 type="button"
                 onClick={() => {
                   saveCookieProfile(cookieDraft);
+                  setSavedCookieProfile(cookieDraft);
                   onShowToast?.(isTr ? 'Çerez profili kaydedildi.' : 'Cookie profile saved.');
                 }}
                 className="morph-accent-btn min-h-[42px] shrink-0 rounded-xl border border-[var(--accent)]/60 px-4 text-xs font-bold"
@@ -743,7 +755,7 @@ export const SettingsDownloadsExtra: React.FC<{
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-0.5">
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
               <button
                 type="button"
                 onClick={() => {
@@ -753,10 +765,10 @@ export const SettingsDownloadsExtra: React.FC<{
                   }
                   setConfirmClearTarget('history');
                 }}
-                className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                className="flex min-h-[40px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11.5px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] active:scale-[0.98]"
               >
-                <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                <span className="font-mono-num text-center leading-tight break-normal">
+                <Trash2 className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                <span className="font-mono-num truncate whitespace-nowrap">
                   {isTr ? `Geçmişi Sil (${historyCount})` : `Clear History (${historyCount})`}
                 </span>
               </button>
@@ -769,14 +781,250 @@ export const SettingsDownloadsExtra: React.FC<{
                   }
                   setConfirmClearTarget('queue');
                 }}
-                className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                className="flex min-h-[40px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11.5px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] active:scale-[0.98]"
               >
-                <ListVideo className="h-3.5 w-3.5 shrink-0" />
-                <span className="font-mono-num text-center leading-tight break-normal">
+                <ListVideo className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                <span className="font-mono-num truncate whitespace-nowrap">
                   {isTr ? `Kuyruğu Sil (${queueCount})` : `Clear Queue (${queueCount})`}
                 </span>
               </button>
             </div>
+
+            {prefs.expSettingsDlInspectButtons && (() => {
+              const savedCookieStr = savedCookieProfile.trim();
+              const parsedCookies = savedCookieStr
+                ? savedCookieStr
+                    .split(';')
+                    .map((seg) => seg.trim())
+                    .filter(Boolean)
+                    .map((seg) => {
+                      const eqIdx = seg.indexOf('=');
+                      return eqIdx > 0
+                        ? {key: seg.slice(0, eqIdx).trim(), value: seg.slice(eqIdx + 1).trim()}
+                        : {key: seg, value: ''};
+                    })
+                : [];
+              const copyText = (val: string, msgTr: string, msgEn: string) => {
+                navigator.clipboard?.writeText(val).catch(() => {});
+                onShowToast?.(isTr ? msgTr : msgEn);
+              };
+              const removeHistoryEntry = (id: string) => {
+                const next = historyItems.filter((item) => item.id !== id);
+                try {
+                  localStorage.setItem(DL_HISTORY_KEY, JSON.stringify(next));
+                } catch {
+                  // ignore storage errors
+                }
+                setHistoryItems(next);
+              };
+              const removeQueueEntry = (id: string) => {
+                const next = queueItems.filter((item) => item.id !== id);
+                saveDownloadQueue(next);
+                setQueueItems(next);
+              };
+
+              return (
+                <div className="space-y-2 border-t border-[var(--line)]/60 pt-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        {
+                          id: 'history' as const,
+                          Icon: Clock,
+                          label: isTr ? `Geçmiş (${historyCount})` : `History (${historyCount})`,
+                        },
+                        {
+                          id: 'queue' as const,
+                          Icon: ListVideo,
+                          label: isTr ? `Kuyruk (${queueCount})` : `Queue (${queueCount})`,
+                        },
+                        {
+                          id: 'cookie' as const,
+                          Icon: Cookie,
+                          label: isTr ? `Çerez (${parsedCookies.length})` : `Cookie (${parsedCookies.length})`,
+                        },
+                      ] as const
+                    ).map((tab) => {
+                      const open = inspectTab === tab.id;
+                      const TabIcon = tab.Icon;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          aria-pressed={open}
+                          onClick={() => {
+                            if (!open) {
+                              setHistoryItems(loadDownloadHistory());
+                              setQueueItems(loadDownloadQueue());
+                            }
+                            setInspectTab(open ? null : tab.id);
+                          }}
+                          className={`flex min-h-[38px] min-w-0 items-center justify-center gap-1 rounded-xl border px-2 text-[11px] font-semibold transition-colors active:scale-[0.98] ${
+                            open
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                              : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          <TabIcon className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                          <span className="font-mono-num truncate whitespace-nowrap">{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {inspectTab === 'history' && (
+                    <div className="max-h-52 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--surface)]/85 p-2">
+                      {historyItems.length === 0 ? (
+                        <p className="py-3 text-center text-[11px] text-[var(--muted)]">
+                          {isTr ? 'Kayıtlı indirme geçmişi yok.' : 'No saved download history.'}
+                        </p>
+                      ) : (
+                        historyItems.slice(0, 30).map((entry) => (
+                          <div
+                            key={entry.id}
+                            className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-[var(--line)]/65 bg-[var(--inset)] px-2.5 py-1.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[11px] font-semibold text-[var(--ink)]">
+                                {entry.title || entry.url}
+                              </p>
+                              <p className="font-mono-num truncate text-[10px] text-[var(--muted)]">
+                                {[entry.platform, entry.format?.toUpperCase(), entry.quality]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => copyText(entry.url, 'Bağlantı kopyalandı.', 'URL copied.')}
+                                aria-label={isTr ? 'Bağlantıyı kopyala' : 'Copy URL'}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeHistoryEntry(entry.id)}
+                                aria-label={isTr ? 'Kaydı sil' : 'Delete entry'}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {inspectTab === 'queue' && (
+                    <div className="max-h-52 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--surface)]/85 p-2">
+                      {queueItems.length === 0 ? (
+                        <p className="py-3 text-center text-[11px] text-[var(--muted)]">
+                          {isTr ? 'Kuyrukta bekleyen öğe yok.' : 'No items in download queue.'}
+                        </p>
+                      ) : (
+                        queueItems.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-[var(--line)]/65 bg-[var(--inset)] px-2.5 py-1.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[11px] font-semibold text-[var(--ink)]">
+                                {item.title || item.url}
+                              </p>
+                              <p className="font-mono-num truncate text-[10px] text-[var(--muted)]">
+                                {[item.format.toUpperCase(), item.quality, item.status].filter(Boolean).join(' · ')}
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => copyText(item.url, 'Bağlantı kopyalandı.', 'URL copied.')}
+                                aria-label={isTr ? 'Bağlantıyı kopyala' : 'Copy URL'}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeQueueEntry(item.id)}
+                                aria-label={isTr ? 'Kuyruktan kaldır' : 'Remove from queue'}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {inspectTab === 'cookie' && (
+                    <div className="space-y-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)]/85 p-2">
+                      {parsedCookies.length === 0 ? (
+                        <p className="py-3 text-center text-[11px] text-[var(--muted)]">
+                          {isTr ? 'Kayıtlı çerez profili boş.' : 'No saved cookie entries.'}
+                        </p>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between gap-2 px-1">
+                            <span className="font-mono-num text-[10.5px] font-semibold text-[var(--muted)]">
+                              {isTr
+                                ? `${parsedCookies.length} çerez anahtarı`
+                                : `${parsedCookies.length} cookie entries`}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setRevealCookieValues((v) => !v)}
+                                className="flex h-7 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[10px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                              >
+                                {revealCookieValues ? (
+                                  <EyeOff className="h-3 w-3 text-[var(--accent-text)]" />
+                                ) : (
+                                  <Eye className="h-3 w-3 text-[var(--accent-text)]" />
+                                )}
+                                <span>{revealCookieValues ? (isTr ? 'Gizle' : 'Mask') : (isTr ? 'Göster' : 'Show')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => copyText(savedCookieStr, 'Çerez profili kopyalandı.', 'Cookie profile copied.')}
+                                aria-label={isTr ? 'Çerezi kopyala' : 'Copy cookies'}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="max-h-40 space-y-1 overflow-y-auto">
+                            {parsedCookies.map((pair, idx) => (
+                              <div
+                                key={`${pair.key}-${idx}`}
+                                className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-[var(--line)]/65 bg-[var(--inset)] px-2.5 py-1.5 font-mono text-[10.5px]"
+                              >
+                                <span className="shrink-0 font-bold text-[var(--accent-text)]">
+                                  {pair.key}
+                                </span>
+                                <span className="min-w-0 truncate text-[var(--muted)]">
+                                  {revealCookieValues
+                                    ? pair.value || '—'
+                                    : pair.value
+                                      ? `${pair.value.slice(0, 3)}••••••`
+                                      : '—'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {confirmClearTarget && (
               <div
@@ -814,11 +1062,11 @@ export const SettingsDownloadsExtra: React.FC<{
                     onClick={() => {
                       if (confirmClearTarget === 'history') {
                         clearDownloadHistory();
-                        setHistoryCount(0);
+                        setHistoryItems([]);
                         onShowToast?.(isTr ? 'İndirme geçmişi temizlendi.' : 'Download history cleared.');
                       } else {
                         saveDownloadQueue([]);
-                        setQueueCount(0);
+                        setQueueItems([]);
                         onShowToast?.(isTr ? 'İndirme kuyruğu temizlendi.' : 'Download queue cleared.');
                       }
                       setConfirmClearTarget(null);
@@ -1066,9 +1314,9 @@ export const SettingsStudioLayoutCard: React.FC<{
             />
           </div>
 
-          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-2.5">
+          <div className="space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono-num text-[11px] font-bold text-[var(--ink)]">
+              <span className="font-mono-num min-w-0 truncate whitespace-nowrap text-[11.5px] font-bold text-[var(--ink)]">
                 {isTr ? `Kayıtlı Proje Klasörleri (${folders.length})` : `Saved Project Folders (${folders.length})`}
               </span>
               <button
@@ -1077,19 +1325,21 @@ export const SettingsStudioLayoutCard: React.FC<{
                   saveLibraryFolders(DEFAULT_LIB_FOLDERS);
                   setFolders(DEFAULT_LIB_FOLDERS);
                 }}
-                className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
+                className="min-h-[34px] shrink-0 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[10.5px] font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] active:scale-[0.97]"
               >
                 {isTr ? 'Varsayılanlar' : 'Defaults'}
               </button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
               {folders.map((f) => (
                 <div
                   key={f.id}
-                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-xs font-bold text-[var(--ink)]"
+                  className="flex min-h-[40px] min-w-0 items-center justify-between gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] pl-2.5 pr-1 text-xs font-semibold text-[var(--ink)]"
                 >
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{backgroundColor: f.color}} />
-                  <span className="break-normal">{f.name}</span>
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{backgroundColor: f.color}} />
+                    <span className="truncate break-normal">{f.name}</span>
+                  </div>
                   {folders.length > 1 && (
                     <button
                       type="button"
@@ -1109,10 +1359,10 @@ export const SettingsStudioLayoutCard: React.FC<{
                           }
                         }
                       }}
-                      className="-my-1 -mr-1.5 ml-0.5 flex h-9 w-9 items-center justify-center rounded-lg text-sm text-[var(--muted)] hover:text-[var(--danger)]"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--danger)]/12 hover:text-[var(--danger)]"
                       aria-label={isTr ? 'Klasörü sil' : 'Delete folder'}
                     >
-                      ×
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </div>
