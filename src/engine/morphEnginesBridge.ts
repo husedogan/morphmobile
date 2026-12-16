@@ -394,6 +394,7 @@ export interface MorphEnginesPlugin {
       progress: number;
       line: string;
       bytes?: number;
+      total?: number;
       speedBps?: number;
     }) => void
   ): Promise<PluginListenerHandle>;

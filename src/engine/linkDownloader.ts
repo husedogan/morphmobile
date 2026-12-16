@@ -1795,11 +1795,17 @@ async function runSingleEngineAttempt(
         const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
         const ratio = Math.min(0.97, 0.14 + (pct / 100) * 0.83);
         const lineMeta = parseLineTelemetry(ev.line);
+        const liveBytes = typeof ev.bytes === 'number' && ev.bytes > 0 ? ev.bytes : lineMeta.bytesLoaded;
+        const liveTotal = typeof ev.total === 'number' && ev.total > 0 ? ev.total : lineMeta.bytesTotal;
+        const liveSpeed = typeof ev.speedBps === 'number' && ev.speedBps > 0 ? ev.speedBps : lineMeta.speedBps;
         onProgress(ratio, ev.line || `NewPipe %${Math.round(pct)}`, {
           phase: lineMeta.phase || inferPhaseFromLine(ev.line, 'downloading'),
           platform: 'android',
           indeterminate: false,
           ...lineMeta,
+          ...(liveBytes ? {bytesLoaded: liveBytes} : {}),
+          ...(liveTotal ? {bytesTotal: liveTotal} : {}),
+          ...(liveSpeed ? {speedBps: liveSpeed} : {}),
         });
       });
 

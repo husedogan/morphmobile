@@ -446,70 +446,60 @@ export const ResultView: React.FC<ResultViewProps> = ({
         </div>
       )}
 
-      {/* Output-to-Tool Chaining Strip (Item 23) */}
+      {/* Output-to-Tool Chaining Strip (Single compact horizontal row) */}
       {onChainToStudio &&
-        result.items.some((i) => (i.blob && i.blob.size > 0) || (Boolean(i.nativeUri) && isNativeApp())) && (
-        <div className="mt-5 rounded-3xl border border-[var(--accent)]/35 bg-[var(--surface)] p-3.5">
-          <div className="mb-2.5 flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-            <span className="text-xs font-extrabold text-[var(--ink)]">
-              {lang === 'tr' ? 'Çıktıyı Başka Araca Gönder (Zincirle)' : 'Chain Output to Another Tool'}
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => onChainToStudio('studio')}
-              className="flex min-h-[42px] min-w-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] hover:border-[var(--accent)]"
-            >
-              <span>{lang === 'tr' ? 'Stüdyo’da Kullan' : 'Use in Studio'}</span>
-              <ArrowRight className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-            </button>
-            {result.items.some((i) => detectFileKind(i.name, i.mime) === 'image') && (
-              <button
-                type="button"
-                onClick={() => onChainToStudio('image_pro')}
-                className="min-h-[42px] min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] hover:border-[var(--accent)]"
-              >
-                {lang === 'tr' ? 'Görsel Stüdyosu’nda Aç' : 'Open in Image Studio'}
-              </button>
-            )}
-            {result.items.some((i) => {
-              const k = detectFileKind(i.name, i.mime);
-              return k === 'audio' || k === 'video';
-            }) && (
-              <button
-                type="button"
-                onClick={() => onChainToStudio('audio_studio')}
-                className="min-h-[42px] min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] hover:border-[var(--accent)]"
-              >
-                {lang === 'tr' ? 'Ses Stüdyosu’na Al' : 'Send to Audio Studio'}
-              </button>
-            )}
-            {result.items.some((i) => detectFileKind(i.name, i.mime) === 'video') && (
-              <button
-                type="button"
-                onClick={() => onChainToStudio('video_editor')}
-                className="min-h-[42px] min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] hover:border-[var(--accent)]"
-              >
-                {lang === 'tr' ? 'Video Editör’de Aç' : 'Open in Video Editor'}
-              </button>
-            )}
-            {result.items.some((i) => {
-              const k = detectFileKind(i.name, i.mime);
-              return k === 'pdf' || k === 'archive';
-            }) && (
-              <button
-                type="button"
-                onClick={() => onChainToStudio('pdf_pro')}
-                className="min-h-[42px] min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-center text-xs font-bold leading-tight break-normal text-[var(--ink)] hover:border-[var(--accent)]"
-              >
-                {lang === 'tr' ? 'PDF & Arşiv’de Aç' : 'Open in PDF & Archive'}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+        result.items.some((i) => (i.blob && i.blob.size > 0) || (Boolean(i.nativeUri) && isNativeApp())) && (() => {
+          const hasImg = result.items.some((i) => detectFileKind(i.name, i.mime) === 'image');
+          const hasAudioOrVideo = result.items.some((i) => {
+            const k = detectFileKind(i.name, i.mime);
+            return k === 'audio' || k === 'video';
+          });
+          const hasVideo = result.items.some((i) => detectFileKind(i.name, i.mime) === 'video');
+          const hasPdfOrArch = result.items.some((i) => {
+            const k = detectFileKind(i.name, i.mime);
+            return k === 'pdf' || k === 'archive';
+          });
+          const targets: Array<{
+            id: 'studio' | 'image_pro' | 'audio_studio' | 'video_editor' | 'pdf_pro';
+            label: string;
+            primary?: boolean;
+          }> = [
+            {id: 'studio', label: lang === 'tr' ? 'Stüdyo' : 'Studio', primary: true},
+            ...(hasImg ? [{id: 'image_pro' as const, label: lang === 'tr' ? 'Görsel' : 'Image'}] : []),
+            ...(hasAudioOrVideo ? [{id: 'audio_studio' as const, label: lang === 'tr' ? 'Ses Stüdyosu' : 'Audio'}] : []),
+            ...(hasVideo ? [{id: 'video_editor' as const, label: lang === 'tr' ? 'Video Editör' : 'Video'}] : []),
+            ...(hasPdfOrArch ? [{id: 'pdf_pro' as const, label: lang === 'tr' ? 'PDF & Arşiv' : 'PDF'}] : []),
+          ];
+          const gridColsClass =
+            targets.length <= 2
+              ? 'grid-cols-2'
+              : targets.length === 3
+                ? 'grid-cols-3'
+                : 'grid-cols-2 sm:grid-cols-4';
+          return (
+            <div className="mt-4 rounded-2xl border border-[var(--accent)]/35 bg-[var(--surface)] p-3">
+              <div className="mb-2 flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                <span className="break-normal text-[11px] font-extrabold text-[var(--ink)]">
+                  {lang === 'tr' ? 'Çıktıyı Başka Araca Gönder' : 'Send Output to Tool'}
+                </span>
+              </div>
+              <div className={`grid ${gridColsClass} gap-1.5`}>
+                {targets.map((target) => (
+                  <button
+                    key={target.id}
+                    type="button"
+                    onClick={() => onChainToStudio(target.id)}
+                    className="flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 py-1.5 text-center text-[11px] font-bold leading-tight whitespace-nowrap break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                  >
+                    <span className="truncate">{target.label}</span>
+                    {target.primary && <ArrowRight className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
       {/* Action Hierarchy: Primary rounded-2xl CTA, Secondary tonal, Tertiary bordered/ghost */}
       <div className="mt-6 space-y-2.5">

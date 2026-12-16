@@ -657,11 +657,55 @@ public class MorphEnginesPlugin extends Plugin {
         return String.format(Locale.US, "%02d:%02d:%02d", h, m, s);
     }
 
+    private interface FfmpegProgressListener {
+        void onProgress(float frac, long bytesLoaded, long estTotalBytes, long speedBps);
+    }
+
+    private static long parseFfmpegOutTimeUs(String value) {
+        if (value == null) return -1L;
+        String trimmed = value.trim();
+        if (trimmed.isEmpty() || "N/A".equalsIgnoreCase(trimmed) || trimmed.startsWith("-")) return -1L;
+        if (trimmed.indexOf(':') >= 0) {
+            String[] parts = trimmed.split(":");
+            if (parts.length == 3) {
+                try {
+                    long h = Long.parseLong(parts[0].trim());
+                    long m = Long.parseLong(parts[1].trim());
+                    double s = Double.parseDouble(parts[2].trim());
+                    if (h >= 0 && m >= 0 && s >= 0.0) {
+                        return Math.round(((h * 3600.0) + (m * 60.0) + s) * 1_000_000.0);
+                    }
+                } catch (NumberFormatException ignored) {
+                    return -1L;
+                }
+            }
+            return -1L;
+        }
+        try {
+            long parsed = Long.parseLong(trimmed);
+            return parsed >= 0L ? parsed : -1L;
+        } catch (NumberFormatException ignored) {
+            return -1L;
+        }
+    }
+
     private boolean runInternalNativeFfmpeg(
         Context appCtx,
         File workDir,
         List<String> args,
         AtomicBoolean cancelFlag
+    ) throws InterruptedException {
+        return runInternalNativeFfmpegWithProgress(appCtx, workDir, args, 0.0, null, cancelFlag, null);
+    }
+
+    private boolean runInternalNativeFfmpegWithProgress(
+        Context appCtx,
+        File workDir,
+        List<String> args,
+        double expectedDurSec,
+        File outputFile,
+        AtomicBoolean cancelFlag,
+        FfmpegProgressListener progressListener
     ) throws InterruptedException {
         try {
             if (cancelFlag != null && cancelFlag.get()) {
@@ -671,9 +715,15 @@ public class MorphEnginesPlugin extends Plugin {
             List<File> candidates = resolveNativeFfmpegCandidates(appCtx);
             for (File bin : candidates) {
                 Process proc = null;
+                Thread cancelWatcher = null;
                 try {
-                    List<String> cmd = new ArrayList<>(args.size() + 1);
+                    List<String> cmd = new ArrayList<>(args.size() + 4);
                     cmd.add(bin.getAbsolutePath());
+                    if (progressListener != null) {
+                        cmd.add("-progress");
+                        cmd.add("pipe:1");
+                        cmd.add("-nostats");
+                    }
                     cmd.addAll(args);
 
                     ProcessBuilder pb = new ProcessBuilder(cmd);
@@ -707,17 +757,34 @@ public class MorphEnginesPlugin extends Plugin {
                         env.put("LD_LIBRARY_PATH", ldPath.toString());
                     }
 
+                    final long startedAtMs = android.os.SystemClock.uptimeMillis();
+                    final AtomicBoolean sawProgressPacket = new AtomicBoolean(false);
+                    final AtomicLong lastEmitMs = new AtomicLong(startedAtMs);
+
                     proc = pb.start();
                     final Process startedProc = proc;
-                    Thread cancelWatcher = null;
-                    if (cancelFlag != null) {
+                    if (cancelFlag != null || progressListener != null) {
                         cancelWatcher = new Thread(() -> {
                             while (startedProc.isAlive()) {
-                                if (cancelFlag.get()) {
+                                if (cancelFlag != null && cancelFlag.get()) {
                                     try {
                                         startedProc.destroyForcibly();
                                     } catch (Throwable ignored) {}
                                     break;
+                                }
+                                if (progressListener != null && !sawProgressPacket.get()) {
+                                    long nowMs = android.os.SystemClock.uptimeMillis();
+                                    long elapsedMs = nowMs - startedAtMs;
+                                    if (elapsedMs >= 800L && (nowMs - lastEmitMs.get()) >= 650L) {
+                                        lastEmitMs.set(nowMs);
+                                        long fileBytes = (outputFile != null && outputFile.exists()) ? outputFile.length() : 0L;
+                                        double elapsedSec = Math.max(0.2, elapsedMs / 1000.0);
+                                        long speed = fileBytes > 0L ? Math.round(fileBytes / elapsedSec) : 0L;
+                                        float preFrac = (float) Math.min(0.14, 0.02 + (1.0 - Math.exp(-elapsedSec / 6.0)) * 0.12);
+                                        try {
+                                            progressListener.onProgress(preFrac, fileBytes, 0L, speed);
+                                        } catch (Throwable ignored) {}
+                                    }
                                 }
                                 try {
                                     Thread.sleep(150);
@@ -730,13 +797,66 @@ public class MorphEnginesPlugin extends Plugin {
                         cancelWatcher.start();
                     }
 
+                    long blockOutTimeUs = -1L;
+                    long blockTotalSize = 0L;
                     try (java.io.BufferedReader br = new java.io.BufferedReader(
                         new java.io.InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8)
                     )) {
-                        while (br.readLine() != null) {
+                        String line;
+                        while ((line = br.readLine()) != null) {
                             if (cancelFlag != null && cancelFlag.get()) {
                                 proc.destroyForcibly();
                                 throw new InterruptedException("Cancelled");
+                            }
+                            if (progressListener == null) continue;
+                            int eq = line.indexOf('=');
+                            if (eq <= 0) continue;
+                            String key = line.substring(0, eq).trim();
+                            String val = line.substring(eq + 1).trim();
+                            if ("out_time".equals(key)) {
+                                long parsedUs = parseFfmpegOutTimeUs(val);
+                                if (parsedUs >= 0L) blockOutTimeUs = parsedUs;
+                            } else if ("out_time_us".equals(key) || ("out_time_ms".equals(key) && blockOutTimeUs < 0L)) {
+                                long parsedUs = parseFfmpegOutTimeUs(val);
+                                if (parsedUs >= 0L) blockOutTimeUs = parsedUs;
+                            } else if ("total_size".equals(key)) {
+                                if (!val.isEmpty() && !"N/A".equalsIgnoreCase(val)) {
+                                    try {
+                                        long sz = Long.parseLong(val);
+                                        if (sz > 0L) blockTotalSize = sz;
+                                    } catch (NumberFormatException ignored) {}
+                                }
+                            } else if ("progress".equals(key)) {
+                                boolean isEnd = "end".equalsIgnoreCase(val);
+                                long nowMs = android.os.SystemClock.uptimeMillis();
+                                boolean firstPacket = sawProgressPacket.compareAndSet(false, true);
+                                if (isEnd || firstPacket || (nowMs - lastEmitMs.get()) >= 220L) {
+                                    lastEmitMs.set(nowMs);
+                                    double elapsedSec = Math.max(0.15, (nowMs - startedAtMs) / 1000.0);
+                                    long fileBytes = (outputFile != null && outputFile.exists()) ? outputFile.length() : 0L;
+                                    long bytesLoaded = Math.max(blockTotalSize, fileBytes);
+                                    float frac;
+                                    if (isEnd) {
+                                        frac = 1.0f;
+                                    } else if (expectedDurSec > 0.0 && blockOutTimeUs > 0L) {
+                                        double ratio = (blockOutTimeUs / 1_000_000.0) / expectedDurSec;
+                                        frac = (float) Math.max(0.02, Math.min(0.98, ratio));
+                                    } else {
+                                        frac = (float) Math.min(0.92, 0.08 + (1.0 - Math.exp(-elapsedSec / 10.0)) * 0.84);
+                                    }
+                                    long speedBps = (elapsedSec >= 0.25 && bytesLoaded > 0L)
+                                        ? Math.round(bytesLoaded / elapsedSec)
+                                        : 0L;
+                                    long estTotal = isEnd
+                                        ? bytesLoaded
+                                        : (frac >= 0.06f && bytesLoaded > 0L
+                                            ? Math.max(bytesLoaded, Math.round(bytesLoaded / frac))
+                                            : 0L);
+                                    try {
+                                        progressListener.onProgress(frac, bytesLoaded, estTotal, speedBps);
+                                    } catch (Throwable ignored) {}
+                                }
+                                blockOutTimeUs = -1L;
                             }
                         }
                     }
@@ -746,6 +866,15 @@ public class MorphEnginesPlugin extends Plugin {
                         throw new InterruptedException("Cancelled");
                     }
                     if (rc == 0) {
+                        if (progressListener != null) {
+                            long nowMs = android.os.SystemClock.uptimeMillis();
+                            double elapsedSec = Math.max(0.15, (nowMs - startedAtMs) / 1000.0);
+                            long finalBytes = (outputFile != null && outputFile.exists()) ? outputFile.length() : blockTotalSize;
+                            long speedBps = finalBytes > 0L ? Math.round(finalBytes / elapsedSec) : 0L;
+                            try {
+                                progressListener.onProgress(1.0f, finalBytes, finalBytes, speedBps);
+                            } catch (Throwable ignored) {}
+                        }
                         return true;
                     }
                     // Process ran and exited non-zero (codec/URL error, not exec failure) -> don't retry same args
@@ -755,6 +884,7 @@ public class MorphEnginesPlugin extends Plugin {
                 } catch (Throwable ignored) {
                     // Exec failure (e.g. Android W^X EACCES) -> try next binary candidate
                 } finally {
+                    if (cancelWatcher != null) cancelWatcher.interrupt();
                     if (proc != null) {
                         try {
                             proc.destroy();
@@ -1938,9 +2068,12 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                     String thumbUrl = thumbs.get(thumbs.size() - 1).getUrl();
                     producedFile = new File(stageDir, safeBase + "-cover.jpg");
+                    final long thumbStartMs = android.os.SystemClock.uptimeMillis();
                     downloadStreamRangeChunked(thumbUrl, producedFile, cancelFlag, (dl, tot) -> {
                         float pct = tot > 0 ? (10f + (dl * 86f / tot)) : 55f;
-                        emitNewPipeProgress(processId, pct, "Kapak indiriliyor…");
+                        double elSec = Math.max(0.15, (android.os.SystemClock.uptimeMillis() - thumbStartMs) / 1000.0);
+                        long spd = dl > 0L ? Math.round(dl / elSec) : 0L;
+                        emitNewPipeProgress(processId, pct, "Kapak indiriliyor…", dl, Math.max(0L, tot), spd);
                         updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                     });
                     finalMime = "image/jpeg";
@@ -1956,8 +2089,8 @@ public class MorphEnginesPlugin extends Plugin {
 
                     boolean trimmedFastOk = false;
                     if (hasTrimRange) {
-                        emitNewPipeProgress(processId, 24f, "Ses kesiti indiriliyor…");
-                        updateDownloadServiceProgressSafe(appCtx, notifTitle, 24);
+                        emitNewPipeProgress(processId, 10f, "Ses kesiti hazırlanıyor…");
+                        updateDownloadServiceProgressSafe(appCtx, notifTitle, 10);
                         List<String> ffArgs = new ArrayList<>();
                         ffArgs.add("-y");
                         ffArgs.add("-nostdin");
@@ -1991,22 +2124,46 @@ public class MorphEnginesPlugin extends Plugin {
                             ffArgs.add("+faststart");
                         }
                         ffArgs.add(producedFile.getAbsolutePath());
-                        trimmedFastOk = runInternalNativeFfmpeg(appCtx, stageDir, ffArgs, cancelFlag)
-                            && producedFile.exists() && producedFile.length() > 1024L;
+                        trimmedFastOk = runInternalNativeFfmpegWithProgress(
+                            appCtx,
+                            stageDir,
+                            ffArgs,
+                            trimDurSec,
+                            producedFile,
+                            cancelFlag,
+                            (frac, bytesLoaded, estTotal, speedBps) -> {
+                                float pct = 12f + frac * 80f;
+                                String status = bytesLoaded > 0L
+                                    ? "Ses kesiti indiriliyor · " + formatBytesReadable(bytesLoaded)
+                                        + (speedBps > 0L ? " · " + formatBytesReadable(speedBps) + "/sn" : "")
+                                    : "Ses kesiti indiriliyor…";
+                                emitNewPipeProgress(processId, pct, status, bytesLoaded, estTotal, speedBps);
+                                updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                            }
+                        ) && producedFile.exists() && producedFile.length() > 1024L;
+                        if (trimmedFastOk) {
+                            emitNewPipeProgress(processId, 95f, "Ses kesiti doğrulanıyor ve birleştiriliyor…", producedFile.length(), producedFile.length(), 0L);
+                        }
 
                         // Tier 2: Pure Android OS HTTP Range seek clip (no FFmpeg needed, downloads only clip bytes)
                         if (!trimmedFastOk) {
+                            final long muxStartMs = android.os.SystemClock.uptimeMillis();
+                            final File clipOutFile = producedFile;
                             trimmedFastOk = trimSingleSourceWithAndroidMuxer(
                                 bestAudio.getContent(),
                                 true,
-                                producedFile,
+                                clipOutFile,
                                 effTrimStartSec,
                                 trimDurSec,
                                 true,
                                 cancelFlag,
                                 (frac, stage) -> {
-                                    float pct = 24f + frac * 72f;
-                                    emitNewPipeProgress(processId, pct, stage);
+                                    float pct = 14f + frac * 80f;
+                                    long curBytes = clipOutFile.exists() ? clipOutFile.length() : 0L;
+                                    double elSec = Math.max(0.2, (android.os.SystemClock.uptimeMillis() - muxStartMs) / 1000.0);
+                                    long spd = curBytes > 0L ? Math.round(curBytes / elSec) : 0L;
+                                    long estTot = (frac >= 0.08f && curBytes > 0L) ? Math.max(curBytes, Math.round(curBytes / frac)) : 0L;
+                                    emitNewPipeProgress(processId, pct, stage, curBytes, estTot, spd);
                                     updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                                 }
                             );
@@ -2014,9 +2171,12 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                     if (!trimmedFastOk) {
                         File rawAudio = hasTrimRange ? new File(stageDir, "raw_audio." + ext) : producedFile;
+                        final long audioDlStartMs = android.os.SystemClock.uptimeMillis();
                         downloadStreamRangeChunked(bestAudio.getContent(), rawAudio, cancelFlag, (dl, tot) -> {
                             float pct = tot > 0 ? (12f + (dl * (hasTrimRange ? 72f : 84f) / tot)) : 50f;
-                            emitNewPipeProgress(processId, pct, "Ses indiriliyor…");
+                            double elSec = Math.max(0.15, (android.os.SystemClock.uptimeMillis() - audioDlStartMs) / 1000.0);
+                            long spd = dl > 0L ? Math.round(dl / elSec) : 0L;
+                            emitNewPipeProgress(processId, pct, "Ses indiriliyor…", dl, Math.max(0L, tot), spd);
                             updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                         });
                         if (hasTrimRange) {
@@ -2069,8 +2229,8 @@ public class MorphEnginesPlugin extends Plugin {
 
                         boolean trimmedFastOk = false;
                         if (hasTrimRange) {
-                            emitNewPipeProgress(processId, 24f, "Video kesiti indiriliyor (" + resLabel + ")…");
-                            updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", 24);
+                            emitNewPipeProgress(processId, 10f, "Video kesiti hazırlanıyor (" + resLabel + ")…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", 10);
                             List<String> ffArgs = new ArrayList<>();
                             ffArgs.add("-y");
                             ffArgs.add("-nostdin");
@@ -2124,24 +2284,48 @@ public class MorphEnginesPlugin extends Plugin {
                                 ffArgs.add("+faststart");
                             }
                             ffArgs.add(producedFile.getAbsolutePath());
-                            trimmedFastOk = runInternalNativeFfmpeg(appCtx, stageDir, ffArgs, cancelFlag)
-                                && producedFile.exists() && producedFile.length() > 4096L;
+                            trimmedFastOk = runInternalNativeFfmpegWithProgress(
+                                appCtx,
+                                stageDir,
+                                ffArgs,
+                                trimDurSec,
+                                producedFile,
+                                cancelFlag,
+                                (frac, bytesLoaded, estTotal, speedBps) -> {
+                                    float pct = 12f + frac * 80f;
+                                    String status = bytesLoaded > 0L
+                                        ? "Video kesiti indiriliyor (" + resLabel + ") · " + formatBytesReadable(bytesLoaded)
+                                            + (speedBps > 0L ? " · " + formatBytesReadable(speedBps) + "/sn" : "")
+                                        : "Video kesiti indiriliyor (" + resLabel + ")…";
+                                    emitNewPipeProgress(processId, pct, status, bytesLoaded, estTotal, speedBps);
+                                    updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", Math.round(pct));
+                                }
+                            ) && producedFile.exists() && producedFile.length() > 4096L;
+                            if (trimmedFastOk) {
+                                emitNewPipeProgress(processId, 95f, "Kesit doğrulanıyor ve birleştiriliyor…", producedFile.length(), producedFile.length(), 0L);
+                            }
 
                             // Tier 2: Pure Android OS HTTP Range seek clip (no FFmpeg binary needed,
                             // downloads ONLY the requested clip window instead of the entire video!)
                             if (!trimmedFastOk) {
+                                final long muxStartMs = android.os.SystemClock.uptimeMillis();
+                                final File clipOutFile = producedFile;
                                 trimmedFastOk = trimAdaptiveWithAndroidMuxer(
                                     adaptiveVideo.getContent(),
                                     adaptiveAudio.getContent(),
                                     true,
-                                    producedFile,
+                                    clipOutFile,
                                     effTrimStartSec,
                                     trimDurSec,
                                     useWebmMux,
                                     cancelFlag,
                                     (frac, stage) -> {
-                                        float pct = 24f + frac * 72f;
-                                        emitNewPipeProgress(processId, pct, stage);
+                                        float pct = 14f + frac * 80f;
+                                        long curBytes = clipOutFile.exists() ? clipOutFile.length() : 0L;
+                                        double elSec = Math.max(0.2, (android.os.SystemClock.uptimeMillis() - muxStartMs) / 1000.0);
+                                        long spd = curBytes > 0L ? Math.round(curBytes / elSec) : 0L;
+                                        long estTot = (frac >= 0.08f && curBytes > 0L) ? Math.max(curBytes, Math.round(curBytes / frac)) : 0L;
+                                        emitNewPipeProgress(processId, pct, stage, curBytes, estTot, spd);
                                         updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", Math.round(pct));
                                     }
                                 );
@@ -2152,15 +2336,21 @@ public class MorphEnginesPlugin extends Plugin {
                             File videoPart = new File(stageDir, useWebmMux ? "video_track.webm" : "video_track.mp4");
                             File audioPart = new File(stageDir, useWebmMux ? "audio_track.webm" : "audio_track.m4a");
 
+                            final long vidDlStartMs = android.os.SystemClock.uptimeMillis();
                             downloadStreamRangeChunked(adaptiveVideo.getContent(), videoPart, cancelFlag, (dl, tot) -> {
                                 float pct = tot > 0 ? (10f + (dl * 50f / tot)) : 38f;
-                                emitNewPipeProgress(processId, pct, "Video akışı indiriliyor (" + resLabel + ")…");
+                                double elSec = Math.max(0.15, (android.os.SystemClock.uptimeMillis() - vidDlStartMs) / 1000.0);
+                                long spd = dl > 0L ? Math.round(dl / elSec) : 0L;
+                                emitNewPipeProgress(processId, pct, "Video akışı indiriliyor (" + resLabel + ")…", dl, Math.max(0L, tot), spd);
                                 updateDownloadServiceProgressSafe(appCtx, notifTitle + " (" + resLabel + ")", Math.round(pct));
                             });
 
+                            final long audDlStartMs = android.os.SystemClock.uptimeMillis();
                             downloadStreamRangeChunked(adaptiveAudio.getContent(), audioPart, cancelFlag, (dl, tot) -> {
                                 float pct = tot > 0 ? (60f + (dl * 15f / tot)) : 70f;
-                                emitNewPipeProgress(processId, pct, "Ses kanalı indiriliyor…");
+                                double elSec = Math.max(0.15, (android.os.SystemClock.uptimeMillis() - audDlStartMs) / 1000.0);
+                                long spd = dl > 0L ? Math.round(dl / elSec) : 0L;
+                                emitNewPipeProgress(processId, pct, "Ses kanalı indiriliyor…", dl, Math.max(0L, tot), spd);
                                 updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                             });
 
@@ -2215,8 +2405,9 @@ public class MorphEnginesPlugin extends Plugin {
 
                         boolean trimmedFastOk = false;
                         if (hasTrimRange) {
-                            emitNewPipeProgress(processId, 24f, "Video kesiti indiriliyor (" + muxed.getHeight() + "p)…");
-                            updateDownloadServiceProgressSafe(appCtx, notifTitle, 24);
+                            final String muxResLabel = muxed.getHeight() + "p";
+                            emitNewPipeProgress(processId, 10f, "Video kesiti hazırlanıyor (" + muxResLabel + ")…");
+                            updateDownloadServiceProgressSafe(appCtx, notifTitle, 10);
                             List<String> ffArgs = new ArrayList<>();
                             ffArgs.add("-y");
                             ffArgs.add("-nostdin");
@@ -2249,22 +2440,46 @@ public class MorphEnginesPlugin extends Plugin {
                                 ffArgs.add("+faststart");
                             }
                             ffArgs.add(producedFile.getAbsolutePath());
-                            trimmedFastOk = runInternalNativeFfmpeg(appCtx, stageDir, ffArgs, cancelFlag)
-                                && producedFile.exists() && producedFile.length() > 4096L;
+                            trimmedFastOk = runInternalNativeFfmpegWithProgress(
+                                appCtx,
+                                stageDir,
+                                ffArgs,
+                                trimDurSec,
+                                producedFile,
+                                cancelFlag,
+                                (frac, bytesLoaded, estTotal, speedBps) -> {
+                                    float pct = 12f + frac * 80f;
+                                    String status = bytesLoaded > 0L
+                                        ? "Video kesiti indiriliyor (" + muxResLabel + ") · " + formatBytesReadable(bytesLoaded)
+                                            + (speedBps > 0L ? " · " + formatBytesReadable(speedBps) + "/sn" : "")
+                                        : "Video kesiti indiriliyor (" + muxResLabel + ")…";
+                                    emitNewPipeProgress(processId, pct, status, bytesLoaded, estTotal, speedBps);
+                                    updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
+                                }
+                            ) && producedFile.exists() && producedFile.length() > 4096L;
+                            if (trimmedFastOk) {
+                                emitNewPipeProgress(processId, 95f, "Kesit doğrulanıyor ve birleştiriliyor…", producedFile.length(), producedFile.length(), 0L);
+                            }
 
                             // Tier 2: Pure Android OS HTTP Range seek clip for muxed stream
                             if (!trimmedFastOk) {
+                                final long muxStartMs = android.os.SystemClock.uptimeMillis();
+                                final File clipOutFile = producedFile;
                                 trimmedFastOk = trimSingleSourceWithAndroidMuxer(
                                     muxed.getContent(),
                                     true,
-                                    producedFile,
+                                    clipOutFile,
                                     effTrimStartSec,
                                     trimDurSec,
                                     false,
                                     cancelFlag,
                                     (frac, stage) -> {
-                                        float pct = 24f + frac * 72f;
-                                        emitNewPipeProgress(processId, pct, stage);
+                                        float pct = 14f + frac * 80f;
+                                        long curBytes = clipOutFile.exists() ? clipOutFile.length() : 0L;
+                                        double elSec = Math.max(0.2, (android.os.SystemClock.uptimeMillis() - muxStartMs) / 1000.0);
+                                        long spd = curBytes > 0L ? Math.round(curBytes / elSec) : 0L;
+                                        long estTot = (frac >= 0.08f && curBytes > 0L) ? Math.max(curBytes, Math.round(curBytes / frac)) : 0L;
+                                        emitNewPipeProgress(processId, pct, stage, curBytes, estTot, spd);
                                         updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                                     }
                                 );
@@ -2272,9 +2487,12 @@ public class MorphEnginesPlugin extends Plugin {
                         }
                         if (!trimmedFastOk) {
                             File rawMuxed = hasTrimRange ? new File(stageDir, "raw_muxed." + ext) : producedFile;
+                            final long muxDlStartMs = android.os.SystemClock.uptimeMillis();
                             downloadStreamRangeChunked(muxed.getContent(), rawMuxed, cancelFlag, (dl, tot) -> {
                                 float pct = tot > 0 ? (10f + (dl * (hasTrimRange ? 74f : 86f) / tot)) : 50f;
-                                emitNewPipeProgress(processId, pct, "Video indiriliyor (" + muxed.getHeight() + "p)…");
+                                double elSec = Math.max(0.15, (android.os.SystemClock.uptimeMillis() - muxDlStartMs) / 1000.0);
+                                long spd = dl > 0L ? Math.round(dl / elSec) : 0L;
+                                emitNewPipeProgress(processId, pct, "Video indiriliyor (" + muxed.getHeight() + "p)…", dl, Math.max(0L, tot), spd);
                                 updateDownloadServiceProgressSafe(appCtx, notifTitle, Math.round(pct));
                             });
                             if (hasTrimRange) {
@@ -2360,11 +2578,25 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private void emitNewPipeProgress(String processId, float progress, String line) {
+        emitNewPipeProgress(processId, progress, line, 0L, 0L, 0L);
+    }
+
+    private void emitNewPipeProgress(
+        String processId,
+        float progress,
+        String line,
+        long bytesLoaded,
+        long bytesTotal,
+        long speedBps
+    ) {
         float clamped = Math.max(0f, Math.min(100f, progress));
         JSObject ev = new JSObject();
         ev.put("processId", processId);
         ev.put("progress", clamped);
         ev.put("line", line != null ? line : "");
+        if (bytesLoaded > 0L) ev.put("bytes", bytesLoaded);
+        if (bytesTotal > 0L) ev.put("total", bytesTotal);
+        if (speedBps > 0L) ev.put("speedBps", speedBps);
         notifyListeners("newpipeProgress", ev);
         Context ctx = getContext();
         if (ctx != null) {

@@ -3216,347 +3216,358 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       </span>
                     </div>
 
-                    <div
-                      className={`grid w-full gap-1.5 ${
-                        enabledProTools.length === 1
-                          ? 'grid-cols-1'
-                          : enabledProTools.length === 2
-                            ? 'grid-cols-1 min-[380px]:grid-cols-2'
-                            : 'grid-cols-1 sm:grid-cols-3'
-                      }`}
-                    >
-                      {enabledProTools.map((tool) => {
-                        const isExpanded = effectiveFocusedTool === tool.id;
-                        const ToolIcon = tool.Icon;
-                        const label = isTr ? tool.titleTr : tool.titleEn;
-                        return (
-                          <button
-                            key={tool.id}
-                            type="button"
-                            aria-expanded={isExpanded}
-                            aria-label={label}
-                            title={label}
-                            onClick={() => {
-                              if (!isExpanded) {
-                                setFocusedProTool(tool.id);
-                                if (tool.id === 'meta') setShowProOptions(true);
-                              } else {
-                                tool.toggle();
-                              }
-                            }}
-                            className={`relative flex min-h-[46px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left transition-colors active:scale-[0.98] ${
-                              tool.isOn
-                                ? isExpanded
-                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
-                                  : 'border-[var(--accent)]/55 bg-[var(--inset)] text-[var(--ink)]'
-                                : isExpanded
-                                  ? 'border-[var(--accent)]/60 bg-[var(--inset)] text-[var(--ink)] shadow-sm'
-                                  : 'border-[var(--line)] bg-[var(--inset)]/70 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
-                            }`}
-                          >
-                            <div className="flex min-w-0 flex-1 items-center gap-2">
-                              <ToolIcon
-                                className={`h-4 w-4 shrink-0 ${
-                                  tool.isOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                                }`}
-                              />
-                              <span className="truncate break-normal text-[11px] font-bold text-[var(--ink)]">
-                                {label}
-                              </span>
-                            </div>
-                            {tool.isSwitch ? (
-                              <span
-                                role="switch"
-                                aria-checked={tool.isOn}
-                                aria-label={label}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setFocusedProTool(tool.id);
-                                  tool.toggle();
-                                }}
-                                className="inline-flex min-h-[40px] min-w-[44px] -my-1 -mr-1.5 shrink-0 cursor-pointer items-center justify-end pr-1.5"
-                              >
-                                <span
-                                  className="morph-switch origin-right scale-[0.76]"
-                                  data-checked={tool.isOn ? 'true' : 'false'}
-                                >
-                                  <span className="morph-switch-thumb" />
+                    {(() => {
+                      const renderToolPanel = (toolId: 'trim' | 'sponsorblock' | 'meta') => {
+                        if (toolId === 'trim') {
+                          return trimEnabled ? (
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-[11px]">
+                                <span className="break-normal text-[var(--muted)]">
+                                  {isTr ? 'Video süresi:' : 'Video length:'}{' '}
+                                  <strong className="font-mono-num text-[var(--ink)]">
+                                    {trimAnalysis.totalSec > 0
+                                      ? fmtSec(trimAnalysis.totalSec)
+                                      : metaLoading
+                                        ? isTr
+                                          ? 'Hesaplanıyor…'
+                                          : 'Calculating…'
+                                        : '—'}
+                                  </strong>
                                 </span>
-                              </span>
-                            ) : showProOptions && isExpanded ? (
-                              <ChevronUp className="h-4 w-4 shrink-0 text-[var(--muted)]" />
-                            ) : (
-                              <ChevronDown className="h-4 w-4 shrink-0 text-[var(--muted)]" />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Contextual Panel for the Focused Tool */}
-                    {effectiveFocusedTool === 'trim' && (
-                      <div className="mt-2.5">
-                        {trimEnabled ? (
-                          <div className="space-y-2">
-                            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-[11px]">
-                              <span className="break-normal text-[var(--muted)]">
-                                {isTr ? 'Video süresi:' : 'Video length:'}{' '}
-                                <strong className="font-mono-num text-[var(--ink)]">
-                                  {trimAnalysis.totalSec > 0
-                                    ? fmtSec(trimAnalysis.totalSec)
-                                    : metaLoading
+                                <div className="flex items-center gap-2">
+                                  {trimAnalysis.valid ? (
+                                    <span className="font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
+                                      {isTr ? 'Kesit:' : 'Clip:'}{' '}
+                                      {trimAnalysis.openEnded && trimAnalysis.clipDurationSec <= 0
+                                        ? `${trimAnalysis.normalizedStart || trimStart}–∞`
+                                        : fmtSec(trimAnalysis.clipDurationSec)}
+                                    </span>
+                                  ) : trimAnalysis.invalid ? (
+                                    <span className="break-normal font-semibold text-rose-500">
+                                      {isTr ? 'Bitiş, başlangıçtan büyük olmalı' : 'End must be after start'}
+                                    </span>
+                                  ) : null}
+                                  {trimAnalysis.totalSec > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        trimUserEditedRef.current = false;
+                                        setTrimStart(fmtTrimField(0, trimAnalysis.forceHours));
+                                        setTrimEnd(fmtTrimField(trimAnalysis.totalSec, trimAnalysis.forceHours));
+                                      }}
+                                      className="min-h-[30px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                                    >
+                                      {isTr ? 'Tamamı' : 'Full'}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="text-[11px] font-semibold text-[var(--muted)]">
+                                    {trimAnalysis.forceHours
                                       ? isTr
-                                        ? 'Hesaplanıyor…'
-                                        : 'Calculating…'
-                                      : '—'}
-                                </strong>
-                              </span>
-                              <div className="flex items-center gap-2">
-                                {trimAnalysis.valid ? (
-                                  <span className="font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
-                                    {isTr ? 'Kesit:' : 'Clip:'}{' '}
-                                    {trimAnalysis.openEnded && trimAnalysis.clipDurationSec <= 0
-                                      ? `${trimAnalysis.normalizedStart || trimStart}–∞`
-                                      : fmtSec(trimAnalysis.clipDurationSec)}
-                                  </span>
-                                ) : trimAnalysis.invalid ? (
-                                  <span className="break-normal font-semibold text-rose-500">
-                                    {isTr ? 'Bitiş, başlangıçtan büyük olmalı' : 'End must be after start'}
-                                  </span>
-                                ) : null}
-                                {trimAnalysis.totalSec > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      trimUserEditedRef.current = false;
-                                      setTrimStart(fmtTrimField(0, trimAnalysis.forceHours));
-                                      setTrimEnd(fmtTrimField(trimAnalysis.totalSec, trimAnalysis.forceHours));
-                                    }}
-                                    className="min-h-[30px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
-                                  >
-                                    {isTr ? 'Tamamı' : 'Full'}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <div>
-                                <label className="text-[11px] font-semibold text-[var(--muted)]">
-                                  {trimAnalysis.forceHours
-                                    ? isTr
-                                      ? 'Başlangıç (sa:dk:sn)'
-                                      : 'Start (hh:mm:ss)'
-                                    : isTr
-                                      ? 'Başlangıç (dk:sn)'
-                                      : 'Start (mm:ss)'}
-                                </label>
-                                <div className="relative mt-1">
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    value={trimStart}
-                                    onChange={(e) => {
-                                      trimUserEditedRef.current = true;
-                                      setTrimStart(e.target.value.replace(/[^\d:.,\s]/g, '').slice(0, 10));
-                                    }}
-                                    onBlur={() => commitTrimField('start')}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        commitTrimField('start');
-                                        e.currentTarget.blur();
+                                        ? 'Başlangıç (sa:dk:sn)'
+                                        : 'Start (hh:mm:ss)'
+                                      : isTr
+                                        ? 'Başlangıç (dk:sn)'
+                                        : 'Start (mm:ss)'}
+                                  </label>
+                                  <div className="relative mt-1">
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={trimStart}
+                                      onChange={(e) => {
+                                        trimUserEditedRef.current = true;
+                                        setTrimStart(e.target.value.replace(/[^\d:.,\s]/g, '').slice(0, 10));
+                                      }}
+                                      onBlur={() => commitTrimField('start')}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          commitTrimField('start');
+                                          e.currentTarget.blur();
+                                        }
+                                      }}
+                                      placeholder={trimAnalysis.forceHours ? '00:00:00' : '00:00'}
+                                      className="font-mono-num min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 pr-16 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                                    />
+                                    {trimAnalysis.normalizedStart && trimStart.trim() !== trimAnalysis.normalizedStart && (
+                                      <span className="font-mono-num pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10px] font-semibold text-[var(--muted)]">
+                                        → {trimAnalysis.normalizedStart}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                <div>
+                                  <label className="text-[11px] font-semibold text-[var(--muted)]">
+                                    {trimAnalysis.forceHours
+                                      ? isTr
+                                        ? 'Bitiş (sa:dk:sn)'
+                                        : 'End (hh:mm:ss)'
+                                      : isTr
+                                        ? 'Bitiş (dk:sn)'
+                                        : 'End (mm:ss)'}
+                                  </label>
+                                  <div className="relative mt-1">
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={trimEnd}
+                                      onChange={(e) => {
+                                        trimUserEditedRef.current = true;
+                                        setTrimEnd(e.target.value.replace(/[^\d:.,\s]/g, '').slice(0, 10));
+                                      }}
+                                      onBlur={() => commitTrimField('end')}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          commitTrimField('end');
+                                          e.currentTarget.blur();
+                                        }
+                                      }}
+                                      placeholder={
+                                        trimAnalysis.totalSec > 0
+                                          ? fmtTrimField(trimAnalysis.totalSec, trimAnalysis.forceHours)
+                                          : '01:00'
                                       }
-                                    }}
-                                    placeholder={trimAnalysis.forceHours ? '00:00:00' : '00:00'}
-                                    className="font-mono-num min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 pr-16 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                                  />
-                                  {trimAnalysis.normalizedStart && trimStart.trim() !== trimAnalysis.normalizedStart && (
-                                    <span className="font-mono-num pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10px] font-semibold text-[var(--muted)]">
-                                      → {trimAnalysis.normalizedStart}
-                                    </span>
-                                  )}
+                                      className="font-mono-num min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 pr-16 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                                    />
+                                    {trimAnalysis.normalizedEnd && trimEnd.trim() !== trimAnalysis.normalizedEnd && (
+                                      <span className="font-mono-num pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10px] font-semibold text-[var(--muted)]">
+                                        → {trimAnalysis.normalizedEnd}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
-                              <div>
-                                <label className="text-[11px] font-semibold text-[var(--muted)]">
-                                  {trimAnalysis.forceHours
-                                    ? isTr
-                                      ? 'Bitiş (sa:dk:sn)'
-                                      : 'End (hh:mm:ss)'
-                                    : isTr
-                                      ? 'Bitiş (dk:sn)'
-                                      : 'End (mm:ss)'}
-                                </label>
-                                <div className="relative mt-1">
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    value={trimEnd}
-                                    onChange={(e) => {
-                                      trimUserEditedRef.current = true;
-                                      setTrimEnd(e.target.value.replace(/[^\d:.,\s]/g, '').slice(0, 10));
-                                    }}
-                                    onBlur={() => commitTrimField('end')}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        commitTrimField('end');
-                                        e.currentTarget.blur();
-                                      }
-                                    }}
-                                    placeholder={
-                                      trimAnalysis.totalSec > 0
-                                        ? fmtTrimField(trimAnalysis.totalSec, trimAnalysis.forceHours)
-                                        : '01:00'
-                                    }
-                                    className="font-mono-num min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 pr-16 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                                  />
-                                  {trimAnalysis.normalizedEnd && trimEnd.trim() !== trimAnalysis.normalizedEnd && (
-                                    <span className="font-mono-num pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10px] font-semibold text-[var(--muted)]">
-                                      → {trimAnalysis.normalizedEnd}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
+                              {trimAnalysis.clampedToTotal && (
+                                <p className="break-normal text-[10.5px] font-medium text-amber-600 dark:text-amber-400">
+                                  {isTr
+                                    ? `Bitiş süresi video uzunluğunu (${fmtSec(trimAnalysis.totalSec)}) aşıyor; otomatik olarak sona sabitlenecek.`
+                                    : `End time exceeds video length (${fmtSec(trimAnalysis.totalSec)}); it will automatically clamp to the end.`}
+                                </p>
+                              )}
                             </div>
-                            {trimAnalysis.clampedToTotal && (
-                              <p className="break-normal text-[10.5px] font-medium text-amber-600 dark:text-amber-400">
-                                {isTr
-                                  ? `Bitiş süresi video uzunluğunu (${fmtSec(trimAnalysis.totalSec)}) aşıyor; otomatik olarak sona sabitlenecek.`
-                                  : `End time exceeds video length (${fmtSec(trimAnalysis.totalSec)}); it will automatically clamp to the end.`}
-                              </p>
-                            )}
-                          </div>
-                        ) : (
-                          <p className="break-normal text-[11px] text-[var(--muted)]">
-                            {isTr
-                              ? 'Sadece belirli saniye aralığını indirmek için Kesit Seç düğmesine tekrar dokun.'
-                              : 'Tap Trim Range again to download only a specific time slice.'}
-                          </p>
-                        )}
-                      </div>
-                    )}
+                          ) : (
+                            <p className="break-normal text-[11px] text-[var(--muted)]">
+                              {isTr
+                                ? 'Sadece belirli saniye aralığını indirmek için Kesit Seç düğmesine tekrar dokun.'
+                                : 'Tap Trim Range again to download only a specific time slice.'}
+                            </p>
+                          );
+                        }
 
-                    {effectiveFocusedTool === 'sponsorblock' && (
-                      <div className="mt-2.5">
-                        {sbEnabled ? (
-                          <div className="space-y-2">
-                            <div className="flex flex-wrap gap-1.5">
-                              {SB_CATEGORIES.map((c) => {
-                                const on = sbCats.includes(c.id);
+                        if (toolId === 'sponsorblock') {
+                          return sbEnabled ? (
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap gap-1.5">
+                                {SB_CATEGORIES.map((c) => {
+                                  const on = sbCats.includes(c.id);
+                                  return (
+                                    <button
+                                      key={c.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setSbCats((prev) =>
+                                          prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id]
+                                        )
+                                      }
+                                      className={`min-h-[38px] rounded-xl border px-3 text-[11px] font-bold transition-colors ${
+                                        on
+                                          ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                                      }`}
+                                    >
+                                      {isTr ? c.labelTr : c.labelEn}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {sbSegments.length > 0 && (
+                                <p className="font-mono-num text-[11px] text-emerald-700 dark:text-emerald-400">
+                                  {sbSegments
+                                    .slice(0, 4)
+                                    .map((seg) => `${seg.category} ${fmtSec(seg.startSec)}–${fmtSec(seg.endSec)}`)
+                                    .join(' · ')}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-[var(--muted)]">
+                              {isTr
+                                ? 'Sponsor, giriş ve çıkış bölümlerini otomatik atlamak için tekrar dokun.'
+                                : 'Tap SponsorBlock again to auto-skip sponsor, intro & outro segments.'}
+                            </p>
+                          );
+                        }
+
+                        if (toolId === 'meta' && showProOptions) {
+                          return (
+                            <div className="space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--muted)]">
+                                  <Subtitles className="h-3.5 w-3.5" />
+                                  {isTr ? 'Altyazı Göm' : 'Embed Subtitles'}
+                                </span>
+                                <div className="flex flex-wrap gap-1">
+                                  {(['off', 'tr', 'en', 'auto'] as const).map((s) => (
+                                    <button
+                                      key={s}
+                                      type="button"
+                                      onClick={() => setEmbedSubtitles(s)}
+                                      className={`min-h-[36px] rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+                                        embedSubtitles === s
+                                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                                      }`}
+                                    >
+                                      {s === 'off' ? (isTr ? 'Kapalı' : 'Off') : s.toUpperCase()}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEmbedChapters((v) => !v)}
+                                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                                    embedChapters
+                                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                                  }`}
+                                >
+                                  <Check className={`h-3.5 w-3.5 shrink-0 ${embedChapters ? 'text-[var(--accent)]' : 'opacity-25'}`} />
+                                  <span className="break-normal leading-tight">{isTr ? 'Bölümler' : 'Chapters'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEmbedMetadata((v) => !v)}
+                                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                                    embedMetadata
+                                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                                  }`}
+                                >
+                                  <Check className={`h-3.5 w-3.5 shrink-0 ${embedMetadata ? 'text-[var(--accent)]' : 'opacity-25'}`} />
+                                  <span className="break-normal leading-tight">{isTr ? 'Kapak & ID3' : 'Cover & ID3'}</span>
+                                </button>
+                              </div>
+
+                              <div>
+                                <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)]">
+                                  <KeyRound className="h-3.5 w-3.5" />
+                                  {isTr
+                                    ? 'Çerez (Cookie) Profili (isteğe bağlı)'
+                                    : 'Cookie Profile (optional)'}
+                                </label>
+                                  <textarea
+                                    rows={2}
+                                    value={cookieText}
+                                    onChange={(e) => setCookieText(e.target.value)}
+                                    placeholder="sessionid=...; csrftoken=..."
+                                    className="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                                  />
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          return null;
+                        };
+
+                        const isToolPanelExpanded = (toolId: 'trim' | 'sponsorblock' | 'meta') =>
+                          toolId === 'trim'
+                            ? trimEnabled
+                            : toolId === 'sponsorblock'
+                              ? sbEnabled
+                              : showProOptions;
+
+                        const desktopPanel = effectiveFocusedTool ? renderToolPanel(effectiveFocusedTool) : null;
+
+                        return (
+                          <>
+                            <div
+                              className={`grid gap-2 ${
+                                enabledProTools.length === 1
+                                  ? 'grid-cols-1'
+                                  : enabledProTools.length === 2
+                                    ? 'grid-cols-1 sm:grid-cols-2'
+                                    : 'grid-cols-1 sm:grid-cols-3'
+                              }`}
+                            >
+                              {enabledProTools.map((tool) => {
+                                const ToolIcon = tool.Icon;
+                                const expanded = isToolPanelExpanded(tool.id);
+                                const mobilePanel = expanded ? renderToolPanel(tool.id) : null;
                                 return (
-                                  <button
-                                    key={c.id}
-                                    type="button"
-                                    onClick={() =>
-                                      setSbCats((prev) =>
-                                        prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id]
-                                      )
-                                    }
-                                    className={`min-h-[38px] rounded-xl border px-3 text-[11px] font-bold transition-colors ${
-                                      on
-                                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-                                    }`}
-                                  >
-                                    {isTr ? c.labelTr : c.labelEn}
-                                  </button>
+                                  <div key={tool.id} className="min-w-0">
+                                    <button
+                                      type="button"
+                                      role={tool.isSwitch ? 'switch' : 'button'}
+                                      aria-checked={tool.isSwitch ? tool.isOn : undefined}
+                                      aria-expanded={expanded}
+                                      onClick={() => {
+                                        setFocusedProTool(tool.id);
+                                        tool.toggle();
+                                      }}
+                                      className={`flex min-h-[46px] w-full items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.99] ${
+                                        tool.isOn
+                                          ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)]/55 text-[var(--ink)]'
+                                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
+                                      }`}
+                                    >
+                                      <span className="flex min-w-0 items-center gap-2">
+                                        <ToolIcon
+                                          className={`h-4 w-4 shrink-0 ${
+                                            tool.isOn ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                                          }`}
+                                        />
+                                        <span className="break-normal text-xs font-bold leading-tight text-[var(--ink)]">
+                                          {isTr ? tool.titleTr : tool.titleEn}
+                                        </span>
+                                      </span>
+                                      {tool.isSwitch ? (
+                                        <span className="inline-flex shrink-0 items-center justify-end">
+                                          <span
+                                            className="morph-switch origin-right scale-[0.78]"
+                                            data-checked={tool.isOn ? 'true' : 'false'}
+                                          >
+                                            <span className="morph-switch-thumb" />
+                                          </span>
+                                        </span>
+                                      ) : (
+                                        <ChevronDown
+                                          className={`h-4 w-4 shrink-0 text-[var(--muted)] transition-transform ${
+                                            expanded ? 'rotate-180 text-[var(--accent)]' : ''
+                                          }`}
+                                        />
+                                      )}
+                                    </button>
+                                    {mobilePanel && (
+                                      <div className="mt-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/65 p-2.5 sm:hidden">
+                                        {mobilePanel}
+                                      </div>
+                                    )}
+                                  </div>
                                 );
                               })}
                             </div>
-                            {sbSegments.length > 0 && (
-                              <p className="font-mono-num text-[11px] text-emerald-700 dark:text-emerald-400">
-                                {sbSegments
-                                  .slice(0, 4)
-                                  .map((seg) => `${seg.category} ${fmtSec(seg.startSec)}–${fmtSec(seg.endSec)}`)
-                                  .join(' · ')}
-                              </p>
+                            {desktopPanel && (
+                              <div className="mt-2.5 hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]/65 p-3 sm:block">
+                                {desktopPanel}
+                              </div>
                             )}
-                          </div>
-                        ) : (
-                          <p className="text-[11px] text-[var(--muted)]">
-                            {isTr
-                              ? 'Sponsor, giriş ve çıkış bölümlerini otomatik atlamak için tekrar dokun.'
-                              : 'Tap SponsorBlock again to auto-skip sponsor, intro & outro segments.'}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {effectiveFocusedTool === 'meta' && showProOptions && (
-                      <div className="mt-3 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--muted)]">
-                            <Subtitles className="h-3.5 w-3.5" />
-                            {isTr ? 'Altyazı Göm' : 'Embed Subtitles'}
-                          </span>
-                          <div className="flex flex-wrap gap-1">
-                            {(['off', 'tr', 'en', 'auto'] as const).map((s) => (
-                              <button
-                                key={s}
-                                type="button"
-                                onClick={() => setEmbedSubtitles(s)}
-                                className={`min-h-[36px] rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
-                                  embedSubtitles === s
-                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
-                                    : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-                                }`}
-                              >
-                                {s === 'off' ? (isTr ? 'Kapalı' : 'Off') : s.toUpperCase()}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setEmbedChapters((v) => !v)}
-                            className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
-                              embedChapters
-                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
-                                : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                            }`}
-                          >
-                            <Check className={`h-3.5 w-3.5 shrink-0 ${embedChapters ? 'text-[var(--accent)]' : 'opacity-25'}`} />
-                            <span className="break-normal leading-tight">{isTr ? 'Bölümler' : 'Chapters'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEmbedMetadata((v) => !v)}
-                            className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
-                              embedMetadata
-                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
-                                : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                            }`}
-                          >
-                            <Check className={`h-3.5 w-3.5 shrink-0 ${embedMetadata ? 'text-[var(--accent)]' : 'opacity-25'}`} />
-                            <span className="break-normal leading-tight">{isTr ? 'Kapak & ID3' : 'Cover & ID3'}</span>
-                          </button>
-                        </div>
-
-                        <div>
-                          <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)]">
-                            <KeyRound className="h-3.5 w-3.5" />
-                            {isTr
-                              ? 'Çerez (Cookie) Profili (isteğe bağlı)'
-                              : 'Cookie Profile (optional)'}
-                          </label>
-                          <textarea
-                            rows={2}
-                            value={cookieText}
-                            onChange={(e) => setCookieText(e.target.value)}
-                            placeholder="sessionid=...; csrftoken=..."
-                            className="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
           {/* Separate Standalone Auto Folder Card — completely independent from Accelerator */}
           {showSpeedAndFolder && onChangePrefs && (() => {
