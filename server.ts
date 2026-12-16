@@ -1158,6 +1158,17 @@ async function startServer() {
           return;
         }
         const urlName = resolvedPlatform?.suggestedName || path.basename(resolved.pathname) || 'morph-download';
+        if (hasValidServerTrim && mode !== 'thumbnail' && mode !== 'file' && (await hasSystemFfmpeg())) {
+          await mediaRes.body?.cancel().catch(() => {});
+          await tryServerHlsMux(
+            mediaRes.url || resolved.toString(),
+            urlName,
+            nestedResolved?.referer || pageUrl,
+            undefined,
+            false
+          );
+          return;
+        }
         const streamed = await streamValidatedMedia(mediaRes, mCt, urlName);
         if (!streamed) {
           res.status(422).json({detail: buildBlockedSocialDetail()});

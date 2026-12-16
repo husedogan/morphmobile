@@ -258,6 +258,22 @@ export interface MorphEnginesPlugin {
     finalUrl?: string;
   }>;
   cancelDiskDownload(options: {processId: string}): Promise<{cancelled: boolean}>;
+  trimDownloadedMedia(options: {
+    filePath: string;
+    trimStart: string;
+    trimEnd: string;
+    audioOnly?: boolean;
+    deleteSource?: boolean;
+    processId?: string;
+  }): Promise<{
+    filePath: string;
+    fileName: string;
+    mimeType: string;
+    size: number;
+    uri: string;
+    durationSec?: number;
+    skippedFullSpan?: boolean;
+  }>;
   getWebViewCookie(options: {url: string; referer?: string}): Promise<{cookie: string}>;
   listPartialDownloads(): Promise<{items: PartialDownloadEntry[]}>;
   deletePartialDownload(options: {hashKey: string}): Promise<{deleted: boolean}>;

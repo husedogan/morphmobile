@@ -1079,6 +1079,87 @@ async function downloadNativeMuxedStreams(
   }
 }
 
+async function applyNativePostDownloadTrim(
+  item: ExportItem,
+  mode: string,
+  extraOptions: LinkDownloadExtraOptions | undefined,
+  lang: 'tr' | 'en',
+  onProgress: LinkProgressCallback,
+  signal?: AbortSignal
+): Promise<ExportItem> {
+  const trimStart = extraOptions?.trimStart?.trim() || '';
+  const trimEnd = extraOptions?.trimEnd?.trim() || '';
+  if (
+    !isNativeApp() ||
+    !trimStart ||
+    !trimEnd ||
+    mode === 'thumbnail' ||
+    mode === 'file'
+  ) {
+    return item;
+  }
+  const sourceRef = item.nativeUri || item.nativePath || '';
+  if (!sourceRef) return item;
+  if (signal?.aborted) throw new Error('Cancelled');
+
+  const procId = `morph-trim-${Date.now().toString(36)}`;
+  const onAbort = () => {
+    MorphEnginesNative.cancelNewPipe({processId: procId}).catch(() => {});
+  };
+  signal?.addEventListener('abort', onAbort, {once: true});
+  try {
+    onProgress(
+      0.95,
+      lang === 'tr' ? `Kesit kırpılıyor (${trimStart}–${trimEnd})…` : `Trimming clip (${trimStart}–${trimEnd})…`,
+      {
+        isDownload: true,
+        phase: 'finalizing',
+        filename: item.name,
+        indeterminate: true,
+      }
+    );
+    const trimmed = await MorphEnginesNative.trimDownloadedMedia({
+      filePath: sourceRef,
+      trimStart,
+      trimEnd,
+      audioOnly: mode === 'audio',
+      deleteSource: true,
+      processId: procId,
+    });
+    if (signal?.aborted) throw new Error('Cancelled');
+    const finalMime = trimmed.mimeType || item.mime;
+    onProgress(0.99, trimmed.fileName, {
+      isDownload: true,
+      phase: 'finalizing',
+      filename: trimmed.fileName,
+      bytesLoaded: trimmed.size,
+      bytesTotal: trimmed.size,
+      indeterminate: false,
+    });
+    return {
+      ...item,
+      name: trimmed.fileName,
+      mime: finalMime,
+      size: trimmed.size,
+      blob: new Blob([], {type: finalMime}),
+      nativeUri: trimmed.uri,
+      nativePath: `Download/Morph/${trimmed.fileName}`,
+      nativeDirectory: Directory.ExternalStorage,
+    };
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && /cancelled|iptal/i.test(err.message))) {
+      throw new Error('Cancelled');
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/not implemented|unimplemented|does not exist/i.test(msg)) {
+      return item;
+    }
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
 async function finalizeNativeDiskDownload(
   resolved: ResolvedMediaTarget | null,
   fallbackUrl: string,
@@ -1253,7 +1334,7 @@ async function finalizeNativeDiskDownload(
         bytesTotal: res.size,
         indeterminate: false,
       });
-      return {
+      const baseItem: ExportItem = {
         id: createId(),
         name: res.fileName,
         mime: finalMime,
@@ -1265,6 +1346,7 @@ async function finalizeNativeDiskDownload(
         nativePath: `Download/Morph/${res.fileName}`,
         nativeDirectory: Directory.ExternalStorage,
       };
+      return await applyNativePostDownloadTrim(baseItem, mode, extraOptions, lang, onProgress, signal);
     } finally {
       signal?.removeEventListener('abort', onAbort);
       if (listener) await listener.remove().catch(() => {});
@@ -1279,7 +1361,7 @@ async function finalizeNativeDiskDownload(
     }
     const errMsg = nativeDiskErr instanceof Error ? nativeDiskErr.message : String(nativeDiskErr);
     if (errMsg.includes('HLS_MANIFEST_DETECTED')) {
-      return await downloadNativeHlsStream(
+      const rawHls = await downloadNativeHlsStream(
         targetUrl,
         title,
         prefs,
@@ -1293,6 +1375,7 @@ async function finalizeNativeDiskDownload(
         onProgress,
         signal
       );
+      return await applyNativePostDownloadTrim(rawHls, mode, extraOptions, lang, onProgress, signal);
     }
     if (/HTML|koruma sayfası|web sayfası/i.test(errMsg)) {
       // Attempt one-shot HTML/iframe extraction before giving up
@@ -1314,7 +1397,7 @@ async function finalizeNativeDiskDownload(
         );
         if (nested?.url) {
           if (/\.m3u8(?:[?#&]|$)|\/hls2?\//i.test(nested.url) && extraOptions?.hlsMux !== false) {
-            return await downloadNativeHlsStream(
+            const rawNestedHls = await downloadNativeHlsStream(
               nested.url,
               title,
               prefs,
@@ -1322,6 +1405,7 @@ async function finalizeNativeDiskDownload(
               onProgress,
               signal
             );
+            return await applyNativePostDownloadTrim(rawNestedHls, mode, extraOptions, lang, onProgress, signal);
           }
           const nestedName = resolvePreferredFileName(
             extraOptions?.preferredFilename || title,
@@ -1766,7 +1850,56 @@ async function runSingleEngineAttempt(
     diag.step('cobalt', `Cobalt doğrudan akış döndürdü (${cobaltTarget.suggestedName || 'medya'})`);
 
     if (isNativeApp()) {
-      return finalizeNativeDiskDownload(cobaltTarget, normalized, mode, title, net, prefs, onProgress, signal);
+      return finalizeNativeDiskDownload(cobaltTarget, normalized, mode, title, net, prefs, onProgress, signal, extraOptions);
+    }
+
+    const hasCobaltTrim = Boolean(
+      extraOptions?.trimStart?.trim() &&
+        extraOptions?.trimEnd?.trim() &&
+        mode !== 'thumbnail' &&
+        mode !== 'file'
+    );
+    if (hasCobaltTrim) {
+      const trimRes = await fetch('/api/download-link', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          url: cobaltTarget.url,
+          mode,
+          quality: effectiveQuality,
+          trimStart: extraOptions?.trimStart?.trim(),
+          trimEnd: extraOptions?.trimEnd?.trim(),
+          referer: cobaltTarget.headers?.Referer || cobaltTarget.headers?.referer || extraOptions?.referer?.trim() || undefined,
+          origin: cobaltTarget.headers?.Origin || cobaltTarget.headers?.origin || extraOptions?.origin?.trim() || undefined,
+          cookie: cobaltTarget.headers?.Cookie || cobaltTarget.headers?.cookie || extraOptions?.cookie?.trim() || undefined,
+          userAgent: cobaltTarget.headers?.['User-Agent'] || extraOptions?.userAgent?.trim() || undefined,
+        }),
+        signal,
+      });
+      if (trimRes.ok) {
+        const len = Number(trimRes.headers.get('content-length') || 0) || 0;
+        if (len > 0) checkNetworkPolicyAgainstStatus(net, prefs, len, lang);
+        const ct = trimRes.headers.get('content-type') || 'video/mp4';
+        const hdrName = trimRes.headers.get('x-morph-filename');
+        const decodedHdrName = hdrName ? decodeURIComponent(hdrName) : '';
+        const fname = guessFilename(cobaltTarget.url, ct, decodedHdrName || cobaltTarget.suggestedName);
+        const rawBlob = await readResponseWithProgress(trimRes, len, fname, onProgress, signal);
+        await validateDownloadedMediaBlob(rawBlob, ct, mode, cobaltTarget.url, lang);
+        const finalMedia = await convertVideoBlobToMp3IfRequested(rawBlob, fname, ct, mode, onProgress, signal);
+        onProgress(0.98, finalMedia.filename);
+        return {
+          id: createId(),
+          name: finalMedia.filename,
+          mime: finalMedia.mime,
+          size: finalMedia.blob.size,
+          createdAt: Date.now(),
+          tool: title,
+          blob: finalMedia.blob,
+          previewUrl: finalMedia.mime.startsWith('image/') ? URL.createObjectURL(finalMedia.blob) : undefined,
+        };
+      }
+      const trimErr = await trimRes.json().catch(() => null) as {detail?: string} | null;
+      throw new Error(trimErr?.detail || `Cobalt kesit indirilemedi (HTTP ${trimRes.status}).`);
     }
 
     // Try parallel HTTP Range chunked accelerator first when enabled
@@ -2026,6 +2159,12 @@ async function runSingleEngineAttempt(
   if (extraOptions?.referer?.trim()) webExtraHeaders.Referer = extraOptions.referer.trim();
   if (extraOptions?.origin?.trim()) webExtraHeaders.Origin = extraOptions.origin.trim();
   const hasSplitAudioPair = Boolean(extraOptions?.audioUrl?.trim() || extraOptions?.pairedAudioUrl?.trim());
+  const hasWebTrimRange = Boolean(
+    extraOptions?.trimStart?.trim() &&
+      extraOptions?.trimEnd?.trim() &&
+      mode !== 'thumbnail' &&
+      mode !== 'file'
+  );
   if (
     prefs.proDlRangeAccel !== false &&
     !ytId &&
@@ -2033,7 +2172,8 @@ async function runSingleEngineAttempt(
     !debridConfig &&
     !isCloudOrHostPage &&
     !extraOptions?.forceHls &&
-    !hasSplitAudioPair
+    !hasSplitAudioPair &&
+    !hasWebTrimRange
   ) {
     const rangeConns =
       extraOptions?.rateLimited || prefs.concurrentFragments === 1
@@ -3059,19 +3199,27 @@ export async function downloadBuiltInLink(
           bytesTotal: dashRes.size,
           activeEngine: 'builtin',
         });
-        diag.finish('success', {outputBytes: dashRes.size});
-        return {
-          id: createId(),
-          name: dashRes.fileName,
-          mime: finalMime,
-          size: dashRes.size,
-          createdAt: Date.now(),
-          tool: title,
-          blob: new Blob([], {type: finalMime}),
-          nativePath: `Download/Morph/${dashRes.fileName}`,
-          nativeDirectory: Directory.ExternalStorage,
-          nativeUri: dashRes.uri,
-        };
+        const dashItem = await applyNativePostDownloadTrim(
+          {
+            id: createId(),
+            name: dashRes.fileName,
+            mime: finalMime,
+            size: dashRes.size,
+            createdAt: Date.now(),
+            tool: title,
+            blob: new Blob([], {type: finalMime}),
+            nativePath: `Download/Morph/${dashRes.fileName}`,
+            nativeDirectory: Directory.ExternalStorage,
+            nativeUri: dashRes.uri,
+          },
+          mode,
+          extraOptions,
+          lang,
+          onProgress,
+          signal
+        );
+        diag.finish('success', {outputBytes: dashItem.size});
+        return dashItem;
       } catch (dashErr) {
         if (signal?.aborted || (dashErr instanceof Error && dashErr.message === 'Cancelled')) {
           throw new Error('Cancelled');
@@ -3116,11 +3264,19 @@ export async function downloadBuiltInLink(
     mode !== 'file'
   ) {
     try {
-      const muxedItem = await downloadNativeMuxedStreams(
+      const rawMuxedItem = await downloadNativeMuxedStreams(
         normalized,
         nativeSplitAudio,
         title,
         {...extraOptions, strictAudio: Boolean(nativeSplitAudio)},
+        onProgress,
+        signal
+      );
+      const muxedItem = await applyNativePostDownloadTrim(
+        rawMuxedItem,
+        mode,
+        extraOptions,
+        lang,
         onProgress,
         signal
       );
@@ -3145,11 +3301,19 @@ export async function downloadBuiltInLink(
     if (isNativeApp()) {
       let nativeErrMsg = '';
       try {
-        const nativeHls = await downloadNativeHlsStream(
+        const rawNativeHls = await downloadNativeHlsStream(
           normalized,
           title,
           effectivePrefs,
           extraOptions,
+          onProgress,
+          signal
+        );
+        const nativeHls = await applyNativePostDownloadTrim(
+          rawNativeHls,
+          mode,
+          extraOptions,
+          lang,
           onProgress,
           signal
         );
@@ -3276,21 +3440,49 @@ export async function downloadBuiltInLink(
       mode !== 'thumbnail' &&
       mode !== 'file'
   );
+  const hasSponsorBlock = Boolean(
+    extraOptions?.sponsorBlock &&
+      String(extraOptions.sponsorBlock).trim() !== '' &&
+      String(extraOptions.sponsorBlock).trim() !== '0' &&
+      String(extraOptions.sponsorBlock).trim() !== 'false'
+  );
+  const hasSubtitles = Boolean(
+    extraOptions?.subtitles &&
+      String(extraOptions.subtitles).trim() !== '' &&
+      String(extraOptions.subtitles).trim() !== 'off' &&
+      String(extraOptions.subtitles).trim() !== '0' &&
+      String(extraOptions.subtitles).trim() !== 'false'
+  );
+  const requiresYtDlpPro =
+    hasSponsorBlock ||
+    hasSubtitles ||
+    Boolean(extraOptions?.embedChapters) ||
+    Boolean(extraOptions?.embedMetadata);
+
   const chain: DownloadEngineId[] =
-    isNativeApp() && isIgTarget && autoFallback && selectedEngine === 'builtin'
-      ? ['ytdlp_native', 'builtin']
-      : isNativeApp() && hasTrimRange && selectedEngine === 'builtin'
-        ? isYtTarget
-          ? ['newpipe', 'ytdlp_native', 'builtin']
-          : ['ytdlp_native', 'newpipe', 'builtin']
-        : [selectedEngine];
+    isNativeApp() &&
+    requiresYtDlpPro &&
+    (selectedEngine === 'builtin' ||
+      (autoFallback && (selectedEngine === 'newpipe' || selectedEngine === 'cobalt')))
+      ? ['ytdlp_native']
+      : isNativeApp() && isIgTarget && autoFallback && selectedEngine === 'builtin'
+        ? ['ytdlp_native', 'builtin']
+        : isNativeApp() && hasTrimRange && selectedEngine === 'builtin'
+          ? isYtTarget
+            ? ['newpipe', 'ytdlp_native', 'builtin']
+            : ['ytdlp_native', 'newpipe', 'builtin']
+          : [selectedEngine];
   if (autoFallback) {
     if (isNativeApp()) {
-      const candidates: DownloadEngineId[] = isIgTarget
-        ? ['ytdlp_native', 'builtin']
-        : isYtTarget
+      const candidates: DownloadEngineId[] = requiresYtDlpPro
+        ? isYtTarget
           ? ['ytdlp_native', 'newpipe', 'builtin']
-          : ['newpipe', 'builtin', 'ytdlp_native'];
+          : ['ytdlp_native', 'builtin']
+        : isIgTarget
+          ? ['ytdlp_native', 'builtin']
+          : isYtTarget
+            ? ['ytdlp_native', 'newpipe', 'builtin']
+            : ['newpipe', 'builtin', 'ytdlp_native'];
       for (const candidate of candidates) {
         if (!chain.includes(candidate)) chain.push(candidate);
       }

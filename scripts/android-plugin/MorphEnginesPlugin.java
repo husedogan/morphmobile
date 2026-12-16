@@ -870,11 +870,31 @@ public class MorphEnginesPlugin extends Plugin {
         );
     }
 
-    private static Map<String, String> buildRemoteExtractorHeaders() {
+    private static Map<String, String> buildRemoteExtractorHeaders(String mediaUrl) {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("User-Agent", USER_AGENT);
-        headers.put("Origin", "https://www.youtube.com");
-        headers.put("Referer", "https://www.youtube.com/");
+        String origin = "https://www.youtube.com";
+        String referer = "https://www.youtube.com/";
+        if (mediaUrl != null && !mediaUrl.trim().isEmpty()) {
+            try {
+                Uri u = Uri.parse(mediaUrl.trim());
+                String host = u.getHost() != null ? u.getHost().toLowerCase(Locale.ROOT) : "";
+                String scheme = u.getScheme() != null ? u.getScheme().toLowerCase(Locale.ROOT) : "https";
+                if (host.contains("googlevideo.com") || host.contains("youtube.com") || host.contains("youtu.be")) {
+                    origin = "https://www.youtube.com";
+                    referer = "https://www.youtube.com/";
+                } else if (host.contains("soundcloud.com") || host.contains("sndcdn.com")) {
+                    origin = "https://soundcloud.com";
+                    referer = "https://soundcloud.com/";
+                } else if (!host.isEmpty()) {
+                    origin = scheme + "://" + host;
+                    referer = origin + "/";
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        headers.put("Origin", origin);
+        headers.put("Referer", referer);
         return headers;
     }
 
@@ -903,7 +923,7 @@ public class MorphEnginesPlugin extends Plugin {
         try {
             if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
             if (isRemote) {
-                extractor.setDataSource(mediaSrc, buildRemoteExtractorHeaders());
+                extractor.setDataSource(mediaSrc, buildRemoteExtractorHeaders(mediaSrc));
             } else {
                 extractor.setDataSource(mediaSrc);
             }
@@ -919,18 +939,26 @@ public class MorphEnginesPlugin extends Plugin {
             long durUs = Math.max(100_000L, Math.round(durSec * 1_000_000.0));
             if (targetStartUs > 0L) {
                 extractor.seekTo(targetStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                // Audio frames are independently decodable: advance directly to exact targetStartUs
+                if (audioOnly) {
+                    while (extractor.getSampleTime() >= 0L && extractor.getSampleTime() + 40_000L < targetStartUs) {
+                        if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
+                        if (!extractor.advance()) break;
+                    }
+                }
             }
             long firstSampleUs = extractor.getSampleTime();
             if (firstSampleUs < 0L) return false;
 
-            // If remote server ignored Range seek and started at 0 while targetStartUs > 15s,
-            // don't download a huge prefix over HTTP here — let caller fall back cleanly.
-            if (isRemote && targetStartUs > 15_000_000L && firstSampleUs + 12_000_000L < targetStartUs) {
+            // If remote server ignored Range seek or drifted far before targetStartUs,
+            // don't download a huge pre-roll over HTTP here — let caller fall back cleanly.
+            if (isRemote && targetStartUs > 5_000_000L && firstSampleUs + 6_000_000L < targetStartUs) {
                 return false;
             }
 
             long actualStartUs = firstSampleUs;
-            long clipEndUs = Math.max(targetStartUs + durUs, actualStartUs + durUs);
+            long requestedEndUs = targetStartUs + durUs;
+            long clipEndUs = actualStartUs > targetStartUs ? (actualStartUs + durUs) : requestedEndUs;
 
             muxer = new MediaMuxer(
                 outputFile.getAbsolutePath(),
@@ -1037,9 +1065,10 @@ public class MorphEnginesPlugin extends Plugin {
         try {
             if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
             if (isRemote) {
-                Map<String, String> headers = buildRemoteExtractorHeaders();
-                videoExtractor.setDataSource(videoSrc, headers);
-                audioExtractor.setDataSource(audioSrc, headers);
+                Map<String, String> vHeaders = buildRemoteExtractorHeaders(videoSrc);
+                Map<String, String> aHeaders = buildRemoteExtractorHeaders(audioSrc);
+                videoExtractor.setDataSource(videoSrc, vHeaders);
+                audioExtractor.setDataSource(audioSrc, aHeaders);
             } else {
                 videoExtractor.setDataSource(videoSrc);
                 audioExtractor.setDataSource(audioSrc);
@@ -1063,12 +1092,13 @@ public class MorphEnginesPlugin extends Plugin {
             long actualStartUs = videoExtractor.getSampleTime();
             if (actualStartUs < 0L) return false;
 
-            // Guard against remote servers that ignore HTTP Range seeks for far-into-video clips
-            if (isRemote && targetStartUs > 15_000_000L && actualStartUs + 12_000_000L < targetStartUs) {
+            // Guard against remote servers that ignore HTTP Range seeks or drift excessively before targetStartUs
+            if (isRemote && targetStartUs > 5_000_000L && actualStartUs + 6_000_000L < targetStartUs) {
                 return false;
             }
 
-            long clipEndUs = Math.max(targetStartUs + durUs, actualStartUs + durUs);
+            long requestedEndUs = targetStartUs + durUs;
+            long clipEndUs = actualStartUs > targetStartUs ? (actualStartUs + durUs) : requestedEndUs;
             if (actualStartUs > 0L) {
                 audioExtractor.seekTo(actualStartUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
                 // Advance audio cleanly if seek landed slightly before actualStartUs
@@ -3697,6 +3727,164 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void trimDownloadedMedia(PluginCall call) {
+        final String rawFilePath = call.getString("filePath", "");
+        final String trimStart = call.getString("trimStart", "");
+        final String trimEnd = call.getString("trimEnd", "");
+        final boolean audioOnly = Boolean.TRUE.equals(call.getBoolean("audioOnly", false));
+        final boolean deleteSource = !Boolean.FALSE.equals(call.getBoolean("deleteSource", true));
+        final String processId = call.getString("processId", "morph-trim-" + System.currentTimeMillis());
+
+        final double rawStartSec = parseTrimSeconds(trimStart);
+        final double rawEndSec = parseTrimSeconds(trimEnd);
+        if (rawFilePath == null || rawFilePath.trim().isEmpty()) {
+            call.reject("Kırpılacak medya dosyası belirtilmedi.");
+            return;
+        }
+        if (rawStartSec < 0.0 || rawEndSec <= rawStartSec + 0.1) {
+            call.reject("Geçersiz kesit aralığı.");
+            return;
+        }
+
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx == null) {
+            call.reject("Uygulama bağlamı hazır değil.");
+            return;
+        }
+
+        final AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        newPipeJobs.put(processId, cancelFlag);
+        final String safeProcId = processId.replaceAll("[^a-zA-Z0-9_-]", "");
+
+        executor.execute(() -> {
+            File stageDir = new File(appCtx.getCacheDir(), "trim-" + safeProcId);
+            if (!stageDir.exists()) stageDir.mkdirs();
+            PowerManager.WakeLock wakeLock = acquireWakeLockSafe(appCtx, "trim");
+            try {
+                File docsMorph = getPublicMorphDir(appCtx);
+                String docsCanonical = docsMorph.getCanonicalPath() + File.separator;
+
+                String candidatePath = rawFilePath.trim();
+                if (candidatePath.startsWith("file://")) {
+                    Uri parsedUri = Uri.parse(candidatePath);
+                    if (parsedUri.getPath() != null) {
+                        candidatePath = parsedUri.getPath();
+                    }
+                }
+                File inputFile;
+                if (candidatePath.startsWith("/")) {
+                    inputFile = new File(candidatePath);
+                } else {
+                    String relName = candidatePath
+                        .replaceFirst("^Download/Morph/", "")
+                        .replaceFirst("^Morph/", "");
+                    inputFile = new File(docsMorph, new File(relName).getName());
+                }
+
+                if (!inputFile.exists() || !inputFile.isFile()) {
+                    throw new IOException("Kırpılacak dosya bulunamadı.");
+                }
+                String inputCanonical = inputFile.getCanonicalPath();
+                if (!inputCanonical.startsWith(docsCanonical)) {
+                    throw new IOException("Yalnızca Morph indirme klasöründeki dosyalar kırpılabilir.");
+                }
+
+                int[] probed = probeMediaFileMeta(inputFile);
+                int probedDurSec = probed[2];
+                double effStartSec = Math.max(0.0, rawStartSec);
+                double effEndSec = probedDurSec > 0 ? Math.min(rawEndSec, (double) probedDurSec) : rawEndSec;
+
+                boolean isFullSpan =
+                    effStartSec <= 0.1 && probedDurSec > 0 && effEndSec >= (probedDurSec - 0.5);
+                if (isFullSpan) {
+                    String mime = guessMimeFromFile(inputFile.getName());
+                    JSObject ret = new JSObject();
+                    ret.put("filePath", inputFile.getAbsolutePath());
+                    ret.put("fileName", inputFile.getName());
+                    ret.put("mimeType", mime);
+                    ret.put("size", inputFile.length());
+                    ret.put("uri", Uri.fromFile(inputFile).toString());
+                    if (probedDurSec > 0) ret.put("durationSec", probedDurSec);
+                    ret.put("skippedFullSpan", true);
+                    call.resolve(ret);
+                    return;
+                }
+
+                if (effEndSec <= effStartSec + 0.1) {
+                    throw new IOException("Kesit başlangıcı medya süresini aşıyor.");
+                }
+
+                String origName = inputFile.getName();
+                int dotIdx = origName.lastIndexOf('.');
+                String baseName = dotIdx > 0 ? origName.substring(0, dotIdx) : origName;
+                String extWithDot = dotIdx > 0 ? origName.substring(dotIdx) : (audioOnly ? ".m4a" : ".mp4");
+                if (audioOnly && (".mp4".equalsIgnoreCase(extWithDot) || ".mov".equalsIgnoreCase(extWithDot))) {
+                    extWithDot = ".m4a";
+                }
+                String clipName = sanitizeFileName(baseName + "-clip" + extWithDot);
+                File stagedOut = new File(stageDir, clipName);
+
+                boolean ok = trimLocalMediaWithNativeFfmpeg(
+                    appCtx,
+                    stageDir,
+                    inputFile,
+                    stagedOut,
+                    effStartSec,
+                    effEndSec - effStartSec,
+                    audioOnly,
+                    cancelFlag
+                );
+                if (cancelFlag.get()) {
+                    throw new InterruptedException("Cancelled");
+                }
+                if (!ok || !stagedOut.exists() || stagedOut.length() <= 1024L) {
+                    throw new IOException("Medya kesiti kırpılamadı.");
+                }
+
+                File finalDest = uniqueDestinationFile(docsMorph, clipName);
+                moveOrCopyFile(stagedOut, finalDest);
+                String mime = guessMimeFromFile(finalDest.getName());
+                scanFileInMediaStore(appCtx, finalDest, mime);
+
+                if (deleteSource && !inputCanonical.equals(finalDest.getCanonicalPath())) {
+                    try {
+                        if (inputFile.delete()) {
+                            scanFileInMediaStore(appCtx, inputFile, guessMimeFromFile(inputFile.getName()));
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                int[] finalMeta = probeMediaFileMeta(finalDest);
+                JSObject ret = new JSObject();
+                ret.put("filePath", finalDest.getAbsolutePath());
+                ret.put("fileName", finalDest.getName());
+                ret.put("mimeType", mime);
+                ret.put("size", finalDest.length());
+                ret.put("uri", Uri.fromFile(finalDest).toString());
+                if (finalMeta[2] > 0) ret.put("durationSec", finalMeta[2]);
+                ret.put("skippedFullSpan", false);
+                call.resolve(ret);
+            } catch (InterruptedException ie) {
+                call.reject("Cancelled");
+            } catch (Exception ex) {
+                if (cancelFlag.get()) {
+                    call.reject("Cancelled");
+                } else {
+                    String msg = ex.getMessage() != null && !ex.getMessage().isEmpty()
+                        ? ex.getMessage()
+                        : "Kesit kırpma başarısız oldu.";
+                    call.reject(msg);
+                }
+            } finally {
+                newPipeJobs.remove(processId);
+                deleteDirRecursive(stageDir);
+                releaseWakeLockSafe(wakeLock);
+            }
+        });
+    }
+
+    @PluginMethod
     public void listPartialDownloads(PluginCall call) {
         final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
         if (appCtx == null) {
@@ -4696,9 +4884,12 @@ public class MorphEnginesPlugin extends Plugin {
                     return r;
                 };
 
+                final boolean hasYtSponsorBlock = sponsorBlock != null && !sponsorBlock.trim().isEmpty();
+                final boolean canUseYtDlpSectionOption =
+                    hasYtTrimRange && !hasYtSponsorBlock && resolvedFfmpegDir != null;
                 YoutubeDLResponse response = null;
                 File produced = null;
-                if (hasYtTrimRange) {
+                if (canUseYtDlpSectionOption) {
                     usedYtDlpSectionOption = true;
                     try {
                         YoutubeDLRequest trimReq = buildYtReq.apply(true);
@@ -4859,7 +5050,7 @@ public class MorphEnginesPlugin extends Plugin {
                                 downloadStreamRangeChunked(companionUrl, companionFile, ytCancelFlag, null);
                                 if (companionFile.exists() && companionFile.length() > 0) {
                                     File effectiveCompanion = companionFile;
-                                    // If primary track was already trimmed via --download-sections, trim companion track to the exact same window before muxing!
+                                    // If primary track was already trimmed via --download-sections, match companion duration cleanly before muxing
                                     if (usedYtDlpSectionOption && hasYtTrimRange) {
                                         File trimmedComp = new File(
                                             stageDir,
@@ -4867,13 +5058,17 @@ public class MorphEnginesPlugin extends Plugin {
                                                 ? (isWebmProduced ? "ytdlp_companion_clip.webm" : "ytdlp_companion_clip.m4a")
                                                 : "ytdlp_companion_clip.mp4"
                                         );
+                                        int primaryClipDur = probeMediaFileMeta(produced)[2];
+                                        double effCompDur = primaryClipDur > 0
+                                            ? Math.min(ytTrimDurSec + 2.5, Math.max(ytTrimDurSec, (double) primaryClipDur))
+                                            : ytTrimDurSec;
                                         if (trimLocalMediaWithNativeFfmpeg(
                                             appCtx,
                                             stageDir,
                                             companionFile,
                                             trimmedComp,
                                             ytTrimStartSec,
-                                            ytTrimDurSec,
+                                            effCompDur,
                                             hasV,
                                             ytCancelFlag
                                         )) {
@@ -4925,28 +5120,40 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 }
 
-                // If trim was requested and we fell back to full download, trim locally with native FFmpeg now
+                // If trim was requested and we downloaded full (fallback, SponsorBlock combo, or no FFmpeg binary),
+                // clamp to actual media duration and trim locally now (FFmpeg -> Android MediaExtractor fallback).
                 if (hasYtTrimRange && !usedYtDlpSectionOption) {
                     if (ytCancelFlag.get()) throw new YoutubeDL.CanceledException();
-                    String pName = produced.getName();
-                    int dotIdx = pName.lastIndexOf('.');
-                    String clipOutName = dotIdx > 0
-                        ? pName.substring(0, dotIdx) + "-clip" + pName.substring(dotIdx)
-                        : pName + "-clip.mp4";
-                    File trimmedOut = new File(stageDir, clipOutName);
-                    if (!trimLocalMediaWithNativeFfmpeg(
-                        appCtx,
-                        stageDir,
-                        produced,
-                        trimmedOut,
-                        ytTrimStartSec,
-                        ytTrimDurSec,
-                        "audio".equalsIgnoreCase(mode),
-                        ytCancelFlag
-                    )) {
-                        throw new IOException("Kesit yerel FFmpeg ile kırpılamadı.");
+                    int producedDurSec = probeMediaFileMeta(produced)[2];
+                    double effLocalEndSec = producedDurSec > 0
+                        ? Math.min(ytTrimEndSec, (double) producedDurSec)
+                        : ytTrimEndSec;
+                    boolean isFullSpanLocal =
+                        ytTrimStartSec <= 0.1 && producedDurSec > 0 && effLocalEndSec >= (producedDurSec - 0.5);
+                    if (!isFullSpanLocal) {
+                        if (effLocalEndSec <= ytTrimStartSec + 0.1) {
+                            throw new IOException("Kesit başlangıcı indirilen medya süresini aşıyor.");
+                        }
+                        String pName = produced.getName();
+                        int dotIdx = pName.lastIndexOf('.');
+                        String clipOutName = dotIdx > 0
+                            ? pName.substring(0, dotIdx) + "-clip" + pName.substring(dotIdx)
+                            : pName + "-clip.mp4";
+                        File trimmedOut = new File(stageDir, clipOutName);
+                        if (!trimLocalMediaWithNativeFfmpeg(
+                            appCtx,
+                            stageDir,
+                            produced,
+                            trimmedOut,
+                            ytTrimStartSec,
+                            effLocalEndSec - ytTrimStartSec,
+                            "audio".equalsIgnoreCase(mode),
+                            ytCancelFlag
+                        )) {
+                            throw new IOException("Kesit yerel FFmpeg/MediaExtractor ile kırpılamadı.");
+                        }
+                        produced = trimmedOut;
                     }
-                    produced = trimmedOut;
                 }
 
                 File docsMorph = getPublicMorphDir(appCtx);

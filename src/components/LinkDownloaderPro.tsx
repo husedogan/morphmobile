@@ -812,6 +812,23 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     const pid = analysis.platformId;
     const native = isNativeApp();
     const hasCobalt = Boolean((prefs?.cobaltUrl || '').trim());
+    const needsYtDlpPro =
+      (showSponsorBlock && sbEnabled && sbCats.length > 0) ||
+      (showSubtitlesAndCookie && (embedSubtitles !== 'off' || embedChapters || embedMetadata)) ||
+      Boolean(cookieText.trim());
+    const wantsTrim =
+      showTrimTool && trimEnabled && format !== 'thumbnail' && format !== 'file';
+
+    if (native && needsYtDlpPro) {
+      return 'ytdlp_native';
+    }
+    if (wantsTrim) {
+      if (!native) return 'builtin';
+      if (pid === 'youtube' || pid === 'youtube_music' || pid === 'soundcloud') {
+        return 'newpipe';
+      }
+      return 'ytdlp_native';
+    }
 
     if (
       analysis.linkKind === 'DIRECT_FILE' ||
@@ -848,7 +865,23 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       return native ? 'ytdlp_native' : hasCobalt ? 'cobalt' : 'builtin';
     }
     return native ? 'ytdlp_native' : 'builtin';
-  }, [recommendedEngineGlowOn, smartAnalysis, url, prefs?.cobaltUrl]);
+  }, [
+    recommendedEngineGlowOn,
+    smartAnalysis,
+    url,
+    prefs?.cobaltUrl,
+    showSponsorBlock,
+    sbEnabled,
+    sbCats,
+    showSubtitlesAndCookie,
+    embedSubtitles,
+    embedChapters,
+    embedMetadata,
+    cookieText,
+    showTrimTool,
+    trimEnabled,
+    format,
+  ]);
   const lastAutoFormatUrlRef = useRef<string>('');
 
   // Auto-select suggested format once per distinct URL & enforce allowedFormats (e.g. YouTube Post -> thumbnail only)
@@ -876,29 +909,27 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
   const hasExactSize = Boolean(meta?.directBytes && meta.directBytes > 0);
 
-  const trimAnalysis = useMemo(() => {
-    const startSec = parseTrimTimeToSec(trimStart);
-    const endSec = parseTrimTimeToSec(trimEnd);
-    const totalSec = meta?.durationSec && meta.durationSec > 0 ? meta.durationSec : 0;
+  const computeTrimBounds = (startRaw: string, endRaw: string, totalSecVal: number) => {
+    const startSec = parseTrimTimeToSec(startRaw);
+    const endSec = parseTrimTimeToSec(endRaw);
+    const totalSec = totalSecVal > 0 ? totalSecVal : 0;
+    const clampedStartSec =
+      startSec !== null && totalSec > 0 ? Math.min(startSec, Math.max(0, totalSec - 1)) : startSec;
     const clampedEndSec =
       endSec !== null && totalSec > 0 ? Math.min(endSec, totalSec) : endSec;
     const valid =
-      startSec !== null &&
+      clampedStartSec !== null &&
       clampedEndSec !== null &&
-      clampedEndSec > startSec + 0.1;
-    const clipDurationSec = valid ? clampedEndSec! - startSec! : 0;
+      clampedEndSec > clampedStartSec + 0.1;
+    const clipDurationSec = valid ? clampedEndSec! - clampedStartSec! : 0;
     const clampedToTotal = Boolean(totalSec > 0 && endSec !== null && endSec > totalSec);
     const forceHours = totalSec >= 3600;
     const normalizedStart =
-      startSec !== null
-        ? fmtTrimField(totalSec > 0 ? Math.min(startSec, Math.max(0, totalSec - 1)) : startSec, forceHours)
-        : null;
+      clampedStartSec !== null ? fmtTrimField(clampedStartSec, forceHours) : null;
     const normalizedEnd =
-      clampedEndSec !== null
-        ? fmtTrimField(clampedEndSec, forceHours)
-        : null;
+      clampedEndSec !== null ? fmtTrimField(clampedEndSec, forceHours) : null;
     return {
-      startSec,
+      startSec: clampedStartSec,
       endSec,
       clampedEndSec,
       totalSec,
@@ -909,28 +940,38 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       normalizedStart,
       normalizedEnd,
     };
-  }, [trimStart, trimEnd, meta?.durationSec]);
+  };
 
-  const commitTrimField = (field: 'start' | 'end') => {
+  const trimAnalysis = useMemo(
+    () => computeTrimBounds(trimStart, trimEnd, meta?.durationSec || 0),
+    [trimStart, trimEnd, meta?.durationSec]
+  );
+
+  const commitTrimField = (field: 'start' | 'end'): string => {
     const raw = field === 'start' ? trimStart : trimEnd;
     const parsed = parseTrimTimeToSec(raw);
     const totalSec = trimAnalysis.totalSec;
     const forceHours = trimAnalysis.forceHours;
     if (parsed === null) {
       if (field === 'start') {
-        setTrimStart(fmtTrimField(0, forceHours));
-      } else {
-        setTrimEnd(totalSec > 0 ? fmtTrimField(totalSec, forceHours) : fmtTrimField(60, forceHours));
+        const nextVal = fmtTrimField(0, forceHours);
+        setTrimStart(nextVal);
+        return nextVal;
       }
-      return;
+      const nextVal = totalSec > 0 ? fmtTrimField(totalSec, forceHours) : fmtTrimField(60, forceHours);
+      setTrimEnd(nextVal);
+      return nextVal;
     }
     if (field === 'start') {
       const clamped = totalSec > 0 ? Math.min(parsed, Math.max(0, totalSec - 1)) : parsed;
-      setTrimStart(fmtTrimField(clamped, forceHours));
-    } else {
-      const clamped = totalSec > 0 ? Math.min(parsed, totalSec) : parsed;
-      setTrimEnd(fmtTrimField(clamped, forceHours));
+      const nextVal = fmtTrimField(clamped, forceHours);
+      setTrimStart(nextVal);
+      return nextVal;
     }
+    const clamped = totalSec > 0 ? Math.min(parsed, totalSec) : parsed;
+    const nextVal = fmtTrimField(clamped, forceHours);
+    setTrimEnd(nextVal);
+    return nextVal;
   };
 
   const hasDurationEstimate =
@@ -1002,7 +1043,9 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const buildDownloadOptions = (
     overrideFormat?: 'video' | 'audio' | 'thumbnail' | 'file',
     overrideQuality?: string,
-    overrideEngine?: DownloadEngineId
+    overrideEngine?: DownloadEngineId,
+    overrideTrimStart?: string,
+    overrideTrimEnd?: string
   ) => {
     const fmt = overrideFormat ?? format;
     const q = overrideQuality ?? quality;
@@ -1011,9 +1054,21 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       quality: q,
       engine: overrideEngine ?? activeEngine,
     };
-    if (showTrimTool && trimEnabled && trimAnalysis.valid && trimAnalysis.startSec !== null && trimAnalysis.clampedEndSec !== null) {
-      opts.trimStart = formatTrimOptionSec(trimAnalysis.startSec);
-      opts.trimEnd = formatTrimOptionSec(trimAnalysis.clampedEndSec);
+    const effectiveTrim =
+      overrideTrimStart !== undefined || overrideTrimEnd !== undefined
+        ? computeTrimBounds(overrideTrimStart ?? trimStart, overrideTrimEnd ?? trimEnd, meta?.durationSec || 0)
+        : trimAnalysis;
+    if (
+      showTrimTool &&
+      trimEnabled &&
+      fmt !== 'thumbnail' &&
+      fmt !== 'file' &&
+      effectiveTrim.valid &&
+      effectiveTrim.startSec !== null &&
+      effectiveTrim.clampedEndSec !== null
+    ) {
+      opts.trimStart = formatTrimOptionSec(effectiveTrim.startSec);
+      opts.trimEnd = formatTrimOptionSec(effectiveTrim.clampedEndSec);
     }
     if (showSponsorBlock && sbEnabled && sbCats.length > 0) {
       opts.sponsorBlock = sbCats.join(',');
@@ -1035,9 +1090,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     if (!inputValidation.valid) return;
     const clean = (inputValidation.normalizedUrl || smartAnalysis?.normalizedUrl || url).trim();
     if (!clean) return;
+    let committedStart: string | undefined;
+    let committedEnd: string | undefined;
     if (showTrimTool && trimEnabled) {
-      commitTrimField('start');
-      commitTrimField('end');
+      committedStart = commitTrimField('start');
+      committedEnd = commitTrimField('end');
     }
     onClearLinkError?.();
     const fmt = overrideFormat ?? format;
@@ -1051,7 +1108,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       thumbnailUrl: meta?.thumbnailUrl,
     });
     if (cookieText.trim()) saveCookieProfile(cookieText);
-    const opts = buildDownloadOptions(fmt, q, overrideEngine);
+    const opts = buildDownloadOptions(fmt, q, overrideEngine, committedStart, committedEnd);
     const metaTitleClean = meta?.title ? cleanMediaPageTitle(meta.title) : '';
     if (metaTitleClean && !isGenericMediaLabel(metaTitleClean)) {
       opts.title = metaTitleClean;
