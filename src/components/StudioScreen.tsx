@@ -630,11 +630,11 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
 
           {/* 3 Primary Action Tiles — Shown Live Once Files Are Selected */}
           {files.length > 0 && (
-            <div className="mt-4 flex flex-wrap gap-2">
+            <div className="mt-4 grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={onOpenConvert}
-                className="flex min-h-[74px] min-w-[92px] flex-1 flex-col items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-2 py-2.5 text-center text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                className="flex min-h-[74px] min-w-0 flex-col items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-2 py-2.5 text-center text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
               >
                 <ArrowLeftRight className="h-5 w-5 shrink-0 text-[var(--accent-text)]" />
                 <span className="max-w-full break-normal text-xs font-bold leading-tight">
@@ -644,7 +644,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
               <button
                 type="button"
                 onClick={onOpenTools}
-                className="flex min-h-[74px] min-w-[92px] flex-1 flex-col items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-2 py-2.5 text-center text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                className="flex min-h-[74px] min-w-0 flex-col items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-2 py-2.5 text-center text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
               >
                 <SlidersHorizontal className="h-5 w-5 shrink-0 text-[var(--accent-text)]" />
                 <span className="max-w-full break-normal text-xs font-bold leading-tight">
@@ -654,7 +654,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
               <button
                 type="button"
                 onClick={onOpenFileActions}
-                className="flex min-h-[74px] min-w-[92px] flex-1 flex-col items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-2 py-2.5 text-center text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                className="flex min-h-[74px] min-w-0 flex-col items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-2 py-2.5 text-center text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
               >
                 <MoreHorizontal className="h-5 w-5 shrink-0 text-[var(--accent-text)]" />
                 <span className="max-w-full break-normal text-xs font-bold leading-tight">

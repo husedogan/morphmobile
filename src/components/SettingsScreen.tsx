@@ -1973,7 +1973,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   return (
     <div
-      className="mx-auto w-full max-w-4xl px-4 pb-36 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-[calc(2.5rem+var(--morph-safe-bottom,0px))] [@media(max-height:500px)]:pt-3"
+      className="mx-auto w-full max-w-4xl px-3 pb-36 pt-5 sm:px-6 lg:pb-12 lg:pt-8 [@media(max-height:500px)]:pb-[calc(2.5rem+var(--morph-safe-bottom,0px))] [@media(max-height:500px)]:pt-3"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -3856,7 +3856,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {/* 1. Selectable & Installable Download Engines */}
           <section
             data-setting-id="downloads-engines"
-            className={`rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 ${
+            className={`rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-3.5 sm:p-5 ${
               highlightedSettingId === 'downloads-engines' ? 'morph-search-highlight' : ''
             }`}
           >
@@ -4446,7 +4446,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               type="button"
               aria-expanded={serverExpanded}
               onClick={() => setServerExpanded((s) => !s)}
-              className="flex w-full items-center justify-between gap-3 p-5 text-left transition-colors hover:bg-[var(--inset)]/40"
+              className="flex w-full items-center justify-between gap-3 p-3.5 text-left transition-colors hover:bg-[var(--inset)]/40 sm:p-5"
             >
               <div className="flex min-w-0 items-center gap-3">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
@@ -4487,7 +4487,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </button>
 
             {serverExpanded && (
-              <div className="border-t border-[var(--line)]/75 px-5 pb-5 pt-4">
+              <div className="border-t border-[var(--line)]/75 px-3.5 pb-4 pt-3.5 sm:px-5 sm:pb-5 sm:pt-4">
                 <p className="text-xs leading-relaxed text-[var(--muted)]">{t('ServerDesc', lang)}</p>
 
                 <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -4647,13 +4647,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <div className="mt-4 space-y-4">
           <section
             data-setting-id="permissions-card"
-            className={`space-y-4 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 ${
+            className={`space-y-4 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-3.5 sm:p-5 ${
               highlightedSettingId === 'permissions-card' ? 'morph-search-highlight' : ''
             }`}
           >
             {/* Header matching Appearance / Updates / Downloads */}
             <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-start gap-3">
+              <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
                 <button
                   type="button"
                   tabIndex={-1}
@@ -4720,40 +4720,40 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     disabled={requestingPerms}
                     onClick={() => handleSinglePermission(key)}
                     data-active={isGranted ? 'true' : 'false'}
-                    className="morph-setting-row flex min-h-[64px] w-full items-center justify-between gap-3 px-4 py-3 text-left disabled:opacity-70"
+                    className="morph-setting-row flex min-h-[64px] w-full items-start gap-2.5 px-3 py-3 text-left disabled:opacity-70 sm:px-4"
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <span
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                          isGranted
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : 'bg-[var(--surface)] text-[var(--muted)]'
-                        }`}
-                      >
-                        <Icon className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
-                          {title}
-                        </p>
-                        <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
-                          {desc}
-                        </p>
-                      </div>
-                    </div>
                     <span
-                      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-right text-xs font-semibold leading-tight break-normal ${
+                      className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
                         isGranted
-                          ? 'text-[var(--accent-text)]'
-                          : isActionable
-                            ? 'text-[var(--ink)]'
-                            : 'text-[var(--muted)]'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'bg-[var(--surface)] text-[var(--muted)]'
                       }`}
                     >
-                      {isGranted && <Check className="h-3.5 w-3.5 shrink-0" />}
-                      <span>{permBadgeLabel(state)}</span>
-                      {!isGranted && <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />}
+                      <Icon className="h-4 w-4" />
                     </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="min-w-0 break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                          {title}
+                        </p>
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-right text-[11.5px] font-semibold leading-tight break-normal ${
+                            isGranted
+                              ? 'text-[var(--accent-text)]'
+                              : isActionable
+                                ? 'text-[var(--ink)]'
+                                : 'text-[var(--muted)]'
+                          }`}
+                        >
+                          {isGranted && <Check className="h-3.5 w-3.5 shrink-0" />}
+                          <span>{permBadgeLabel(state)}</span>
+                          {!isGranted && <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />}
+                        </span>
+                      </div>
+                      <p className="mt-1 break-normal text-[11px] leading-snug text-[var(--muted)]">
+                        {desc}
+                      </p>
+                    </div>
                   </button>
                 );
               })}
@@ -7037,7 +7037,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               : `${accelConnections}×`}
                           </span>
                         </div>
-                        <div className="flex flex-wrap gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                        <div className="grid grid-cols-5 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
                           {([0, 2, 4, 6, 8] as const).map((level) => {
                             const active = accelConnections === level;
                             return (
@@ -7057,7 +7057,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                         }
                                   )
                                 }
-                                className={`flex min-h-[42px] min-w-[54px] flex-1 items-center justify-center rounded-lg border px-1.5 font-mono-num text-[11px] font-bold transition-all active:scale-[0.97] ${
+                                className={`flex min-h-[42px] min-w-0 items-center justify-center rounded-lg border px-1 font-mono-num text-[11px] font-bold whitespace-nowrap transition-all active:scale-[0.97] ${
                                   active
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
@@ -7427,7 +7427,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           </span>
                         </div>
 
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="grid grid-cols-3 gap-1.5">
                           {(
                             [
                               {
@@ -7469,7 +7469,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     [btn.key]: !isOn,
                                   }))
                                 }
-                                className={`flex min-h-[46px] min-w-[94px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-bold transition-all active:scale-[0.97] ${
+                                className={`flex min-h-[46px] min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 text-[11px] font-bold transition-all active:scale-[0.97] ${
                                   isOn
                                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
                                     : 'border-[var(--line)]/70 bg-[var(--paper)]/50 text-[var(--muted)]'
@@ -7478,7 +7478,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 <BtnIcon
                                   className={`h-3.5 w-3.5 shrink-0 ${isOn ? 'text-[var(--accent)]' : ''}`}
                                 />
-                                <span className="whitespace-nowrap">
+                                <span className="truncate whitespace-nowrap">
                                   {lang === 'tr' ? btn.labelTr : btn.labelEn}
                                 </span>
                               </button>
@@ -7486,7 +7486,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           })}
                         </div>
 
-                        <div className="flex flex-wrap gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
+                        <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--line)] bg-[var(--paper)]/75 p-1">
                           {(
                             [
                               {
@@ -7516,14 +7516,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     expSnifferBrowserMode: modeOpt.id,
                                   }))
                                 }
-                                className={`flex min-h-[42px] min-w-[132px] flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-bold transition-all active:scale-[0.98] ${
+                                className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-lg border px-1.5 text-[11px] font-bold transition-all active:scale-[0.98] ${
                                   activeMode
                                     ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-sm'
                                     : 'border-[var(--line)]/60 bg-[var(--surface)]/35 text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--ink)]'
                                 }`}
                               >
                                 <ModeIcon className="h-3.5 w-3.5 shrink-0" />
-                                <span className="whitespace-nowrap">
+                                <span className="truncate whitespace-nowrap">
                                   {lang === 'tr' ? modeOpt.labelTr : modeOpt.labelEn}
                                 </span>
                               </button>
@@ -8042,7 +8042,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   <p className="text-[11px] font-bold text-[var(--ink)]">
                                     {lang === 'tr' ? 'Ölçekleme Profili' : 'Scaling Profile'}
                                   </p>
-                                  <div className="flex flex-wrap gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
+                                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
                                     {(
                                       [
                                         {
@@ -8080,7 +8080,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                               ).uiScale,
                                             }))
                                           }
-                                          className={`min-h-[36px] min-w-[82px] flex-1 rounded-lg border px-2 text-[11px] font-bold whitespace-nowrap transition-colors ${
+                                          className={`min-h-[36px] min-w-0 rounded-lg border px-1.5 text-[11px] font-bold whitespace-nowrap transition-colors ${
                                             active
                                               ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent-text)] shadow-xs'
                                               : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
@@ -8363,7 +8363,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <div className="mt-4 space-y-4">
           <section
             data-setting-id="system-updates"
-            className={`rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 ${
+            className={`rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-3.5 sm:p-5 ${
               highlightedSettingId === 'system-updates' ? 'morph-search-highlight' : ''
             }`}
           >
@@ -8596,7 +8596,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
               {!isNativeApp() && <PWAInstallButton lang={lang} variant="card" />}
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-2">
                 {(() => {
                   const apkDownloaded =
                     apkReadyOnDevice ||
@@ -8610,10 +8610,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         href={`${GITHUB_REPO_URL}/releases/latest`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                        className="flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
                       >
                         <Download className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                        <span className="text-center leading-tight">
+                        <span className="break-normal text-center leading-tight">
                           {lang === 'tr' ? 'Sürümlerden İndir' : 'Latest Releases'}
                         </span>
                       </a>
@@ -8624,7 +8624,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       onClick={onApplyUpdate}
                       disabled={(!isOnline && !apkDownloaded) || Boolean(updateDownload?.active)}
-                      className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-60"
+                      className="flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-60"
                     >
                       {updateDownload?.active ? (
                         <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-text)]" />
@@ -8633,7 +8633,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       ) : (
                         <Download className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                       )}
-                      <span className="min-w-0 truncate text-center leading-tight">
+                      <span className="min-w-0 break-normal text-center leading-tight">
                         {updateDownload?.active ? (
                           updateDownload.phase === 'installing' ? (
                             lang === 'tr' ? 'Açılıyor…' : 'Opening…'
@@ -8653,10 +8653,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   href={normalizeMorphRepoUrl(updateInfo?.repoUrl ?? GITHUB_REPO_URL)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                  className="flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
                 >
                   <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                  <span className="text-center leading-tight">{t('OpenGithubRepo', lang)}</span>
+                  <span className="break-normal text-center leading-tight">{t('OpenGithubRepo', lang)}</span>
                 </a>
               </div>
             </div>
@@ -8665,7 +8665,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {/* Settings & Recipes JSON Backup / Restore Card */}
           <section
             data-setting-id="system-backup"
-            className={`rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 ${
+            className={`rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-3.5 sm:p-5 ${
               highlightedSettingId === 'system-backup' ? 'morph-search-highlight' : ''
             }`}
           >
@@ -8693,11 +8693,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               className="hidden"
             />
 
-            <div className="mt-4 grid grid-cols-2 gap-2.5">
+            <div className="mt-4 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => void handleExportSettingsBackup()}
-                className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                className="flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
               >
                 <Download className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
                 <span className="break-normal text-center leading-tight">
@@ -8707,7 +8707,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <button
                 type="button"
                 onClick={() => backupFileInputRef.current?.click()}
-                className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                className="flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
               >
                 <Upload className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
                 <span className="break-normal text-center leading-tight">
@@ -8763,7 +8763,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onPointerLeave={() => {
               clearDevHoldTimer();
             }}
-            className={`relative w-full rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 select-none ${
+            className={`relative w-full rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-3.5 select-none sm:p-5 ${
               highlightedSettingId === 'system-developer' ? 'morph-search-highlight' : ''
             }`}
           >
