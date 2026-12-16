@@ -1,9 +1,22 @@
 # Sürüm Geçmişi
 
+## [1.4.7] - Beta
+- **Zaman Çizelgesi, Kitaplık Simgeleri & Yönetici Paneli Düzeltmeleri (`MultiTrackTimeline.tsx`, `libraryFolderIcons.tsx`, `AdminPanel.tsx`, `models.ts`):**
+  - Çok katmanlı zaman çizelgesinde 5. FX satırına sürüklemeyi engelleyen `Math.min(4, ...)` sınırı `MAX_FX_TRACK_ROW` ile değiştirildi (F-40).
+  - Eski klasör simge kimliklerinin bozulmadan çözülmesi için 270 eski klasör simgesi eşlemesi (`LEGACY_FOLDER_ICON_ALIASES` ve `resolveFolderIconId`) eklendi (F-36).
+  - `AdminPanel` boole tercih listesi `models.ts` içindeki ortak `PREF_BOOL_KEYS` ile birebir 129/129 eşitlenerek kayma riski giderildi (F-37).
+- **İstemci API Yetkilendirmesi & Bağlantı İndirici / Native Android İyileştirmeleri (`LinkDownloaderPro.tsx`, `linkDownloader.ts`, `MorphEnginesPlugin.java`):**
+  - İstemci tarafında `X-Morph-Token` başlık desteği ve Web IDM için `authRequired` tespiti eklendi (F-35).
+  - Bağlantı İndirici Pro motor kilidi açma, açık uçlu kesit kırpma, Cobalt Web biçim seçimi ve Android Java `MediaExtractor` / `MediaStore` iyileştirmeleri tamamlandı.
+- **Güvenlik, Node Sürüm Denetimi & Paket Temizliği (`.env.example`, `scripts/check-node.mjs`, `docs/reports/`):**
+  - `.env.example` içindeki kullanılmayan eski ortam değişkenleri temizlendi (F-38).
+  - `scripts/check-node.mjs` artık `isSupportedNodeVersion` ile tam `>= 22.12.0` (major/minor) denetimi yapar ve `22.0`–`22.11` sürümlerini reddeder (F-39).
+  - Büyük PDF analiz raporları `public/reports/` dizininden `docs/reports/` dizinine taşınarak `dist/` ve Android APK paketinden çıkarıldı.
+
 ## [1.4.5] - Beta
 - **Sunucu Güvenliği & Köken/Hız Sınırı Sertleştirmesi (`server.ts`):**
   - `trust proxy` yapılandırması ortam değişkeniyle (`TRUST_PROXY`) varsayılan olarak kapatıldı; sahte `X-Forwarded-For` ile hız sınırı aşımı ve `X-Forwarded-Host` / `Host` başlığı sahteciliğiyle CORS/CSRF atlatma engellendi (F-30, F-31).
-  - `/api/idm-proxy` ve `/api/download-range` uç noktaları için isteğe bağlı `MORPH_API_TOKEN` koruması, `POST /api/captions/transcribe` üzerinde gerçek gövde boyutu sınırı ve güvenli istemci IP çözümlemesi eklendi (F-32, F-33, F-34).
+  - `/api/ping` dışındaki tüm `/api/*` uç noktaları için isteğe bağlı `MORPH_API_TOKEN` koruması, `POST /api/captions/transcribe` üzerinde gerçek gövde boyutu sınırı ve güvenli istemci IP çözümlemesi eklendi (F-32, F-33, F-34).
 - **Kalıcılık, Video Birleştirme & Bellek/Tanılama İyileştirmeleri (`openVersionedDb.ts`, `libraryDb.ts`, `App.tsx`, `ffmpegOps.ts`, `AdminPanel.tsx`):**
   - Kitaplık IndexedDB kayıt başarısız olduğunda hayalet öğe oluşumu engellendi ve ortak `openVersionedDb` sürüm göçü yardımcısı tüm IndexedDB mağazalarında birleştirildi (F-22, F-27).
   - `video_join` işleminde farklı FPS değerine sahip klipler için kaynak tabanlı sabit kare hızı (CFR) normalizasyonu eklendi (F-21).

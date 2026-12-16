@@ -1079,6 +1079,26 @@ async function downloadNativeMuxedStreams(
   }
 }
 
+function parseTrimSecondsSimple(raw?: string): number {
+  const s = (raw || '').trim();
+  if (!s) return -1;
+  const parts = s.split(':').map((p) => Number(p));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return -1;
+  if (parts.length === 1) return parts[0];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return -1;
+}
+
+function hasActiveTrimRange(extraOptions: LinkDownloadExtraOptions | undefined, mode: string): boolean {
+  if (mode === 'thumbnail' || mode === 'file') return false;
+  const start = extraOptions?.trimStart?.trim() || '';
+  const end = extraOptions?.trimEnd?.trim() || '';
+  if (!start) return false;
+  if (end) return true;
+  return parseTrimSecondsSimple(start) > 0;
+}
+
 async function applyNativePostDownloadTrim(
   item: ExportItem,
   mode: string,
@@ -1089,16 +1109,13 @@ async function applyNativePostDownloadTrim(
 ): Promise<ExportItem> {
   const trimStart = extraOptions?.trimStart?.trim() || '';
   const trimEnd = extraOptions?.trimEnd?.trim() || '';
-  if (
-    !isNativeApp() ||
-    !trimStart ||
-    !trimEnd ||
-    mode === 'thumbnail' ||
-    mode === 'file'
-  ) {
+  if (!isNativeApp() || !hasActiveTrimRange(extraOptions, mode)) {
     return item;
   }
-  const sourceRef = item.nativeUri || item.nativePath || '';
+  const sourceRef =
+    item.nativeUri && !item.nativeUri.startsWith('content://')
+      ? item.nativeUri
+      : item.nativePath || item.nativeUri || '';
   if (!sourceRef) return item;
   if (signal?.aborted) throw new Error('Cancelled');
 
@@ -1108,9 +1125,10 @@ async function applyNativePostDownloadTrim(
   };
   signal?.addEventListener('abort', onAbort, {once: true});
   try {
+    const rangeLabel = trimEnd ? `${trimStart}–${trimEnd}` : `${trimStart}–∞`;
     onProgress(
       0.95,
-      lang === 'tr' ? `Kesit kırpılıyor (${trimStart}–${trimEnd})…` : `Trimming clip (${trimStart}–${trimEnd})…`,
+      lang === 'tr' ? `Kesit kırpılıyor (${rangeLabel})…` : `Trimming clip (${rangeLabel})…`,
       {
         isDownload: true,
         phase: 'finalizing',
@@ -1458,7 +1476,15 @@ async function finalizeNativeDiskDownload(
     await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
     if (htmlContent.trimStart().toUpperCase().startsWith('#EXTM3U')) {
       if (isNativeApp()) {
-        return await downloadNativeHlsStream(targetUrl, title, prefs, extraOptions, onProgress, signal);
+        const rawFallbackHls = await downloadNativeHlsStream(
+          targetUrl,
+          title,
+          prefs,
+          extraOptions,
+          onProgress,
+          signal
+        );
+        return await applyNativePostDownloadTrim(rawFallbackHls, mode, extraOptions, lang, onProgress, signal);
       }
       return await downloadAndMuxHlsStream(targetUrl, mode, title, extraOptions, lang, onProgress, signal);
     }
@@ -1522,7 +1548,7 @@ async function finalizeNativeDiskDownload(
           const mp3Path = `${mp3Prefix}/${sanitizeNativeFilename(mp3Media.filename)}`;
           const mp3Uri = await writeBlobToNativeChunked(mp3Media.blob, mp3Path, diskFile.directory);
           onProgress(0.98, mp3Media.filename);
-          return {
+          const mp3Item: ExportItem = {
             id: createId(),
             name: mp3Media.filename,
             mime: mp3Media.mime,
@@ -1534,6 +1560,7 @@ async function finalizeNativeDiskDownload(
             nativePath: mp3Path,
             nativeDirectory: diskFile.directory,
           };
+          return await applyNativePostDownloadTrim(mp3Item, mode, extraOptions, lang, onProgress, signal);
         }
       }
     } catch {
@@ -1556,7 +1583,7 @@ async function finalizeNativeDiskDownload(
   }
 
   onProgress(0.98, finalName);
-  return {
+  const diskItem: ExportItem = {
     id: createId(),
     name: finalName,
     mime: finalMime,
@@ -1569,6 +1596,7 @@ async function finalizeNativeDiskDownload(
     nativePath: diskFile.relPath,
     nativeDirectory: diskFile.directory,
   };
+  return await applyNativePostDownloadTrim(diskItem, mode, extraOptions, lang, onProgress, signal);
 }
 
 async function runSingleEngineAttempt(
@@ -1853,22 +1881,17 @@ async function runSingleEngineAttempt(
       return finalizeNativeDiskDownload(cobaltTarget, normalized, mode, title, net, prefs, onProgress, signal, extraOptions);
     }
 
-    const hasCobaltTrim = Boolean(
-      extraOptions?.trimStart?.trim() &&
-        extraOptions?.trimEnd?.trim() &&
-        mode !== 'thumbnail' &&
-        mode !== 'file'
-    );
+    const hasCobaltTrim = hasActiveTrimRange(extraOptions, mode);
     if (hasCobaltTrim) {
       const trimRes = await fetch('/api/download-link', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
           url: cobaltTarget.url,
-          mode,
+          format: mode,
           quality: effectiveQuality,
           trimStart: extraOptions?.trimStart?.trim(),
-          trimEnd: extraOptions?.trimEnd?.trim(),
+          trimEnd: extraOptions?.trimEnd?.trim() || '',
           referer: cobaltTarget.headers?.Referer || cobaltTarget.headers?.referer || extraOptions?.referer?.trim() || undefined,
           origin: cobaltTarget.headers?.Origin || cobaltTarget.headers?.origin || extraOptions?.origin?.trim() || undefined,
           cookie: cobaltTarget.headers?.Cookie || cobaltTarget.headers?.cookie || extraOptions?.cookie?.trim() || undefined,
@@ -1899,7 +1922,12 @@ async function runSingleEngineAttempt(
         };
       }
       const trimErr = await trimRes.json().catch(() => null) as {detail?: string} | null;
-      throw new Error(trimErr?.detail || `Cobalt kesit indirilemedi (HTTP ${trimRes.status}).`);
+      throw new Error(
+        trimErr?.detail ||
+          (lang === 'tr'
+            ? `Cobalt kesit indirilemedi (HTTP ${trimRes.status}).`
+            : `Cobalt clip download failed (HTTP ${trimRes.status}).`)
+      );
     }
 
     // Try parallel HTTP Range chunked accelerator first when enabled
@@ -2060,7 +2088,7 @@ async function runSingleEngineAttempt(
       mode !== 'file'
     ) {
       try {
-        const muxedItem = await downloadNativeMuxedStreams(
+        const rawMuxedItem = await downloadNativeMuxedStreams(
           resolvedPlatform.url,
           resolvedPlatform.audioUrl,
           resolvedPlatform.suggestedName || title,
@@ -2069,6 +2097,14 @@ async function runSingleEngineAttempt(
             userAgent: extraOptions?.userAgent || resolvedPlatform.headers?.['User-Agent'],
             strictAudio: true,
           },
+          onProgress,
+          signal
+        );
+        const muxedItem = await applyNativePostDownloadTrim(
+          rawMuxedItem,
+          mode,
+          extraOptions,
+          lang,
           onProgress,
           signal
         );
@@ -2101,7 +2137,7 @@ async function runSingleEngineAttempt(
         const best = sniffed.find((s) => s.kind === 'stream' || s.kind === 'video') || sniffed[0];
         if (best?.url) {
           if (best.ext === 'M3U8' && extraOptions?.hlsMux !== false) {
-            return await downloadNativeHlsStream(
+            const rawSniffHls = await downloadNativeHlsStream(
               best.url,
               title,
               prefs,
@@ -2109,6 +2145,14 @@ async function runSingleEngineAttempt(
                 ...extraOptions,
                 referer: extraOptions?.referer || best.referer || best.frameUrl,
               },
+              onProgress,
+              signal
+            );
+            return await applyNativePostDownloadTrim(
+              rawSniffHls,
+              mode,
+              extraOptions,
+              lang,
               onProgress,
               signal
             );
@@ -2159,12 +2203,7 @@ async function runSingleEngineAttempt(
   if (extraOptions?.referer?.trim()) webExtraHeaders.Referer = extraOptions.referer.trim();
   if (extraOptions?.origin?.trim()) webExtraHeaders.Origin = extraOptions.origin.trim();
   const hasSplitAudioPair = Boolean(extraOptions?.audioUrl?.trim() || extraOptions?.pairedAudioUrl?.trim());
-  const hasWebTrimRange = Boolean(
-    extraOptions?.trimStart?.trim() &&
-      extraOptions?.trimEnd?.trim() &&
-      mode !== 'thumbnail' &&
-      mode !== 'file'
-  );
+  const hasWebTrimRange = hasActiveTrimRange(extraOptions, mode);
   if (
     prefs.proDlRangeAccel !== false &&
     !ytId &&
@@ -3102,9 +3141,11 @@ export async function downloadBuiltInLink(
     }
   }
 
+  const hasTrimRange = hasActiveTrimRange(extraOptions, mode);
+
   // Direct CORS-accessible media files on Web/PWA: download directly in browser before hitting /api/download-link
   const isDirectMediaFileUrl = /\.(?:mp4|webm|m4v|mov|mp3|m4a|wav|ogg|flac)(?:[?#&]|$)/i.test(normalized);
-  if (!isNativeApp() && isDirectMediaFileUrl && mode !== 'thumbnail') {
+  if (!isNativeApp() && isDirectMediaFileUrl && mode !== 'thumbnail' && !hasTrimRange) {
     try {
       const directRes = await fetch(normalized, {signal});
       if (directRes.ok) {
@@ -3408,25 +3449,27 @@ export async function downloadBuiltInLink(
       }
     }
 
-    try {
-      const hlsItem = await downloadAndMuxHlsStream(
-        normalized,
-        mode,
-        title,
-        extraOptions,
-        lang,
-        onProgress,
-        signal
-      );
-      diag.step('builtin', `HLS -> MP4 birleştirildi (${formatBytes(hlsItem.size)})`);
-      diag.finish('success', {outputBytes: hlsItem.size});
-      return hlsItem;
-    } catch (hlsErr) {
-      const msg = hlsErr instanceof Error ? hlsErr.message : String(hlsErr);
-      diag.step('builtin', `HLS muxer uyarısı: ${msg}`);
-      if (/DRM|şifreli|150 MB/i.test(msg)) {
-        diag.finish('failed', {error: msg});
-        throw hlsErr;
+    if (!hasTrimRange) {
+      try {
+        const hlsItem = await downloadAndMuxHlsStream(
+          normalized,
+          mode,
+          title,
+          extraOptions,
+          lang,
+          onProgress,
+          signal
+        );
+        diag.step('builtin', `HLS -> MP4 birleştirildi (${formatBytes(hlsItem.size)})`);
+        diag.finish('success', {outputBytes: hlsItem.size});
+        return hlsItem;
+      } catch (hlsErr) {
+        const msg = hlsErr instanceof Error ? hlsErr.message : String(hlsErr);
+        diag.step('builtin', `HLS muxer uyarısı: ${msg}`);
+        if (/DRM|şifreli|150 MB/i.test(msg)) {
+          diag.finish('failed', {error: msg});
+          throw hlsErr;
+        }
       }
     }
   }
@@ -3434,12 +3477,15 @@ export async function downloadBuiltInLink(
   // Build ordered engine chain (primary engine first, then smart fallbacks if autoFallback is enabled)
   const isIgTarget = isInstagramUrl(normalized);
   const isYtTarget = Boolean(extractYouTubeId(normalized));
-  const hasTrimRange = Boolean(
-    extraOptions?.trimStart?.trim() &&
-      extraOptions?.trimEnd?.trim() &&
-      mode !== 'thumbnail' &&
-      mode !== 'file'
-  );
+  const isSoundCloudTarget = (() => {
+    try {
+      const host = new URL(normalized).hostname.toLowerCase();
+      return host === 'soundcloud.com' || host.endsWith('.soundcloud.com') || host === 'snd.sc';
+    } catch {
+      return false;
+    }
+  })();
+  const isNewPipeTrimTarget = isYtTarget || isSoundCloudTarget;
   const hasSponsorBlock = Boolean(
     extraOptions?.sponsorBlock &&
       String(extraOptions.sponsorBlock).trim() !== '' &&
@@ -3453,11 +3499,9 @@ export async function downloadBuiltInLink(
       String(extraOptions.subtitles).trim() !== '0' &&
       String(extraOptions.subtitles).trim() !== 'false'
   );
-  const requiresYtDlpPro =
-    hasSponsorBlock ||
-    hasSubtitles ||
-    Boolean(extraOptions?.embedChapters) ||
-    Boolean(extraOptions?.embedMetadata);
+  const hasManualCookie = Boolean(extraOptions?.cookie?.trim());
+  const isMediaMode = mode !== 'thumbnail' && mode !== 'file';
+  const requiresYtDlpPro = isMediaMode && (hasSponsorBlock || hasSubtitles || hasManualCookie);
 
   const chain: DownloadEngineId[] =
     isNativeApp() &&
@@ -3468,7 +3512,7 @@ export async function downloadBuiltInLink(
       : isNativeApp() && isIgTarget && autoFallback && selectedEngine === 'builtin'
         ? ['ytdlp_native', 'builtin']
         : isNativeApp() && hasTrimRange && selectedEngine === 'builtin'
-          ? isYtTarget
+          ? isNewPipeTrimTarget
             ? ['newpipe', 'ytdlp_native', 'builtin']
             : ['ytdlp_native', 'newpipe', 'builtin']
           : [selectedEngine];

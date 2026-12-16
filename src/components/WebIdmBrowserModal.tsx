@@ -120,6 +120,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
   const [loadingPage, setLoadingPage] = useState(Boolean(startUrl));
   const [challengeWarning, setChallengeWarning] = useState(false);
   const [proxyUnavailable, setProxyUnavailable] = useState(false);
+  const [proxyAuthBlocked, setProxyAuthBlocked] = useState(false);
   const [dismissChallengeOverlay, setDismissChallengeOverlay] = useState(false);
 
   const [streams, setStreams] = useState<SniffedMediaItem[]>([]);
@@ -224,14 +225,22 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
     const controller = new AbortController();
     setChallengeWarning(false);
     setProxyUnavailable(false);
+    setProxyAuthBlocked(false);
     setDismissChallengeOverlay(false);
     setLoadingPage(true);
 
     fetch('/api/ping', {signal: controller.signal})
-      .then((r) => {
+      .then(async (r) => {
         const ct = (r.headers.get('content-type') || '').toLowerCase();
-        if (!cancelled && (!r.ok || !ct.includes('application/json'))) {
+        if (cancelled) return;
+        if (!r.ok || !ct.includes('application/json')) {
           setProxyUnavailable(true);
+          setLoadingPage(false);
+          return;
+        }
+        const data = (await r.json().catch(() => null)) as {authRequired?: boolean} | null;
+        if (!cancelled && data?.authRequired === true) {
+          setProxyAuthBlocked(true);
           setLoadingPage(false);
         }
       })
@@ -700,7 +709,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
       {/* Main Browser Viewport */}
       <div className="relative flex-1 overflow-hidden bg-[var(--paper)]">
         {activeUrl ? (
-          proxyUnavailable ? (
+          proxyUnavailable || proxyAuthBlocked ? (
             <div className="flex h-full items-center justify-center p-4">
               <div className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-2xl">
                 <div className="flex items-start gap-3.5">
@@ -709,12 +718,22 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                   </div>
                   <div className="min-w-0 flex-1">
                     <h3 className="text-[15px] font-extrabold tracking-tight text-[var(--ink)]">
-                      {isTr ? 'Canlı tarayıcı vekili bu PWA ortamında kapalı' : 'Live browser proxy unavailable in static PWA'}
+                      {proxyAuthBlocked
+                        ? isTr
+                          ? 'Sunucu token koruması etkin'
+                          : 'Server token protection is enabled'
+                        : isTr
+                          ? 'Canlı tarayıcı vekili bu PWA ortamında kapalı'
+                          : 'Live browser proxy unavailable in static PWA'}
                     </h3>
                     <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
-                      {isTr
-                        ? 'Statik web (PWA) barındırmasında sunucu tabanlı /api/idm-proxy rotası çalışmaz. Sayfayı kendi tarayıcında açıp F12 → Ağ sekmesinden .m3u8/.mp4 veya "Copy as cURL" kopyalayarak buraya yapıştırabilir ya da Android APK sürümünü kullanabilirsin.'
-                        : 'Static web (PWA) hosting does not run the /api/idm-proxy backend route. Open the site in your browser, copy the .m3u8/.mp4 URL or "Copy as cURL", and paste it below — or use the Android APK.'}
+                      {proxyAuthBlocked
+                        ? isTr
+                          ? 'Tarayıcı <iframe> bileşeni X-Morph-Token güvenlik başlığını ekleyemediği için canlı tarayıcı vekili (/api/idm-proxy) token korumalı sunucularda çalışmaz. Sayfayı yeni sekmede açıp .m3u8/.mp4 veya "Copy as cURL" yapıştırabilir ya da Android APK sürümünü kullanabilirsin.'
+                          : 'The browser <iframe> cannot attach X-Morph-Token headers, so the live capture proxy (/api/idm-proxy) cannot load when server token protection is enabled. Open the site in a browser tab and paste the .m3u8/.mp4 URL or "Copy as cURL" below, or use the Android APK.'
+                        : isTr
+                          ? 'Statik web (PWA) barındırmasında sunucu tabanlı /api/idm-proxy rotası çalışmaz. Sayfayı kendi tarayıcında açıp F12 → Ağ sekmesinden .m3u8/.mp4 veya "Copy as cURL" kopyalayarak buraya yapıştırabilir ya da Android APK sürümünü kullanabilirsin.'
+                          : 'Static web (PWA) hosting does not run the /api/idm-proxy backend route. Open the site in your browser, copy the .m3u8/.mp4 URL or "Copy as cURL", and paste it below — or use the Android APK.'}
                     </p>
                   </div>
                 </div>

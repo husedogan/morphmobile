@@ -9,6 +9,7 @@ import {
   sourceOffsetToTimelineOffset,
 } from './videoTimelineEngine';
 import {CAPTION_FONTS} from './textFonts';
+import {getOwnApiHeaders} from './serverApi';
 
 export type CaptionStylePresetId = 'classic' | 'reels' | 'highlight' | 'cinema';
 export type CaptionDensityMode = 'standard' | 'short';
@@ -531,7 +532,7 @@ export async function requestAutoCaptions(params: {
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
       body: JSON.stringify(params),
     });
   } catch {
@@ -570,7 +571,7 @@ export async function requestTranslateCaptions(params: {
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
       body: JSON.stringify(params),
     });
   } catch {

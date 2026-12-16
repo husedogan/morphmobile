@@ -882,15 +882,21 @@ async function startServer() {
       const reqTrimEnd = sanitizeTrimTime(req.body?.trimEnd);
       const reqTrimStartSec = parseTrimTimeSec(reqTrimStart);
       const reqTrimEndSec = parseTrimTimeSec(reqTrimEnd);
-      const hasValidServerTrim = reqTrimStartSec >= 0 && reqTrimEndSec > reqTrimStartSec + 0.1;
-      const reqTrimDurSec = hasValidServerTrim ? Number((reqTrimEndSec - reqTrimStartSec).toFixed(3)) : 0;
+      const hasOpenEndedServerTrim = reqTrimStartSec > 0 && !reqTrimEnd;
+      const hasValidServerTrim =
+        (reqTrimStartSec >= 0 && reqTrimEndSec > reqTrimStartSec + 0.1) || hasOpenEndedServerTrim;
+      const reqTrimDurSec =
+        hasValidServerTrim && !hasOpenEndedServerTrim
+          ? Number((reqTrimEndSec - reqTrimStartSec).toFixed(3))
+          : 0;
 
       const tryServerHlsMux = async (
         hlsUrl: string,
         filenameBase: string,
         overrideReferer?: string,
         explicitAudioUrl?: string,
-        useAdtsBsf = true
+        useAdtsBsf = true,
+        outputContainer: 'mp4' | 'webm' = 'mp4'
       ): Promise<boolean> => {
         const parsedHls = parseExternalHttpUrl(hlsUrl, true);
         if (!parsedHls) {
@@ -915,9 +921,10 @@ async function startServer() {
         }
         const MAX_SERVER_HLS_BYTES = 150 * 1024 * 1024;
         const isAudioOutput = mode === 'audio';
+        const useWebmContainer = !isAudioOutput && outputContainer === 'webm';
         const cleanBase = filenameBase.replace(/\.[^.]+$/, '') || 'morph-hls';
-        const cleanName = `${cleanBase}.${isAudioOutput ? 'mp3' : 'mp4'}`;
-        const outMime = isAudioOutput ? 'audio/mpeg' : 'video/mp4';
+        const cleanName = `${cleanBase}.${isAudioOutput ? 'mp3' : useWebmContainer ? 'webm' : 'mp4'}`;
+        const outMime = isAudioOutput ? 'audio/mpeg' : useWebmContainer ? 'video/webm' : 'video/mp4';
 
         const effRef = overrideReferer || mergedUpstreamHeaders.Referer || '';
         const effOrigin = mergedUpstreamHeaders.Origin || '';
@@ -958,6 +965,12 @@ async function startServer() {
 
             if (isAudioOutput) {
               args.push('-vn', '-c:a', 'libmp3lame', '-q:a', '2', '-f', 'mp3', 'pipe:1');
+            } else if (useWebmContainer) {
+              args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero');
+              if (parsedAudio) {
+                args.push('-shortest');
+              }
+              args.push('-f', 'webm', 'pipe:1');
             } else {
               args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero');
               if (applyAdtsBsf) {
@@ -1165,7 +1178,8 @@ async function startServer() {
             urlName,
             nestedResolved?.referer || pageUrl,
             undefined,
-            false
+            false,
+            mCt.includes('webm') ? 'webm' : 'mp4'
           );
           return;
         }
@@ -1192,7 +1206,14 @@ async function startServer() {
         resolvedPlatform?.suggestedName || path.basename(new URL(upstream.url).pathname) || 'morph-download';
       if (hasValidServerTrim && mode !== 'thumbnail' && mode !== 'file' && (await hasSystemFfmpeg())) {
         await upstream.body?.cancel().catch(() => {});
-        await tryServerHlsMux(upstream.url || initialUrlObj.toString(), urlName, undefined, undefined, false);
+        await tryServerHlsMux(
+          upstream.url || initialUrlObj.toString(),
+          urlName,
+          undefined,
+          undefined,
+          false,
+          ct.includes('webm') ? 'webm' : 'mp4'
+        );
         return;
       }
       const streamed = await streamValidatedMedia(upstream, ct || 'application/octet-stream', urlName, resolvedPlatform?.expectedBytes);

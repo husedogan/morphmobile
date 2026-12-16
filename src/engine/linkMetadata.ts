@@ -6,6 +6,7 @@ import {
   NativeProbedVideoFormat,
 } from './morphEnginesBridge';
 import {isNativeApp} from './nativeBridge';
+import {getOwnApiHeaders} from './serverApi';
 
 export interface LinkMediaMeta {
   url: string;
@@ -1019,7 +1020,7 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
         try {
           const probeRes = await fetch('/api/probe-media', {
             method: 'POST',
-            headers: {'Content-Type': 'application/json'},
+            headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
             body: JSON.stringify({url}),
             signal,
           });
@@ -1318,7 +1319,7 @@ export async function fetchLinkMediaMeta(rawUrl: string, signal?: AbortSignal): 
       } else {
         const res = await fetch('/api/yt-meta', {
           method: 'POST',
-          headers: {'Content-Type': 'application/json'},
+          headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
           body: JSON.stringify({videoId}),
           signal,
         });
@@ -2165,7 +2166,7 @@ export async function sniffMediaStreams(
     try {
       const apiRes = await fetch('/api/sniff-page', {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
+        headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
         body: JSON.stringify({
           url: trimmed,
           referer: options?.referer?.trim() || undefined,
@@ -2355,7 +2356,7 @@ export async function probeSniffedStreamInfo(
     try {
       const apiRes = await fetch('/api/probe-media', {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
+        headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
         body: JSON.stringify({
           url: item.url,
           referer: item.referer,

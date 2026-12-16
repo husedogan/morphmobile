@@ -79,7 +79,10 @@ import {
 import {FileThumb} from './FileThumb';
 import {LongPressTruncatedText} from './LongPressFullName';
 import {PdfCanvasViewer} from './PdfCanvasViewer';
-import {FOLDER_ICON_OPTIONS} from '../data/libraryFolderIcons';
+import {
+  FOLDER_ICON_OPTIONS,
+  resolveFolderIconId as resolveCatalogFolderIconId,
+} from '../data/libraryFolderIcons';
 import {UserFeedback} from '../engine/toastPolicy';
 
 interface LibraryScreenProps {
@@ -119,8 +122,9 @@ function clampFolderIconPx(raw: number): number {
 }
 
 function resolveFolderIconId(f: LibraryFolder): string {
-  if (f.icon && FOLDER_ICON_OPTIONS.some((o) => o.id === f.icon)) {
-    return f.icon;
+  const resolved = resolveCatalogFolderIconId(f.icon);
+  if (resolved) {
+    return resolved;
   }
   const norm = `${f.id} ${f.name}`.toLowerCase();
   if (norm.includes('sosyal') || norm.includes('social')) return 'share';
@@ -243,7 +247,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const [allFolderIconId, setAllFolderIconId] = useState<string>(() => {
     try {
       const saved = window.localStorage.getItem(ALL_FOLDER_ICON_KEY);
-      return saved && FOLDER_ICON_OPTIONS.some((o) => o.id === saved) ? saved : 'grid';
+      return resolveCatalogFolderIconId(saved) ?? 'grid';
     } catch {
       return 'grid';
     }
@@ -537,7 +541,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 
   const commitFolderForm = () => {
     if (editingFolderId === 'all') {
-      const nextIcon = FOLDER_ICON_OPTIONS.some((o) => o.id === newFolderIcon) ? newFolderIcon : 'grid';
+      const nextIcon = resolveCatalogFolderIconId(newFolderIcon) ?? 'grid';
       setAllFolderIconId(nextIcon);
       try {
         window.localStorage.setItem(ALL_FOLDER_ICON_KEY, nextIcon);

@@ -812,12 +812,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     const pid = analysis.platformId;
     const native = isNativeApp();
     const hasCobalt = Boolean((prefs?.cobaltUrl || '').trim());
+    const isMediaFormat = format !== 'thumbnail' && format !== 'file';
     const needsYtDlpPro =
-      (showSponsorBlock && sbEnabled && sbCats.length > 0) ||
-      (showSubtitlesAndCookie && (embedSubtitles !== 'off' || embedChapters || embedMetadata)) ||
-      Boolean(cookieText.trim());
-    const wantsTrim =
-      showTrimTool && trimEnabled && format !== 'thumbnail' && format !== 'file';
+      isMediaFormat &&
+      ((showSponsorBlock && sbEnabled && sbCats.length > 0) ||
+        (showSubtitlesAndCookie && embedSubtitles !== 'off') ||
+        Boolean(cookieText.trim()));
+    const wantsTrim = showTrimTool && trimEnabled && isMediaFormat;
 
     if (native && needsYtDlpPro) {
       return 'ytdlp_native';
@@ -875,8 +876,6 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     sbCats,
     showSubtitlesAndCookie,
     embedSubtitles,
-    embedChapters,
-    embedMetadata,
     cookieText,
     showTrimTool,
     trimEnabled,
@@ -911,17 +910,32 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
   const computeTrimBounds = (startRaw: string, endRaw: string, totalSecVal: number) => {
     const startSec = parseTrimTimeToSec(startRaw);
+    const endRawTrimmed = endRaw.trim();
     const endSec = parseTrimTimeToSec(endRaw);
     const totalSec = totalSecVal > 0 ? totalSecVal : 0;
     const clampedStartSec =
       startSec !== null && totalSec > 0 ? Math.min(startSec, Math.max(0, totalSec - 1)) : startSec;
     const clampedEndSec =
       endSec !== null && totalSec > 0 ? Math.min(endSec, totalSec) : endSec;
-    const valid =
-      clampedStartSec !== null &&
-      clampedEndSec !== null &&
-      clampedEndSec > clampedStartSec + 0.1;
-    const clipDurationSec = valid ? clampedEndSec! - clampedStartSec! : 0;
+    const openEnded =
+      endRawTrimmed === '' && clampedStartSec !== null && clampedStartSec > 0;
+    const valid = openEnded
+      ? totalSec <= 0 || totalSec > clampedStartSec! + 0.1
+      : clampedStartSec !== null &&
+        clampedEndSec !== null &&
+        clampedEndSec > clampedStartSec + 0.1;
+    const invalid =
+      endRawTrimmed !== '' &&
+      (clampedStartSec === null ||
+        clampedEndSec === null ||
+        clampedEndSec <= clampedStartSec + 0.1);
+    const clipDurationSec = valid
+      ? openEnded
+        ? totalSec > 0
+          ? Math.max(0, totalSec - clampedStartSec!)
+          : 0
+        : clampedEndSec! - clampedStartSec!
+      : 0;
     const clampedToTotal = Boolean(totalSec > 0 && endSec !== null && endSec > totalSec);
     const forceHours = totalSec >= 3600;
     const normalizedStart =
@@ -934,6 +948,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       clampedEndSec,
       totalSec,
       valid,
+      invalid,
+      openEnded,
       clipDurationSec,
       clampedToTotal,
       forceHours,
@@ -957,6 +973,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         const nextVal = fmtTrimField(0, forceHours);
         setTrimStart(nextVal);
         return nextVal;
+      }
+      // Keep empty end field intact to allow open-ended trim (start -> end of media)
+      if (raw.trim() === '') {
+        setTrimEnd('');
+        return '';
       }
       const nextVal = totalSec > 0 ? fmtTrimField(totalSec, forceHours) : fmtTrimField(60, forceHours);
       setTrimEnd(nextVal);
@@ -1064,11 +1085,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       fmt !== 'thumbnail' &&
       fmt !== 'file' &&
       effectiveTrim.valid &&
-      effectiveTrim.startSec !== null &&
-      effectiveTrim.clampedEndSec !== null
+      effectiveTrim.startSec !== null
     ) {
       opts.trimStart = formatTrimOptionSec(effectiveTrim.startSec);
-      opts.trimEnd = formatTrimOptionSec(effectiveTrim.clampedEndSec);
+      opts.trimEnd =
+        effectiveTrim.openEnded || effectiveTrim.clampedEndSec === null
+          ? ''
+          : formatTrimOptionSec(effectiveTrim.clampedEndSec);
     }
     if (showSponsorBlock && sbEnabled && sbCats.length > 0) {
       opts.sponsorBlock = sbCats.join(',');
@@ -1088,6 +1111,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     overrideEngine?: DownloadEngineId
   ) => {
     if (!inputValidation.valid) return;
+    const fmtCheck = overrideFormat ?? format;
+    if (showTrimTool && trimEnabled && fmtCheck !== 'thumbnail' && fmtCheck !== 'file' && trimAnalysis.invalid) {
+      return;
+    }
     const clean = (inputValidation.normalizedUrl || smartAnalysis?.normalizedUrl || url).trim();
     if (!clean) return;
     let committedStart: string | undefined;
@@ -2778,7 +2805,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             <div className="mt-3.5 space-y-2">
               <button
                 type="button"
-                disabled={!inputValidation.valid}
+                disabled={!inputValidation.valid || (showTrimTool && trimEnabled && format !== 'thumbnail' && format !== 'file' && trimAnalysis.invalid)}
                 onClick={() => triggerSingleDownload('none')}
                 className="morph-accent-btn flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl text-sm font-extrabold shadow-md transition-transform active:scale-[0.99] disabled:opacity-45"
               >
@@ -2806,7 +2833,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <div className="grid grid-cols-1 gap-2 min-[340px]:grid-cols-2">
                   <button
                     type="button"
-                    disabled={!inputValidation.valid}
+                    disabled={!inputValidation.valid || (showTrimTool && trimEnabled && format !== 'thumbnail' && format !== 'file' && trimAnalysis.invalid)}
                     onClick={() => triggerSingleDownload('video_editor')}
                     className="flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-center text-[11.5px] font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                   >
@@ -2815,7 +2842,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={!inputValidation.valid}
+                    disabled={!inputValidation.valid || (showTrimTool && trimEnabled && format !== 'thumbnail' && format !== 'file' && trimAnalysis.invalid)}
                     onClick={() => triggerSingleDownload('audio_studio')}
                     className="flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-center text-[11.5px] font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                   >
@@ -3287,13 +3314,16 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                               <div className="flex items-center gap-2">
                                 {trimAnalysis.valid ? (
                                   <span className="font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
-                                    {isTr ? 'Kesit:' : 'Clip:'} {fmtSec(trimAnalysis.clipDurationSec)}
+                                    {isTr ? 'Kesit:' : 'Clip:'}{' '}
+                                    {trimAnalysis.openEnded && trimAnalysis.clipDurationSec <= 0
+                                      ? `${trimAnalysis.normalizedStart || trimStart}–∞`
+                                      : fmtSec(trimAnalysis.clipDurationSec)}
                                   </span>
-                                ) : (
+                                ) : trimAnalysis.invalid ? (
                                   <span className="break-normal font-semibold text-rose-500">
                                     {isTr ? 'Bitiş, başlangıçtan büyük olmalı' : 'End must be after start'}
                                   </span>
-                                )}
+                                ) : null}
                                 {trimAnalysis.totalSec > 0 && (
                                   <button
                                     type="button"

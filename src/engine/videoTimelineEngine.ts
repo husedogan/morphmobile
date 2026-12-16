@@ -2398,7 +2398,7 @@ export function moveTextClipOnTimeline(
   if (!target) return textClips;
   const row = Math.max(
     0,
-    Math.min(5, Math.floor(targetRow !== undefined ? targetRow : target.trackRow ?? 0))
+    Math.min(MAX_FX_TRACK_ROW, Math.floor(targetRow !== undefined ? targetRow : target.trackRow ?? 0))
   );
   const sameRowBlockers: TrackTimeInterval[] = textClips
     .filter((t) => t.id !== textId && (t.trackRow ?? 0) === row)
@@ -2543,7 +2543,7 @@ export function moveAudioClipOnTimeline(
   const dur = audioClipTimelineDuration(target);
   const row = Math.max(
     0,
-    Math.min(5, Math.floor(targetRow !== undefined ? targetRow : target.trackRow ?? 0))
+    Math.min(MAX_FX_TRACK_ROW, Math.floor(targetRow !== undefined ? targetRow : target.trackRow ?? 0))
   );
   const sameRowBlockers: TrackTimeInterval[] = [
     ...attachedV1Intervals.filter((b) => (b.trackRow ?? 0) === row),
@@ -2777,14 +2777,16 @@ export function mapTimelineAfterRemovals(
 // FX TIMELINE CLIP HELPERS (Pack06 — P2)
 // ─────────────────────────────────────────────────────────────────────────────
 
+export const MAX_FX_TRACK_ROW = 5;
+
 function findAvailableFxRow(
   fxClips: TimelineFxClip[],
   startSec: number,
   endSec: number,
   preferredRow = 0
 ): number {
-  const startRow = Math.max(0, Math.min(5, Math.floor(preferredRow)));
-  for (let r = startRow; r < 6; r += 1) {
+  const startRow = Math.max(0, Math.min(MAX_FX_TRACK_ROW, Math.floor(preferredRow)));
+  for (let r = startRow; r <= MAX_FX_TRACK_ROW; r += 1) {
     const overlaps = fxClips.some(
       (f) =>
         (f.trackRow ?? 0) === r &&
@@ -2836,7 +2838,7 @@ export function moveFxClipOnTimeline(
   if (!target) return fxClips;
   const row = Math.max(
     0,
-    Math.min(5, Math.floor(targetRow !== undefined ? targetRow : target.trackRow ?? 0))
+    Math.min(MAX_FX_TRACK_ROW, Math.floor(targetRow !== undefined ? targetRow : target.trackRow ?? 0))
   );
   const sameRowBlockers: TrackTimeInterval[] = fxClips
     .filter((f) => f.id !== fxId && (f.trackRow ?? 0) === row)

@@ -33,6 +33,28 @@ function buildHeaders(serverUrl: string, token?: string): Record<string, string>
   return headers;
 }
 
+const PREFS_STORAGE_KEY = 'morph_studio_prefs_v1';
+
+/**
+ * Builds request headers for own-server `/api/*` endpoints, automatically
+ * attaching `X-Morph-Token` when `prefs.serverToken` is configured in storage.
+ */
+export function getOwnApiHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = extra ? {...extra} : {};
+  try {
+    const raw = globalThis.localStorage?.getItem(PREFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as {serverToken?: unknown};
+      if (typeof parsed?.serverToken === 'string' && parsed.serverToken.trim()) {
+        headers['X-Morph-Token'] = parsed.serverToken.trim();
+      }
+    }
+  } catch {
+    // Ignore storage or JSON parse errors in restricted contexts
+  }
+  return headers;
+}
+
 export async function checkServerHealth(
   serverUrl: string,
   token?: string,

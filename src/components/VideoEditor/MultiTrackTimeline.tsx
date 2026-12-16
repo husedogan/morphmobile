@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_WATERMARK,
+  MAX_FX_TRACK_ROW,
   NleProjectState,
   TimelineAudioClip,
   TimelineFxClip,
@@ -3583,7 +3584,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               const initStart = fx.timelineStart;
               const initEnd = fx.timelineStart + fx.durationSec;
               const initFxRow = Math.max(0, fx.trackRow ?? 0);
-              const maxFxRowTarget = Math.min(4, Math.max(1, maxFxRow + 1));
+              const maxFxRowTarget = Math.min(MAX_FX_TRACK_ROW, Math.max(1, maxFxRow + 1));
               let lastFxRow = initFxRow;
               let moved = false;
               let prevScrollOverflow: string | null = null;

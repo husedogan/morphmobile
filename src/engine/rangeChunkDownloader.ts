@@ -1,6 +1,7 @@
 import {JobTelemetryMeta, formatBytes} from '../data/models';
 import {isNativeApp} from './nativeBridge';
 import {openVersionedDb} from './openVersionedDb';
+import {getOwnApiHeaders} from './serverApi';
 
 /**
  * Morph Native Parallel HTTP Range Chunked Downloader + Shaky-Connection Resume Engine.
@@ -367,7 +368,7 @@ export async function probeRemoteRange(
     try {
       const r = await fetch('/api/probe-link', {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
+        headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
         body: JSON.stringify({url, headers}),
         signal,
       });
@@ -431,7 +432,7 @@ async function fetchRangeBytes(
   if (!isNativeApp()) {
     res = await fetch('/api/download-range', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
       body: JSON.stringify({url, start, end, headers}),
       signal,
     });
