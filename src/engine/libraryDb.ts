@@ -115,8 +115,9 @@ export const DEFAULT_PREFS: Prefs = {
   studioDiscoveryDismissed: false,
   proShowStudioSuitesBar: false,
   proShowPinnedRecentStrip: false,
-  proShowResultChainBar: true,
+  proShowResultChainBar: false,
   proShowClipboardBanner: false,
+  veUtilityDockAlign: 'right',
   expDlSmartDetect: true,
   expDlQualitySheet: true,
   expDlErrorAdvisor: true,
@@ -155,6 +156,7 @@ export function loadPrefs(): Prefs {
     const parsed = JSON.parse(raw) as Partial<Prefs> & {
       enginesDefaultV2?: boolean;
       studioLayoutDefaultOffV1?: boolean;
+      resultChainDefaultOffV1?: boolean;
       jobFloatingDefaultOffV1?: boolean;
     };
     const studioMigrated = Boolean(parsed.studioLayoutDefaultOffV1);
@@ -162,12 +164,16 @@ export function loadPrefs(): Prefs {
     const proShowPinnedRecentStrip = studioMigrated
       ? Boolean(parsed.proShowPinnedRecentStrip)
       : false;
-    const proShowResultChainBar =
-      typeof parsed.proShowResultChainBar === 'boolean'
-        ? studioMigrated
-          ? parsed.proShowResultChainBar
-          : true
-        : true;
+    const resultChainMigrated = Boolean(parsed.resultChainDefaultOffV1);
+    const proShowResultChainBar = resultChainMigrated
+      ? Boolean(parsed.proShowResultChainBar)
+      : false;
+    const veUtilityDockAlign: 'left' | 'center' | 'right' =
+      parsed.veUtilityDockAlign === 'left' ||
+      parsed.veUtilityDockAlign === 'center' ||
+      parsed.veUtilityDockAlign === 'right'
+        ? parsed.veUtilityDockAlign
+        : 'right';
     const proShowClipboardBanner = studioMigrated ? Boolean(parsed.proShowClipboardBanner) : false;
     const jobFloatingDefault =
       typeof parsed.jobFloatingDefault === 'boolean'
@@ -243,6 +249,7 @@ export function loadPrefs(): Prefs {
       proShowPinnedRecentStrip,
       proShowResultChainBar,
       proShowClipboardBanner,
+      veUtilityDockAlign,
       jobFloatingDefault,
       jobDetailedMetrics,
       jobDetailLevel,
@@ -288,6 +295,7 @@ export function savePrefs(prefs: Prefs): void {
         ...prefs,
         enginesDefaultV2: true,
         studioLayoutDefaultOffV1: true,
+        resultChainDefaultOffV1: true,
         jobFloatingDefaultOffV1: true,
       })
     );

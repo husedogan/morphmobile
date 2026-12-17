@@ -132,6 +132,7 @@ import {
 } from '../engine/imaging';
 import {extractRealAudioWaveform} from '../engine/audioEngine';
 import {runLocalFfmpegTool} from '../engine/ffmpegOps';
+import {lazyWithRetry} from '../engine/lazyRetry';
 import {saveExportItems} from '../engine/libraryDb';
 import {EngineCardInfo, getAllEnginesStatus} from '../engine/morphEnginesBridge';
 import {isNativeApp, saveOrDownloadBlob, shareNativeOrWebBlob} from '../engine/nativeBridge';
@@ -809,7 +810,7 @@ const AUDIO_EFFECT_TOOL_IDS = new Set<AudioEffectToolId>([
   'audio_convert',
 ]);
 
-const VideoEditor = lazy(() =>
+const VideoEditor = lazyWithRetry(() =>
   import('./VideoEditor').then((mod) => ({default: mod.VideoEditor}))
 );
 
@@ -2161,6 +2162,16 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           expAltLauncherTextSize={prefs?.expAltLauncherTextSize ?? 'md'}
           videoEditorSizing={prefs?.videoEditorSizing}
           videoEditorAutoSizing={Boolean(prefs?.videoEditorAutoSizing)}
+          veUtilityDockAlign={prefs?.veUtilityDockAlign ?? 'right'}
+          onChangeVeUtilityDockAlign={
+            onChangePrefs
+              ? (align) =>
+                  onChangePrefs((prev) => ({
+                    ...prev,
+                    veUtilityDockAlign: align,
+                  }))
+              : undefined
+          }
           hideSystemNavBar={Boolean(prefs?.videoEditorHideNavBar)}
           onChangeVideoEditorSizing={
             onChangePrefs

@@ -24,6 +24,9 @@ import {
   ListVideo,
   Minus,
   Music,
+  PanelBottomOpen,
+  PanelLeftOpen,
+  PanelRightOpen,
   Pin,
   Plus,
   QrCode,
@@ -1481,12 +1484,16 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
     veSizing.dockTabHeight === detectedDeviceSizing.sizing.dockTabHeight &&
     veSizing.controlBtnSize === detectedDeviceSizing.sizing.controlBtnSize &&
     veSizing.colorSwatchSize === detectedDeviceSizing.sizing.colorSwatchSize &&
-    veSizing.watermarkGridHeight === detectedDeviceSizing.sizing.watermarkGridHeight;
+    veSizing.watermarkGridHeight === detectedDeviceSizing.sizing.watermarkGridHeight &&
+    veSizing.utilityBarHeight === detectedDeviceSizing.sizing.utilityBarHeight &&
+    veSizing.timelineSidePadding === detectedDeviceSizing.sizing.timelineSidePadding;
   const isCustomSizing =
     veSizing.dockTabHeight !== DEFAULT_VE_SIZING.dockTabHeight ||
     veSizing.controlBtnSize !== DEFAULT_VE_SIZING.controlBtnSize ||
     veSizing.colorSwatchSize !== DEFAULT_VE_SIZING.colorSwatchSize ||
-    veSizing.watermarkGridHeight !== DEFAULT_VE_SIZING.watermarkGridHeight;
+    veSizing.watermarkGridHeight !== DEFAULT_VE_SIZING.watermarkGridHeight ||
+    veSizing.utilityBarHeight !== DEFAULT_VE_SIZING.utilityBarHeight ||
+    veSizing.timelineSidePadding !== DEFAULT_VE_SIZING.timelineSidePadding;
   const patchSizing = (patch: Partial<VideoEditorSizingPrefs>) =>
     onChangePrefs((p) => ({
       ...p,
@@ -1662,7 +1669,9 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                   veSizing.dockTabHeight === preset.vals.dockTabHeight &&
                   veSizing.controlBtnSize === preset.vals.controlBtnSize &&
                   veSizing.colorSwatchSize === preset.vals.colorSwatchSize &&
-                  veSizing.watermarkGridHeight === preset.vals.watermarkGridHeight;
+                  veSizing.watermarkGridHeight === preset.vals.watermarkGridHeight &&
+                  veSizing.utilityBarHeight === preset.vals.utilityBarHeight &&
+                  veSizing.timelineSidePadding === preset.vals.timelineSidePadding;
                 return (
                   <button
                     key={preset.id}
@@ -1688,6 +1697,8 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                   {key: 'controlBtnSize', labelTr: 'Editör & Pencere Butonları', labelEn: 'Editor & Popup Buttons'},
                   {key: 'colorSwatchSize', labelTr: 'Renk Seçim Noktaları', labelEn: 'Color Swatch Dots'},
                   {key: 'watermarkGridHeight', labelTr: 'Filigran Konum Izgarası', labelEn: 'Watermark Position Grid'},
+                  {key: 'utilityBarHeight', labelTr: 'Alt Hızlı Araç Çubuğu', labelEn: 'Bottom Quick Utility Bar'},
+                  {key: 'timelineSidePadding', labelTr: 'Zaman Çizelgesi Yan Boşluğu', labelEn: 'Timeline Side Margin'},
                 ] as const
               ).map(({key, labelTr, labelEn}) => {
                 const b = VE_SIZING_BOUNDS[key];
@@ -1737,6 +1748,57 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                   </div>
                 );
               })}
+            </div>
+
+            {/* Bottom Utility Bar Arrow Alignment (Left Side / Center / Right Side) */}
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                    {isTr ? 'Hızlı Araç Çubuğu Konumu' : 'Quick Utility Bar Position'}
+                  </p>
+                  <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
+                    {isTr
+                      ? 'Sağ yan sola doğru, sol yan sağa doğru, orta ise alt barın üstüne yukarı doğru açılır.'
+                      : 'Right side opens leftward, left side opens rightward, and center opens upward above the bottom bar.'}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    {id: 'left', labelTr: 'Sol Yan (Sağa Açılır)', labelEn: 'Left Side (Opens Right)', Icon: PanelLeftOpen},
+                    {id: 'center', labelTr: 'Alt Orta (Yukarı Açılır)', labelEn: 'Bottom Center (Opens Up)', Icon: PanelBottomOpen},
+                    {id: 'right', labelTr: 'Sağ Yan (Sola Açılır)', labelEn: 'Right Side (Opens Left)', Icon: PanelRightOpen},
+                  ] as const
+                ).map(({id, labelTr, labelEn, Icon}) => {
+                  const curAlign = prefs.veUtilityDockAlign ?? 'right';
+                  const active = curAlign === id;
+                  const titleText = isTr ? labelTr : labelEn;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={active}
+                      aria-label={titleText}
+                      title={titleText}
+                      onClick={() =>
+                        onChangePrefs((prev) => ({
+                          ...prev,
+                          veUtilityDockAlign: id,
+                        }))
+                      }
+                      className={`flex min-h-[38px] items-center justify-center rounded-xl border px-2 transition-all active:scale-[0.97] ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
+                          : 'border-[var(--line)] bg-[var(--surface)]/65 text-[var(--muted)] hover:border-[var(--accent)]/45 hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 

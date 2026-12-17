@@ -5955,21 +5955,105 @@ async function runLocalFfmpegToolInternal(
       }
 
       const studioLogTail: string[] = [];
+      let studioMaxRatio = 0.04;
+      let passStartRatio = 0.08;
+      let passEndRatio = 0.72;
+      let passStageLabel = ffMsg('Video kodlanıyor', 'Encoding video');
+      let passExpectedDurSec = Math.max(0.5, trimDur > 0 ? trimDur : totalDur || 10);
+      let liveSpeedBadge = '';
+      let liveSizeBadge = '';
+      let lastLogProgressEmitAt = 0;
+
+      const formatStudioStepText = (label: string): string => {
+        const extras: string[] = [];
+        if (liveSpeedBadge) extras.push(liveSpeedBadge);
+        if (liveSizeBadge) extras.push(liveSizeBadge);
+        return extras.length > 0 ? `${label} · ${extras.join(' · ')}` : label;
+      };
+
+      const emitStudioProgress = (ratio: number, label = passStageLabel, force = false) => {
+        const safe = Number.isFinite(ratio) ? Math.min(0.99, Math.max(0.01, ratio)) : studioMaxRatio;
+        if (safe > studioMaxRatio) {
+          studioMaxRatio = safe;
+        } else if (!force && safe < studioMaxRatio) {
+          return;
+        }
+        onProgress(studioMaxRatio, formatStudioStepText(label));
+      };
+
+      const beginStudioPass = (
+        startRatio: number,
+        endRatio: number,
+        label: string,
+        expectedDurSec?: number
+      ) => {
+        passStartRatio = Math.max(studioMaxRatio, Math.min(0.97, startRatio));
+        passEndRatio = Math.max(passStartRatio + 0.01, Math.min(0.99, endRatio));
+        passStageLabel = label;
+        if (expectedDurSec && Number.isFinite(expectedDurSec) && expectedDurSec > 0.1) {
+          passExpectedDurSec = expectedDurSec;
+        }
+        liveSpeedBadge = '';
+        emitStudioProgress(passStartRatio, label, true);
+      };
+
       const studioLogHandler = ({message}: {message: string}) => {
-        if (message) {
-          studioLogTail.push(message);
-          if (studioLogTail.length > 40) studioLogTail.shift();
+        if (!message) return;
+        studioLogTail.push(message);
+        if (studioLogTail.length > 40) studioLogTail.shift();
+
+        // Extract live FFmpeg speed=, size= and time= telemetry for honest progress & metrics
+        let telemetryUpdated = false;
+        const speedM = message.match(/\bspeed=\s*([0-9]+(?:\.[0-9]+)?x)\b/i);
+        if (speedM) {
+          liveSpeedBadge = speedM[1];
+          telemetryUpdated = true;
+        }
+        const sizeM = message.match(/\bsize=\s*([0-9]+)\s*(kB|KiB|MB|MiB|B)\b/i);
+        if (sizeM) {
+          const val = Number(sizeM[1]);
+          const unit = sizeM[2].toLowerCase();
+          if (Number.isFinite(val) && val > 0) {
+            if (unit === 'kb' || unit === 'kib') {
+              liveSizeBadge = val >= 1024 ? `${(val / 1024).toFixed(1)} MB` : `${Math.round(val)} KB`;
+            } else if (unit === 'mb' || unit === 'mib') {
+              liveSizeBadge = `${val.toFixed(1)} MB`;
+            } else {
+              liveSizeBadge = `${Math.round(val)} B`;
+            }
+            telemetryUpdated = true;
+          }
+        }
+        const timeM = message.match(/\btime=\s*(\d{2}:\d{2}:\d{2}(?:\.\d+)?)\b/);
+        const now = Date.now();
+        if (timeM && passExpectedDurSec > 0.1 && now - lastLogProgressEmitAt >= 260) {
+          const sec = parseTimestampToSeconds(timeM[1]);
+          if (sec > 0) {
+            const p = Math.min(0.98, Math.max(0, sec / passExpectedDurSec));
+            const mapped = passStartRatio + p * (passEndRatio - passStartRatio);
+            lastLogProgressEmitAt = now;
+            emitStudioProgress(mapped, passStageLabel, telemetryUpdated);
+            return;
+          }
+        }
+        if (telemetryUpdated && now - lastLogProgressEmitAt >= 450) {
+          lastLogProgressEmitAt = now;
+          emitStudioProgress(studioMaxRatio, passStageLabel, true);
         }
       };
       const progressHandler = ({progress}: {progress: number}) => {
-        if (Number.isFinite(progress)) {
-          onProgress(Math.min(0.95, 0.15 + progress * 0.72), outFile);
-        }
+        if (!Number.isFinite(progress)) return;
+        // Guard against WASM/Native FFmpeg EOF spikes (>1.2) that caused 21% -> 95% -> 16% jumps
+        if (progress < 0 || progress > 1.2) return;
+        const clamped = Math.min(1, Math.max(0, progress));
+        const mapped = passStartRatio + clamped * (passEndRatio - passStartRatio);
+        emitStudioProgress(mapped);
       };
       ffmpeg.on('log', studioLogHandler);
       ffmpeg.on('progress', progressHandler);
 
       try {
+        emitStudioProgress(0.05, ffMsg('Medya katmanları hazırlanıyor…', 'Preparing media layers…'), true);
         const hasV2Overlays = v2OverlaySegments.length > 0;
         let renderedHasAudio =
           info.hasAudio && !mute && !muteOriginalAudio && volumePct > 0 && !isGif && !isBoomerang;
@@ -6139,7 +6223,12 @@ async function runLocalFfmpegToolInternal(
             : segsEligibleForLosslessCopy(multiSegments));
 
         if (canUseLosslessSmartCut) {
-          onProgress(0.25, outFile);
+          beginStudioPass(
+            0.12,
+            0.84,
+            ffMsg('Kayıpsız hızlı kesim işleniyor', 'Lossless smart cut processing'),
+            trimDur > 0 ? trimDur : totalDur
+          );
           let losslessOk = false;
           if (multiSegments.length <= 1) {
             const cutStart =
@@ -6179,7 +6268,17 @@ async function runLocalFfmpegToolInternal(
               tempFilesToClean.push(pName);
               copyParts.push(pName);
               const segLen = Math.max(0.1, seg.sourceEnd - seg.sourceStart);
-              onProgress(0.2 + (ci / multiSegments.length) * 0.55, outFile);
+              const partStart = 0.14 + (ci / multiSegments.length) * 0.56;
+              const partEnd = 0.14 + ((ci + 1) / multiSegments.length) * 0.56;
+              beginStudioPass(
+                partStart,
+                partEnd,
+                ffMsg(
+                  `Klip ${ci + 1}/${multiSegments.length} kesiliyor`,
+                  `Cutting clip ${ci + 1}/${multiSegments.length}`
+                ),
+                segLen
+              );
               const rcPart = await execStudioFfmpeg([
                 ...(seg.sourceStart > 0.03 ? ['-ss', seg.sourceStart.toFixed(3)] : []),
                 '-i',
@@ -6226,7 +6325,7 @@ async function runLocalFfmpegToolInternal(
           }
 
           if (losslessOk) {
-            onProgress(0.96, outFile);
+            emitStudioProgress(0.96, ffMsg('MP4 hazırlanıyor ve kaydediliyor…', 'Finalizing & saving MP4…'), true);
             const directBlob = ffmpeg.readBlobDirect ? await ffmpeg.readBlobDirect(outFile) : null;
             if (directBlob && directBlob.size > 0) {
               return [
@@ -6384,7 +6483,17 @@ async function runLocalFfmpegToolInternal(
               transitionDurationSec: seg.transitionDurationSec,
             });
 
-            onProgress(0.15 + (idx / multiSegments.length) * 0.52, outFile);
+            const segStartP = 0.08 + (idx / Math.max(1, multiSegments.length)) * 0.56;
+            const segEndP = 0.08 + ((idx + 1) / Math.max(1, multiSegments.length)) * 0.56;
+            beginStudioPass(
+              segStartP,
+              segEndP,
+              ffMsg(
+                `Klip ${idx + 1}/${multiSegments.length} kodlanıyor`,
+                `Encoding clip ${idx + 1}/${multiSegments.length}`
+              ),
+              Math.max(0.5, segTimelineDur)
+            );
             const effFadeIn =
               !canUseXfadeLater && seg.transitionIn !== 'none'
                 ? Math.max(seg.fadeInSec, seg.transitionDurationSec)
@@ -6648,7 +6757,12 @@ async function runLocalFfmpegToolInternal(
             pCursor = nextIdx;
           }
 
-          onProgress(0.76, outFile);
+          beginStudioPass(
+            0.66,
+            0.74,
+            ffMsg('Klipler birleştiriliyor', 'Merging timeline clips'),
+            Math.max(0.5, totalDur)
+          );
           const needsMultiPostPass = isGif || isBoomerang || isLoop;
           const timelineBaseFile = needsMultiPostPass ? 'nle_timeline_base.mp4' : outFile;
           if (timelineBaseFile !== outFile) tempFilesToClean.push(timelineBaseFile);
@@ -6693,7 +6807,12 @@ async function runLocalFfmpegToolInternal(
           await cleanupVfsFiles(ffmpeg, [...pieces.map((p) => p.fileName), ...xfadeTempFiles]);
 
           if (isBoomerang || isGif) {
-            onProgress(0.8, outFile);
+            beginStudioPass(
+              0.74,
+              0.82,
+              ffMsg('Efekt çıktısı kodlanıyor', 'Encoding effect output'),
+              Math.max(0.5, totalDur)
+            );
             const postGraph = isBoomerang
               ? isGif
                 ? `[0:v]fps=${gifFps},split[bf][br];[br]reverse[brv];[bf][brv]concat=n=2:v=1:a=0,split[ga][gb];[ga]palettegen[gp];[gb][gp]paletteuse[vout]`
@@ -6721,7 +6840,12 @@ async function runLocalFfmpegToolInternal(
             if (rcPost !== 0) throw new Error('Çoklu klip efekt çıktısı oluşturulamadı.');
             await cleanupVfsFiles(ffmpeg, [timelineBaseFile]);
           } else if (isLoop) {
-            onProgress(0.8, outFile);
+            beginStudioPass(
+              0.74,
+              0.82,
+              ffMsg('Video döngüsü birleştiriliyor', 'Merging video loop'),
+              Math.max(0.5, totalDur)
+            );
             const rcLoopMulti = await execFfmpegWithWatchdog(ffmpeg, [
               '-stream_loop',
               String(Math.max(1, loopCount - 1)),
@@ -6780,7 +6904,12 @@ async function runLocalFfmpegToolInternal(
           if (isLoop) {
             const segName = 'studio_seg.mp4';
             tempFilesToClean.push(segName);
-            onProgress(0.2, outFile);
+            beginStudioPass(
+              0.08,
+              0.62,
+              ffMsg('Video segmenti kodlanıyor', 'Encoding video segment'),
+              Math.max(0.5, effectiveClipDur / Math.max(0.25, singleClipSpeed ?? speed ?? 1))
+            );
             const {complex, outPad} = buildVideoComplexGraph(
               effectiveClipDur,
               singleClipReversed ? 'reverse' : 'normal',
@@ -6851,7 +6980,12 @@ async function runLocalFfmpegToolInternal(
             if (signal?.aborted) throw new Error('Cancelled');
             if (rcSeg !== 0) throw new Error('Video segmenti hazırlanamadı.');
 
-            onProgress(0.75, outFile);
+            beginStudioPass(
+              0.62,
+              0.74,
+              ffMsg('Video döngüsü birleştiriliyor', 'Merging video loop'),
+              Math.max(0.5, effectiveClipDur * loopCount)
+            );
             const rcLoop = await execFfmpegWithWatchdog(ffmpeg, [
               '-stream_loop',
               String(loopCount - 1),
@@ -6934,7 +7068,13 @@ async function runLocalFfmpegToolInternal(
                 })
               : null;
             const gMain = attachAudioComplex(complex, afList, keepAudio, mainRampAudio);
-            onProgress(0.22, outFile);
+            const mainPassEnd = hasDownstreamVideoPass ? 0.62 : 0.84;
+            beginStudioPass(
+              0.08,
+              mainPassEnd,
+              ffMsg('Video kodlanıyor', 'Encoding video'),
+              Math.max(0.5, effectiveClipDur / Math.max(0.25, singleClipSpeed ?? speed ?? 1))
+            );
 
             const codecArgs = isGif
               ? []
@@ -6989,7 +7129,12 @@ async function runLocalFfmpegToolInternal(
 
         // Real Multi-Layer V2–V5 Overlay / Picture-in-Picture & Overlapping Normal Layer Compositing Pass
         if (!isGif && v2OverlaySegments.length > 0) {
-          onProgress(0.82, outFile);
+          beginStudioPass(
+            Math.max(studioMaxRatio, 0.64),
+            0.73,
+            ffMsg('Üst video / PiP katmanları analiz ediliyor', 'Analyzing overlay / PiP layers'),
+            Math.max(0.5, totalDur)
+          );
           const expExportPipAudio = options.expExportPipAudio !== '0';
           const pipInputs: string[] = ['-i', currentFile];
           const pipChains: string[] = [];
@@ -7472,7 +7617,12 @@ async function runLocalFfmpegToolInternal(
 
         // [Roadmap Stage 2 #1] Adjustment Layer Composite Pass (applies color/LUT/VFX across timeline spans)
         if (!isGif && adjustmentLayerSegments.length > 0) {
-          onProgress(0.8, outFile);
+          beginStudioPass(
+            Math.max(studioMaxRatio, 0.73),
+            0.78,
+            ffMsg('Ayar katmanı analiz ediliyor', 'Analyzing adjustment layer'),
+            Math.max(0.5, totalDur)
+          );
           const adjChains: string[] = [];
           let curAdjPad = '0:v';
           adjustmentLayerSegments.forEach((adj, adjIdx) => {
@@ -7533,7 +7683,12 @@ async function runLocalFfmpegToolInternal(
 
         // [Roadmap Stage 3B] Shape / Arrow / Regional Blur-Box & Pixelate-Box Censor Layer Pass
         if (!isGif && parsedShapeClips.length > 0) {
-          onProgress(0.81, outFile);
+          beginStudioPass(
+            Math.max(studioMaxRatio, 0.77),
+            0.81,
+            ffMsg('Şekil ve sansür katmanı analiz ediliyor', 'Analyzing shape & censor layer'),
+            Math.max(0.5, totalDur)
+          );
           const shpChains: string[] = [];
           let curShpPad = '0:v';
           parsedShapeClips.forEach((shp, sIdx) => {
@@ -7615,7 +7770,12 @@ async function runLocalFfmpegToolInternal(
 
         // Timeline FX Track Composite Pass (P2: stacked FxClips with exact timeline windows)
         if (hasTimelineFxClips) {
-          onProgress(0.81, outFile);
+          beginStudioPass(
+            Math.max(studioMaxRatio, 0.74),
+            0.85,
+            ffMsg('Görsel efekt katmanları analiz ediliyor', 'Analyzing visual FX layers'),
+            Math.max(0.5, totalDur)
+          );
           const fxChains: string[] = [];
           let curFxPad = '0:v';
 
@@ -7694,7 +7854,12 @@ async function runLocalFfmpegToolInternal(
 
         // Unified Mask + Animated Timed Captions/Text + Watermark Burn-in Pass (eliminates redundant H.264 re-encodes)
         if (hasMaskPng || timedTextOverlays.length > 0 || hasWatermarkPng) {
-          onProgress(0.84, outFile);
+          beginStudioPass(
+            Math.max(studioMaxRatio, 0.83),
+            0.89,
+            ffMsg('Metin, maske ve filigran birleştiriliyor', 'Merging text, mask & watermark'),
+            Math.max(0.5, totalDur)
+          );
           const batchSize = 14;
           const batches: ParsedTimedTextOverlay[][] = [];
           for (let bi = 0; bi < timedTextOverlays.length; bi += batchSize) {
@@ -7911,7 +8076,12 @@ async function runLocalFfmpegToolInternal(
           }
 
           if (resolvedExtTracks.length > 0) {
-            onProgress(0.88, outFile);
+            beginStudioPass(
+              Math.max(studioMaxRatio, 0.88),
+              0.93,
+              ffMsg('Ses katmanları birleştiriliyor', 'Merging audio tracks'),
+              Math.max(0.5, totalDur)
+            );
             const mixedOut = `nle_mixed_${outFile}`;
             tempFilesToClean.push(mixedOut);
 
@@ -8051,7 +8221,12 @@ async function runLocalFfmpegToolInternal(
 
         // [Roadmap Stage 3B] In/Out Range Trim Pass when user marked an export sub-range
         if (inOutEnabled && inOutEndSec > inOutStartSec + 0.15) {
-          onProgress(0.91, outFile);
+          beginStudioPass(
+            Math.max(studioMaxRatio, 0.91),
+            0.94,
+            ffMsg('Seçili aralık birleştiriliyor', 'Merging selected range'),
+            Math.max(0.5, inOutEndSec - inOutStartSec)
+          );
           const rangeOut = `nle_range_${outFile}`;
           tempFilesToClean.push(rangeOut);
           const adjIn = mapTimelineSecToExportSec(inOutStartSec);
@@ -8082,7 +8257,12 @@ async function runLocalFfmpegToolInternal(
 
         // [Roadmap Stage 1 #3] Optional H.265 (HEVC) Final Codec Pass with explicit user notice on H.264 fallback
         if (!isGif && outFmt !== 'webm' && preferredCodec === 'h265') {
-          onProgress(0.93, outFile);
+          beginStudioPass(
+            Math.max(studioMaxRatio, 0.92),
+            0.96,
+            ffMsg('H.265 (HEVC) sonlandırılıyor', 'Finalizing H.265 (HEVC)'),
+            Math.max(0.5, totalDur)
+          );
           const hevcOut = `nle_hevc_${outFile}`;
           tempFilesToClean.push(hevcOut);
           const rcHevc = await execFfmpegWithWatchdog(ffmpeg, [
@@ -8115,8 +8295,24 @@ async function runLocalFfmpegToolInternal(
           }
         }
 
+        // Stage 3/3 (Kaydetme): emit saving step and yield one paint frame before reading output blob
+        emitStudioProgress(
+          Math.max(studioMaxRatio, 0.95),
+          ffMsg('Video kaydediliyor…', 'Saving video…'),
+          true
+        );
+        await new Promise((r) => setTimeout(r, 40));
+
         const directOutBlob = ffmpeg.readBlobDirect ? await ffmpeg.readBlobDirect(currentFile) : null;
         if (directOutBlob && directOutBlob.size > 0) {
+          emitStudioProgress(
+            0.99,
+            ffMsg(
+              `Kaydediliyor · ${(directOutBlob.size / (1024 * 1024)).toFixed(1)} MB`,
+              `Saving · ${(directOutBlob.size / (1024 * 1024)).toFixed(1)} MB`
+            ),
+            true
+          );
           return [{name: outFile, blob: directOutBlob, qualityNotice: exportQualityNotice}];
         }
         const outData = await ffmpeg.readFile(currentFile);
@@ -8126,6 +8322,14 @@ async function runLocalFfmpegToolInternal(
             describeFfmpegFailure(studioLogTail, 'Dışa aktarılan video dosyası boş (0 bayt) oluşturuldu.')
           );
         }
+        emitStudioProgress(
+          0.99,
+          ffMsg(
+            `Kaydediliyor · ${(uint8.byteLength / (1024 * 1024)).toFixed(1)} MB`,
+            `Saving · ${(uint8.byteLength / (1024 * 1024)).toFixed(1)} MB`
+          ),
+          true
+        );
         return [
           {
             name: outFile,

@@ -4,11 +4,18 @@ import {
   ArrowUpDown,
   AudioLines,
   Bookmark,
+  BookmarkPlus,
   Check,
+  CheckSquare,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Columns2,
+  Copy,
   Crop,
+  Crosshair,
+  Diamond,
   Download,
   FilePlus2,
   Film,
@@ -17,12 +24,17 @@ import {
   Gauge,
   Grid,
   Image as ImageIcon,
+  Layers,
   Magnet,
+  Maximize2,
   Mic,
   Minus,
   Move,
   Music,
   Palette,
+  PanelBottomOpen,
+  PanelLeftOpen,
+  PanelRightOpen,
   PictureInPicture2,
   Plus,
   RotateCcw,
@@ -33,6 +45,7 @@ import {
   Sliders,
   SlidersHorizontal,
   Smartphone,
+  Snowflake,
   Sparkles,
   Stamp,
   Trash2,
@@ -40,6 +53,8 @@ import {
   Upload,
   Wand2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {Capacitor, SystemBars, SystemBarsStyle, SystemBarType} from '@capacitor/core';
 import nleSampleImg from '../assets/images/nle_filter_reference_1795084645929.jpg';
@@ -153,6 +168,7 @@ import {
   parseSrtSubtitles,
   relabelTrackClips,
   reorderClipByStep,
+  slideTouchingRowVideoClips,
   resolveEffectiveClipColor,
   sampleClipSpeedAtProgress,
   shiftFxClipsAfterRemovals,
@@ -373,6 +389,8 @@ interface VideoEditorProps {
   expAltLauncherTextSize?: ExpLauncherTextSize;
   videoEditorSizing?: Partial<VideoEditorSizingPrefs>;
   videoEditorAutoSizing?: boolean;
+  veUtilityDockAlign?: 'left' | 'center' | 'right';
+  onChangeVeUtilityDockAlign?: (align: 'left' | 'center' | 'right') => void;
   onChangeVideoEditorSizing?: (patch: Partial<VideoEditorSizingPrefs>) => void;
   onToggleVideoEditorAutoSizing?: (enabled: boolean) => void;
   onOptimizeVideoEditorSizing?: () => DeviceOptimalVeSizingResult;
@@ -729,6 +747,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   expAltLauncherTextSize = 'md',
   videoEditorSizing,
   videoEditorAutoSizing = false,
+  veUtilityDockAlign = 'right',
+  onChangeVeUtilityDockAlign,
   onChangeVideoEditorSizing,
   onToggleVideoEditorAutoSizing,
   onOptimizeVideoEditorSizing,
@@ -981,12 +1001,20 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [isResizingPreview, setIsResizingPreview] = useState<boolean>(false);
   const portraitWorkspaceRef = useRef<HTMLDivElement | null>(null);
   const [inspectorRevealPx, setInspectorRevealPx] = useState<number>(0);
-  const [inspectorTopLiftVh, setInspectorTopLiftVh] = useState<number>(36);
+  const [inspectorManualLiftVh, setInspectorManualLiftVh] = useState<number | null>(null);
+  const [timelineUtilityDockOpen, setTimelineUtilityDockOpen] = useState<boolean>(false);
   const [isResizingInspector, setIsResizingInspector] = useState<boolean>(false);
   const [inspectorDismissArmed, setInspectorDismissArmed] = useState<boolean>(false);
   const inspectorRevealPxRef = useRef<number>(0);
   inspectorRevealPxRef.current = inspectorRevealPx;
-  const inspectorTopLiftVhRef = useRef<number>(36);
+  const smartBaseInspectorVh = expVeSmartInspectorPreview
+    ? Math.min(36, Math.max(18, previewHeightVh))
+    : 36;
+  const inspectorTopLiftVh =
+    inspectorManualLiftVh !== null
+      ? Math.min(smartBaseInspectorVh, inspectorManualLiftVh)
+      : smartBaseInspectorVh;
+  const inspectorTopLiftVhRef = useRef<number>(inspectorTopLiftVh);
   inspectorTopLiftVhRef.current = inspectorTopLiftVh;
   const [isSnappingPreview, setIsSnappingPreview] = useState<boolean>(false);
   const [filterPreviewMode, setFilterPreviewMode] = useState<'sample' | 'video'>('sample');
@@ -1045,8 +1073,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [captionError, setCaptionError] = useState<string | null>(null);
   const [isImportingMedia, setIsImportingMedia] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const hasUnsavedChangesRef = useRef(false);
+  hasUnsavedChangesRef.current = hasUnsavedChanges;
   const userEditedRef = useRef(false);
   const discardedOnExitRef = useRef(false);
+  const exportedOnExitRef = useRef(false);
   const [showUnsavedExitDialog, setShowUnsavedExitDialog] = useState(false);
   const [pendingRecoveryDraft, setPendingRecoveryDraft] = useState<{
     state: NleProjectState;
@@ -4248,30 +4279,20 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     startPreviewResizeFromY(e.clientY, false, e.pointerId, e.currentTarget as HTMLElement);
   };
 
-  const prevInspectorOpenRef = useRef<boolean>(isInspectorOpen);
   useEffect(() => {
-    const wasOpen = prevInspectorOpenRef.current;
-    prevInspectorOpenRef.current = isInspectorOpen;
-    const smartBaseLiftVh = expVeSmartInspectorPreview
-      ? Math.min(36, Math.max(18, previewHeightVhRef.current))
-      : 36;
     if (!isInspectorOpen) {
       setInspectorRevealPx(0);
-      setInspectorTopLiftVh(smartBaseLiftVh);
+      setInspectorManualLiftVh(null);
       setInspectorDismissArmed(false);
-    } else if (!wasOpen && expVeSmartInspectorPreview) {
-      setInspectorTopLiftVh(smartBaseLiftVh);
     }
-  }, [isInspectorOpen, expVeSmartInspectorPreview]);
+  }, [isInspectorOpen]);
 
   useEffect(() => {
     if (!expVeUnlimitedPanelTop) {
-      if (!expVeSmartInspectorPreview) {
-        setInspectorTopLiftVh(36);
-      }
+      setInspectorManualLiftVh(null);
       setPreviewHeightVh((prev) => (prev < 34 ? 34 : prev));
     }
-  }, [expVeUnlimitedPanelTop, expVeSmartInspectorPreview]);
+  }, [expVeUnlimitedPanelTop]);
 
   const startInspectorResize = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -4334,10 +4355,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               Number((smartBaseLiftVh + (totalOffsetPx / viewportH) * 100).toFixed(1))
             )
           );
-          setInspectorTopLiftVh(nextLiftVh);
+          setInspectorManualLiftVh(nextLiftVh);
         } else {
           if (inspectorTopLiftVhRef.current !== smartBaseLiftVh) {
-            setInspectorTopLiftVh(smartBaseLiftVh);
+            setInspectorManualLiftVh(null);
           }
           nextPx = Math.min(maxRevealPx, Math.round(totalOffsetPx));
         }
@@ -4394,12 +4415,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         }
         setIsInspectorOpen(false);
         setInspectorRevealPx(0);
-        setInspectorTopLiftVh(smartBaseLiftVh);
+        setInspectorManualLiftVh(null);
       } else if (latestPx < 24) {
         // Snap cleanly back to full inspector when near top
         setInspectorRevealPx(0);
         if (inspectorTopLiftVhRef.current > smartBaseLiftVh - 1.5) {
-          setInspectorTopLiftVh(smartBaseLiftVh);
+          setInspectorManualLiftVh(null);
         }
       }
     };
@@ -4415,7 +4436,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       ? Math.min(36, Math.max(18, previewHeightVhRef.current))
       : 36;
     if (expVeUnlimitedPanelTop && inspectorTopLiftVhRef.current < smartBaseLiftVh - 0.5) {
-      setInspectorTopLiftVh(smartBaseLiftVh);
+      setInspectorManualLiftVh(null);
       setInspectorRevealPx(0);
       return;
     }
@@ -6628,20 +6649,38 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [activeDraftProjectKey, setActiveDraftProjectKey] = useState<string | null>(() =>
     initialImportedProject ? `proj:${initialImportedProject.projectId}` : null
   );
-  const nleDraftKey = activeDraftProjectKey ?? `${file.name}:${file.size}`;
+  const nleDraftKey =
+    activeDraftProjectKey ?? `${file.name}:${file.size}:${file.file?.lastModified ?? 0}`;
   const nleDraftHydratedRef = useRef(false);
   const draftRestoredRef = useRef(false);
   const skipNextDraftRestoreRef = useRef(Boolean(initialImportedProject));
 
-  const syncDraftStorageKey = `morph_nle_draft_sync_v1::${nleDraftKey}`;
+  const syncDraftStorageKey = `morph_nle_draft_sync_v2::${nleDraftKey}`;
+
+  const clearCurrentRecoveryDrafts = useCallback(() => {
+    try {
+      window.localStorage.removeItem(syncDraftStorageKey);
+    } catch {
+      // Ignore storage removal errors
+    }
+    void clearActiveNleDraft();
+  }, [syncDraftStorageKey]);
 
   const writeSyncDraftFallback = useCallback(
     (stateToSave: NleProjectState) => {
-      if (discardedOnExitRef.current) return;
+      if (
+        discardedOnExitRef.current ||
+        exportedOnExitRef.current ||
+        !userEditedRef.current ||
+        !hasUnsavedChangesRef.current
+      ) {
+        return;
+      }
       try {
         const payload = JSON.stringify({
           draftKey: nleDraftKey,
           savedAt: Date.now(),
+          dirty: true,
           state: stateToSave,
         });
         if (payload.length <= 450_000) {
@@ -6654,9 +6693,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     [nleDraftKey, syncDraftStorageKey]
   );
 
-  // [VE-20] Timestamped Crash Recovery check on open (offers Restore vs Start Fresh instead of silent overwrite)
+  // [VE-20] Timestamped Crash Recovery check on open — ONLY prompts when a genuine interrupted unsaved draft matches this exact file
   useEffect(() => {
     discardedOnExitRef.current = false;
+    exportedOnExitRef.current = false;
     if (skipNextDraftRestoreRef.current) {
       skipNextDraftRestoreRef.current = false;
       nleDraftHydratedRef.current = true;
@@ -6669,12 +6709,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       .then((idbDraft) => {
         if (cancelled) return;
         nleDraftHydratedRef.current = true;
-        if (userEditedRef.current || discardedOnExitRef.current) return;
+        if (userEditedRef.current || discardedOnExitRef.current || exportedOnExitRef.current) return;
 
-        let syncDraft: {savedAt?: number; state?: NleProjectState} | null = null;
+        let syncDraft: {draftKey?: string; dirty?: boolean; savedAt?: number; state?: NleProjectState} | null = null;
         try {
           const raw = window.localStorage.getItem(syncDraftStorageKey);
-          if (raw) syncDraft = JSON.parse(raw);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.draftKey === nleDraftKey && parsed.dirty === true) {
+              syncDraft = parsed;
+            }
+          }
         } catch {
           syncDraft = null;
         }
@@ -6688,11 +6733,24 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             ? syncDraft.state
             : null;
 
-        let chosenState: NleProjectState | null = idbState;
-        let chosenSavedAt = idbDraft?.savedAt || idbState?.updatedAt || Date.now();
-        if (syncState && (!idbState || (syncState.updatedAt || 0) >= (idbState.updatedAt || 0))) {
-          chosenState = syncState;
-          chosenSavedAt = syncDraft?.savedAt || syncState.updatedAt || Date.now();
+        // Only offer crash recovery if the draft was genuinely marked dirty (sync) or matches an exact IDB key with actual edits
+        let chosenState: NleProjectState | null = syncState;
+        let chosenSavedAt = syncDraft?.savedAt || syncState?.updatedAt || Date.now();
+        if (
+          idbState &&
+          (!syncState || (idbState.updatedAt || 0) > (syncState.updatedAt || 0))
+        ) {
+          const hasRealIdbEdit =
+            idbState.videoClips.length > 1 ||
+            idbState.audioClips.length > 0 ||
+            idbState.textClips.length > 0 ||
+            (idbState.fxClips?.length ?? 0) > 0 ||
+            (idbState.shapeClips?.length ?? 0) > 0 ||
+            Boolean(syncDraft?.dirty);
+          if (hasRealIdbEdit) {
+            chosenState = idbState;
+            chosenSavedAt = idbDraft?.savedAt || idbState.updatedAt || Date.now();
+          }
         }
 
         if (chosenState) {
@@ -6708,21 +6766,44 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     };
   }, [nleDraftKey, syncDraftStorageKey]);
 
-  // Fast 1.2s debounced NLE timeline draft persistence (IDB + sync localStorage)
+  // Fast 1.2s debounced NLE timeline draft persistence (IDB + sync localStorage) — ONLY when user actually edited
   useEffect(() => {
-    if (!nleDraftHydratedRef.current || !hasUnsavedChanges || discardedOnExitRef.current) return;
+    if (
+      !nleDraftHydratedRef.current ||
+      !hasUnsavedChanges ||
+      !userEditedRef.current ||
+      discardedOnExitRef.current ||
+      exportedOnExitRef.current
+    ) {
+      return;
+    }
     const timer = window.setTimeout(() => {
-      if (discardedOnExitRef.current) return;
+      if (
+        discardedOnExitRef.current ||
+        exportedOnExitRef.current ||
+        !userEditedRef.current ||
+        !hasUnsavedChangesRef.current
+      ) {
+        return;
+      }
       writeSyncDraftFallback(project);
       void saveActiveNleDraft(nleDraftKey, project);
     }, 1200);
     return () => window.clearTimeout(timer);
   }, [hasUnsavedChanges, project, nleDraftKey, writeSyncDraftFallback]);
 
-  // Immediate flush when app goes to background, unmounts, or is evicted by OEM fast-kill
+  // Immediate flush when app goes to background or is evicted by OEM fast-kill (NEVER saves untouched or exported sessions)
   useEffect(() => {
     const flushNleDraft = () => {
-      if (!nleDraftHydratedRef.current || discardedOnExitRef.current) return;
+      if (
+        !nleDraftHydratedRef.current ||
+        discardedOnExitRef.current ||
+        exportedOnExitRef.current ||
+        !userEditedRef.current ||
+        !hasUnsavedChangesRef.current
+      ) {
+        return;
+      }
       writeSyncDraftFallback(projectRef.current);
       void saveActiveNleDraft(nleDraftKey, projectRef.current);
     };
@@ -6741,17 +6822,23 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   }, [nleDraftKey, writeSyncDraftFallback]);
 
   useEffect(() => {
-    if (!hasUnsavedChanges || discardedOnExitRef.current) return;
+    if (
+      !hasUnsavedChanges ||
+      !userEditedRef.current ||
+      discardedOnExitRef.current ||
+      exportedOnExitRef.current
+    ) {
+      return;
+    }
     const savedUpdatedAt = project.updatedAt;
     const timer = window.setTimeout(() => {
-      if (discardedOnExitRef.current) return;
+      if (discardedOnExitRef.current || exportedOnExitRef.current || !hasUnsavedChangesRef.current) return;
       writeSyncDraftFallback(project);
       void saveActiveNleDraft(nleDraftKey, project);
       void saveNleProjectIdb(project, getActiveSourceFile())
         .then((res) => {
           if (res.savedInIdb) {
             setSavedProjects(res.projects);
-            // Keep active draft intact so exiting and reopening the app still restores the latest edits!
             if (projectRef.current.updatedAt === savedUpdatedAt) {
               setHasUnsavedChanges(false);
             }
@@ -6766,6 +6853,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (hasUnsavedChanges) {
       setShowUnsavedExitDialog(true);
     } else {
+      discardedOnExitRef.current = true;
+      clearCurrentRecoveryDrafts();
       onBack();
     }
   };
@@ -7442,6 +7531,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     let initReversed = false;
     let initRow = 0;
     let maxSrcDur = Math.max(duration || 10, 1);
+    const initVideoClipsSnapshot = project.videoClips;
 
     // [VE-10] Block drag / trim on locked tracks
     const lockedMap = project.lockedTracks || {};
@@ -7721,18 +7811,33 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               }),
             }));
           } else {
-            applyDragProject((prev) => ({
-              ...prev,
-              videoClips: moveVideoClip2D(
-                prev.videoClips,
-                targetId!,
-                effStart,
-                nextTrack,
-                prev.fps,
-                freeTimelineMode,
-                Boolean(prev.allowVideoLayerOverlap)
-              ),
-            }));
+            applyDragProject((prev) => {
+              // Isolated same-row touching-clip contact-chain slide (vertical row switch & fallbacks stay 100% on moveVideoClip2D)
+              const pushed =
+                nextTrack === initRow
+                  ? slideTouchingRowVideoClips(
+                      initVideoClipsSnapshot,
+                      targetId!,
+                      effStart,
+                      prev.fps,
+                      Boolean(prev.allowVideoLayerOverlap)
+                    )
+                  : null;
+              return {
+                ...prev,
+                videoClips:
+                  pushed ??
+                  moveVideoClip2D(
+                    prev.videoClips,
+                    targetId!,
+                    effStart,
+                    nextTrack,
+                    prev.fps,
+                    freeTimelineMode,
+                    Boolean(prev.allowVideoLayerOverlap)
+                  ),
+              };
+            });
           }
         } else if (mode === 'move-text' && targetId) {
           // Dragging DOWN moves T1 -> T2 -> T3...; dragging UP moves back toward T1
@@ -10131,6 +10236,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           }
         }
         notifyStatus(tr('Kare yakalanıyor…', 'Capturing frame…'));
+      }
+      if (action === 'export') {
+        exportedOnExitRef.current = true;
+        setHasUnsavedChanges(false);
+        clearCurrentRecoveryDrafts();
       }
       onExport(payload, exportFile);
     } finally {
@@ -15197,17 +15307,23 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 veSizing.dockTabHeight === detectedVeDevice.sizing.dockTabHeight &&
                 veSizing.controlBtnSize === detectedVeDevice.sizing.controlBtnSize &&
                 veSizing.colorSwatchSize === detectedVeDevice.sizing.colorSwatchSize &&
-                veSizing.watermarkGridHeight === detectedVeDevice.sizing.watermarkGridHeight;
+                veSizing.watermarkGridHeight === detectedVeDevice.sizing.watermarkGridHeight &&
+                veSizing.utilityBarHeight === detectedVeDevice.sizing.utilityBarHeight &&
+                veSizing.timelineSidePadding === detectedVeDevice.sizing.timelineSidePadding;
               const isManualCustom =
                 veSizing.dockTabHeight !== DEFAULT_VE_SIZING.dockTabHeight ||
                 veSizing.controlBtnSize !== DEFAULT_VE_SIZING.controlBtnSize ||
                 veSizing.colorSwatchSize !== DEFAULT_VE_SIZING.colorSwatchSize ||
-                veSizing.watermarkGridHeight !== DEFAULT_VE_SIZING.watermarkGridHeight;
+                veSizing.watermarkGridHeight !== DEFAULT_VE_SIZING.watermarkGridHeight ||
+                veSizing.utilityBarHeight !== DEFAULT_VE_SIZING.utilityBarHeight ||
+                veSizing.timelineSidePadding !== DEFAULT_VE_SIZING.timelineSidePadding;
               const veFields = [
                 {key: 'dockTabHeight', label: tr('Alt Stüdyo Simgeleri', 'Bottom Dock Icons')},
                 {key: 'controlBtnSize', label: tr('Editör & Pencere Butonları', 'Editor & Popup Buttons')},
                 {key: 'colorSwatchSize', label: tr('Renk Seçim Noktaları', 'Color Swatch Dots')},
                 {key: 'watermarkGridHeight', label: tr('Filigran Konum Izgarası', 'Watermark Position Grid')},
+                {key: 'utilityBarHeight', label: tr('Alt Hızlı Araç Çubuğu', 'Bottom Quick Utility Bar')},
+                {key: 'timelineSidePadding', label: tr('Zaman Çizelgesi Yan Boşluğu', 'Timeline Side Margin')},
               ] as const;
               return (
                 <div className="space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3.5">
@@ -15307,7 +15423,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         veSizing.dockTabHeight === p.vals.dockTabHeight &&
                         veSizing.controlBtnSize === p.vals.controlBtnSize &&
                         veSizing.colorSwatchSize === p.vals.colorSwatchSize &&
-                        veSizing.watermarkGridHeight === p.vals.watermarkGridHeight;
+                        veSizing.watermarkGridHeight === p.vals.watermarkGridHeight &&
+                        veSizing.utilityBarHeight === p.vals.utilityBarHeight &&
+                        veSizing.timelineSidePadding === p.vals.timelineSidePadding;
                       return (
                         <button
                           key={p.label}
@@ -15384,6 +15502,42 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       );
                     })}
                   </div>
+
+                  {onChangeVeUtilityDockAlign && (
+                    <div className="space-y-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5">
+                      <p className="text-[10.5px] font-bold text-[var(--ink)]">
+                        {tr('Hızlı Araç Çubuğu Konumu', 'Quick Utility Bar Position')}
+                      </p>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            {id: 'left', label: tr('Sol Yan (Sağa Açılır)', 'Left Side (Opens Right)'), Icon: PanelLeftOpen},
+                            {id: 'center', label: tr('Alt Orta (Yukarı Açılır)', 'Bottom Center (Opens Up)'), Icon: PanelBottomOpen},
+                            {id: 'right', label: tr('Sağ Yan (Sola Açılır)', 'Right Side (Opens Left)'), Icon: PanelRightOpen},
+                          ] as const
+                        ).map(({id, label, Icon}) => {
+                          const active = veUtilityDockAlign === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              aria-pressed={active}
+                              aria-label={label}
+                              title={label}
+                              onClick={() => onChangeVeUtilityDockAlign(id)}
+                              className={`flex min-h-[34px] items-center justify-center rounded-lg border px-2 transition-colors ${
+                                active
+                                  ? 'border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--accent)] shadow-xs'
+                                  : 'border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                              }`}
+                            >
+                              <Icon className="h-4 w-4" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -16001,6 +16155,49 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     (!isFullscreenPreview && expArmadilloHideOnFullPreview && previewHeightVh >= fullPreviewHideThresholdVh) ||
     (expArmadilloHideOnPlay && isPlaying);
 
+  const isPreviewEnlargedForUtilityDock =
+    isFullscreenPreview ||
+    isExpandedWheelMode ||
+    armadilloFold > 0.05 ||
+    previewHeightVh > 56;
+
+  const hideTimelineUtilityDock =
+    !isPortraitMode ||
+    isInspectorOpen ||
+    isFullscreenPreview ||
+    isExpandedWheelMode ||
+    armadilloFold >= 0.45 ||
+    previewHeightVh >= fullPreviewHideThresholdVh ||
+    Boolean(selectedFxClip) ||
+    Boolean(itemPopup) ||
+    Boolean(seamTransition) ||
+    wheelMenuOpen ||
+    expEditorLauncherOpen;
+
+  useEffect(() => {
+    if (
+      timelineUtilityDockOpen &&
+      (isResizingPreview || isSnappingPreview || isPreviewEnlargedForUtilityDock || hideTimelineUtilityDock)
+    ) {
+      setTimelineUtilityDockOpen(false);
+    }
+  }, [
+    timelineUtilityDockOpen,
+    isResizingPreview,
+    isSnappingPreview,
+    isPreviewEnlargedForUtilityDock,
+    hideTimelineUtilityDock,
+  ]);
+
+  const utilityZoomPercent = Math.round(timelineZoom * 100);
+  const utilityZoomStepIdx =
+    timelineZoom >= 4 ? 3 : timelineZoom >= 2 ? 2 : timelineZoom >= 1 ? 1 : 0;
+  const hasUtilityDockActiveState =
+    multiSelectMode ||
+    selectedClipIds.length > 1 ||
+    Math.abs(timelineZoom - 1) > 0.05 ||
+    (project.markers?.length ?? 0) > 0;
+
   return (
     <div className="morph-studio-dark fixed inset-0 z-50 flex h-full w-full max-w-full flex-col overflow-hidden bg-[#08080A] pl-[var(--morph-safe-left)] pr-[var(--morph-safe-right)] text-[var(--ink)] select-none">
       {studioHeaderNode}
@@ -16022,6 +16219,335 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             >
               {multiTrackTimelineNode}
             </div>
+
+            {/* Slim Flush Timeline Utility Bar: Sağ Yan (right edge -> opens leftward), Sol Yan (left edge -> opens rightward), Orta (original bottom-center -> opens upward) */}
+            {!hideTimelineUtilityDock && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[28]">
+                {/* Expanded Utility Bar (slides horizontally from right->left, left->right, or upward from center) */}
+                <div
+                  aria-hidden={!timelineUtilityDockOpen}
+                  className={`flex h-[var(--ve-util-h,34px)] w-full items-center gap-1.5 border-t border-white/[0.12] bg-[#0B0B0F]/95 px-1.5 backdrop-blur-xl shadow-[0_-8px_22px_rgba(0,0,0,0.65)] transition-all duration-200 ease-out ${
+                    timelineUtilityDockOpen
+                      ? 'pointer-events-auto translate-x-0 translate-y-0 opacity-100'
+                      : veUtilityDockAlign === 'right'
+                        ? 'pointer-events-none translate-x-full opacity-0'
+                        : veUtilityDockAlign === 'left'
+                          ? 'pointer-events-none -translate-x-full opacity-0'
+                          : 'pointer-events-none translate-y-full opacity-0'
+                  }`}
+                >
+                  {veUtilityDockAlign === 'left' && (
+                    <button
+                      type="button"
+                      tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                      onClick={() => setTimelineUtilityDockOpen(false)}
+                      title={tr('Sola Kapat', 'Fold Back Left')}
+                      aria-label={tr('Hızlı çubuğu sola kapat', 'Fold quick utility strip left')}
+                      className="flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] shrink-0 items-center justify-center rounded-md border border-white/[0.1] bg-white/[0.05] text-white/80 transition-colors hover:bg-white/[0.12] hover:text-white active:scale-95"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+
+                  <div className="no-scrollbar flex min-w-0 flex-1 items-center justify-between gap-1.5 overflow-x-auto">
+                    {/* Cluster 1: Zoom & Fit */}
+                    <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-white/[0.08] bg-white/[0.03] p-[1.5px]">
+                      <button
+                        type="button"
+                        tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                        disabled={timelineZoom <= 0.25}
+                        onClick={() =>
+                          setTimelineZoom((z) => {
+                            const steps = [0.25, 0.5, 1, 2, 4, 8];
+                            const prev = [...steps].reverse().find((s) => s < z - 0.03);
+                            return prev ?? 0.25;
+                          })
+                        }
+                        title={tr(`Uzaklaştır (%${utilityZoomPercent})`, `Zoom Out (${utilityZoomPercent}%)`)}
+                        aria-label={tr('Zaman çizelgesini uzaklaştır', 'Zoom out timeline')}
+                        className="flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] items-center justify-center rounded-[5px] text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
+                      >
+                        <ZoomOut className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                        onClick={() => setTimelineZoom(1)}
+                        title={tr(`Yakınlaştırma %${utilityZoomPercent} · Sıfırla`, `Zoom ${utilityZoomPercent}% · Reset`)}
+                        aria-label={tr('Yakınlaştırmayı sıfırla', 'Reset timeline zoom')}
+                        className="flex h-[var(--ve-util-btn,24px)] items-center justify-center gap-[2px] rounded-[5px] px-1.5 transition-colors hover:bg-white/[0.08]"
+                      >
+                        {[0, 1, 2, 3].map((idx) => (
+                          <span
+                            key={idx}
+                            className={`h-2.5 w-[2px] rounded-full transition-colors ${
+                              idx <= utilityZoomStepIdx ? 'bg-[#FB7185]' : 'bg-white/25'
+                            }`}
+                          />
+                        ))}
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                        disabled={timelineZoom >= 8}
+                        onClick={() =>
+                          setTimelineZoom((z) => {
+                            const steps = [0.25, 0.5, 1, 2, 4, 8];
+                            const next = steps.find((s) => s > z + 0.03);
+                            return next ?? 8;
+                          })
+                        }
+                        title={tr(`Yakınlaştır (%${utilityZoomPercent})`, `Zoom In (${utilityZoomPercent}%)`)}
+                        aria-label={tr('Zaman çizelgesini yakınlaştır', 'Zoom in timeline')}
+                        className="flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] items-center justify-center rounded-[5px] text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
+                      >
+                        <ZoomIn className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                        onClick={handleZoomToFit}
+                        title={tr('Tümüne Sığdır (Zoom-to-Fit)', 'Zoom to Fit')}
+                        aria-label={tr('Tümüne sığdır', 'Zoom to fit')}
+                        className="flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] items-center justify-center rounded-[5px] text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white"
+                      >
+                        <Maximize2 className="h-3 w-3" />
+                      </button>
+                    </div>
+
+                    {/* Cluster 2: Quick Clip Actions from Gizli Öğeler (Duplicate, Row Swap, Freeze, Ripple Delete) */}
+                    <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-white/[0.08] bg-white/[0.03] p-[1.5px]">
+                      <button
+                        type="button"
+                        tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                        disabled={!selectedFxClipId && selectedLayerType === 'watermark'}
+                        onClick={handleDuplicateClip}
+                        title={tr('Seçili Öğeyi Çoğalt', 'Duplicate Selected')}
+                        aria-label={tr('Seçili öğeyi çoğalt', 'Duplicate selected')}
+                        className="flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] items-center justify-center rounded-[5px] text-white/80 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                        disabled={selectedLayerType === 'watermark'}
+                        onClick={handleToggleSelectedClipLayer}
+                        title={tr('Üst / Alt Satıra Taşı', 'Switch Upper / Lower Row')}
+                        aria-label={tr('Satır taşı', 'Switch row')}
+                        className="flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] items-center justify-center rounded-[5px] text-[#C084FC] transition-colors hover:bg-[#C084FC]/15 hover:text-[#D8B4FE] disabled:opacity-25"
+                      >
+                        <ArrowUpDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                        disabled={selectedLayerType !== 'video'}
+                        onClick={handleFreezeFrame}
+                        title={tr('2 sn Kare Dondur', '2s Freeze Frame')}
+                        aria-label={tr('Kare dondur', 'Freeze frame')}
+                        className="flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] items-center justify-center rounded-[5px] text-[#38BDF8] transition-colors hover:bg-[#38BDF8]/15 hover:text-[#7DD3FC] disabled:opacity-25"
+                      >
+                        <Snowflake className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                        disabled={selectedLayerType !== 'video' || project.videoClips.length <= 1}
+                        onClick={handleRippleDelete}
+                        title={tr('Boşluksuz Sil (Ripple)', 'Ripple Delete')}
+                        aria-label={tr('Boşluksuz sil', 'Ripple delete')}
+                        className="flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] items-center justify-center rounded-[5px] text-white/80 transition-colors hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-25"
+                      >
+                        <Layers className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Cluster 3: Playhead Locate, Chapter Marker, Multi-Select & Keyframe Jump */}
+                    <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-white/[0.08] bg-white/[0.03] p-[1.5px]">
+                      <button
+                        type="button"
+                        tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                        onClick={() => locatePlayheadInTimeline(true)}
+                        title={tr('İmleci Ortala', 'Locate Playhead')}
+                        aria-label={tr('İmleci ortala', 'Locate playhead')}
+                        className="flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] items-center justify-center rounded-[5px] text-[#FB7185] transition-colors hover:bg-[#F43F5E]/15 hover:text-[#FDA4AF]"
+                      >
+                        <Crosshair className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                        onClick={handleAddMarkerAtPlayhead}
+                        title={tr('İmlece Bölüm İşaretçisi Ekle', 'Add Chapter Marker at Playhead')}
+                        aria-label={tr('Bölüm işaretçisi ekle', 'Add chapter marker')}
+                        className="flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] items-center justify-center rounded-[5px] text-amber-300/90 transition-colors hover:bg-amber-400/15 hover:text-amber-200"
+                      >
+                        <BookmarkPlus className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                        onClick={() => {
+                          setMultiSelectMode((prev) => {
+                            const next = !prev;
+                            if (!next) setSelectedClipIds([]);
+                            else if (selectedClip) setSelectedClipIds([selectedClip.id]);
+                            return next;
+                          });
+                        }}
+                        title={
+                          multiSelectMode
+                            ? tr(`Çoklu Seçim Açık (${selectedClipIds.length})`, `Multi-Select ON (${selectedClipIds.length})`)
+                            : tr('Çoklu Klip Seçimi', 'Multi-Clip Select')
+                        }
+                        aria-label={tr('Çoklu klip seçimi', 'Multi-clip select')}
+                        className={`relative flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] items-center justify-center rounded-[5px] transition-colors ${
+                          multiSelectMode || selectedClipIds.length > 1
+                            ? 'bg-[#38BDF8]/25 text-[#7DD3FC]'
+                            : 'text-white/75 hover:bg-white/[0.08] hover:text-white'
+                        }`}
+                      >
+                        <CheckSquare className="h-3.5 w-3.5" />
+                        {selectedClipIds.length > 1 && (
+                          <span className="font-mono-num absolute -right-0.5 -top-0.5 flex h-3 min-w-3 items-center justify-center rounded-full bg-[#38BDF8] px-0.5 text-[7.5px] font-black text-slate-950">
+                            {selectedClipIds.length}
+                          </span>
+                        )}
+                      </button>
+                      {selectedClip && selectedClip.keyframes.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                            onClick={() => handleJumpKeyframe('prev')}
+                            title={tr('Önceki Anahtar Kare', 'Previous Keyframe')}
+                            aria-label={tr('Önceki anahtar kare', 'Previous keyframe')}
+                            className="flex h-[var(--ve-util-btn,24px)] w-[20px] items-center justify-center rounded-[5px] text-[#FB7185] transition-colors hover:bg-[#F43F5E]/20"
+                          >
+                            <ChevronLeft className="h-3 w-3" />
+                          </button>
+                          <Diamond className="h-2.5 w-2.5 shrink-0 text-[#FB7185]" />
+                          <button
+                            type="button"
+                            tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                            onClick={() => handleJumpKeyframe('next')}
+                            title={tr('Sonraki Anahtar Kare', 'Next Keyframe')}
+                            aria-label={tr('Sonraki anahtar kare', 'Next keyframe')}
+                            className="flex h-[var(--ve-util-btn,24px)] w-[20px] items-center justify-center rounded-[5px] text-[#FB7185] transition-colors hover:bg-[#F43F5E]/20"
+                          >
+                            <ChevronRight className="h-3 w-3" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {veUtilityDockAlign !== 'left' && (
+                    <button
+                      type="button"
+                      tabIndex={timelineUtilityDockOpen ? 0 : -1}
+                      onClick={() => setTimelineUtilityDockOpen(false)}
+                      title={
+                        veUtilityDockAlign === 'right'
+                          ? tr('Sağa Kapat', 'Fold Back Right')
+                          : tr('Hızlı Çubuğu Gizle', 'Hide Quick Utility Strip')
+                      }
+                      aria-label={
+                        veUtilityDockAlign === 'right'
+                          ? tr('Hızlı çubuğu sağa kapat', 'Fold quick utility strip right')
+                          : tr('Hızlı çubuğu gizle', 'Hide quick utility strip')
+                      }
+                      className="flex h-[var(--ve-util-btn,24px)] w-[var(--ve-util-btn,24px)] shrink-0 items-center justify-center rounded-md border border-white/[0.1] bg-white/[0.05] text-white/80 transition-colors hover:bg-white/[0.12] hover:text-white active:scale-95"
+                    >
+                      {veUtilityDockAlign === 'right' ? (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {/* Collapsed Handle: Right Side (< opens left), Left Side (> opens right), or Original Center (^ opens up) */}
+                {!timelineUtilityDockOpen &&
+                  (veUtilityDockAlign === 'right' ? (
+                    <button
+                      type="button"
+                      onClick={() => setTimelineUtilityDockOpen(true)}
+                      title={tr('Sağ Yandan Hızlı Çubuğu Aç (Sola Doğru)', 'Open Quick Utility Bar (Leftward)')}
+                      aria-label={tr('Zaman çizelgesi araç çubuğunu aç', 'Open timeline utility bar')}
+                      className={`pointer-events-auto absolute bottom-0 right-0 flex flex-col items-center justify-center gap-0.5 transition-all duration-150 active:scale-95 ${
+                        isPreviewEnlargedForUtilityDock || isResizingPreview
+                          ? 'h-7 w-[13px] rounded-l-full border-y border-l border-white/[0.14] bg-[#0B0B0F]/85 text-white/60 hover:text-white/95'
+                          : 'h-[var(--ve-util-h,34px)] w-[var(--ve-util-tab-h,18px)] rounded-l-lg border-y border-l border-white/[0.14] bg-[#0D0D11]/94 text-white/70 backdrop-blur-md hover:border-white/[0.22] hover:bg-[#15151C] hover:text-white'
+                      }`}
+                    >
+                      {isPreviewEnlargedForUtilityDock || isResizingPreview ? (
+                        <span
+                          aria-hidden="true"
+                          className="h-0 w-0 border-y-[4px] border-r-[5px] border-y-transparent border-r-current"
+                        />
+                      ) : (
+                        <ChevronLeft className="h-3 w-3" />
+                      )}
+                      {hasUtilityDockActiveState && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8] shadow-[0_0_6px_#38BDF8]" />
+                      )}
+                    </button>
+                  ) : veUtilityDockAlign === 'left' ? (
+                    <button
+                      type="button"
+                      onClick={() => setTimelineUtilityDockOpen(true)}
+                      title={tr('Sol Yandan Hızlı Çubuğu Aç (Sağa Doğru)', 'Open Quick Utility Bar (Rightward)')}
+                      aria-label={tr('Zaman çizelgesi araç çubuğunu aç', 'Open timeline utility bar')}
+                      className={`pointer-events-auto absolute bottom-0 left-0 flex flex-col items-center justify-center gap-0.5 transition-all duration-150 active:scale-95 ${
+                        isPreviewEnlargedForUtilityDock || isResizingPreview
+                          ? 'h-7 w-[13px] rounded-r-full border-y border-r border-white/[0.14] bg-[#0B0B0F]/85 text-white/60 hover:text-white/95'
+                          : 'h-[var(--ve-util-h,34px)] w-[var(--ve-util-tab-h,18px)] rounded-r-lg border-y border-r border-white/[0.14] bg-[#0D0D11]/94 text-white/70 backdrop-blur-md hover:border-white/[0.22] hover:bg-[#15151C] hover:text-white'
+                      }`}
+                    >
+                      {isPreviewEnlargedForUtilityDock || isResizingPreview ? (
+                        <span
+                          aria-hidden="true"
+                          className="h-0 w-0 border-y-[4px] border-l-[5px] border-y-transparent border-l-current"
+                        />
+                      ) : (
+                        <ChevronRight className="h-3 w-3" />
+                      )}
+                      {hasUtilityDockActiveState && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8] shadow-[0_0_6px_#38BDF8]" />
+                      )}
+                    </button>
+                  ) : (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setTimelineUtilityDockOpen(true)}
+                        title={tr('Hızlı Zaman Çizelgesi Çubuğunu Aç', 'Open Quick Timeline Utility Bar')}
+                        aria-label={tr('Zaman çizelgesi araç çubuğunu aç', 'Open timeline utility bar')}
+                        className={`pointer-events-auto relative flex items-center justify-center transition-all duration-150 active:scale-95 ${
+                          isPreviewEnlargedForUtilityDock || isResizingPreview
+                            ? 'h-[12px] w-7 rounded-t-full border-x border-t border-white/[0.12] bg-[#0B0B0F]/80 text-white/55 hover:text-white/90'
+                            : 'h-[var(--ve-util-tab-h,16px)] gap-1 rounded-t-lg border-x border-t border-white/[0.12] bg-[#0D0D11]/92 px-3 text-white/65 backdrop-blur-md hover:border-white/[0.2] hover:bg-[#15151C] hover:text-white'
+                        }`}
+                      >
+                        {isPreviewEnlargedForUtilityDock || isResizingPreview ? (
+                          <span
+                            aria-hidden="true"
+                            className="h-0 w-0 border-x-[4px] border-b-[5px] border-x-transparent border-b-current"
+                          />
+                        ) : (
+                          <ChevronUp className="h-3 w-3" />
+                        )}
+                        {hasUtilityDockActiveState && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8] shadow-[0_0_6px_#38BDF8]" />
+                        )}
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
 
             {/* P2: Selected Timeline FxClip Settings Sheet */}
             {selectedFxClip && !isInspectorOpen && (

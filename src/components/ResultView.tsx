@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Capacitor} from '@capacitor/core';
-import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, ExternalLink, Eye, FileArchive, Film, FolderDown, FolderOpen, Loader2, Music, Share2, Sparkles, X} from 'lucide-react';
+import {AlertTriangle, ArrowRight, Check, ChevronDown, Download, ExternalLink, Eye, EyeOff, FileArchive, Film, FolderDown, FolderOpen, Loader2, Music, Share2, Sparkles, X} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {ExportItem, ExportResult, createId, detectFileKind, formatBytes} from '../data/models';
 import {createZipArchive} from '../engine/archiveOps';
@@ -20,6 +20,7 @@ interface ResultViewProps {
   onNewTask: () => void;
   onKeepFiles?: () => void;
   onChainToStudio?: (target?: 'studio' | 'audio_studio' | 'image_pro' | 'pdf_pro' | 'video_editor') => void;
+  onHideChainBar?: () => void;
   onPreviewOpenChange?: (open: boolean) => void;
   closePreviewSignal?: number;
 }
@@ -36,6 +37,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
   onNewTask,
   onKeepFiles,
   onChainToStudio,
+  onHideChainBar,
   onPreviewOpenChange,
   closePreviewSignal = 0,
 }) => {
@@ -475,11 +477,24 @@ export const ResultView: React.FC<ResultViewProps> = ({
           /* Roadmap Stage 2 #15: Replace grid-cols-3 + whitespace-nowrap + truncate with wrapping flex strip for 361px */
           return (
             <div className="mt-4 rounded-2xl border border-[var(--accent)]/35 bg-[var(--surface)] p-3">
-              <div className="mb-2 flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                <span className="break-normal text-[11px] font-extrabold text-[var(--ink)]">
-                  {lang === 'tr' ? 'Çıktıyı Başka Araca Gönder' : 'Send Output to Tool'}
-                </span>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                  <span className="break-normal text-[11px] font-extrabold text-[var(--ink)]">
+                    {lang === 'tr' ? 'Çıktıyı Başka Araca Gönder' : 'Send Output to Tool'}
+                  </span>
+                </div>
+                {onHideChainBar && (
+                  <button
+                    type="button"
+                    onClick={onHideChainBar}
+                    title={lang === 'tr' ? 'Bu paneli gizle' : 'Hide this panel'}
+                    aria-label={lang === 'tr' ? 'Bu paneli gizle' : 'Hide this panel'}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-95"
+                  >
+                    <EyeOff className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {targets.map((target) => (

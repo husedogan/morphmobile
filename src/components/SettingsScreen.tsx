@@ -7808,6 +7808,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Adds live History, Queue, and Cookie inspection buttons inside the Settings → Downloads cookie card.',
               },
+              {
+                slot: 13,
+                key: 'proShowResultChainBar' as const,
+                Icon: Sparkles,
+                titleTr: '13 · Çıktıyı Başka Araca Gönder Paneli',
+                titleEn: '13 · Send Output to Tool Panel',
+                descTr:
+                  'Sonuç ekranında çıktıyı Stüdyo, Ses Stüdyosu veya Video Editöre gönderme kartını gösterir (varsayılan kapalı).',
+                descEn:
+                  'Shows the quick-send chaining card (Studio, Audio Studio, Video Editor) on the Result screen (off by default).',
+              },
             ] as const;
 
             const activeOtherCount = otherFeatures.filter((item) => Boolean(prefs[item.key])).length;
@@ -7821,8 +7832,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 subtitle={
                   expOtherUnlocked
                     ? lang === 'tr'
-                      ? 'Video Düzenleyici & İndirici deneme özellikleri (1–12)'
-                      : 'Video Editor & Downloader staged test features (1–12)'
+                      ? 'Video Düzenleyici, Sonuç & İndirici deneme özellikleri (1–13)'
+                      : 'Video Editor, Result & Downloader staged features (1–13)'
                     : lang === 'tr'
                       ? 'Şifre korumalı deneme bölümü'
                       : 'PIN-protected test section'
@@ -8255,22 +8266,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               highlightedSettingId === 'system-backup' ? 'morph-search-highlight' : ''
             }`}
           >
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
-                <Archive className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-base font-bold leading-tight text-[var(--ink)] break-normal">
-                  {lang === 'tr' ? 'Ayarlar & Tarifler Yedeği' : 'Settings & Recipes Backup'}
-                </h2>
-                <p className="mt-0.5 text-xs leading-snug text-[var(--muted)] break-normal">
-                  {lang === 'tr'
-                    ? 'Tema, düzen, otomasyon tarifleri ve klasör kurallarını tek JSON dosyasıyla yedekle veya yükle.'
-                    : 'Export or restore theme, layout, automation recipes, and folder rules in a single JSON file.'}
-                </p>
-              </div>
-            </div>
-
             <input
               ref={backupFileInputRef}
               type="file"
@@ -8279,27 +8274,47 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               className="hidden"
             />
 
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => void handleExportSettingsBackup()}
-                className="flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
+                  <Archive className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-[14px] sm:text-base font-bold leading-tight text-[var(--ink)] whitespace-nowrap break-normal">
+                    {lang === 'tr' ? 'Ayarlar & Tarifler Yedeği' : 'Settings & Recipes Backup'}
+                  </h2>
+                  <p className="mt-0.5 text-xs leading-snug text-[var(--muted)] break-normal">
+                    {lang === 'tr'
+                      ? 'Tema, düzen, otomasyon tarifleri ve klasör kurallarını tek JSON dosyasıyla yedekle veya yükle.'
+                      : 'Export or restore theme, layout, automation recipes, and folder rules in a single JSON file.'}
+                  </p>
+                </div>
+              </div>
+
+              <div
+                role="group"
+                aria-label={lang === 'tr' ? 'Yedeği indir veya yükle' : 'Export or restore backup'}
+                className="inline-flex shrink-0 flex-col items-stretch overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--inset)] divide-y divide-[var(--line)]"
               >
-                <Download className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
-                <span className="break-normal text-center leading-tight">
-                  {lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => backupFileInputRef.current?.click()}
-                className="flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-              >
-                <Upload className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
-                <span className="break-normal text-center leading-tight">
-                  {lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExportSettingsBackup()}
+                  title={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
+                  aria-label={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
+                  className="flex h-9 w-10 items-center justify-center text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-95"
+                >
+                  <Download className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => backupFileInputRef.current?.click()}
+                  title={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
+                  aria-label={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
+                  className="flex h-9 w-10 items-center justify-center text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-95"
+                >
+                  <Upload className="h-4 w-4 shrink-0" />
+                </button>
+              </div>
             </div>
           </section>
 

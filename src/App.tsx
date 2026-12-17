@@ -106,43 +106,45 @@ import {setGlobalTabTransition} from './components/MorphTabBar';
 import type {CustomizeWheelTab} from './components/WheelCustomizeModal';
 import {WheelActionItem, WheelFab, WheelMenu, isLandscapeFixedWheelViewport} from './components/WheelMenu';
 
-const AudioProStudio = lazy(() =>
+import {lazyWithRetry} from './engine/lazyRetry';
+
+const AudioProStudio = lazyWithRetry(() =>
   import('./components/AudioProStudio').then((m) => ({default: m.AudioProStudio}))
 );
-const DocumentViewerModal = lazy(() =>
+const DocumentViewerModal = lazyWithRetry(() =>
   import('./components/DocumentViewerModal').then((m) => ({default: m.DocumentViewerModal}))
 );
-const FileActionsModal = lazy(() =>
+const FileActionsModal = lazyWithRetry(() =>
   import('./components/FileActionsModal').then((m) => ({default: m.FileActionsModal}))
 );
-const ImageProStudioModal = lazy(() =>
+const ImageProStudioModal = lazyWithRetry(() =>
   import('./components/ImageProStudioModal').then((m) => ({default: m.ImageProStudioModal}))
 );
-const LibraryScreen = lazy(() =>
+const LibraryScreen = lazyWithRetry(() =>
   import('./components/LibraryScreen').then((m) => ({default: m.LibraryScreen}))
 );
-const MainWheelCustomizeModal = lazy(() =>
+const MainWheelCustomizeModal = lazyWithRetry(() =>
   import('./components/MainWheelCustomizeModal').then((m) => ({default: m.MainWheelCustomizeModal}))
 );
-const MorphTerminalModal = lazy(() =>
+const MorphTerminalModal = lazyWithRetry(() =>
   import('./components/MorphTerminalModal').then((m) => ({default: m.MorphTerminalModal}))
 );
-const PdfAndArchiveProModal = lazy(() =>
+const PdfAndArchiveProModal = lazyWithRetry(() =>
   import('./components/PdfAndArchiveProModal').then((m) => ({default: m.PdfAndArchiveProModal}))
 );
-const PdfCanvasViewer = lazy(() =>
+const PdfCanvasViewer = lazyWithRetry(() =>
   import('./components/PdfCanvasViewer').then((m) => ({default: m.PdfCanvasViewer}))
 );
-const QrStudioModal = lazy(() =>
+const QrStudioModal = lazyWithRetry(() =>
   import('./components/QrStudioModal').then((m) => ({default: m.QrStudioModal}))
 );
-const SettingsScreen = lazy(() =>
+const SettingsScreen = lazyWithRetry(() =>
   import('./components/SettingsScreen').then((m) => ({default: m.SettingsScreen}))
 );
-const ToolFlow = lazy(() =>
+const ToolFlow = lazyWithRetry(() =>
   import('./components/ToolFlow').then((m) => ({default: m.ToolFlow}))
 );
-const WheelCustomizeModal = lazy(() =>
+const WheelCustomizeModal = lazyWithRetry(() =>
   import('./components/WheelCustomizeModal').then((m) => ({default: m.WheelCustomizeModal}))
 );
 
@@ -3995,6 +3997,14 @@ export default function App() {
                   }
                 : undefined
             }
+            onHideChainBar={() => {
+              setPrefs((prev) => ({...prev, proShowResultChainBar: false}));
+              showToast(
+                lang === 'tr'
+                  ? 'Zincirleme paneli gizlendi (Ayarlar → Diğer bölümünden açabilirsin).'
+                  : 'Output chaining panel hidden (re-enable in Settings → Other).'
+              );
+            }}
             onNewTask={() => {
               clearFiles();
               setJob({status: 'idle'});

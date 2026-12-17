@@ -842,6 +842,8 @@ export interface Prefs {
   videoEditorAutoSizing?: boolean;
   /** Hide Android system bottom navigation bar while Video Editor is open (default false: stays visible) */
   videoEditorHideNavBar?: boolean;
+  /** Horizontal corner alignment for the Video Editor slim bottom utility bar arrow ('left' | 'center' | 'right', default 'right') */
+  veUtilityDockAlign?: 'left' | 'center' | 'right';
   /** Promoted stable Video Editor smart preview height setting (migrated from expVeSmartInspectorPreview) */
   veSmartInspectorPreview?: boolean;
   /** Promoted stable timeline audio layout toggle & mode */
@@ -1478,6 +1480,8 @@ export interface VideoEditorSizingPrefs {
   controlBtnSize: number;
   colorSwatchSize: number;
   watermarkGridHeight: number;
+  utilityBarHeight: number;
+  timelineSidePadding: number;
 }
 
 export const VE_SIZING_BOUNDS = {
@@ -1485,6 +1489,8 @@ export const VE_SIZING_BOUNDS = {
   controlBtnSize: {min: 24, max: 38, step: 2, def: 30},
   colorSwatchSize: {min: 24, max: 44, step: 2, def: 34},
   watermarkGridHeight: {min: 28, max: 48, step: 2, def: 40},
+  utilityBarHeight: {min: 28, max: 44, step: 2, def: 34},
+  timelineSidePadding: {min: 0, max: 8, step: 1, def: 2},
 } as const;
 
 export const DEFAULT_VE_SIZING: VideoEditorSizingPrefs = {
@@ -1492,12 +1498,28 @@ export const DEFAULT_VE_SIZING: VideoEditorSizingPrefs = {
   controlBtnSize: VE_SIZING_BOUNDS.controlBtnSize.def,
   colorSwatchSize: VE_SIZING_BOUNDS.colorSwatchSize.def,
   watermarkGridHeight: VE_SIZING_BOUNDS.watermarkGridHeight.def,
+  utilityBarHeight: VE_SIZING_BOUNDS.utilityBarHeight.def,
+  timelineSidePadding: VE_SIZING_BOUNDS.timelineSidePadding.def,
 };
 
 export const VE_SIZING_PRESETS: Record<'compact' | 'default' | 'large', VideoEditorSizingPrefs> = {
-  compact: {dockTabHeight: 38, controlBtnSize: 26, colorSwatchSize: 26, watermarkGridHeight: 32},
+  compact: {
+    dockTabHeight: 38,
+    controlBtnSize: 26,
+    colorSwatchSize: 26,
+    watermarkGridHeight: 32,
+    utilityBarHeight: 30,
+    timelineSidePadding: 0,
+  },
   default: DEFAULT_VE_SIZING,
-  large: {dockTabHeight: 52, controlBtnSize: 36, colorSwatchSize: 38, watermarkGridHeight: 46},
+  large: {
+    dockTabHeight: 52,
+    controlBtnSize: 36,
+    colorSwatchSize: 38,
+    watermarkGridHeight: 46,
+    utilityBarHeight: 40,
+    timelineSidePadding: 4,
+  },
 };
 
 export type VeDeviceSizingTier =
@@ -1527,6 +1549,8 @@ export function clampVideoEditorSizing(
     controlBtnSize: clamp(raw?.controlBtnSize, VE_SIZING_BOUNDS.controlBtnSize),
     colorSwatchSize: clamp(raw?.colorSwatchSize, VE_SIZING_BOUNDS.colorSwatchSize),
     watermarkGridHeight: clamp(raw?.watermarkGridHeight, VE_SIZING_BOUNDS.watermarkGridHeight),
+    utilityBarHeight: clamp(raw?.utilityBarHeight, VE_SIZING_BOUNDS.utilityBarHeight),
+    timelineSidePadding: clamp(raw?.timelineSidePadding, VE_SIZING_BOUNDS.timelineSidePadding),
   };
 }
 
@@ -1561,7 +1585,14 @@ export function computeDeviceOptimalVeSizing(
       profileTr: 'Küçük Ekran',
       profileEn: 'Compact Screen',
       viewportWidthPx: w,
-      sizing: {dockTabHeight: 40, controlBtnSize: 26, colorSwatchSize: 30, watermarkGridHeight: 34},
+      sizing: {
+        dockTabHeight: 40,
+        controlBtnSize: 26,
+        colorSwatchSize: 30,
+        watermarkGridHeight: 34,
+        utilityBarHeight: 30,
+        timelineSidePadding: 1,
+      },
     };
   }
   if (w < 410 || (coarse && shortestSide < 410)) {
@@ -1572,8 +1603,22 @@ export function computeDeviceOptimalVeSizing(
       viewportWidthPx: w,
       sizing:
         w < 385
-          ? {dockTabHeight: 42, controlBtnSize: 28, colorSwatchSize: 32, watermarkGridHeight: 36}
-          : {dockTabHeight: 44, controlBtnSize: 30, colorSwatchSize: 34, watermarkGridHeight: 40},
+          ? {
+              dockTabHeight: 42,
+              controlBtnSize: 28,
+              colorSwatchSize: 32,
+              watermarkGridHeight: 36,
+              utilityBarHeight: 32,
+              timelineSidePadding: 2,
+            }
+          : {
+              dockTabHeight: 44,
+              controlBtnSize: 30,
+              colorSwatchSize: 34,
+              watermarkGridHeight: 40,
+              utilityBarHeight: 34,
+              timelineSidePadding: 2,
+            },
     };
   }
   if (w < 768 || (coarse && shortestSide < 600)) {
@@ -1582,7 +1627,14 @@ export function computeDeviceOptimalVeSizing(
       profileTr: 'Büyük Telefon',
       profileEn: 'Large Phone',
       viewportWidthPx: w,
-      sizing: {dockTabHeight: 46, controlBtnSize: 32, colorSwatchSize: 36, watermarkGridHeight: 42},
+      sizing: {
+        dockTabHeight: 46,
+        controlBtnSize: 32,
+        colorSwatchSize: 36,
+        watermarkGridHeight: 42,
+        utilityBarHeight: 36,
+        timelineSidePadding: 2,
+      },
     };
   }
   if (w < 1024 || coarse) {
@@ -1591,7 +1643,14 @@ export function computeDeviceOptimalVeSizing(
       profileTr: 'Tablet',
       profileEn: 'Tablet',
       viewportWidthPx: w,
-      sizing: {dockTabHeight: 48, controlBtnSize: 34, colorSwatchSize: 36, watermarkGridHeight: 44},
+      sizing: {
+        dockTabHeight: 48,
+        controlBtnSize: 34,
+        colorSwatchSize: 36,
+        watermarkGridHeight: 44,
+        utilityBarHeight: 38,
+        timelineSidePadding: 4,
+      },
     };
   }
   return {
@@ -1599,7 +1658,14 @@ export function computeDeviceOptimalVeSizing(
     profileTr: 'Masaüstü',
     profileEn: 'Desktop',
     viewportWidthPx: w,
-    sizing: {dockTabHeight: 42, controlBtnSize: 30, colorSwatchSize: 32, watermarkGridHeight: 38},
+    sizing: {
+      dockTabHeight: 42,
+      controlBtnSize: 30,
+      colorSwatchSize: 32,
+      watermarkGridHeight: 38,
+      utilityBarHeight: 34,
+      timelineSidePadding: 2,
+    },
   };
 }
 
@@ -1616,6 +1682,8 @@ export function resolveEffectiveVideoEditorSizing(
         controlBtnSize: base.controlBtnSize - 2,
         colorSwatchSize: base.colorSwatchSize - 2,
         watermarkGridHeight: base.watermarkGridHeight - 2,
+        utilityBarHeight: base.utilityBarHeight - 2,
+        timelineSidePadding: base.timelineSidePadding - 1,
       });
     }
     if (scaleBias === 'comfort_read') {
@@ -1624,6 +1692,8 @@ export function resolveEffectiveVideoEditorSizing(
         controlBtnSize: base.controlBtnSize + 2,
         colorSwatchSize: base.colorSwatchSize + 2,
         watermarkGridHeight: base.watermarkGridHeight + 2,
+        utilityBarHeight: base.utilityBarHeight + 2,
+        timelineSidePadding: base.timelineSidePadding + 1,
       });
     }
     return base;

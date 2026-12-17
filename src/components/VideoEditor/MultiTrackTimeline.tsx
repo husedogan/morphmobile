@@ -229,7 +229,10 @@ type TimelineToolbarToolId =
   | 'duplicate'
   | 'ripple_delete'
   | 'freeze'
-  | 'locate_playhead';
+  | 'locate_playhead'
+  | 'zoom_fit'
+  | 'add_marker'
+  | 'multi_select';
 
 const ALL_TOOLBAR_TOOLS: TimelineToolbarToolId[] = [
   'split_cut',
@@ -242,6 +245,9 @@ const ALL_TOOLBAR_TOOLS: TimelineToolbarToolId[] = [
   'ripple_delete',
   'freeze',
   'locate_playhead',
+  'zoom_fit',
+  'add_marker',
+  'multi_select',
 ];
 
 const DEFAULT_PINNED_TOOLBAR_TOOLS: TimelineToolbarToolId[] = [
@@ -251,7 +257,10 @@ const DEFAULT_PINNED_TOOLBAR_TOOLS: TimelineToolbarToolId[] = [
   'snap',
 ];
 
+const DEFAULT_RIGHT_PINNED_TOOLBAR_TOOLS: TimelineToolbarToolId[] = [];
+
 const TOOLBAR_PINNED_STORAGE_KEY = 'morph_nle_toolbar_pinned_v1';
+const TOOLBAR_RIGHT_PINNED_STORAGE_KEY = 'morph_nle_toolbar_right_pinned_v1';
 const QUICK_ADD_BAR_STORAGE_KEY = 'morph_nle_show_quick_add_v2';
 
 function loadPinnedToolbarTools(): TimelineToolbarToolId[] {
@@ -267,6 +276,24 @@ function loadPinnedToolbarTools(): TimelineToolbarToolId[] {
     return valid.length > 0 ? Array.from(new Set(valid)) : DEFAULT_PINNED_TOOLBAR_TOOLS;
   } catch {
     return DEFAULT_PINNED_TOOLBAR_TOOLS;
+  }
+}
+
+function loadRightPinnedToolbarTools(leftPinned: TimelineToolbarToolId[]): TimelineToolbarToolId[] {
+  if (typeof window === 'undefined') return DEFAULT_RIGHT_PINNED_TOOLBAR_TOOLS;
+  try {
+    const raw = window.localStorage.getItem(TOOLBAR_RIGHT_PINNED_STORAGE_KEY);
+    if (!raw) return DEFAULT_RIGHT_PINNED_TOOLBAR_TOOLS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_RIGHT_PINNED_TOOLBAR_TOOLS;
+    const leftSet = new Set(leftPinned);
+    const valid = parsed.filter(
+      (id): id is TimelineToolbarToolId =>
+        ALL_TOOLBAR_TOOLS.includes(id as TimelineToolbarToolId) && !leftSet.has(id as TimelineToolbarToolId)
+    );
+    return Array.from(new Set(valid));
+  } catch {
+    return DEFAULT_RIGHT_PINNED_TOOLBAR_TOOLS;
   }
 }
 
@@ -523,46 +550,48 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     const isLocked = lockedSet.has(trackKey);
     const isSolo = soloSet.has(trackKey);
     return (
-      <div
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
-        className="pointer-events-auto sticky left-1 top-0.5 z-35 inline-flex w-fit items-center gap-0.5 rounded bg-black/65 px-1 py-0.5 backdrop-blur-xs"
-      >
-        <span className={`text-[8px] font-black tracking-wider ${toneClass}`}>{label}</span>
-        {onToggleTrackLock && (
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleTrackLock(trackKey);
-            }}
-            title={isLocked ? tr(`${label} Kilidini Aç`, `Unlock ${label}`) : tr(`${label} Kilitle`, `Lock ${label}`)}
-            aria-label={isLocked ? tr(`${label} Kilidini Aç`, `Unlock ${label}`) : tr(`${label} Kilitle`, `Lock ${label}`)}
-            className={`flex h-3.5 w-3.5 items-center justify-center rounded transition-colors ${
-              isLocked ? 'bg-amber-500/30 text-amber-300' : 'text-white/40 hover:text-white/85'
-            }`}
-          >
-            {isLocked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
-          </button>
-        )}
-        {onToggleTrackSolo && (
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleTrackSolo(trackKey);
-            }}
-            title={isSolo ? tr(`${label} Solo Kapat`, `Unsolo ${label}`) : tr(`${label} Solo`, `Solo ${label}`)}
-            aria-label={isSolo ? tr(`${label} Solo Kapat`, `Unsolo ${label}`) : tr(`${label} Solo`, `Solo ${label}`)}
-            className={`flex h-3.5 w-3.5 items-center justify-center rounded text-[7.5px] font-black leading-none transition-colors ${
-              isSolo ? 'bg-emerald-500/35 text-emerald-300' : 'text-white/40 hover:text-white/85'
-            }`}
-          >
-            S
-          </button>
-        )}
+      <div className="pointer-events-none absolute inset-0 z-[5] flex items-center">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="pointer-events-auto sticky left-1 inline-flex w-fit items-center gap-0.5 rounded bg-black/65 px-1 py-[1px] backdrop-blur-xs"
+        >
+          <span className={`text-[8px] font-black tracking-wider ${toneClass}`}>{label}</span>
+          {onToggleTrackLock && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleTrackLock(trackKey);
+              }}
+              title={isLocked ? tr(`${label} Kilidini Aç`, `Unlock ${label}`) : tr(`${label} Kilitle`, `Lock ${label}`)}
+              aria-label={isLocked ? tr(`${label} Kilidini Aç`, `Unlock ${label}`) : tr(`${label} Kilitle`, `Lock ${label}`)}
+              className={`flex h-3.5 w-3.5 items-center justify-center rounded transition-colors ${
+                isLocked ? 'bg-amber-500/30 text-amber-300' : 'text-white/40 hover:text-white/85'
+              }`}
+            >
+              {isLocked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
+            </button>
+          )}
+          {onToggleTrackSolo && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleTrackSolo(trackKey);
+              }}
+              title={isSolo ? tr(`${label} Solo Kapat`, `Unsolo ${label}`) : tr(`${label} Solo`, `Solo ${label}`)}
+              aria-label={isSolo ? tr(`${label} Solo Kapat`, `Unsolo ${label}`) : tr(`${label} Solo`, `Solo ${label}`)}
+              className={`flex h-3.5 w-3.5 items-center justify-center rounded text-[7.5px] font-black leading-none transition-colors ${
+                isSolo ? 'bg-emerald-500/35 text-emerald-300' : 'text-white/40 hover:text-white/85'
+              }`}
+            >
+              S
+            </button>
+          )}
+        </div>
       </div>
     );
   };
@@ -669,8 +698,11 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
   const fabMenuRef = useRef<HTMLDivElement | null>(null);
   const fabTriggerRef = useRef<HTMLButtonElement | null>(null);
 
-  // Windows 11-style Show Hidden Icons (^) overflow tray + live Customize/Edit mode
+  // Windows 11-style Show Hidden Icons (^) overflow tray + live Customize/Edit mode (Left + Right Upper Bar)
   const [pinnedTools, setPinnedTools] = useState<TimelineToolbarToolId[]>(loadPinnedToolbarTools);
+  const [rightPinnedTools, setRightPinnedTools] = useState<TimelineToolbarToolId[]>(() =>
+    loadRightPinnedToolbarTools(loadPinnedToolbarTools())
+  );
   const [showQuickAddBar, setShowQuickAddBar] = useState<boolean>(loadShowQuickAddBar);
   const [trayAnchor, setTrayAnchor] = useState<{bottom: number; left: number} | null>(null);
   const [trayEditMode, setTrayEditMode] = useState(false);
@@ -684,6 +716,14 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       // ignore storage quota / private mode
     }
   }, [pinnedTools]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(TOOLBAR_RIGHT_PINNED_STORAGE_KEY, JSON.stringify(rightPinnedTools));
+    } catch {
+      // ignore storage quota / private mode
+    }
+  }, [rightPinnedTools]);
 
   useEffect(() => {
     try {
@@ -746,14 +786,21 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     setTrayAnchor({bottom, left});
   };
 
-  const togglePinTool = (id: TimelineToolbarToolId) => {
-    setPinnedTools((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+  const pinToolToZone = (id: TimelineToolbarToolId, zone: 'left' | 'right' | 'hidden') => {
+    if (zone === 'left') {
+      setRightPinnedTools((prev) => prev.filter((item) => item !== id));
+      setPinnedTools((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    } else if (zone === 'right') {
+      setPinnedTools((prev) => prev.filter((item) => item !== id));
+      setRightPinnedTools((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    } else {
+      setPinnedTools((prev) => prev.filter((item) => item !== id));
+      setRightPinnedTools((prev) => prev.filter((item) => item !== id));
+    }
   };
 
-  const movePinnedToolOrder = (id: TimelineToolbarToolId, dir: -1 | 1) => {
-    setPinnedTools((prev) => {
+  const moveToolInZone = (id: TimelineToolbarToolId, zone: 'left' | 'right', dir: -1 | 1) => {
+    const updater = (prev: TimelineToolbarToolId[]) => {
       const idx = prev.indexOf(id);
       if (idx === -1) return prev;
       const nextIdx = idx + dir;
@@ -762,7 +809,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       const [moved] = next.splice(idx, 1);
       next.splice(nextIdx, 0, moved);
       return next;
-    });
+    };
+    if (zone === 'left') setPinnedTools(updater);
+    else setRightPinnedTools(updater);
   };
 
   useEffect(() => {
@@ -1010,7 +1059,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     200,
     Math.min(
       Math.max(200, Math.round(trackWidthPx)),
-      Math.round(viewportWindow.width > 40 ? viewportWindow.width - 24 : trackWidthPx)
+      Math.round(viewportWindow.width > 40 ? viewportWindow.width : trackWidthPx)
     )
   );
   const [, setFilmstripRevision] = useState<number>(0);
@@ -1642,7 +1691,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         {clips.length === 0 && (
           <div
             style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
-            className="sticky left-0 z-10 flex h-full items-center justify-center gap-2 px-7 text-[10px] font-semibold text-[#7DD3FC]/75"
+            className="sticky left-0 z-[4] flex h-full items-center justify-center gap-2 px-7 text-[10px] font-semibold text-[#7DD3FC]/75"
           >
             {isDropTarget ? (
               <span>
@@ -2287,9 +2336,51 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         setTrayAnchor(null);
       },
     },
+    zoom_fit: {
+      labelTr: 'Tümüne Sığdır (Zoom-to-Fit)',
+      labelEn: 'Zoom to Fit',
+      shortTr: 'Sığdır',
+      shortEn: 'Fit',
+      icon: Maximize2,
+      accentClass: 'text-white/80',
+      disabled: !onZoomToFit && !onResetZoom,
+      onRun: () => {
+        (onZoomToFit ?? onResetZoom)();
+        setTrayAnchor(null);
+      },
+    },
+    add_marker: {
+      labelTr: 'Bölüm İşaretçisi Ekle',
+      labelEn: 'Add Chapter Marker',
+      shortTr: 'İşaretçi',
+      shortEn: 'Marker',
+      icon: BookmarkPlus,
+      accentClass: 'text-amber-300',
+      disabled: !onAddMarkerAtPlayhead,
+      onRun: () => {
+        onAddMarkerAtPlayhead?.();
+        setTrayAnchor(null);
+      },
+    },
+    multi_select: {
+      labelTr: 'Çoklu Klip Seçimi',
+      labelEn: 'Multi-Clip Select',
+      shortTr: 'Çoklu Seç',
+      shortEn: 'Multi',
+      icon: CheckSquare,
+      accentClass: 'text-[#7DD3FC]',
+      active: Boolean(multiSelectMode || (selectedClipIds && selectedClipIds.length > 1)),
+      disabled: !onToggleMultiSelectMode,
+      onRun: () => {
+        onToggleMultiSelectMode?.();
+        setTrayAnchor(null);
+      },
+    },
   };
 
-  const hiddenTools = ALL_TOOLBAR_TOOLS.filter((id) => !pinnedTools.includes(id));
+  const hiddenTools = ALL_TOOLBAR_TOOLS.filter(
+    (id) => !pinnedTools.includes(id) && !rightPinnedTools.includes(id)
+  );
   const hasActiveHiddenTool = hiddenTools.some((id) => toolMetaMap[id].active);
 
   const renderPinnedToolbarTool = (id: TimelineToolbarToolId) => {
@@ -2352,7 +2443,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     const Icon = meta.icon;
     // Uniform disciplined monochrome when idle; crisp semantic highlight ONLY when active
     const toolVisualClass =
-      id === 'free_timeline' && meta.active
+      (id === 'free_timeline' || id === 'multi_select') && meta.active
         ? 'border-[#38BDF8]/45 bg-[#38BDF8]/18 text-[#38BDF8]'
         : id === 'snap' && meta.active
           ? 'border-[#F43F5E]/45 bg-[#F43F5E]/18 text-[#FB7185]'
@@ -2360,7 +2451,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             ? meta.disabled
               ? 'border-white/[0.06] bg-white/[0.015] text-white/25 cursor-not-allowed'
               : 'border-rose-500/50 bg-rose-500/20 text-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.2)] hover:border-rose-400/70 hover:bg-rose-500/30 hover:text-rose-300'
-            : 'border-white/[0.08] bg-white/[0.03] text-white/55 hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white';
+            : id === 'add_marker'
+              ? 'border-white/[0.08] bg-white/[0.03] text-amber-300/85 hover:border-amber-400/45 hover:bg-amber-400/15 hover:text-amber-200'
+              : 'border-white/[0.08] bg-white/[0.03] text-white/55 hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white';
 
     return (
       <StudioTooltipBtn
@@ -2391,9 +2484,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             style={{
               position: 'fixed',
               bottom: `${trayAnchor.bottom}px`,
-              left: `${trayAnchor.left}px`,
-              width: '224px',
-              maxHeight: `max(140px, calc(100dvh - var(--morph-safe-top, 0px) - 56px - ${trayAnchor.bottom}px))`,
+              left: `${Math.max(8, Math.min((typeof window !== 'undefined' ? window.innerWidth : 390) - (trayEditMode ? 276 : 232), trayAnchor.left))}px`,
+              width: trayEditMode ? '268px' : '224px',
+              maxHeight: `max(160px, calc(100dvh - var(--morph-safe-top, 0px) - 56px - ${trayAnchor.bottom}px))`,
               zIndex: 9998,
             }}
             className="morph-nle-scroll overflow-y-auto rounded-xl border border-white/[0.12] bg-[#16161B]/96 p-2 text-white shadow-[0_14px_42px_rgba(0,0,0,0.78)] backdrop-blur-xl"
@@ -2402,7 +2495,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             <div className="mb-1.5 flex items-center justify-between gap-1.5 border-b border-white/[0.08] pb-1.5">
               <span className="text-[10px] font-extrabold tracking-tight text-white/90">
                 {trayEditMode
-                  ? tr('Araç Çubuğunu Düzenle', 'Customize Toolbar')
+                  ? tr('Üst Barı Düzenle (Sol / Sağ)', 'Customize Top Bar (Left / Right)')
                   : tr('Gizli Öğeler', 'Hidden Tools')}
               </span>
               <div className="flex items-center gap-1">
@@ -2410,7 +2503,10 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                   <>
                     <button
                       type="button"
-                      onClick={() => setPinnedTools(DEFAULT_PINNED_TOOLBAR_TOOLS)}
+                      onClick={() => {
+                        setPinnedTools(DEFAULT_PINNED_TOOLBAR_TOOLS);
+                        setRightPinnedTools(DEFAULT_RIGHT_PINNED_TOOLBAR_TOOLS);
+                      }}
                       title={tr('Varsayılana Sıfırla', 'Reset Default')}
                       aria-label={tr('Varsayılana Sıfırla', 'Reset Default')}
                       className="flex h-6 w-6 items-center justify-center rounded border border-white/[0.1] bg-white/[0.04] text-white/65 hover:text-white"
@@ -2431,8 +2527,8 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                   <button
                     type="button"
                     onClick={() => setTrayEditMode(true)}
-                    title={tr('Araç Çubuğunu Düzenle', 'Customize Toolbar')}
-                    aria-label={tr('Araç Çubuğunu Düzenle', 'Customize Toolbar')}
+                    title={tr('Üst Barı Düzenle (Sol / Sağ)', 'Customize Top Bar (Left / Right)')}
+                    aria-label={tr('Üst Barı Düzenle', 'Customize Top Bar')}
                     className="flex h-6 w-6 items-center justify-center rounded border border-white/[0.1] bg-white/[0.05] text-white/75 transition-colors hover:border-[#38BDF8]/45 hover:text-[#38BDF8]"
                   >
                     <SlidersHorizontal className="h-3 w-3" />
@@ -2458,7 +2554,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         }}
                         className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1.5 text-center transition-all disabled:cursor-not-allowed disabled:opacity-30 ${
                           meta.active
-                            ? id === 'free_timeline'
+                            ? id === 'free_timeline' || id === 'multi_select'
                               ? 'border-[#38BDF8]/55 bg-[#38BDF8]/18 text-[#38BDF8]'
                               : 'border-[#F43F5E]/50 bg-[#F43F5E]/16 text-[#FB7185]'
                             : id === 'delete' && !meta.disabled
@@ -2477,7 +2573,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               ) : (
                 <div className="flex flex-col items-center justify-center gap-1.5 py-4 text-center">
                   <p className="text-[11px] font-semibold text-white/55">
-                    {tr('Tüm araçlar çubukta sabitli.', 'All tools are pinned on the bar.')}
+                    {tr('Tüm araçlar üst çubukta sabitli.', 'All tools are pinned on the top bar.')}
                   </p>
                   <button
                     type="button"
@@ -2489,66 +2585,154 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                 </div>
               )
             ) : (
-              <div className="morph-nle-scroll max-h-[260px] space-y-2 overflow-y-auto pr-0.5">
-                {/* Section 1: Pinned on Toolbar */}
+              <div className="morph-nle-scroll max-h-[300px] space-y-2.5 overflow-y-auto pr-0.5">
+                {/* Section 1: Left Upper Bar */}
                 <div className="space-y-1">
                   <p className="px-1 text-[9.5px] font-extrabold uppercase tracking-wider text-[#38BDF8]">
-                    {tr(`Çubukta Sabit (${pinnedTools.length})`, `Pinned on Bar (${pinnedTools.length})`)}
+                    {tr(`Sol Üst Bar (${pinnedTools.length})`, `Left Top Bar (${pinnedTools.length})`)}
                   </p>
-                  {pinnedTools.map((id, idx) => {
-                    const meta = toolMetaMap[id];
-                    const Icon = meta.icon;
-                    return (
-                      <div
-                        key={id}
-                        className="flex items-center justify-between gap-1.5 rounded-lg border border-[#38BDF8]/25 bg-[#38BDF8]/[0.07] px-2 py-1.5"
-                      >
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <Icon className={`h-3.5 w-3.5 shrink-0 ${meta.accentClass}`} />
-                          <span className="truncate text-[10.5px] font-bold text-white/90">
-                            {tr(meta.shortTr, meta.shortEn)}
-                          </span>
+                  {pinnedTools.length === 0 ? (
+                    <p className="px-1.5 py-1 text-[10px] text-white/45">
+                      {tr('Aşağıdan "Sol" ile araç sabitle.', 'Tap "Left" below to pin tools.')}
+                    </p>
+                  ) : (
+                    pinnedTools.map((id, idx) => {
+                      const meta = toolMetaMap[id];
+                      const Icon = meta.icon;
+                      return (
+                        <div
+                          key={id}
+                          className="flex items-center justify-between gap-1 rounded-lg border border-[#38BDF8]/25 bg-[#38BDF8]/[0.07] px-2 py-1"
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <Icon className={`h-3.5 w-3.5 shrink-0 ${meta.accentClass}`} />
+                            <span className="truncate text-[10px] font-bold text-white/90">
+                              {tr(meta.shortTr, meta.shortEn)}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveToolInZone(id, 'left', -1)}
+                              title={tr('Sola kaydır', 'Move left')}
+                              aria-label={tr('Sola kaydır', 'Move left')}
+                              className="flex h-7 w-7 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                            >
+                              <ChevronLeft className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === pinnedTools.length - 1}
+                              onClick={() => moveToolInZone(id, 'left', 1)}
+                              title={tr('Sağa kaydır', 'Move right')}
+                              aria-label={tr('Sağa kaydır', 'Move right')}
+                              className="flex h-7 w-7 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                            >
+                              <ChevronRight className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => pinToolToZone(id, 'right')}
+                              title={tr('Sağ üst bara taşı', 'Move to right top bar')}
+                              aria-label={tr('Sağ üst bara taşı', 'Move to right top bar')}
+                              className="rounded border border-amber-400/35 bg-amber-400/12 px-1.5 py-1 text-[9px] font-extrabold text-amber-200 hover:bg-amber-400/22"
+                            >
+                              {tr('Sağ', 'Right')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => pinToolToZone(id, 'hidden')}
+                              title={tr('Gizli tepsiye al', 'Move to hidden tray')}
+                              aria-label={tr('Gizli tepsiye al', 'Move to hidden tray')}
+                              className="flex h-7 w-7 items-center justify-center rounded bg-white/[0.08] text-white/80 hover:bg-rose-500/25 hover:text-rose-300"
+                            >
+                              <EyeOff className="h-3 w-3" />
+                            </button>
+                          </div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-0.5">
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => movePinnedToolOrder(id, -1)}
-                            title={tr('Sola al', 'Move left')}
-                            aria-label={tr('Sola al', 'Move left')}
-                            className="flex h-8 w-8 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                          >
-                            <ChevronLeft className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === pinnedTools.length - 1}
-                            onClick={() => movePinnedToolOrder(id, 1)}
-                            title={tr('Sağa al', 'Move right')}
-                            aria-label={tr('Sağa al', 'Move right')}
-                            className="flex h-8 w-8 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                          >
-                            <ChevronRight className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => togglePinTool(id)}
-                            title={tr('Gizli tepsiye al', 'Move to hidden tray')}
-                            aria-label={tr('Gizli tepsiye al', 'Move to hidden tray')}
-                            className="ml-0.5 flex h-8 w-8 items-center justify-center rounded bg-white/[0.08] text-white/80 hover:bg-rose-500/25 hover:text-rose-300"
-                          >
-                            <EyeOff className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                  )}
                 </div>
 
-                {/* Section 2: In Hidden Tray */}
+                {/* Section 2: Right Upper Bar */}
+                <div className="space-y-1">
+                  <p className="px-1 text-[9.5px] font-extrabold uppercase tracking-wider text-amber-300">
+                    {tr(`Sağ Üst Bar (${rightPinnedTools.length})`, `Right Top Bar (${rightPinnedTools.length})`)}
+                  </p>
+                  {rightPinnedTools.length === 0 ? (
+                    <p className="px-1.5 py-1 text-[10px] text-white/45">
+                      {tr(
+                        'Aşağıdan "Sağ" ile üst barın sağ tarafına araç ekle.',
+                        'Tap "Right" below to pin tools on the right side of the top bar.'
+                      )}
+                    </p>
+                  ) : (
+                    rightPinnedTools.map((id, idx) => {
+                      const meta = toolMetaMap[id];
+                      const Icon = meta.icon;
+                      return (
+                        <div
+                          key={id}
+                          className="flex items-center justify-between gap-1 rounded-lg border border-amber-400/25 bg-amber-400/[0.07] px-2 py-1"
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <Icon className={`h-3.5 w-3.5 shrink-0 ${meta.accentClass}`} />
+                            <span className="truncate text-[10px] font-bold text-white/90">
+                              {tr(meta.shortTr, meta.shortEn)}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveToolInZone(id, 'right', -1)}
+                              title={tr('Sola kaydır', 'Move left')}
+                              aria-label={tr('Sola kaydır', 'Move left')}
+                              className="flex h-7 w-7 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                            >
+                              <ChevronLeft className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === rightPinnedTools.length - 1}
+                              onClick={() => moveToolInZone(id, 'right', 1)}
+                              title={tr('Sağa kaydır', 'Move right')}
+                              aria-label={tr('Sağa kaydır', 'Move right')}
+                              className="flex h-7 w-7 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                            >
+                              <ChevronRight className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => pinToolToZone(id, 'left')}
+                              title={tr('Sol üst bara taşı', 'Move to left top bar')}
+                              aria-label={tr('Sol üst bara taşı', 'Move to left top bar')}
+                              className="rounded border border-[#38BDF8]/35 bg-[#38BDF8]/12 px-1.5 py-1 text-[9px] font-extrabold text-[#7DD3FC] hover:bg-[#38BDF8]/22"
+                            >
+                              {tr('Sol', 'Left')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => pinToolToZone(id, 'hidden')}
+                              title={tr('Gizli tepsiye al', 'Move to hidden tray')}
+                              aria-label={tr('Gizli tepsiye al', 'Move to hidden tray')}
+                              className="flex h-7 w-7 items-center justify-center rounded bg-white/[0.08] text-white/80 hover:bg-rose-500/25 hover:text-rose-300"
+                            >
+                              <EyeOff className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Section 3: In Hidden Tray */}
                 {hiddenTools.length > 0 && (
                   <div className="space-y-1 pt-0.5">
-                    <p className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-white/65">
+                    <p className="px-1 text-[9.5px] font-extrabold uppercase tracking-wider text-white/65">
                       {tr(`Gizli Tepside (${hiddenTools.length})`, `In Hidden Tray (${hiddenTools.length})`)}
                     </p>
                     {hiddenTools.map((id) => {
@@ -2557,23 +2741,36 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                       return (
                         <div
                           key={id}
-                          className="flex items-center justify-between gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.03] px-2 py-1.5"
+                          className="flex items-center justify-between gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.03] px-2 py-1"
                         >
                           <div className="flex min-w-0 items-center gap-1.5">
                             <Icon className={`h-3.5 w-3.5 shrink-0 ${meta.accentClass}`} />
-                            <span className="truncate text-[10.5px] font-semibold text-white/75">
+                            <span className="truncate text-[10px] font-semibold text-white/75">
                               {tr(meta.shortTr, meta.shortEn)}
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => togglePinTool(id)}
-                            title={tr('Çubuğa Sabitle', 'Pin to Toolbar')}
-                            aria-label={tr('Çubuğa Sabitle', 'Pin to Toolbar')}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-[#38BDF8]/35 bg-[#38BDF8]/12 text-[#38BDF8] hover:bg-[#38BDF8]/22"
-                          >
-                            <Pin className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => pinToolToZone(id, 'left')}
+                              title={tr('Sol Üst Bara Ekle', 'Pin to Left Top Bar')}
+                              aria-label={tr('Sol Üst Bara Ekle', 'Pin to Left Top Bar')}
+                              className="flex h-7 items-center gap-0.5 rounded border border-[#38BDF8]/35 bg-[#38BDF8]/12 px-1.5 text-[9px] font-extrabold text-[#7DD3FC] hover:bg-[#38BDF8]/22"
+                            >
+                              <Pin className="h-2.5 w-2.5" />
+                              <span>{tr('Sol', 'Left')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => pinToolToZone(id, 'right')}
+                              title={tr('Sağ Üst Bara Ekle', 'Pin to Right Top Bar')}
+                              aria-label={tr('Sağ Üst Bara Ekle', 'Pin to Right Top Bar')}
+                              className="flex h-7 items-center gap-0.5 rounded border border-amber-400/35 bg-amber-400/12 px-1.5 text-[9px] font-extrabold text-amber-200 hover:bg-amber-400/22"
+                            >
+                              <Pin className="h-2.5 w-2.5" />
+                              <span>{tr('Sağ', 'Right')}</span>
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -3442,8 +3639,8 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       <div
         className={`relative z-20 flex w-full max-w-full shrink-0 items-center justify-between overflow-x-hidden border-b border-white/[0.08] bg-[#0E0E11] ${
           isCompactLandscape
-            ? 'h-8 gap-[3px] px-[6px]'
-            : 'h-[var(--ve-tl-bar-h,36px)] gap-[3px] px-[6px] sm:gap-1.5 sm:px-2'
+            ? 'h-8 gap-[3px] px-1'
+            : 'h-[var(--ve-tl-bar-h,36px)] gap-[3px] px-1 sm:gap-1.5 sm:px-2'
         }`}
       >
         <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-[3px] overflow-x-auto pr-[2px] sm:gap-1.5 sm:pr-1">
@@ -3469,8 +3666,13 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
           {pinnedTools.map((toolId) => renderPinnedToolbarTool(toolId))}
         </div>
 
-        {/* Right: Quick-Add (+), Show Hidden Tools (^) Trigger + Dedicated Timeline Zoom + Landscape Height */}
+        {/* Right: User-Customizable Right Upper Bar Tools + Quick-Add (+), Show Hidden Tools (^) Trigger + Dedicated Timeline Zoom + Landscape Height */}
         <div className="flex shrink-0 items-center gap-[3px] border-l border-white/[0.08] pl-[4px] sm:gap-1.5 sm:pl-1.5">
+          {rightPinnedTools.length > 0 && (
+            <div className="no-scrollbar flex max-w-[44vw] items-center gap-[3px] overflow-x-auto pr-[2px] sm:max-w-none sm:gap-1.5">
+              {rightPinnedTools.map((toolId) => renderPinnedToolbarTool(toolId))}
+            </div>
+          )}
           <button
             ref={fabTriggerRef}
             type="button"
@@ -3536,152 +3738,156 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             )}
           </button>
 
-          {/* Dedicated Timeline Magnifier Zoom Controls */}
-          <div
-            className={`flex items-center rounded-lg border border-white/[0.09] bg-white/[0.03] p-[2px] ${
-              isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,30px)]'
-            }`}
-          >
-            <StudioTooltipBtn
-              tooltip={tr(
-                `Zaman Çizelgesini Uzaklaştır (%${zoomPercent})`,
-                `Zoom Out Timeline (${zoomPercent}%)`
-              )}
-              align="right"
-              disabled={timelineZoom <= 0.25}
-              onClick={onZoomOut}
-              className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 after:absolute after:-inset-1 after:content-[''] ${
-                isCompactLandscape
-                  ? 'h-6 w-6'
-                  : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
-              }`}
-            >
-              <ZoomOut className="h-3.5 w-3.5" />
-            </StudioTooltipBtn>
-
-            <StudioTooltipBtn
-              tooltip={tr(
-                `Yakınlaştırma: %${zoomPercent}${timelineZoom !== 1 ? ' · Sıfırlamak için dokun' : ''}`,
-                `Timeline Zoom: ${zoomPercent}%${timelineZoom !== 1 ? ' · Tap to reset' : ''}`
-              )}
-              align="right"
-              onClick={onResetZoom}
-              className={`relative flex items-center justify-center gap-[1.5px] rounded-[6px] px-[3px] transition-colors hover:bg-white/[0.08] after:absolute after:-inset-1 after:content-[''] min-[390px]:gap-[2px] min-[390px]:px-1 ${
-                isCompactLandscape ? 'h-6' : 'h-[var(--ve-tl-inner,26px)] sm:px-1.5'
-              }`}
-            >
-              {[0, 1, 2, 3].map((idx) => (
-                <span
-                  key={idx}
-                  className={`h-2.5 w-[2px] rounded-full transition-colors min-[390px]:w-[2.5px] ${
-                    idx <= zoomStepIndex ? 'bg-[#FB7185]' : 'bg-white/25'
-                  }`}
-                />
-              ))}
-            </StudioTooltipBtn>
-
-            <StudioTooltipBtn
-              tooltip={tr(
-                `Zaman Çizelgesini Yakınlaştır (%${zoomPercent})`,
-                `Zoom In Timeline (${zoomPercent}%)`
-              )}
-              align="right"
-              disabled={timelineZoom >= 8}
-              onClick={onZoomIn}
-              className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 after:absolute after:-inset-1 after:content-[''] ${
-                isCompactLandscape
-                  ? 'h-6 w-[min(24px,var(--ve-tl-inner-w,24px))]'
-                  : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
-              }`}
-            >
-              <ZoomIn className="h-3.5 w-3.5" />
-            </StudioTooltipBtn>
-
-            {/* VE-17: One-tap Zoom-to-Fit */}
-            <StudioTooltipBtn
-              tooltip={tr('Tümüne Sığdır (Zoom-to-Fit)', 'Zoom to Fit')}
-              align="right"
-              onClick={onZoomToFit ?? onResetZoom}
-              className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white after:absolute after:-inset-1 after:content-[''] ${
-                isCompactLandscape
-                  ? 'h-6 w-[min(24px,var(--ve-tl-inner-w,24px))]'
-                  : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
-              }`}
-            >
-              <Maximize2 className="h-3 w-3" />
-            </StudioTooltipBtn>
-          </div>
-
-          {/* VE-07/VE-09/VE-13: Compact Marker, Multi-Select & Keyframe Prev/Next Controls */}
-          {(onAddMarkerAtPlayhead || onToggleMultiSelectMode || (onJumpKeyframe && selectedClip && selectedClip.keyframes.length > 0)) && (
-            <div
-              className={`flex items-center gap-0.5 rounded-lg border border-white/[0.09] bg-white/[0.03] p-[2px] ${
-                isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,30px)]'
-              }`}
-            >
-              {onAddMarkerAtPlayhead && (
+          {/* Dedicated Timeline Magnifier Zoom & Marker/Multi-Select/Keyframe Controls (Landscape/Desktop only; in Portrait mode these live in the flush bottom utility bar above the bottom dock) */}
+          {!isPortraitMode && (
+            <>
+              <div
+                className={`flex items-center rounded-lg border border-white/[0.09] bg-white/[0.03] p-[2px] ${
+                  isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,30px)]'
+                }`}
+              >
                 <StudioTooltipBtn
-                  tooltip={tr('İmlece Bölüm İşaretçisi Ekle', 'Add Chapter Marker at Playhead')}
-                  align="right"
-                  onClick={onAddMarkerAtPlayhead}
-                  className={`flex items-center justify-center rounded-[6px] text-amber-300/85 transition-colors hover:bg-amber-400/15 hover:text-amber-200 ${
-                    isCompactLandscape ? 'h-6 w-6' : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)]'
-                  }`}
-                >
-                  <BookmarkPlus className="h-3.5 w-3.5" />
-                </StudioTooltipBtn>
-              )}
-              {onToggleMultiSelectMode && (
-                <StudioTooltipBtn
-                  tooltip={
-                    multiSelectMode
-                      ? tr(`Çoklu Seçim Açık (${selectedClipIds.length})`, `Multi-Select ON (${selectedClipIds.length})`)
-                      : tr('Çoklu Klip Seçimi', 'Multi-Clip Select')
-                  }
-                  align="right"
-                  onClick={onToggleMultiSelectMode}
-                  className={`relative flex items-center justify-center rounded-[6px] transition-colors ${
-                    isCompactLandscape ? 'h-6 w-6' : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)]'
-                  } ${
-                    multiSelectMode || selectedClipIds.length > 1
-                      ? 'bg-[#38BDF8]/25 text-[#7DD3FC]'
-                      : 'text-white/70 hover:bg-white/[0.08] hover:text-white'
-                  }`}
-                >
-                  <CheckSquare className="h-3.5 w-3.5" />
-                  {selectedClipIds.length > 1 && (
-                    <span className="font-mono-num absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#38BDF8] px-0.5 text-[8px] font-black text-slate-950">
-                      {selectedClipIds.length}
-                    </span>
+                  tooltip={tr(
+                    `Zaman Çizelgesini Uzaklaştır (%${zoomPercent})`,
+                    `Zoom Out Timeline (${zoomPercent}%)`
                   )}
+                  align="right"
+                  disabled={timelineZoom <= 0.25}
+                  onClick={onZoomOut}
+                  className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 after:absolute after:-inset-1 after:content-[''] ${
+                    isCompactLandscape
+                      ? 'h-6 w-6'
+                      : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
+                  }`}
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
                 </StudioTooltipBtn>
+
+                <StudioTooltipBtn
+                  tooltip={tr(
+                    `Yakınlaştırma: %${zoomPercent}${timelineZoom !== 1 ? ' · Sıfırlamak için dokun' : ''}`,
+                    `Timeline Zoom: ${zoomPercent}%${timelineZoom !== 1 ? ' · Tap to reset' : ''}`
+                  )}
+                  align="right"
+                  onClick={onResetZoom}
+                  className={`relative flex items-center justify-center gap-[1.5px] rounded-[6px] px-[3px] transition-colors hover:bg-white/[0.08] after:absolute after:-inset-1 after:content-[''] min-[390px]:gap-[2px] min-[390px]:px-1 ${
+                    isCompactLandscape ? 'h-6' : 'h-[var(--ve-tl-inner,26px)] sm:px-1.5'
+                  }`}
+                >
+                  {[0, 1, 2, 3].map((idx) => (
+                    <span
+                      key={idx}
+                      className={`h-2.5 w-[2px] rounded-full transition-colors min-[390px]:w-[2.5px] ${
+                        idx <= zoomStepIndex ? 'bg-[#FB7185]' : 'bg-white/25'
+                      }`}
+                    />
+                  ))}
+                </StudioTooltipBtn>
+
+                <StudioTooltipBtn
+                  tooltip={tr(
+                    `Zaman Çizelgesini Yakınlaştır (%${zoomPercent})`,
+                    `Zoom In Timeline (${zoomPercent}%)`
+                  )}
+                  align="right"
+                  disabled={timelineZoom >= 8}
+                  onClick={onZoomIn}
+                  className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-25 after:absolute after:-inset-1 after:content-[''] ${
+                    isCompactLandscape
+                      ? 'h-6 w-[min(24px,var(--ve-tl-inner-w,24px))]'
+                      : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
+                  }`}
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </StudioTooltipBtn>
+
+                {/* VE-17: One-tap Zoom-to-Fit */}
+                <StudioTooltipBtn
+                  tooltip={tr('Tümüne Sığdır (Zoom-to-Fit)', 'Zoom to Fit')}
+                  align="right"
+                  onClick={onZoomToFit ?? onResetZoom}
+                  className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white after:absolute after:-inset-1 after:content-[''] ${
+                    isCompactLandscape
+                      ? 'h-6 w-[min(24px,var(--ve-tl-inner-w,24px))]'
+                      : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
+                  }`}
+                >
+                  <Maximize2 className="h-3 w-3" />
+                </StudioTooltipBtn>
+              </div>
+
+              {/* VE-07/VE-09/VE-13: Compact Marker, Multi-Select & Keyframe Prev/Next Controls */}
+              {(onAddMarkerAtPlayhead || onToggleMultiSelectMode || (onJumpKeyframe && selectedClip && selectedClip.keyframes.length > 0)) && (
+                <div
+                  className={`flex items-center gap-0.5 rounded-lg border border-white/[0.09] bg-white/[0.03] p-[2px] ${
+                    isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,30px)]'
+                  }`}
+                >
+                  {onAddMarkerAtPlayhead && (
+                    <StudioTooltipBtn
+                      tooltip={tr('İmlece Bölüm İşaretçisi Ekle', 'Add Chapter Marker at Playhead')}
+                      align="right"
+                      onClick={onAddMarkerAtPlayhead}
+                      className={`flex items-center justify-center rounded-[6px] text-amber-300/85 transition-colors hover:bg-amber-400/15 hover:text-amber-200 ${
+                        isCompactLandscape ? 'h-6 w-6' : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)]'
+                      }`}
+                    >
+                      <BookmarkPlus className="h-3.5 w-3.5" />
+                    </StudioTooltipBtn>
+                  )}
+                  {onToggleMultiSelectMode && (
+                    <StudioTooltipBtn
+                      tooltip={
+                        multiSelectMode
+                          ? tr(`Çoklu Seçim Açık (${selectedClipIds.length})`, `Multi-Select ON (${selectedClipIds.length})`)
+                          : tr('Çoklu Klip Seçimi', 'Multi-Clip Select')
+                      }
+                      align="right"
+                      onClick={onToggleMultiSelectMode}
+                      className={`relative flex items-center justify-center rounded-[6px] transition-colors ${
+                        isCompactLandscape ? 'h-6 w-6' : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)]'
+                      } ${
+                        multiSelectMode || selectedClipIds.length > 1
+                          ? 'bg-[#38BDF8]/25 text-[#7DD3FC]'
+                          : 'text-white/70 hover:bg-white/[0.08] hover:text-white'
+                      }`}
+                    >
+                      <CheckSquare className="h-3.5 w-3.5" />
+                      {selectedClipIds.length > 1 && (
+                        <span className="font-mono-num absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#38BDF8] px-0.5 text-[8px] font-black text-slate-950">
+                          {selectedClipIds.length}
+                        </span>
+                      )}
+                    </StudioTooltipBtn>
+                  )}
+                  {onJumpKeyframe && selectedClip && selectedClip.keyframes.length > 0 && (
+                    <>
+                      <StudioTooltipBtn
+                        tooltip={tr('Önceki Anahtar Kare', 'Previous Keyframe')}
+                        align="right"
+                        onClick={() => onJumpKeyframe(-1)}
+                        className={`flex items-center justify-center rounded-[6px] text-[#FB7185] transition-colors hover:bg-[#F43F5E]/20 ${
+                          isCompactLandscape ? 'h-6 w-5' : 'h-[var(--ve-tl-inner,26px)] w-5'
+                        }`}
+                      >
+                        <ChevronLeft className="h-3 w-3" />
+                      </StudioTooltipBtn>
+                      <Diamond className="h-2.5 w-2.5 shrink-0 text-[#FB7185]" />
+                      <StudioTooltipBtn
+                        tooltip={tr('Sonraki Anahtar Kare', 'Next Keyframe')}
+                        align="right"
+                        onClick={() => onJumpKeyframe(1)}
+                        className={`flex items-center justify-center rounded-[6px] text-[#FB7185] transition-colors hover:bg-[#F43F5E]/20 ${
+                          isCompactLandscape ? 'h-6 w-5' : 'h-[var(--ve-tl-inner,26px)] w-5'
+                        }`}
+                      >
+                        <ChevronRight className="h-3 w-3" />
+                      </StudioTooltipBtn>
+                    </>
+                  )}
+                </div>
               )}
-              {onJumpKeyframe && selectedClip && selectedClip.keyframes.length > 0 && (
-                <>
-                  <StudioTooltipBtn
-                    tooltip={tr('Önceki Anahtar Kare', 'Previous Keyframe')}
-                    align="right"
-                    onClick={() => onJumpKeyframe(-1)}
-                    className={`flex items-center justify-center rounded-[6px] text-[#FB7185] transition-colors hover:bg-[#F43F5E]/20 ${
-                      isCompactLandscape ? 'h-6 w-5' : 'h-[var(--ve-tl-inner,26px)] w-5'
-                    }`}
-                  >
-                    <ChevronLeft className="h-3 w-3" />
-                  </StudioTooltipBtn>
-                  <Diamond className="h-2.5 w-2.5 shrink-0 text-[#FB7185]" />
-                  <StudioTooltipBtn
-                    tooltip={tr('Sonraki Anahtar Kare', 'Next Keyframe')}
-                    align="right"
-                    onClick={() => onJumpKeyframe(1)}
-                    className={`flex items-center justify-center rounded-[6px] text-[#FB7185] transition-colors hover:bg-[#F43F5E]/20 ${
-                      isCompactLandscape ? 'h-6 w-5' : 'h-[var(--ve-tl-inner,26px)] w-5'
-                    }`}
-                  >
-                    <ChevronRight className="h-3 w-3" />
-                  </StudioTooltipBtn>
-                </>
-              )}
-            </div>
+            </>
           )}
 
           {/* Mobile Landscape Timeline Height Presets (Collapsed / Compact / Expanded) */}
@@ -3766,18 +3972,22 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         onScroll={() => {
           scrollPanGuardRef.current.lastPanEndMs = Date.now();
         }}
-        className={`no-scrollbar relative min-h-0 flex-1 overflow-auto bg-[#09090B] ${
+        className={`no-scrollbar relative min-h-0 flex-1 bg-[#09090B] ${
+          timelineZoom <= 1.001 ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'
+        } ${
           isCompactLandscape && landscapeTimelineState === 'collapsed'
             ? 'hidden'
             : isCompactLandscape
-              ? 'px-2 py-1'
-              : 'px-3 py-1.5'
+              ? 'px-[var(--ve-tl-side-pad,2px)] pt-0 pb-1'
+              : isPortraitMode
+                ? 'px-[var(--ve-tl-side-pad,2px)] pt-0 pb-6'
+                : 'px-[var(--ve-tl-side-pad,2px)] pt-0 pb-1.5'
         }`}
       >
         <div
           ref={timelineTrackRef}
           style={{width: `${Math.max(1, timelineZoom) * 100}%`, minWidth: '100%'}}
-          className={`relative flex flex-col pr-1 ${
+          className={`relative flex flex-col ${
             isDenseTracks
               ? `gap-1 ${isExpandedWheelMode && !isCompactLandscape ? 'pb-16' : 'pb-2'}`
               : `gap-1.5 ${isExpandedWheelMode ? 'pb-16' : 'pb-5'}`
@@ -4132,12 +4342,14 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               renderLaneLockSolo('v1', 'V1', 'text-[#FDA4AF]')}
             {v1Clips.length === 0 && (
               <>
-                <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#FDA4AF]/75">
-                  V1
-                </span>
+                {!(onToggleTrackLock || onToggleTrackSolo) && (
+                  <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#FDA4AF]/75">
+                    V1
+                  </span>
+                )}
                 <div
                   style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
-                  className="sticky left-0 z-10 flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#FDA4AF]/85"
+                  className="sticky left-0 z-[4] flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#FDA4AF]/85"
                 >
                   <button
                     type="button"
@@ -4666,7 +4878,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                 {rowClips.length === 0 && (
                   <div
                     style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
-                    className="sticky left-0 z-10 flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#D8B4FE]/80"
+                    className="sticky left-0 z-[4] flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#D8B4FE]/80"
                   >
                     {isDropTarget ? (
                       <>
@@ -5339,7 +5551,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                   {!a1HasContent && (
                     <div
                       style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
-                      className="sticky left-0 z-10 flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#6EE7B7]/80"
+                      className="sticky left-0 z-[4] flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#6EE7B7]/80"
                     >
                       {isA1DropTarget ? (
                         <>
@@ -5427,7 +5639,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                       {!rowHasContent && (
                         <div
                           style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
-                          className="sticky left-0 z-10 flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#C7D2FE]/75"
+                          className="sticky left-0 z-[4] flex h-full items-center justify-center gap-2 px-7 text-[10px] font-bold text-[#C7D2FE]/75"
                         >
                           {isDropTarget ? (
                             <>
@@ -5541,52 +5753,56 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             className="pointer-events-none -mt-1.5 h-0 w-full shrink-0"
           />
 
-          {/* MAGNETIC SNAP GUIDE LINE — ends right below the lowest track bar */}
-          {snapGuideTime !== null && (
-            <div
-              style={{left: `${Math.min(100, Math.max(0, (snapGuideTime / safeCanvasDur) * 100))}%`}}
-              className="pointer-events-none absolute bottom-0 top-0 z-30 w-[1.5px] -translate-x-1/2 bg-[#38BDF8] shadow-[0_0_10px_#38BDF8]"
-            >
-              <span className="absolute -top-0.5 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full bg-[#38BDF8] shadow-[0_0_6px_#38BDF8]" />
-            </div>
-          )}
+          {/* MAGNETIC SNAP GUIDE LINE — centered dot on line, draws cleanly into side margin without inner clip */}
+          {snapGuideTime !== null && (() => {
+            const snapPct = Math.min(100, Math.max(0, (snapGuideTime / safeCanvasDur) * 100));
+            return (
+              <div
+                style={{left: `${snapPct}%`}}
+                className="pointer-events-none absolute bottom-0 top-0 z-30 w-[1.5px] -translate-x-1/2 bg-[#38BDF8] shadow-[0_0_10px_#38BDF8]"
+              >
+                <span className="absolute -top-0.5 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full bg-[#38BDF8] shadow-[0_0_6px_#38BDF8]" />
+              </div>
+            );
+          })()}
 
-          {/* PLAYHEAD NEEDLE + INTERACTIVE SPLIT TRIGGER — ends just ~8px below the lowest track bar */}
+          {/* PLAYHEAD NEEDLE + STRICTLY CENTERED CAP + INTERACTIVE SPLIT TRIGGER */}
           <div
             style={{left: `${playheadPct}%`}}
             className="pointer-events-none absolute bottom-0 top-0 z-40 w-[1.5px] -translate-x-1/2 bg-[#F43F5E] shadow-[0_0_6px_rgba(244,63,94,0.65)]"
           >
-            {/* Draggable Playhead Cap on Top Edge of Ruler (never obscures timestamps) */}
+            {/* Draggable Playhead Cap — always dead-centered on the vertical red line */}
             <div
               onPointerDown={beginPlayheadScrubWithPopup}
-              className="pointer-events-auto absolute top-0 left-1/2 flex h-[9px] w-3 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-b-[3px] bg-[#F43F5E] shadow-md after:absolute after:-inset-2.5 after:content-['']"
+              className="pointer-events-auto absolute top-0 left-1/2 flex h-[9px] w-3 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-b-[3px] bg-[#F43F5E] shadow-md after:absolute after:-inset-y-2 after:inset-x-0 after:content-['']"
             >
               <span className="h-1.5 w-[1.5px] rounded-full bg-[#FFE4E6]/90" />
             </div>
-
-            {/* Live Split Trigger cleanly positioned at the bottom tip of active tracks */}
-            {canSplitActiveLayer && (
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSplit();
-                }}
-                title={tr(
-                  `Aktif ${activeLayerMeta.label} Katmanını Buradan Böl`,
-                  `Split Active ${activeLayerMeta.label} Here`
-                )}
-                aria-label={tr(
-                  `Aktif ${activeLayerMeta.label} Katmanını Buradan Böl`,
-                  `Split Active ${activeLayerMeta.label} Here`
-                )}
-                className="pointer-events-auto absolute bottom-0 left-1/2 flex h-6 w-6 -translate-x-1/2 items-center justify-center rounded-full border border-white/25 bg-[#F43F5E] text-white shadow-[0_2px_10px_rgba(244,63,94,0.65)] transition-transform hover:scale-110 active:scale-95 after:absolute after:-inset-2 after:content-['']"
-              >
-                <SquareSplitHorizontal className="h-3 w-3" />
-              </button>
-            )}
           </div>
+
+          {/* Live Split Trigger cleanly positioned at the bottom tip of active tracks (clamped inside edges) */}
+          {canSplitActiveLayer && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSplit();
+              }}
+              style={{left: `clamp(12px, ${playheadPct}%, calc(100% - 12px))`}}
+              title={tr(
+                `Aktif ${activeLayerMeta.label} Katmanını Buradan Böl`,
+                `Split Active ${activeLayerMeta.label} Here`
+              )}
+              aria-label={tr(
+                `Aktif ${activeLayerMeta.label} Katmanını Buradan Böl`,
+                `Split Active ${activeLayerMeta.label} Here`
+              )}
+              className="pointer-events-auto absolute bottom-0 z-40 flex h-6 w-6 -translate-x-1/2 items-center justify-center rounded-full border border-white/25 bg-[#F43F5E] text-white shadow-[0_2px_10px_rgba(244,63,94,0.65)] transition-transform hover:scale-110 active:scale-95 after:absolute after:-inset-y-2 after:inset-x-0 after:content-['']"
+            >
+              <SquareSplitHorizontal className="h-3 w-3" />
+            </button>
+          )}
           </div>
 
           {/* SLEEK ICON-FIRST INLINE QUICK-ADD STRIP (Toggleable from ^ Hidden Tools tray) */}

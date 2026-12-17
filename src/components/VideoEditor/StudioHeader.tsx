@@ -124,8 +124,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
         moreOpen ? 'z-[60]' : 'z-40'
       } ${
         isCompactLandscape
-          ? 'min-h-10 px-2 py-0.5'
-          : 'min-h-11 px-1.5 py-1 sm:min-h-12 sm:px-3.5'
+          ? 'min-h-10 px-1 py-0.5'
+          : 'min-h-11 px-1 py-1 sm:min-h-12 sm:px-2'
       }`}
     >
       {/* Left: Back + Stacked Project Title & Clean Unboxed Technical Metadata */}

@@ -997,15 +997,34 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     (project.aspectRatio === 'free' &&
       Boolean(videoMeta && videoMeta.h > videoMeta.w * 1.15));
 
+  const showArmadilloPill =
+    expArmadilloReel && (armadilloFoldProgress > 0.015 || isExpandedWheelMode);
+  const showFloorLockBtn =
+    (showFloorLock || floorLockUnlocked) && Boolean(onUnlockPreviewFloor);
+  const hasInlineControls = showArmadilloPill || showFloorLockBtn;
+  const closedHandlePx = hasInlineControls ? 36 : 14;
+  const isSmallPreviewLocked =
+    expVeSmartInspectorPreview &&
+    previewHeightVh <= 36 &&
+    Math.abs(inspectorTopLiftVh - previewHeightVh) < 0.05;
+
   return (
     <div
       data-preview-monitor-root="true"
       style={
         !isFullscreenPreview && isPortraitMode
           ? isInspectorOpen && !isExpandedWheelMode
-            ? expVeUnlimitedPanelTop || (expVeSmartInspectorPreview && inspectorTopLiftVh < 36)
-              ? {height: `${inspectorTopLiftVh}dvh`, minHeight: '132px', maxHeight: '290px'}
-              : {height: 'clamp(216px, 36dvh, 290px)', minHeight: '216px', maxHeight: '290px'}
+            ? isSmallPreviewLocked
+              ? {
+                  height: `calc(${previewHeightVh}dvh - ${closedHandlePx}px)`,
+                  minHeight: expVeUnlimitedPanelTop
+                    ? `${Math.max(96, 132 - closedHandlePx)}px`
+                    : `min(${Math.max(120, 220 - closedHandlePx)}px, calc(100dvh - ${126 + closedHandlePx}px - var(--morph-safe-top, 0px) - var(--morph-safe-bottom, 0px)))`,
+                  maxHeight: `min(calc(85dvh - ${closedHandlePx}px), calc(100dvh - ${122 + closedHandlePx}px - var(--morph-safe-top, 0px) - var(--morph-safe-bottom, 0px)))`,
+                }
+              : expVeUnlimitedPanelTop || (expVeSmartInspectorPreview && inspectorTopLiftVh < 36)
+                ? {height: `${inspectorTopLiftVh}dvh`, minHeight: '132px', maxHeight: '290px'}
+                : {height: 'clamp(216px, 36dvh, 290px)', minHeight: '216px', maxHeight: '290px'}
             : {
                 height: `${previewHeightVh}dvh`,
                 minHeight: expVeUnlimitedPanelTop
@@ -1016,7 +1035,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           : undefined
       }
       className={`flex w-full min-w-0 max-w-full flex-col overflow-hidden bg-[#08080A] ${
-        isResizingPreview || isResizingInspector ? '' : 'transition-[height] duration-150'
+        isResizingPreview || isResizingInspector || isSmallPreviewLocked
+          ? ''
+          : 'transition-[height] duration-150'
       } ${
         isFullscreenPreview
           ? 'fixed inset-0 z-50 p-3'
@@ -1028,7 +1049,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
       {/* Clean Unobstructed Video Viewport */}
       <div
         className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#050507] ${
-          isCompactLandscape ? 'px-1 py-0.5' : 'px-1.5 py-1 sm:px-3 sm:py-1.5'
+          isCompactLandscape ? 'px-0 py-0.5' : 'px-0 py-0.5'
         }`}
       >
         <div
@@ -2468,7 +2489,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           }
         }}
         title={tr('Proje genel görünüm çubuğu — atlamak için dokunun', 'Project overview bar — tap to jump')}
-        className={`relative flex shrink-0 cursor-ew-resize touch-none flex-col justify-center border-t border-white/[0.06] bg-[#0B0B0E] px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-[''] ${
+        className={`relative flex shrink-0 cursor-ew-resize touch-none flex-col justify-center overflow-hidden border-t border-white/[0.06] bg-[#0B0B0E] px-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-[''] ${
           isCompactLandscape ? 'h-3 gap-[1px]' : 'h-4 gap-[2px]'
         }`}
       >
@@ -2548,9 +2569,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           ))}
         </div>
 
-        {/* Overview Playhead Needle */}
+        {/* Overview Playhead Needle (edge-clamped so 0% and 100% stay crisp inside overflow-hidden) */}
         <div
-          style={{left: `calc(8px + (100% - 16px) * ${(playheadPct / 100).toFixed(4)})`}}
+          style={{left: `clamp(1px, ${playheadPct.toFixed(4)}%, calc(100% - 1px))`}}
           className="pointer-events-none absolute inset-y-0 w-[1.5px] -translate-x-1/2 bg-[#F43F5E] shadow-[0_0_6px_rgba(244,63,94,0.85)]"
         />
       </div>
@@ -2583,10 +2604,12 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           <div
             className={`no-scrollbar relative z-30 flex w-full min-w-0 max-w-full shrink-0 flex-nowrap items-center justify-between gap-[2px] overflow-hidden bg-[#09090B] sm:overflow-visible ${
               isCompactLandscape
-                ? 'h-8 border-y border-white/[0.08] px-[6px]'
-                : isPortraitMode && !isFullscreenPreview && !(isInspectorOpen && !isExpandedWheelMode)
-                  ? 'h-10 border-t border-white/[0.08] px-[4px] pt-0.5 min-[390px]:px-[6px] sm:gap-1.5 sm:px-3.5'
-                  : 'h-11 border-y border-white/[0.08] px-[4px] min-[390px]:px-[6px] sm:h-12 sm:gap-1.5 sm:px-3.5'
+                ? 'h-8 border-y border-white/[0.08] px-1'
+                : isPortraitMode && !isFullscreenPreview
+                  ? isInspectorOpen && !isExpandedWheelMode
+                    ? 'h-10 border-y border-white/[0.08] px-1 pt-0.5 sm:gap-1.5 sm:px-2'
+                    : 'h-10 border-t border-white/[0.08] px-1 pt-0.5 sm:gap-1.5 sm:px-2'
+                  : 'h-11 border-y border-white/[0.08] px-1 sm:h-12 sm:gap-1.5 sm:px-2'
             }`}
           >
             <div className="flex shrink-0 items-center gap-[2px] sm:gap-1">

@@ -1083,6 +1083,14 @@ export function applyThemeTokens(
     root.style.setProperty('--ve-tl-inner-w', `min(${tlInnerPx}px, max(18px, calc((${safeAvailW} - 96px) / 11.5)))`);
     root.style.setProperty('--ve-swatch-size', `${veSizing.colorSwatchSize}px`);
     root.style.setProperty('--ve-grid-cell-h', `${veSizing.watermarkGridHeight}px`);
+    const utilBarHPx = Math.max(28, Math.min(44, veSizing.utilityBarHeight));
+    const utilBtnPx = Math.max(20, Math.min(34, utilBarHPx - 10));
+    const utilTabHPx = Math.max(14, Math.min(22, Math.round(utilBarHPx * 0.48)));
+    const tlSidePadPx = Math.max(0, Math.min(8, veSizing.timelineSidePadding));
+    root.style.setProperty('--ve-util-h', `${utilBarHPx}px`);
+    root.style.setProperty('--ve-util-btn', `${utilBtnPx}px`);
+    root.style.setProperty('--ve-util-tab-h', `${utilTabHPx}px`);
+    root.style.setProperty('--ve-tl-side-pad', `${tlSidePadPx}px`);
   }
 
   const metaTheme = document.querySelector('meta[name="theme-color"]');

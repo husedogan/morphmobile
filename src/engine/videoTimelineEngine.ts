@@ -2522,6 +2522,113 @@ export function moveVideoClip2D(
   );
 }
 
+/**
+ * Isolated contact-chain push helper for horizontal same-row video clip drags.
+ * Kept strictly separate from `moveVideoClip2D` / `moveVideoClipOnTimeline` so existing
+ * single-clip drag, 2D row switching, and overlap logic remain 100% untouched and easily reversible.
+ *
+ * Computes deterministically from the drag-start snapshot (`initVideoClips`):
+ * - Pushing right into a touching neighbor slides the contacted right chain together.
+ * - Pushing left into a touching neighbor slides the contacted left chain together down to 00:00.
+ * - Pulling away from a neighbor leaves neighbors anchored and opens a gap normally.
+ * Returns `null` when fewer than 2 clips exist on the row or when cross-row overlap protection
+ * requires delegating back to untouched `moveVideoClip2D`.
+ */
+export function slideTouchingRowVideoClips(
+  initVideoClips: TimelineVideoClip[],
+  clipId: string,
+  targetTimelineStart: number,
+  fps: ProjectFps,
+  allowVideoLayerOverlap = false
+): TimelineVideoClip[] | null {
+  const target = initVideoClips.find((c) => c.id === clipId);
+  if (!target) return null;
+  const targetTrack = getClipTrackIndex(target);
+  const rowClips = initVideoClips
+    .filter((c) => getClipTrackIndex(c) === targetTrack)
+    .sort((a, b) => a.timelineStart - b.timelineStart);
+
+  if (rowClips.length <= 1) return null;
+
+  const idx = rowClips.findIndex((c) => c.id === clipId);
+  if (idx < 0) return null;
+
+  const desiredStart = Math.max(0, snapToFrame(targetTimelineStart, fps));
+  const origStart = rowClips[idx].timelineStart;
+  const durs = rowClips.map((c) => clipTimelineDuration(c));
+  const starts = rowClips.map((c) => c.timelineStart);
+
+  if (desiredStart > origStart + 1e-6) {
+    // Pushing RIGHT: slide target and any contacted right neighbors as a flush chain
+    starts[idx] = desiredStart;
+    for (let i = idx + 1; i < rowClips.length; i++) {
+      const prevEnd = snapToFrame(starts[i - 1] + durs[i - 1], fps);
+      if (starts[i] < prevEnd - 1e-6) {
+        starts[i] = prevEnd;
+      } else {
+        break;
+      }
+    }
+  } else if (desiredStart < origStart - 1e-6) {
+    // Pushing LEFT: clamp target so the left chain stops cleanly at 00:00 without squishing or overlap
+    let packedLeftEdge = 0;
+    for (let i = 0; i < idx; i++) {
+      packedLeftEdge = snapToFrame(packedLeftEdge + durs[i], fps);
+    }
+    starts[idx] = Math.max(packedLeftEdge, desiredStart);
+    for (let i = idx - 1; i >= 0; i--) {
+      const nextStart = starts[i + 1];
+      const curEnd = starts[i] + durs[i];
+      if (curEnd > nextStart + 1e-6) {
+        starts[i] = Math.max(0, snapToFrame(nextStart - durs[i], fps));
+      } else {
+        break;
+      }
+    }
+    // Frame-snap monotonicity guard: prevent any sub-frame micro-overlap in the left chain
+    for (let i = 1; i <= idx; i++) {
+      const minNext = snapToFrame(starts[i - 1] + durs[i - 1], fps);
+      if (starts[i] < minNext) {
+        starts[i] = minNext;
+      }
+    }
+  } else {
+    return relabelTrackClips(initVideoClips);
+  }
+
+  // Respect cross-row normal-video overlap protection when enabled
+  if (!allowVideoLayerOverlap && !isClipPipOverlay(target)) {
+    const otherNormalBlockers = initVideoClips.filter(
+      (c) => getClipTrackIndex(c) !== targetTrack && !isClipPipOverlay(c)
+    );
+    if (otherNormalBlockers.length > 0) {
+      for (let i = 0; i < rowClips.length; i++) {
+        const s = starts[i];
+        const e = s + durs[i];
+        for (const blk of otherNormalBlockers) {
+          const bs = blk.timelineStart;
+          const be = clipTimelineEnd(blk);
+          if (s < be - OVERLAP_EPS && e > bs + OVERLAP_EPS) {
+            return null;
+          }
+        }
+      }
+    }
+  }
+
+  const nextStartMap = new Map<string, number>();
+  for (let i = 0; i < rowClips.length; i++) {
+    nextStartMap.set(rowClips[i].id, Math.max(0, starts[i]));
+  }
+
+  return relabelTrackClips(
+    initVideoClips.map((c) => {
+      const ns = nextStartMap.get(c.id);
+      return ns !== undefined ? {...c, timelineStart: ns} : c;
+    })
+  );
+}
+
 export function moveTextClipOnTimeline(
   textClips: TimelineTextClip[],
   textId: string,

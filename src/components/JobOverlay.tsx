@@ -468,6 +468,16 @@ function parseStepTelemetry(step: string | undefined): ParsedStepTelemetry {
   const speedMatch = s.match(/(\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB)\/(?:sn|s))\b/i);
   if (speedMatch) {
     speedText = speedMatch[1].replace(/\s+/g, ' ');
+  } else {
+    const ffSpeedMatch = s.match(/(?:^|\s|·)(\d+(?:[.,]\d+)?x)(?:\s|·|$)/i);
+    if (ffSpeedMatch) {
+      speedText = ffSpeedMatch[1];
+    } else {
+      const fpsMatch = s.match(/\b(\d+(?:[.,]\d+)?\s*fps)\b/i);
+      if (fpsMatch) {
+        speedText = fpsMatch[1].replace(/\s+/g, ' ');
+      }
+    }
   }
 
   let bytesSummary: string | null = null;
@@ -537,6 +547,14 @@ function detectStageKind(
   if (/sonlandır|kare zamanlama|mp4 hazır|kaydediliyor|saving|finaliz|ctts/.test(s)) {
     return 'finalize';
   }
+  if (!isDl) {
+    if (progress >= 0.94) return 'finalize';
+    if (/hazırlan|yüklen|bağlan|kuyruk|okunuyor|prepar|upload|connect|reading/.test(s) && progress < 0.16) {
+      return 'prepare';
+    }
+    if (progress < 0.08) return 'prepare';
+    return 'process';
+  }
   if (/zaman damga|izleri analiz|analiz|çözümlen|taran|yoklan|analyz|inspect|probe|scan/.test(s)) {
     return 'analyze';
   }
@@ -550,13 +568,13 @@ function detectStageKind(
     return 'prepare';
   }
   if (progress < 0.08) return 'prepare';
-  return isDl ? 'download' : 'process';
+  return 'download';
 }
 
-function stageKindToPipelineKey(kind: JobStageKind): PipelineStepKey {
+function stageKindToPipelineKey(kind: JobStageKind, isDl = true): PipelineStepKey {
   if (kind === 'prepare') return 'prep';
   if (kind === 'download' || kind === 'process') return 'transfer';
-  if (kind === 'analyze') return 'analyze';
+  if (kind === 'analyze') return isDl ? 'analyze' : 'transfer';
   return 'merge';
 }
 
@@ -1613,9 +1631,12 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     activeStageKind === 'analyze' || activeStageKind === 'merge' || activeStageKind === 'finalize';
   const isWaitingPaused = isRateLimitedState || isOfflineWaitState;
 
-  // Honest smoothed ETA computation (never guesses during waits or indeterminate probes)
+  // Honest smoothed ETA computation (never guesses during waits or indeterminate probes;
+  // local video encoding gets wider stall window so heavy frames never flicker ETA to N/A)
+  const isDlJobForEta = detectIsDownloadJob(jobTitle, jobStep, jobMeta);
+  const etaStallWindowSec = isDlJobForEta ? 14 : 48;
   let rawEtaSec: number | null = null;
-  if (!isWaitingPaused && !isIndeterminate && stalledSec <= 12 && elapsedSec >= 3 && jobProgress < 0.99) {
+  if (!isWaitingPaused && !isIndeterminate && stalledSec <= etaStallWindowSec && elapsedSec >= 3 && jobProgress < 0.99) {
     if (
       jobMeta?.speedBps &&
       jobMeta.speedBps > 0 &&
@@ -1629,7 +1650,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       if (stageRate > 0.0005) {
         rawEtaSec = (1 - jobProgress) / stageRate;
       }
-    } else if (!isPostTransferStage && jobProgress >= 0.08) {
+    } else if (!isPostTransferStage && jobProgress >= 0.06) {
       rawEtaSec = (elapsedSec * (1 - jobProgress)) / jobProgress;
     }
   }
@@ -1639,13 +1660,21 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   let etaSec: number | null = null;
   if (rawEtaSec !== null) {
     if (smoothedEtaRef.current.stageKey === activeStageKind && smoothedEtaRef.current.val !== null) {
-      const damped = smoothedEtaRef.current.val * 0.65 + rawEtaSec * 0.35;
+      const damped = smoothedEtaRef.current.val * 0.72 + rawEtaSec * 0.28;
       smoothedEtaRef.current.val = damped;
       etaSec = damped;
     } else {
       smoothedEtaRef.current = {stageKey: activeStageKind, val: rawEtaSec};
       etaSec = rawEtaSec;
     }
+  } else if (
+    !isWaitingPaused &&
+    !isIndeterminate &&
+    stalledSec <= etaStallWindowSec &&
+    smoothedEtaRef.current.stageKey === activeStageKind &&
+    smoothedEtaRef.current.val !== null
+  ) {
+    etaSec = Math.max(1, smoothedEtaRef.current.val - Math.min(stalledSec, smoothedEtaRef.current.val - 1));
   } else {
     smoothedEtaRef.current = {stageKey: activeStageKind, val: null};
   }
@@ -1867,43 +1896,63 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           : 'Technical';
 
   const isDlJob = detectIsDownloadJob(jobTitle, jobStep, jobMeta);
-  const activePipeKey = stageKindToPipelineKey(activeStageKind);
-  const pipeOrder: PipelineStepKey[] = ['prep', 'transfer', 'analyze', 'merge'];
-  const activePipeIdx = pipeOrder.indexOf(activePipeKey);
+  const activePipeKey = stageKindToPipelineKey(activeStageKind, isDlJob);
+  const pipeOrder: PipelineStepKey[] = isDlJob
+    ? ['prep', 'transfer', 'analyze', 'merge']
+    : ['prep', 'transfer', 'merge'];
+  const activePipeIdx = Math.max(0, pipeOrder.indexOf(activePipeKey));
 
   const stageSteps: Array<{
     id: PipelineStepKey;
     label: string;
     Icon: React.ComponentType<{className?: string}>;
-  }> = [
-    {
-      id: 'prep',
-      label: lang === 'tr' ? 'Hazırlık' : 'Prep',
-      Icon: StageIconPrepare,
-    },
-    {
-      id: 'transfer',
-      label: isDlJob ? (lang === 'tr' ? 'Aktarım' : 'Transfer') : lang === 'tr' ? 'İşleme' : 'Process',
-      Icon: isDlJob ? StageIconDownload : StageIconProcess,
-    },
-    {
-      id: 'analyze',
-      label: lang === 'tr' ? 'Analiz' : 'Analyze',
-      Icon: StageIconAnalyze,
-    },
-    {
-      id: 'merge',
-      label:
-        activeStageKind === 'finalize'
-          ? lang === 'tr'
-            ? 'Sonlandır'
-            : 'Finalize'
-          : lang === 'tr'
-            ? 'Birleştir'
-            : 'Merge',
-      Icon: activeStageKind === 'finalize' ? StageIconFinalize : StageIconMerge,
-    },
-  ];
+  }> = isDlJob
+    ? [
+        {
+          id: 'prep',
+          label: lang === 'tr' ? 'Hazırlık' : 'Prep',
+          Icon: StageIconPrepare,
+        },
+        {
+          id: 'transfer',
+          label: lang === 'tr' ? 'Aktarım' : 'Transfer',
+          Icon: StageIconDownload,
+        },
+        {
+          id: 'analyze',
+          label: lang === 'tr' ? 'Analiz' : 'Analyze',
+          Icon: StageIconAnalyze,
+        },
+        {
+          id: 'merge',
+          label:
+            activeStageKind === 'finalize'
+              ? lang === 'tr'
+                ? 'Sonlandır'
+                : 'Finalize'
+              : lang === 'tr'
+                ? 'Birleştir'
+                : 'Merge',
+          Icon: activeStageKind === 'finalize' ? StageIconFinalize : StageIconMerge,
+        },
+      ]
+    : [
+        {
+          id: 'prep',
+          label: lang === 'tr' ? 'Hazırlık' : 'Prep',
+          Icon: StageIconPrepare,
+        },
+        {
+          id: 'transfer',
+          label: lang === 'tr' ? 'İşleme' : 'Process',
+          Icon: StageIconProcess,
+        },
+        {
+          id: 'merge',
+          label: lang === 'tr' ? 'Kaydetme' : 'Save',
+          Icon: StageIconFinalize,
+        },
+      ];
 
   // Honest telemetry readouts — never invent speed, bytes, or segment counts when absent
   const naText = lang === 'tr' ? 'Mevcut değil' : 'N/A';
@@ -2196,11 +2245,13 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         {/* Tier 2 & Tier 3: Ayrıntılı (+ Teknik if unlocked) */}
         {(effectiveDetailLevel === 'detailed' || effectiveDetailLevel === 'technical') && (
           <div className="mt-3 space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
-            {/* 4-Stage Pipeline Stepper (Morph theme gradient rail) */}
+            {/* Pipeline Stepper (4 stages for downloads, 3 honest stages for local processing/video export) */}
             <div className="relative px-1 pt-0.5">
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute left-[12.5%] right-[12.5%] top-[16px] h-[2.5px] overflow-hidden rounded-full bg-[var(--line)]/65"
+                className={`pointer-events-none absolute top-[16px] h-[2.5px] overflow-hidden rounded-full bg-[var(--line)]/65 ${
+                  stageSteps.length === 3 ? 'left-[16.66%] right-[16.66%]' : 'left-[12.5%] right-[12.5%]'
+                }`}
               >
                 <div
                   className="h-full rounded-full transition-[width] duration-300"
@@ -2210,7 +2261,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   }}
                 />
               </div>
-              <div className="relative z-10 grid grid-cols-4 gap-1">
+              <div
+                className={`relative z-10 grid gap-1 ${
+                  stageSteps.length === 3 ? 'grid-cols-3' : 'grid-cols-4'
+                }`}
+              >
                 {stageSteps.map((st, idx) => {
                   const done = idx < activePipeIdx;
                   const active = idx === activePipeIdx;

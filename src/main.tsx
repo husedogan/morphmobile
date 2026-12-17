@@ -2,10 +2,18 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
+import {isDynamicImportFetchError, tryReloadOnceForStaleChunk} from './engine/lazyRetry';
 import {isNativeApp} from './engine/nativeBridge';
 import {preloadCaptionFonts} from './engine/textFonts';
 import './fonts.css';
 import './index.css';
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    tryReloadOnceForStaleChunk();
+  });
+}
 
 // The caption/title faces ship inside the bundle; decode them early so the preview and the
 // first canvas-based export never fall back to the Android system font.
@@ -79,6 +87,11 @@ class AppErrorBoundary extends React.Component<
   }
   static getDerivedStateFromError(error: Error) {
     return {hasError: true, message: error?.message || ''};
+  }
+  componentDidCatch(error: Error) {
+    if (isDynamicImportFetchError(error)) {
+      tryReloadOnceForStaleChunk();
+    }
   }
   render() {
     if (this.state.hasError) {
