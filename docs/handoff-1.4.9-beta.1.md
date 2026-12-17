@@ -94,5 +94,9 @@
 - **FIX-14 — Video Düzenleyici / FFmpeg Arka Plan Bildirim Çubuğu & WakeLock (`MorphEnginesPlugin.java`, `prepare-android.mjs`, `nativeBridge.ts`, `App.tsx`)**:
   - Bağlantı indirmelerindeki `MorphDownloadService` özel `title` / `completeTitle` desteği ve `cancelAllActiveJobs()` (indirmeler + aktif FFmpeg işlemleri + JS `bgJobCancelled` olayı) ile genişletildi.
   - `ffmpegRun` içinde `WakeLock` (`acquireWakeLockSafe`) ve otomatik tekil ön-plan bildirimi eklendi; Video Düzenleyici çoklu geçişli dışa aktarımda (`App.tsx`) ise `bgJobNotificationStart/Progress/Complete/Stop` ile Android bildirim ekranında tek parça `0%–100%` ilerleme, hız, **İptal** ve bitiş bildirimi gösterilir.
-
+- **FIX-15 — Üst Çubuk Kenar Hizası, Yerel Video Hız Etiketi Kaldırma, Hazırlık→İşleme Yumuşatma & Kısa Hata Kartı (`App.tsx`, `MorphEnginesPlugin.java`, `ffmpegOps.ts`, `JobOverlay.tsx`, `AdminPanel.tsx`)**:
+  - Üst başlık çubuğunun yatay iç boşluğu (`px-2.5 sm:px-4`) ayarlanarak `morph` logosu ve sağ Ayarlar dişlisi simge boyutları değiştirilmeden hafifçe dış kenarlara yaklaştırıldı.
+  - Yerel Video Düzenleyici / FFmpeg işlemlerindeki `0.077x` çarpanı hem `ffmpegOps.ts` adım metninden hem `JobOverlay` (`Hız` yerine `Aşama`) hem de Android ön-plan bildirim (`App.tsx` / `MorphEnginesPlugin.java`) `speedText` alanından kaldırıldı; hız göstergesi yalnızca ağ indirmelerinde gösterilir.
+  - `App.tsx` başlangıç durumu `0.02 / Hazırlanıyor…`, `ffmpegOps.ts` `passActive` kilidi + kademeli hazırlık (`0.03 → 0.05 → 0.072`) + bitişik dinamik alt geçiş aralıkları (`getPostPassRange`) ve `JobOverlay.tsx` `0.08` hazırlık ölçeğiyle `Hazırlık → İşleme` sıçraması giderildi.
+  - Yönetici Paneli → Sistem kart başlığı `Hata Kayıtları` ve boş durum açıklaması tek kısa satır (`Kayıtlı hata yok.`) olarak sadeleştirildi.
 

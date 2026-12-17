@@ -549,9 +549,6 @@ function detectStageKind(
   }
   if (!isDl) {
     if (progress >= 0.94) return 'finalize';
-    if (/hazırlan|yüklen|bağlan|kuyruk|okunuyor|prepar|upload|connect|reading/.test(s) && progress < 0.16) {
-      return 'prepare';
-    }
     if (progress < 0.08) return 'prepare';
     return 'process';
   }
@@ -804,7 +801,8 @@ function computeActiveStagePct(
   kind: JobStageKind,
   progress: number,
   telemetry: ParsedStepTelemetry,
-  meta?: JobTelemetryMeta
+  meta?: JobTelemetryMeta,
+  isDl = true
 ): number | null {
   if (meta?.indeterminate && progress <= 0.16 && telemetry.bytesRatioPct === null && !meta?.segmentsTotal) {
     return null;
@@ -826,7 +824,8 @@ function computeActiveStagePct(
     }
   }
   if (kind === 'prepare') {
-    return Math.min(100, Math.max(0, Math.round((progress / 0.14) * 100)));
+    const prepSpan = isDl ? 0.14 : 0.08;
+    return Math.min(100, Math.max(0, Math.round((progress / prepSpan) * 100)));
   }
   if (kind === 'analyze') {
     const norm = Math.max(0, Math.min(1, (progress - 0.8) / 0.04));
@@ -1109,6 +1108,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         setCapsulePos((prev) => clampCapsulePos(prev.x, prev.y, capsuleRef.current));
       }
       const start = Date.now();
+      const initIsDl = detectIsDownloadJob(jobTitle, jobStep, jobMeta);
       const initKind = detectStageKind(jobStep, jobTitle, jobProgress, jobMeta);
       const initVisual = getStageVisualMeta(initKind, lang, false);
       setStartedAt(start);
@@ -1116,7 +1116,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       smoothedEtaRef.current = {stageKey: initKind, val: null};
       stageTrackerRef.current = {
         kind: initKind,
-        pipelineKey: stageKindToPipelineKey(initKind),
+        pipelineKey: stageKindToPipelineKey(initKind, initIsDl),
         stageStartAt: start,
         stageStartPct: jobProgress,
         lastMovedPct: jobProgress,
@@ -1145,8 +1145,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   useEffect(() => {
     if (!isRunning) return;
     const now = Date.now();
+    const nextIsDl = detectIsDownloadJob(jobTitle, jobStep, jobMeta);
     const nextKind = detectStageKind(jobStep, jobTitle, jobProgress, jobMeta);
-    const nextPipeKey = stageKindToPipelineKey(nextKind);
+    const nextPipeKey = stageKindToPipelineKey(nextKind, nextIsDl);
     const tr = stageTrackerRef.current;
 
     if (nextKind !== tr.kind) {
@@ -1679,7 +1680,13 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     smoothedEtaRef.current = {stageKey: activeStageKind, val: null};
   }
 
-  const activeStagePct = computeActiveStagePct(activeStageKind, jobProgress, telemetry, jobMeta);
+  const activeStagePct = computeActiveStagePct(
+    activeStageKind,
+    jobProgress,
+    telemetry,
+    jobMeta,
+    isDlJobForEta
+  );
   const capsuleAction = getCapsuleActionLabel(
     jobStep,
     jobTitle,
@@ -1708,8 +1715,9 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       : jobMeta?.bytesLoaded && jobMeta.bytesLoaded > 0
         ? formatBytes(jobMeta.bytesLoaded)
         : telemetry.bytesSummary;
-  const speedReal =
-    jobMeta?.speedBps && jobMeta.speedBps > 0
+  const speedReal = !isDlJobForEta
+    ? null
+    : jobMeta?.speedBps && jobMeta.speedBps > 0
       ? formatSpeedBps(jobMeta.speedBps, lang)
       : telemetry.speedText;
 
@@ -2361,11 +2369,20 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               <div className="grid grid-cols-2 divide-x divide-[var(--line)]/50">
                 <div className="min-w-0 px-3 py-2.5">
                   <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--muted)]">
-                    <Gauge className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                    <span className="break-normal">{lang === 'tr' ? 'Hız' : 'Speed'}</span>
+                    {isDlJob ? (
+                      <>
+                        <Gauge className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                        <span className="break-normal">{lang === 'tr' ? 'Hız' : 'Speed'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <ActiveStageIcon className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                        <span className="break-normal">{lang === 'tr' ? 'Aşama' : 'Stage'}</span>
+                      </>
+                    )}
                   </div>
                   <p className="font-mono-num mt-1 break-normal text-xs font-bold leading-tight text-[var(--ink)]">
-                    {speedDisplay}
+                    {isDlJob ? speedDisplay : activeStageVisual.label}
                   </p>
                 </div>
 

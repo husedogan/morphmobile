@@ -223,13 +223,14 @@ test('Android foreground notification service & WakeLock cover Video Editor and 
   assert.ok(appSrc.includes('onNativeBgJobCancelled'));
 });
 
-test('AdminPanel displays coded error logs exclusively (no GodMode strings, no leak to SettingsScreen)', () => {
+test('AdminPanel displays error logs exclusively (no GodMode strings, no leak to SettingsScreen)', () => {
   const adminSrc = read('src/components/AdminPanel.tsx');
   const settingsSrc = read('src/components/SettingsScreen.tsx');
   const mainSrc = read('src/main.tsx');
   const appSrc = read('src/App.tsx');
 
-  assert.ok(adminSrc.includes('Kodlu Hata Kayıtları'), 'AdminPanel must render Kodlu Hata Kayıtları');
+  assert.ok(adminSrc.includes("'Hata Kayıtları'"), 'AdminPanel must render Hata Kayıtları');
+  assert.ok(!adminSrc.includes('Kodlu Hata Kayıtları'), 'AdminPanel heading must stay concise as Hata Kayıtları');
   assert.ok(adminSrc.includes('formatAdminErrorLogsReport') && adminSrc.includes('clearAdminErrorLogs'));
   assert.ok(mainSrc.includes('installGlobalAdminErrorListeners()') && mainSrc.includes('REACT_BOUNDARY_CRASH'));
   assert.ok(appSrc.includes('extractErrorDiagnostics') && appSrc.includes('reportCode: diag.code'));
@@ -237,4 +238,19 @@ test('AdminPanel displays coded error logs exclusively (no GodMode strings, no l
   assert.ok(!/godmode/i.test(adminSrc), 'AdminPanel must never contain GodMode');
   assert.ok(!/godmode/i.test(settingsSrc), 'SettingsScreen must never contain GodMode');
   assert.ok(!settingsSrc.includes('adminErrorLog'), 'SettingsScreen must never leak admin error logs');
+});
+
+test('Video Editor omits FFmpeg x-speed from UI/notifications and transitions prepare->process cleanly', () => {
+  const ffSrc = read('src/engine/ffmpegOps.ts');
+  const jobSrc = read('src/components/JobOverlay.tsx');
+  const appSrc = read('src/App.tsx');
+  const javaSrc = read('scripts/android-plugin/MorphEnginesPlugin.java');
+
+  assert.ok(!ffSrc.includes('liveSpeedBadge'), 'formatStudioStepText must not inject FFmpeg 0.xx speed into step');
+  assert.ok(ffSrc.includes('let passActive = false;'), 'prep probes must not prematurely jump into process pass');
+  assert.ok(ffSrc.includes('getPostPassRange'), 'downstream passes must allocate contiguous progress ranges');
+  assert.ok(jobSrc.includes('const prepSpan = isDl ? 0.14 : 0.08;'), 'prepare stage pct must scale smoothly to process boundary');
+  assert.ok(jobSrc.includes('!isDlJobForEta\n    ? null'), 'speedReal must stay hidden for non-download local jobs');
+  assert.ok(!appSrc.includes("step.match(/(\\d+(?:\\.\\d+)?x)\\b/i)"), 'video_studio notification must not pass FFmpeg x speed');
+  assert.ok(!javaSrc.includes('String spdTxt = sm.find()'), 'ffmpegRun notification must pass null instead of FFmpeg x speed');
 });

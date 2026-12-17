@@ -1748,8 +1748,15 @@ export default function App() {
       setJob({
         status: 'running',
         title,
-        progress: 0.05,
-        step: serverReady && !isVideoStudio ? t('Uploading', lang) : t('Working', lang),
+        progress: isVideoStudio ? 0.02 : 0.05,
+        step:
+          serverReady && !isVideoStudio
+            ? t('Uploading', lang)
+            : isVideoStudio
+              ? lang === 'tr'
+                ? 'Hazırlanıyor…'
+                : 'Preparing…'
+              : t('Working', lang),
         canCancel: true,
       });
 
@@ -1799,12 +1806,10 @@ export default function App() {
               setJob({status: 'running', title, progress, step, canCancel: true});
               if (useVideoBgNotif) {
                 const pct = Math.max(1, Math.min(99, Math.round(progress * 100)));
-                const speedMatch = step ? step.match(/(\d+(?:\.\d+)?x)\b/i) : null;
                 void updateNativeBgJobNotification({
                   title: lang === 'tr' ? 'Morph Video Düzenleyici' : 'Morph Video Editor',
                   label: (step && step.trim()) || (lang === 'tr' ? 'Video dışa aktarılıyor…' : 'Exporting video…'),
                   progress: pct,
-                  speedText: speedMatch ? speedMatch[1] : undefined,
                 });
               }
             }
@@ -3879,7 +3884,7 @@ export default function App() {
       <div className="relative z-[1]">
       {/* Compact 3-Zone Top Bar with Android/iOS Safe-Area Top & Horizontal Insets */}
       <header className="morph-app-header sticky top-0 z-30 border-b border-[var(--line)]/50 bg-[var(--paper)]/92 pt-safe px-safe backdrop-blur-md">
-        <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-4 px-4 sm:h-[52px] sm:gap-8 sm:px-6">
+        <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-4 px-2.5 sm:h-[52px] sm:gap-8 sm:px-4">
           {/* Zone 1: Single-line Brand Wordmark — optically centered with header & right controls */}
           <button
             type="button"

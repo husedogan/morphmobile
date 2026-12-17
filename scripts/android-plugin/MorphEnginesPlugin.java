@@ -10791,7 +10791,6 @@ public class MorphEnginesPlugin extends Plugin {
                 double totalDurationSec = 0.0;
                 Pattern durPat = Pattern.compile("Duration:\\s*(\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)");
                 Pattern timePat = Pattern.compile("time=(\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)");
-                Pattern speedPat = Pattern.compile("speed=\\s*([0-9.]+x)");
                 try (java.io.InputStreamReader isr = new java.io.InputStreamReader(
                     proc.getInputStream(), StandardCharsets.UTF_8
                 )) {
@@ -10820,8 +10819,6 @@ public class MorphEnginesPlugin extends Plugin {
                                             int pct = totalDurationSec > 0.1
                                                 ? Math.max(1, Math.min(99, (int) Math.round((curSec / totalDurationSec) * 100.0)))
                                                 : -1;
-                                            Matcher sm = speedPat.matcher(line);
-                                            String spdTxt = sm.find() ? sm.group(1) : null;
                                             updateDownloadServiceProgressSafe(
                                                 appCtx,
                                                 "Video kodlanıyor…",
@@ -10829,7 +10826,7 @@ public class MorphEnginesPlugin extends Plugin {
                                                 0L,
                                                 0,
                                                 "Morph Video İşleniyor",
-                                                spdTxt,
+                                                null,
                                                 null
                                             );
                                         }

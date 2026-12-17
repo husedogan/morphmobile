@@ -3884,7 +3884,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     style={{color: errorLogs.length > 0 ? '#FB7185' : activeTheme.accent}}
                   />
                   <span className="break-normal text-xs font-bold">
-                    {tr('Kodlu Hata Kayıtları', 'Coded Error Logs')}
+                    {tr('Hata Kayıtları', 'Error Logs')}
                   </span>
                   <span
                     className="font-mono-num rounded-md px-1.5 py-0.5 text-[10px] font-bold"
@@ -3948,11 +3948,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
 
               {errorLogs.length === 0 ? (
-                <p className="mt-2 break-normal text-[11px] leading-relaxed" style={{color: activeTheme.muted}}>
-                  {tr(
-                    'Henüz kaydedilmiş bir hata yok. FFmpeg, Video Düzenleyici, indirme ve çalışma zamanı hataları burada koduyla listelenir.',
-                    'No errors recorded yet. FFmpeg, Video Editor, downloader, and runtime errors appear here with full codes.'
-                  )}
+                <p className="mt-1.5 break-normal text-[11px]" style={{color: activeTheme.muted}}>
+                  {tr('Kayıtlı hata yok.', 'No recorded errors.')}
                 </p>
               ) : (
                 <div className="mt-2.5 max-h-96 space-y-2 overflow-y-auto pr-0.5">
