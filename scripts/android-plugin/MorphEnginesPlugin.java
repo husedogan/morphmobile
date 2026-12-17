@@ -8294,10 +8294,11 @@ public class MorphEnginesPlugin extends Plugin {
                         }
                     } catch (Exception ignored) {
                     }
+                    final String extFinal = ext;
                     recorder.record(dlUrl, kind, ext, refPage, origStr, refPage, "DownloadListener");
                     activity.runOnUiThread(() -> {
                         if (!resolved.get()) {
-                            bottomFeed.setText("İndirme bağlantısı yakalandı (" + ext + ")");
+                            bottomFeed.setText("İndirme bağlantısı yakalandı (" + extFinal + ")");
                         }
                     });
                 }
