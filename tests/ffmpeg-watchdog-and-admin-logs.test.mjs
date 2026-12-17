@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import {tsImport} from 'tsx/esm/api';
+
+const root = process.cwd();
+
+function read(rel) {
+  return fs.readFileSync(path.join(root, rel), 'utf8');
+}
+
+const {
+  redactAdminErrorText,
+  recordAdminError,
+  getAdminErrorLogs,
+  clearAdminErrorLogs,
+  subscribeAdminErrorLogs,
+  extractErrorDiagnostics,
+  formatAdminErrorEntryText,
+  formatAdminErrorLogsReport,
+} = await tsImport('../src/engine/adminErrorLog.ts', import.meta.url);
+
+function withMockWindow(fn) {
+  const prevWindow = globalThis.window;
+  const store = new Map();
+  const listeners = new Map();
+  const mockWindow = {
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k) => {
+        store.delete(k);
+      },
+    },
+    addEventListener: (ev, cb) => {
+      const set = listeners.get(ev) || new Set();
+      set.add(cb);
+      listeners.set(ev, set);
+    },
+    removeEventListener: (ev, cb) => {
+      listeners.get(ev)?.delete(cb);
+    },
+  };
+  Object.defineProperty(globalThis, 'window', {
+    value: mockWindow,
+    configurable: true,
+    writable: true,
+  });
+  return Promise.resolve()
+    .then(() => fn(store))
+    .finally(() => {
+      if (prevWindow === undefined) {
+        delete globalThis.window;
+      } else {
+        Object.defineProperty(globalThis, 'window', {
+          value: prevWindow,
+          configurable: true,
+          writable: true,
+        });
+      }
+    });
+}
+
+test('adminErrorLog.ts redacts secrets, enforces 50-entry ring buffer, extracts codes, and formats reports', async () => {
+  await withMockWindow((store) => {
+    clearAdminErrorLogs();
+    assert.equal(getAdminErrorLogs().length, 0);
+
+    const redacted = redactAdminErrorText(
+      'Authorization: Bearer super_secret_tok123 https://x.test/v?token=abc123&cookie=xyz secret="myPass"'
+    );
+    assert.ok(!redacted.includes('super_secret_tok123'), 'Bearer token must be redacted');
+    assert.ok(!redacted.includes('abc123'), 'Query token must be redacted');
+    assert.ok(!redacted.includes('myPass'), 'JSON/key secret must be redacted');
+
+    let notifyCount = 0;
+    const unsub = subscribeAdminErrorLogs(() => {
+      notifyCount += 1;
+    });
+
+    for (let i = 0; i < 55; i += 1) {
+      recordAdminError({
+        level: i % 2 === 0 ? 'error' : 'warn',
+        source: 'video_studio',
+        code: `TEST_ERR_${i}`,
+        engine: 'native',
+        stage: 'video_studio:encode',
+        rc: i,
+        message: `Failure #${i} Bearer tok_${i}`,
+        command: `ffmpeg -i input.mp4?key=secret_${i} out.mp4`,
+        logTail: [`line A ${i}`, `Error line ${i}`],
+      });
+    }
+    unsub();
+
+    assert.equal(notifyCount, 55, 'Subscribers must be notified on each recorded entry');
+    const logs = getAdminErrorLogs();
+    assert.equal(logs.length, 50, 'Ring buffer must cap persisted logs at 50 entries');
+    assert.equal(logs[0].code, 'TEST_ERR_54', 'Newest entry must be first');
+    assert.ok(!logs[0].message.includes('tok_54'), 'Persisted message must redact tokens');
+    assert.ok(!String(logs[0].command || '').includes('secret_54'), 'Persisted command must redact keys');
+    assert.ok(store.has('morph_admin_error_logs_v1'), 'Logs must persist under morph_admin_error_logs_v1');
+
+    const text = formatAdminErrorEntryText(logs[0]);
+    assert.ok(text.includes('[TEST_ERR_54]') && text.includes('rc=54') && text.includes('engine=native'));
+    const report = formatAdminErrorLogsReport(logs.slice(0, 2));
+    assert.ok(report.includes('TEST_ERR_54') && report.includes('TEST_ERR_53'));
+
+    const diagTimeout = extractErrorDiagnostics(new Error('FFmpeg işlemi zaman aşımına uğradı.'));
+    assert.equal(diagTimeout.code, 'FFMPEG_TIMEOUT');
+
+    const diagStructured = extractErrorDiagnostics({
+      code: 'native_ffmpeg_rc_1',
+      rc: 1,
+      engine: 'native',
+      stage: 'video_studio:overlay',
+      message: 'Mux failure',
+      logTail: ['[libx264] failed'],
+    });
+    assert.equal(diagStructured.code, 'NATIVE_FFMPEG_RC_1');
+    assert.equal(diagStructured.rc, 1);
+    assert.equal(diagStructured.engine, 'native');
+
+    clearAdminErrorLogs();
+    assert.equal(getAdminErrorLogs().length, 0);
+  });
+});
+
+test('MorphEnginesPlugin.java ffmpegRun injects -nostdin, flushes \\r/\\n progress immediately, and checks cancellation', () => {
+  const javaSrc = read('scripts/android-plugin/MorphEnginesPlugin.java');
+  const start = javaSrc.indexOf('public void ffmpegRun(PluginCall call)');
+  assert.ok(start > -1, 'MorphEnginesPlugin.java must define ffmpegRun');
+  const nextMethod = javaSrc.indexOf('@PluginMethod', start + 40);
+  const slice = nextMethod > start ? javaSrc.slice(start, nextMethod) : javaSrc.slice(start);
+
+  assert.ok(slice.includes('"-nostdin"'), 'ffmpegRun must prepend -nostdin so FFmpeg never stalls waiting on stdin');
+  assert.ok(
+    slice.includes("ch == '\\r' || ch == '\\n'"),
+    'ffmpegRun must flush progress lines on both \\r and \\n instead of BufferedReader.readLine()'
+  );
+  assert.ok(
+    slice.includes('cancelledFfmpegIds.contains(jobId)'),
+    'ffmpegRun must reject cleanly if job was cancelled'
+  );
+});
+
+test('nativeBridge.ts exports NativeFfmpegError with rc, code, logTail, command, and isBinaryMissing', async () => {
+  const src = read('src/engine/nativeBridge.ts');
+  assert.ok(src.includes('export class NativeFfmpegError extends Error'));
+  assert.ok(src.includes('rc?: number'));
+  assert.ok(src.includes('code: string'));
+  assert.ok(src.includes('logTail: string[]'));
+  assert.ok(src.includes('isBinaryMissing: boolean'));
+  assert.ok(src.includes('throw new NativeFfmpegError'));
+  const {NativeFfmpegError} = await tsImport('../src/engine/nativeBridge.ts', import.meta.url);
+  const err = new NativeFfmpegError('Mux failed', {
+    code: 'NATIVE_FFMPEG_RC_1',
+    rc: 1,
+    logTail: ['line1'],
+    command: 'ffmpeg -i in.mp4 out.mp4',
+    isBinaryMissing: false,
+  });
+  assert.equal(err.code, 'NATIVE_FFMPEG_RC_1');
+  assert.equal(err.rc, 1);
+  assert.equal(err.engine, 'native');
+  assert.equal(err.isBinaryMissing, false);
+  assert.deepEqual(err.logTail, ['line1']);
+});
+
+test('ffmpegOps.ts enforces 180s inactivity watchdog, 45m ceiling, Studio HW->libx264 fallback, coded diagnostics, and QA-DIAG dev guards', () => {
+  const src = read('src/engine/ffmpegOps.ts');
+  assert.ok(src.includes('export class FfmpegCodedError extends Error'));
+  assert.ok(src.includes('stallTimeoutMs'), 'execFfmpegWithWatchdog must track stall inactivity');
+  assert.ok(src.includes('180_000'), 'Default inactivity watchdog must allow 3 minutes (180_000 ms)');
+  assert.ok(src.includes('45 * 60 * 1000'), 'Max total runtime ceiling must allow up to 45 minutes');
+  assert.ok(src.includes('execAbortCtrl.signal'), 'Watchdog timeout must propagate abort signal to ffmpeg.exec');
+  assert.ok(src.includes('FFMPEG_STALL_TIMEOUT') && src.includes('FFMPEG_MAX_TIMEOUT'));
+  assert.ok(src.includes('HW_CODEC_FALLBACK'), 'Studio h264_mediacodec probe must fall back to libx264 cleanly');
+  assert.ok(src.includes('failStudioStage'), 'Studio errors must attach stage and diagnostic codes');
+  assert.ok(src.includes('XFADE_FALLBACK_CONCAT'), 'xfade fallback must record diagnostic warning');
+  assert.ok(src.includes('aresample=44100,asetrate=44100*'));
+  assert.ok(src.includes('areverse,afade=t=in:st=0:d='));
+
+  const lines = src.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].includes('[QA-DIAG]') && /console\.(info|warn|log)\(/.test(lines[i])) {
+      const windowText = lines.slice(Math.max(0, i - 3), i + 1).join('\n');
+      assert.ok(
+        windowText.includes('import.meta.env.DEV'),
+        `[QA-DIAG] log at src/engine/ffmpegOps.ts:${i + 1} must be guarded by import.meta.env.DEV`
+      );
+    }
+  }
+});
+
+test('Android foreground notification service & WakeLock cover Video Editor and FFmpeg background runs cleanly', () => {
+  const javaSrc = read('scripts/android-plugin/MorphEnginesPlugin.java');
+  const prepSrc = read('scripts/prepare-android.mjs');
+  const bridgeSrc = read('src/engine/nativeBridge.ts');
+  const appSrc = read('src/App.tsx');
+
+  assert.ok(prepSrc.includes('MorphEnginesPlugin.cancelAllActiveJobs()'));
+  assert.ok(prepSrc.includes('intent.getStringExtra("title")'));
+  assert.ok(prepSrc.includes('intent.getStringExtra("completeTitle")'));
+
+  assert.ok(javaSrc.includes('public static void cancelAllActiveJobs()'));
+  assert.ok(javaSrc.includes('public void bgJobNotificationStart(PluginCall call)'));
+  assert.ok(javaSrc.includes('public void bgJobNotificationProgress(PluginCall call)'));
+  assert.ok(javaSrc.includes('public void bgJobNotificationComplete(PluginCall call)'));
+  assert.ok(javaSrc.includes('public void bgJobNotificationStop(PluginCall call)'));
+  assert.ok(javaSrc.includes('acquireWakeLockSafe(appCtx, "ffmpeg")'));
+
+  assert.ok(bridgeSrc.includes('startNativeBgJobNotification'));
+  assert.ok(bridgeSrc.includes('updateNativeBgJobNotification'));
+  assert.ok(bridgeSrc.includes('completeNativeBgJobNotification'));
+  assert.ok(bridgeSrc.includes('stopNativeBgJobNotification'));
+  assert.ok(bridgeSrc.includes('onNativeBgJobCancelled'));
+
+  assert.ok(appSrc.includes('startNativeBgJobNotification'));
+  assert.ok(appSrc.includes('onNativeBgJobCancelled'));
+});
+
+test('AdminPanel displays coded error logs exclusively (no GodMode strings, no leak to SettingsScreen)', () => {
+  const adminSrc = read('src/components/AdminPanel.tsx');
+  const settingsSrc = read('src/components/SettingsScreen.tsx');
+  const mainSrc = read('src/main.tsx');
+  const appSrc = read('src/App.tsx');
+
+  assert.ok(adminSrc.includes('Kodlu Hata Kayıtları'), 'AdminPanel must render Kodlu Hata Kayıtları');
+  assert.ok(adminSrc.includes('formatAdminErrorLogsReport') && adminSrc.includes('clearAdminErrorLogs'));
+  assert.ok(mainSrc.includes('installGlobalAdminErrorListeners()') && mainSrc.includes('REACT_BOUNDARY_CRASH'));
+  assert.ok(appSrc.includes('extractErrorDiagnostics') && appSrc.includes('reportCode: diag.code'));
+
+  assert.ok(!/godmode/i.test(adminSrc), 'AdminPanel must never contain GodMode');
+  assert.ok(!/godmode/i.test(settingsSrc), 'SettingsScreen must never contain GodMode');
+  assert.ok(!settingsSrc.includes('adminErrorLog'), 'SettingsScreen must never leak admin error logs');
+});

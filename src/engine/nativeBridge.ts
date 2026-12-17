@@ -426,8 +426,23 @@ interface NativeFfmpegPluginLike {
     args: string[];
   }) => Promise<{rc: number; logTail?: string}>;
   ffmpegCancel?: (options: {jobId: string}) => Promise<{cancelled: boolean}>;
+  bgJobNotificationStart?: (options: {title?: string; label?: string}) => Promise<void>;
+  bgJobNotificationProgress?: (options: {
+    title?: string;
+    label?: string;
+    progress?: number;
+    speedText?: string;
+    etaText?: string;
+  }) => Promise<void>;
+  bgJobNotificationComplete?: (options: {
+    completeTitle?: string;
+    label?: string;
+    filePath?: string;
+    mimeType?: string;
+  }) => Promise<void>;
+  bgJobNotificationStop?: () => Promise<void>;
   addListener?: (
-    eventName: 'ffmpegProgress',
+    eventName: 'ffmpegProgress' | 'bgJobCancelled',
     cb: (ev: {jobId?: string; line?: string}) => void
   ) => Promise<{remove: () => Promise<void>}>;
 }
@@ -469,6 +484,39 @@ export async function probeNativeFfmpegAvailable(): Promise<{available: boolean;
   }
 }
 
+export class NativeFfmpegError extends Error {
+  code: string;
+  rc?: number;
+  logTail: string[];
+  command: string;
+  engine: 'native' = 'native';
+  isBinaryMissing: boolean;
+
+  constructor(
+    message: string,
+    opts: {
+      code: string;
+      rc?: number;
+      logTail?: string[];
+      command?: string;
+      isBinaryMissing?: boolean;
+    }
+  ) {
+    super(message);
+    this.name = 'NativeFfmpegError';
+    this.code = opts.code;
+    this.rc = opts.rc;
+    this.logTail = opts.logTail ?? [];
+    this.command = opts.command ?? '';
+    this.isBinaryMissing = Boolean(opts.isBinaryMissing);
+  }
+}
+
+function summarizeNativeArgs(args: string[]): string {
+  const joined = args.join(' ');
+  return joined.length > 500 ? `${joined.slice(0, 497)}...` : joined;
+}
+
 export async function runNativeFfmpeg(options: {
   args: string[];
   inputFiles: Array<{name: string; blob: Blob}>;
@@ -478,15 +526,21 @@ export async function runNativeFfmpeg(options: {
   signal?: AbortSignal;
 }): Promise<Array<{name: string; blob: Blob}>> {
   const plugin = getNativeFfmpegPlugin();
+  const cmdSummary = summarizeNativeArgs(options.args);
   if (!plugin || typeof plugin.ffmpegRun !== 'function') {
     cachedNativeFfmpegProbe = false;
-    throw new Error('Native FFmpeg plugin unavailable');
+    throw new NativeFfmpegError('Native FFmpeg plugin unavailable', {
+      code: 'NATIVE_FFMPEG_UNAVAILABLE',
+      command: cmdSummary,
+      isBinaryMissing: true,
+    });
   }
   if (options.signal?.aborted) throw new Error('Cancelled');
 
   const jobId = `ff_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const workDirRel = `morph-ff-${jobId}`;
   let listenerHandle: {remove: () => Promise<void>} | null = null;
+  const collectedLines: string[] = [];
 
   const onAbort = () => {
     void plugin.ffmpegCancel?.({jobId}).catch(() => {});
@@ -512,6 +566,10 @@ export async function runNativeFfmpeg(options: {
         .addListener('ffmpegProgress', (ev) => {
           if (ev.jobId && ev.jobId !== jobId) return;
           const line = ev.line || '';
+          if (line) {
+            collectedLines.push(line);
+            if (collectedLines.length > 60) collectedLines.shift();
+          }
           options.onLine?.(line);
           const dm = line.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
           if (dm) {
@@ -535,31 +593,51 @@ export async function runNativeFfmpeg(options: {
       });
     } catch (runErr) {
       const msg = runErr instanceof Error ? runErr.message : String(runErr ?? '');
-      if (
+      if (options.signal?.aborted || msg === 'Cancelled') {
+        throw new Error('Cancelled');
+      }
+      const missing =
         /enoent|not found|no such file|cannot run program|binary|unavailable|permission denied/i.test(
           msg
-        )
-      ) {
+        );
+      if (missing) {
         cachedNativeFfmpegProbe = false;
       }
-      throw runErr;
+      throw new NativeFfmpegError(msg || 'Native FFmpeg execution error', {
+        code: missing ? 'NATIVE_FFMPEG_UNAVAILABLE' : 'NATIVE_FFMPEG_EXEC_ERR',
+        logTail: collectedLines,
+        command: cmdSummary,
+        isBinaryMissing: missing,
+      });
     }
     if (options.signal?.aborted) throw new Error('Cancelled');
     if (!res || res.rc !== 0) {
-      const tail = res?.logTail || '';
-      if (
+      const tail = res?.logTail || collectedLines.join('\n');
+      const tailLines = tail
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(-40);
+      const isBinaryMissing =
         res?.rc === 127 ||
         res?.rc === 126 ||
         /enoent|not found|no such file|cannot run program|binary.*missing|ffmpeg.*missing/i.test(
           tail
-        )
-      ) {
+        );
+      if (isBinaryMissing) {
         cachedNativeFfmpegProbe = false;
       }
-      throw new Error(
+      throw new NativeFfmpegError(
         tail
           ? `Native FFmpeg rc=${res?.rc}: ${tail.slice(-300)}`
-          : `Native FFmpeg failed (rc=${res?.rc})`
+          : `Native FFmpeg failed (rc=${res?.rc})`,
+        {
+          code: isBinaryMissing ? 'NATIVE_FFMPEG_UNAVAILABLE' : `NATIVE_FFMPEG_RC_${res?.rc ?? 'ERR'}`,
+          rc: res?.rc,
+          logTail: tailLines,
+          command: cmdSummary,
+          isBinaryMissing,
+        }
       );
     }
 
@@ -571,9 +649,21 @@ export async function runNativeFfmpeg(options: {
       });
       const webUrl = Capacitor.convertFileSrc(uriRes.uri);
       const resp = await fetch(webUrl);
-      if (!resp.ok) throw new Error(`Failed to read native FFmpeg output: ${outName}`);
+      if (!resp.ok) {
+        throw new NativeFfmpegError(`Failed to read native FFmpeg output: ${outName} (HTTP ${resp.status})`, {
+          code: 'NATIVE_FFMPEG_READ_ERR',
+          logTail: collectedLines,
+          command: cmdSummary,
+        });
+      }
       const blob = await resp.blob();
-      if (blob.size === 0) throw new Error(`Native FFmpeg produced empty output: ${outName}`);
+      if (blob.size === 0) {
+        throw new NativeFfmpegError(`Native FFmpeg produced empty output: ${outName}`, {
+          code: 'NATIVE_FFMPEG_EMPTY_OUTPUT',
+          logTail: collectedLines,
+          command: cmdSummary,
+        });
+      }
       outputs.push({name: outName, blob});
     }
     cachedNativeFfmpegProbe = true;
@@ -590,3 +680,81 @@ export async function runNativeFfmpeg(options: {
     }).catch(() => {});
   }
 }
+
+function getNativeBgPlugin(): NativeFfmpegPluginLike | null {
+  if (!isNativeApp()) return null;
+  try {
+    const cap = (window as unknown as {Capacitor?: {Plugins?: {MorphEngines?: NativeFfmpegPluginLike}}})
+      .Capacitor;
+    return cap?.Plugins?.MorphEngines ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function startNativeBgJobNotification(opts: {title: string; label: string}): Promise<void> {
+  const plugin = getNativeBgPlugin();
+  if (!plugin || typeof plugin.bgJobNotificationStart !== 'function') return;
+  try {
+    await plugin.bgJobNotificationStart(opts);
+  } catch {
+    // Ignore foreground notification start errors on unsupported environments
+  }
+}
+
+export async function updateNativeBgJobNotification(opts: {
+  title?: string;
+  label?: string;
+  progress?: number;
+  speedText?: string;
+  etaText?: string;
+}): Promise<void> {
+  const plugin = getNativeBgPlugin();
+  if (!plugin || typeof plugin.bgJobNotificationProgress !== 'function') return;
+  try {
+    await plugin.bgJobNotificationProgress(opts);
+  } catch {
+    // Ignore notification update errors
+  }
+}
+
+export async function completeNativeBgJobNotification(opts: {
+  completeTitle?: string;
+  label: string;
+  filePath?: string;
+  mimeType?: string;
+}): Promise<void> {
+  const plugin = getNativeBgPlugin();
+  if (!plugin || typeof plugin.bgJobNotificationComplete !== 'function') return;
+  try {
+    await plugin.bgJobNotificationComplete(opts);
+  } catch {
+    // Ignore notification complete errors
+  }
+}
+
+export async function stopNativeBgJobNotification(): Promise<void> {
+  const plugin = getNativeBgPlugin();
+  if (!plugin || typeof plugin.bgJobNotificationStop !== 'function') return;
+  try {
+    await plugin.bgJobNotificationStop();
+  } catch {
+    // Ignore notification stop errors
+  }
+}
+
+export async function onNativeBgJobCancelled(cb: () => void): Promise<() => void> {
+  const plugin = getNativeBgPlugin();
+  if (!plugin || typeof plugin.addListener !== 'function') return () => {};
+  try {
+    const handle = await plugin.addListener('bgJobCancelled', () => {
+      cb();
+    });
+    return () => {
+      void handle.remove().catch(() => {});
+    };
+  } catch {
+    return () => {};
+  }
+}
+

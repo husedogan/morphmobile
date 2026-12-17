@@ -578,7 +578,7 @@ public class MorphDownloadService extends Service {
 
         if (ACTION_CANCEL.equals(action)) {
             try {
-                MorphEnginesPlugin.cancelAllActiveDownloads();
+                MorphEnginesPlugin.cancelAllActiveJobs();
             } catch (Throwable ignored) {
             }
             stopForegroundCompat();
@@ -591,11 +591,12 @@ public class MorphDownloadService extends Service {
 
         if (ACTION_COMPLETE.equals(action)) {
             String doneName = intent != null ? intent.getStringExtra("label") : null;
+            String completeTitle = intent != null ? intent.getStringExtra("completeTitle") : null;
             String filePath = intent != null ? intent.getStringExtra("filePath") : null;
             String mimeType = intent != null ? intent.getStringExtra("mimeType") : null;
             int remaining = intent != null ? intent.getIntExtra("remaining", 0) : 0;
-            postCompletionNotification(doneName, filePath, mimeType);
-            // [Roadmap 1.8] Only stop foreground service when no other parallel downloads remain active
+            postCompletionNotification(doneName, filePath, mimeType, completeTitle);
+            // [Roadmap 1.8] Only stop foreground service when no other parallel downloads/jobs remain active
             if (remaining <= 0) {
                 stopForegroundCompat();
                 try {
@@ -615,10 +616,11 @@ public class MorphDownloadService extends Service {
             return START_NOT_STICKY;
         }
 
+        String rawTitle = intent != null ? intent.getStringExtra("title") : null;
         String rawLabel = intent != null ? intent.getStringExtra("label") : null;
         String label = (rawLabel != null && !rawLabel.trim().isEmpty())
             ? rawLabel.trim()
-            : "Medya indiriliyor…";
+            : "Medya işleniyor…";
         int progress = intent != null ? intent.getIntExtra("progress", -1) : -1;
         String speedText = intent != null ? intent.getStringExtra("speedText") : null;
         String etaText = intent != null ? intent.getStringExtra("etaText") : null;
@@ -626,7 +628,7 @@ public class MorphDownloadService extends Service {
 
         try {
             ensureChannels();
-            Notification notif = buildOngoingNotification(label, progress, speedText, etaText, activeCount);
+            Notification notif = buildOngoingNotification(rawTitle, label, progress, speedText, etaText, activeCount);
             if (!isForegroundRunning || ACTION_START.equals(action)) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
@@ -684,7 +686,7 @@ public class MorphDownloadService extends Service {
         }
     }
 
-    private Notification buildOngoingNotification(String label, int progress, String speedText, String etaText, int activeCount) {
+    private Notification buildOngoingNotification(String customTitle, String label, int progress, String speedText, String etaText, int activeCount) {
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ? new Notification.Builder(this, CHANNEL_ID)
             : new Notification.Builder(this);
@@ -702,9 +704,12 @@ public class MorphDownloadService extends Service {
         }
         if (sb.length() > 0) sb.append(" · ");
         sb.append(label);
-        String title = activeCount > 1
-            ? ("Morph İndiriliyor (" + activeCount + " görev)")
+        String baseTitle = (customTitle != null && !customTitle.trim().isEmpty())
+            ? customTitle.trim()
             : "Morph İndiriliyor";
+        String title = activeCount > 1
+            ? (baseTitle + " (" + activeCount + " görev)")
+            : baseTitle;
         builder
             .setContentTitle(title)
             .setContentText(sb.toString())
@@ -734,7 +739,7 @@ public class MorphDownloadService extends Service {
         return builder.build();
     }
 
-    private void postCompletionNotification(String fileName, String filePath, String mimeType) {
+    private void postCompletionNotification(String fileName, String filePath, String mimeType, String customCompleteTitle) {
         try {
             ensureChannels();
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -743,6 +748,9 @@ public class MorphDownloadService extends Service {
             String text = (fileName != null && !fileName.trim().isEmpty())
                 ? fileName.trim()
                 : "Dosya Download/Morph klasörüne kaydedildi";
+            String doneTitle = (customCompleteTitle != null && !customCompleteTitle.trim().isEmpty())
+                ? customCompleteTitle.trim()
+                : "İndirme tamamlandı";
             String safeMime = (mimeType != null && !mimeType.trim().isEmpty()) ? mimeType.trim() : "*/*";
             Uri fileUri = resolveShareableUri(filePath);
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -788,7 +796,7 @@ public class MorphDownloadService extends Service {
             }
 
             builder
-                .setContentTitle("İndirme tamamlandı")
+                .setContentTitle(doneTitle)
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentIntent(contentPi)

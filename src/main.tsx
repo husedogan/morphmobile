@@ -5,8 +5,11 @@ import App from './App.tsx';
 import {isDynamicImportFetchError, tryReloadOnceForStaleChunk} from './engine/lazyRetry';
 import {isNativeApp} from './engine/nativeBridge';
 import {preloadCaptionFonts} from './engine/textFonts';
+import {installGlobalAdminErrorListeners, recordAdminError} from './engine/adminErrorLog';
 import './fonts.css';
 import './index.css';
+
+installGlobalAdminErrorListeners();
 
 if (typeof window !== 'undefined') {
   window.addEventListener('vite:preloadError', (event) => {
@@ -88,7 +91,15 @@ class AppErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error) {
     return {hasError: true, message: error?.message || ''};
   }
-  componentDidCatch(error: Error) {
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    recordAdminError({
+      level: 'error',
+      source: 'runtime',
+      code: 'REACT_BOUNDARY_CRASH',
+      engine: 'browser',
+      message: error?.message || 'React UI error boundary triggered',
+      stack: error?.stack || info?.componentStack || undefined,
+    });
     if (isDynamicImportFetchError(error)) {
       tryReloadOnceForStaleChunk();
     }

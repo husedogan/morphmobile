@@ -3,7 +3,8 @@ import {fetchFile, toBlobURL} from '@ffmpeg/util';
 import {PickedFile, mimeFromExt} from '../data/models';
 import {getAudioClipBlob} from './audioEngine';
 import {PRIMARY_MEDIA_ID, getMediaAssetBlob} from './mediaLibraryEngine';
-import {hasNativeFfmpeg, isNativeApp, runNativeFfmpeg} from './nativeBridge';
+import {NativeFfmpegError, hasNativeFfmpeg, isNativeApp, runNativeFfmpeg} from './nativeBridge';
+import {extractErrorDiagnostics, recordAdminError} from './adminErrorLog';
 import {
   ClipAnimComboPreset,
   ClipAnimInPreset,
@@ -72,6 +73,15 @@ function enqueueFfmpegJob<T>(task: () => Promise<T>): Promise<T> {
   return next;
 }
 
+interface LastFfmpegExecMeta {
+  code?: string;
+  rc?: number;
+  message?: string;
+  logTail?: string[];
+  command?: string;
+  timedOut?: boolean;
+}
+
 // [Roadmap Stage 1 #1] Unified FFmpeg Studio runner interface supporting both Android Native FFmpeg and Web WASM
 interface StudioFfmpegLike {
   loaded: boolean;
@@ -81,11 +91,89 @@ interface StudioFfmpegLike {
   readFile(path: string): Promise<Uint8Array | string>;
   readBlobDirect?(path: string): Promise<Blob | null>;
   deleteFile(path: string): Promise<unknown>;
-  exec(args: string[]): Promise<number>;
+  exec(args: string[], timeout?: number, options?: {signal?: AbortSignal}): Promise<number>;
+  getLastExecError?: () => LastFfmpegExecMeta | null;
   on(event: 'log', cb: (ev: {message: string}) => void): void;
   on(event: 'progress', cb: (ev: {progress: number}) => void): void;
   off(event: 'log', cb: (ev: {message: string}) => void): void;
   off(event: 'progress', cb: (ev: {progress: number}) => void): void;
+}
+
+function summarizeFfmpegCommand(args: string[]): string {
+  const joined = args.join(' ');
+  return joined.length > 520 ? `${joined.slice(0, 517)}...` : joined;
+}
+
+export class FfmpegCodedError extends Error {
+  code: string;
+  rc?: number;
+  engine?: 'native' | 'wasm';
+  stage?: string;
+  command?: string;
+  logTail?: string[];
+  recordedInAdminLog?: boolean;
+
+  constructor(
+    message: string,
+    opts: {
+      code: string;
+      rc?: number;
+      engine?: 'native' | 'wasm';
+      stage?: string;
+      command?: string;
+      logTail?: string[];
+      recordedInAdminLog?: boolean;
+    }
+  ) {
+    super(message);
+    this.name = 'FfmpegCodedError';
+    this.code = opts.code;
+    this.rc = opts.rc;
+    this.engine = opts.engine;
+    this.stage = opts.stage;
+    this.command = opts.command;
+    this.logTail = opts.logTail;
+    this.recordedInAdminLog = opts.recordedInAdminLog;
+  }
+}
+
+export function classifyFfmpegFailureCode(
+  logs: string[],
+  message?: string,
+  rc?: number
+): string {
+  const combined = `${logs.slice(-30).join('\n')}\n${message || ''}`;
+  if (/stall.*timeout|timed out.*stall|etimedout/i.test(combined)) return 'FFMPEG_STALL_TIMEOUT';
+  if (/zaman aşımına|timed out/i.test(combined)) return 'FFMPEG_TIMEOUT';
+  if (/out of memory|cannot allocate memory|memory access out of bounds|abort\(/i.test(combined)) {
+    return 'FFMPEG_OOM';
+  }
+  if (/no space left on device|disk full|enospc/i.test(combined)) return 'FFMPEG_DISK_FULL';
+  if (/permission denied|eacces|eperm|read-only file system/i.test(combined)) {
+    return 'FFMPEG_PERMISSION';
+  }
+  if (/moov atom not found|invalid data found when processing input|end of file/i.test(combined)) {
+    return 'FFMPEG_CORRUPT_INPUT';
+  }
+  if (/unknown decoder|unknown encoder|unsupported codec|could not find codec|decoder .* not found|encoder .* not found/i.test(combined)) {
+    return 'FFMPEG_UNSUPPORTED_CODEC';
+  }
+  if (
+    /no such filter|error initializing complex filters|unable to parse option|failed to configure output pad|matches no streams|does not contain any stream|invalid argument|unconnected/i.test(
+      combined
+    )
+  ) {
+    return 'FFMPEG_FILTER_INVALID';
+  }
+  if (/no such file or directory|enoent/i.test(combined)) return 'FFMPEG_MISSING_FILE';
+  if (/h264_mediacodec|mediacodec|AMediaCodec/i.test(combined)) return 'FFMPEG_MEDIACODEC_ERR';
+  if (/conversion failed|error while opening encoder|error initializing output stream/i.test(combined)) {
+    return 'FFMPEG_CONVERSION_FAILED';
+  }
+  if (typeof rc === 'number' && Number.isFinite(rc) && rc !== 0) {
+    return `FFMPEG_RC_${rc}`;
+  }
+  return 'FFMPEG_EXEC_ERROR';
 }
 
 function createNativeStudioFfmpegAdapter(
@@ -95,6 +183,7 @@ function createNativeStudioFfmpegAdapter(
   const vfs = new Map<string, Blob>();
   const logListeners = new Set<(ev: {message: string}) => void>();
   const progressListeners = new Set<(ev: {progress: number}) => void>();
+  let lastExecError: LastFfmpegExecMeta | null = null;
 
   const emitLog = (message: string) => {
     logListeners.forEach((cb) => {
@@ -141,6 +230,9 @@ function createNativeStudioFfmpegAdapter(
     async deleteFile(path: string) {
       vfs.delete(path);
     },
+    getLastExecError() {
+      return lastExecError;
+    },
     on(event: 'log' | 'progress', cb: ((ev: {message: string}) => void) | ((ev: {progress: number}) => void)) {
       if (event === 'log') logListeners.add(cb as (ev: {message: string}) => void);
       else progressListeners.add(cb as (ev: {progress: number}) => void);
@@ -149,8 +241,16 @@ function createNativeStudioFfmpegAdapter(
       if (event === 'log') logListeners.delete(cb as (ev: {message: string}) => void);
       else progressListeners.delete(cb as (ev: {progress: number}) => void);
     },
-    async exec(args: string[]) {
+    async exec(args: string[], _timeout?: number, options?: {signal?: AbortSignal}) {
+      const execSignal = options?.signal;
+      lastExecError = null;
       if (signal?.aborted) throw new Error('Cancelled');
+      if (execSignal?.aborted) {
+        throw new FfmpegCodedError(
+          ffMsg('FFmpeg işlemi zaman aşımına uğradı.', 'FFmpeg operation timed out.'),
+          {code: 'FFMPEG_STALL_TIMEOUT', engine: 'native', command: summarizeFfmpegCommand(args)}
+        );
+      }
       const isProbeOnly =
         (args.length === 2 && args[0] === '-i') ||
         (args.length >= 2 && args[args.length - 1] === '-' && args.includes('null'));
@@ -204,26 +304,39 @@ function createNativeStudioFfmpegAdapter(
         if (blob) inputFiles.push({name, blob});
       }
 
+      const cmdSummary = summarizeFfmpegCommand(args);
       const runWasmFallback = async (): Promise<number> => {
         if (!ensureWasmFallback || isProbeOnly) return 1;
         // Let caller retry native libx264 first before dropping all the way to WASM when h264_mediacodec fails
         if (args.includes('h264_mediacodec')) return 1;
         try {
-          emitLog('[Morph] Native FFmpeg failed — falling back to WASM FFmpeg...');
+          emitLog('[Morph] Native FFmpeg unavailable/incompatible — falling back to WASM FFmpeg...');
           const wasm = await ensureWasmFallback();
           if (signal?.aborted) throw new Error('Cancelled');
+          if (execSignal?.aborted) return 1;
           const stagedWasmFiles: string[] = [];
           for (const item of inputFiles) {
             const buf = new Uint8Array(await item.blob.arrayBuffer());
             await wasm.writeFile(item.name, buf);
             stagedWasmFiles.push(item.name);
           }
-          const onWasmLog = (ev: {message: string}) => emitLog(ev.message);
+          const wasmLogs: string[] = [];
+          const onWasmLog = (ev: {message: string}) => {
+            if (ev.message) {
+              wasmLogs.push(ev.message);
+              if (wasmLogs.length > 40) wasmLogs.shift();
+            }
+            emitLog(ev.message);
+          };
           const onWasmProg = (ev: {progress: number}) => emitProgress(ev.progress);
           wasm.on('log', onWasmLog);
           wasm.on('progress', onWasmProg);
           try {
-            const rcWasm = await execFfmpegWithWatchdog(wasm as unknown as StudioFfmpegLike, args);
+            const rcWasm = await execFfmpegWithWatchdog(wasm as unknown as StudioFfmpegLike, args, {
+              signal,
+              stage: 'wasm_fallback',
+              recentLogs: wasmLogs,
+            });
             if (signal?.aborted) throw new Error('Cancelled');
             if (rcWasm === 0 && outName) {
               const rawOut = await wasm.readFile(outName);
@@ -238,6 +351,14 @@ function createNativeStudioFfmpegAdapter(
               }
               return 1;
             }
+            if (rcWasm !== 0) {
+              lastExecError = {
+                code: classifyFfmpegFailureCode(wasmLogs, undefined, rcWasm),
+                rc: rcWasm,
+                logTail: wasmLogs.slice(-24),
+                command: cmdSummary,
+              };
+            }
             return rcWasm;
           } finally {
             wasm.off('log', onWasmLog);
@@ -250,11 +371,32 @@ function createNativeStudioFfmpegAdapter(
           if (signal?.aborted || (wasmErr instanceof Error && wasmErr.message === 'Cancelled')) {
             throw new Error('Cancelled');
           }
+          if (wasmErr instanceof FfmpegCodedError) {
+            lastExecError = {
+              code: wasmErr.code,
+              rc: wasmErr.rc,
+              message: wasmErr.message,
+              logTail: wasmErr.logTail,
+              command: wasmErr.command,
+              timedOut: /TIMEOUT/i.test(wasmErr.code),
+            };
+            throw wasmErr;
+          }
           const wMsg = wasmErr instanceof Error ? wasmErr.message : String(wasmErr ?? '');
           if (wMsg) emitLog(`[WASM Fallback Error] ${wMsg}`);
           return 1;
         }
       };
+
+      const linkedCtrl = new AbortController();
+      const onParentAbort = () => linkedCtrl.abort();
+      const onExecAbort = () => linkedCtrl.abort();
+      if (signal?.aborted || execSignal?.aborted) {
+        linkedCtrl.abort();
+      } else {
+        signal?.addEventListener('abort', onParentAbort, {once: true});
+        execSignal?.addEventListener('abort', onExecAbort, {once: true});
+      }
 
       try {
         const outputs = await runNativeFfmpeg({
@@ -263,24 +405,83 @@ function createNativeStudioFfmpegAdapter(
           outputNames: outName ? [outName] : [],
           onProgress: (ratio) => emitProgress(ratio),
           onLine: (line) => emitLog(line),
-          signal,
+          signal: linkedCtrl.signal,
         });
         for (const out of outputs) {
           vfs.set(out.name, out.blob);
         }
         if (outName && !vfs.has(outName)) {
+          lastExecError = {
+            code: 'NATIVE_FFMPEG_EMPTY_OUTPUT',
+            rc: 1,
+            message: `Missing output ${outName}`,
+            command: cmdSummary,
+          };
           return await runWasmFallback();
         }
         return 0;
       } catch (err) {
-        if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) {
+        if (signal?.aborted) {
           throw new Error('Cancelled');
         }
+        if (execSignal?.aborted) {
+          lastExecError = {
+            code: 'FFMPEG_STALL_TIMEOUT',
+            message: ffMsg('FFmpeg işlemi zaman aşımına uğradı.', 'FFmpeg operation timed out.'),
+            command: cmdSummary,
+            timedOut: true,
+          };
+          throw new FfmpegCodedError(lastExecError.message || 'FFmpeg timeout', {
+            code: 'FFMPEG_STALL_TIMEOUT',
+            engine: 'native',
+            command: cmdSummary,
+          });
+        }
+        if (err instanceof Error && err.message === 'Cancelled') {
+          throw new Error('Cancelled');
+        }
+        const nativeErr = err instanceof NativeFfmpegError ? err : null;
         const msg = err instanceof Error ? err.message : String(err ?? '');
-        if (msg) emitLog(msg);
+        if (nativeErr?.logTail?.length) {
+          for (const line of nativeErr.logTail) {
+            emitLog(line);
+          }
+        } else if (msg) {
+          emitLog(msg);
+        }
         // Probe-only `-i file` exits non-zero by design after printing stream info to stderr
         if (isProbeOnly) return 0;
-        return await runWasmFallback();
+
+        const tailLines = nativeErr?.logTail ?? (msg ? [msg] : []);
+        const classifiedCode = nativeErr?.isBinaryMissing
+          ? 'NATIVE_FFMPEG_UNAVAILABLE'
+          : classifyFfmpegFailureCode(tailLines, msg, nativeErr?.rc);
+        lastExecError = {
+          code: classifiedCode,
+          rc: nativeErr?.rc ?? 1,
+          message: msg,
+          logTail: tailLines,
+          command: cmdSummary,
+        };
+
+        // Never drop into WebView WASM when h264_mediacodec failed (let caller try native libx264),
+        // or when failure is deterministic (OOM, disk full, invalid filter syntax, corrupt media).
+        if (args.includes('h264_mediacodec')) {
+          return nativeErr?.rc || 1;
+        }
+        const tailJoined = tailLines.join('\n');
+        const canRecoverViaWasm =
+          Boolean(nativeErr?.isBinaryMissing) ||
+          /unknown encoder|unknown decoder|decoder .* not found|encoder .* not found|no such filter|protocol not found/i.test(
+            `${msg}\n${tailJoined}`
+          );
+        if (canRecoverViaWasm) {
+          return await runWasmFallback();
+        }
+        return nativeErr?.rc || 1;
+      } finally {
+        signal?.removeEventListener('abort', onParentAbort);
+        execSignal?.removeEventListener('abort', onExecAbort);
       }
     },
   };
@@ -361,58 +562,203 @@ function assertLocalFfmpegFileSize(blob: Blob, label?: string, forVideoStudio = 
   }
 }
 
+export interface FfmpegWatchdogOptions {
+  stallTimeoutMs?: number;
+  maxTotalTimeoutMs?: number;
+  signal?: AbortSignal;
+  stage?: string;
+  recentLogs?: string[];
+  silentTimeoutLog?: boolean;
+}
+
 async function execFfmpegWithWatchdog(
   ffmpeg: StudioFfmpegLike,
   args: string[],
-  timeoutMs = 5 * 60 * 1000
+  timeoutOrOpts: number | FfmpegWatchdogOptions = {}
 ): Promise<number> {
-  let watchdogId: ReturnType<typeof setTimeout> | null = null;
-  return Promise.race([
-    ffmpeg.exec(args),
-    new Promise<number>((_, reject) => {
-      watchdogId = setTimeout(() => {
-        if (!ffmpeg.isNative) {
-          terminateFFmpegInstance();
-        }
-        reject(
-          new Error(
-            ffMsg('FFmpeg işlemi zaman aşımına uğradı.', 'FFmpeg operation timed out.')
+  const opts: FfmpegWatchdogOptions =
+    typeof timeoutOrOpts === 'number' ? {stallTimeoutMs: timeoutOrOpts} : timeoutOrOpts;
+  const stallTimeoutMs = Math.max(10_000, opts.stallTimeoutMs ?? 180_000);
+  const maxTotalTimeoutMs = Math.max(stallTimeoutMs, opts.maxTotalTimeoutMs ?? 45 * 60 * 1000);
+  const execAbortCtrl = new AbortController();
+  const cmdSummary = summarizeFfmpegCommand(args);
+  const localLogs: string[] = [];
+
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxTimer: ReturnType<typeof setTimeout> | null = null;
+  let settled = false;
+
+  const snapshotTail = (): string[] => {
+    const merged = [...(opts.recentLogs ?? []), ...localLogs];
+    return merged.slice(-24);
+  };
+
+  let rejectRace: (err: Error) => void = () => {};
+
+  const triggerTimeout = (reason: 'stall' | 'max') => {
+    if (settled) return;
+    settled = true;
+    execAbortCtrl.abort();
+    if (!ffmpeg.isNative) {
+      terminateFFmpegInstance();
+    }
+    const code = reason === 'max' ? 'FFMPEG_MAX_TIMEOUT' : 'FFMPEG_STALL_TIMEOUT';
+    const tail = snapshotTail();
+    const message =
+      reason === 'max'
+        ? ffMsg(
+            `FFmpeg toplam süre sınırını aştı (${Math.round(maxTotalTimeoutMs / 60000)} dk).`,
+            `FFmpeg exceeded maximum runtime (${Math.round(maxTotalTimeoutMs / 60000)} min).`
           )
-        );
-      }, timeoutMs);
+        : ffMsg(
+            `FFmpeg işlemi ilerleme durduğu için zaman aşımına uğradı (${Math.round(stallTimeoutMs / 1000)} sn).`,
+            `FFmpeg operation stalled and timed out (${Math.round(stallTimeoutMs / 1000)}s).`
+          );
+
+    if (!opts.silentTimeoutLog) {
+      recordAdminError({
+        level: 'error',
+        source: opts.stage ? 'video_studio' : 'ffmpeg',
+        code,
+        engine: ffmpeg.isNative ? 'native' : 'wasm',
+        stage: opts.stage,
+        message,
+        command: cmdSummary,
+        logTail: tail,
+      });
+    }
+    rejectRace(
+      new FfmpegCodedError(message, {
+        code,
+        engine: ffmpeg.isNative ? 'native' : 'wasm',
+        stage: opts.stage,
+        command: cmdSummary,
+        logTail: tail,
+        recordedInAdminLog: !opts.silentTimeoutLog,
+      })
+    );
+  };
+
+  const resetStallTimer = () => {
+    if (settled) return;
+    if (stallTimer !== null) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => triggerTimeout('stall'), stallTimeoutMs);
+  };
+
+  const onLogActivity = ({message}: {message: string}) => {
+    if (message) {
+      localLogs.push(message);
+      if (localLogs.length > 30) localLogs.shift();
+    }
+    resetStallTimer();
+  };
+  const onProgressActivity = () => {
+    resetStallTimer();
+  };
+  const onParentAbort = () => {
+    if (settled) return;
+    settled = true;
+    execAbortCtrl.abort();
+    if (!ffmpeg.isNative) {
+      terminateFFmpegInstance();
+    }
+    rejectRace(new Error('Cancelled'));
+  };
+
+  ffmpeg.on('log', onLogActivity);
+  ffmpeg.on('progress', onProgressActivity);
+  opts.signal?.addEventListener('abort', onParentAbort, {once: true});
+
+  resetStallTimer();
+  maxTimer = setTimeout(() => triggerTimeout('max'), maxTotalTimeoutMs);
+
+  const racePromise = new Promise<number>((_, reject) => {
+    rejectRace = reject;
+  });
+
+  if (opts.signal?.aborted) {
+    onParentAbort();
+  }
+
+  return Promise.race([
+    ffmpeg.exec(args, -1, {signal: execAbortCtrl.signal}).then((rc) => {
+      settled = true;
+      return rc;
     }),
+    racePromise,
   ]).finally(() => {
-    if (watchdogId !== null) clearTimeout(watchdogId);
+    settled = true;
+    if (stallTimer !== null) clearTimeout(stallTimer);
+    if (maxTimer !== null) clearTimeout(maxTimer);
+    ffmpeg.off('log', onLogActivity);
+    ffmpeg.off('progress', onProgressActivity);
+    opts.signal?.removeEventListener('abort', onParentAbort);
   });
 }
 
-function describeFfmpegFailure(logs: string[], fallback: string): string {
-  const joined = logs.slice(-24).join('\n');
+function describeFfmpegFailure(logs: string[], fallback: string, rc?: number): string {
+  const tail = logs.slice(-30);
+  const joined = tail.join('\n');
+  const code = classifyFfmpegFailureCode(tail, fallback, rc);
+  const tag = `[${code}]`;
+
   if (/out of memory|cannot allocate memory|memory access out of bounds|abort\(/i.test(joined)) {
-    return ffMsg(
+    return `${ffMsg(
       'FFmpeg bellek sınırına ulaştı. Çözünürlüğü düşürün veya daha kısa bir video parçası deneyin.',
       'FFmpeg hit its memory limit. Lower the resolution or try a shorter video segment.'
-    );
+    )} (${tag})`;
+  }
+  if (/no space left on device|disk full|enospc/i.test(joined)) {
+    return `${ffMsg(
+      'Cihaz depolama alanı dolu olduğu için video yazılamadı. Yer açıp yeniden deneyin.',
+      'Could not write video because device storage is full. Free up space and retry.'
+    )} (${tag})`;
+  }
+  if (/permission denied|eacces|eperm|read-only file system/i.test(joined)) {
+    return `${ffMsg(
+      'FFmpeg çıktı dosyasına yazma izni alamadı.',
+      'FFmpeg did not have permission to write the output file.'
+    )} (${tag})`;
   }
   if (/moov atom not found|invalid data found when processing input|end of file/i.test(joined)) {
-    return ffMsg(
+    return `${ffMsg(
       'Medya dosyası bozuk veya eksik görünüyor (başlık/moov verisi okunamadı).',
       'Media file appears corrupted or incomplete (header/moov atom could not be read).'
-    );
+    )} (${tag})`;
   }
   if (/unknown decoder|unknown encoder|unsupported codec|could not find codec|decoder .* not found|encoder .* not found/i.test(joined)) {
-    return ffMsg(
+    return `${ffMsg(
       'Dosyadaki video veya ses kodeği cihaz içi FFmpeg motoru tarafından desteklenmiyor.',
       'The video or audio codec in this file is not supported by the on-device FFmpeg engine.'
-    );
+    )} (${tag})`;
+  }
+  if (/no such filter|error initializing complex filters|unable to parse option|failed to configure output pad|matches no streams|does not contain any stream/i.test(joined)) {
+    const filterErrLine = [...tail]
+      .reverse()
+      .find((l) => /no such filter|complex filters|unable to parse|output pad|matches no streams|error|invalid/i.test(l));
+    const hint = filterErrLine ? ` · ${filterErrLine.trim().slice(0, 110)}` : '';
+    return `${ffMsg(
+      'Video efekt/filtre zinciri bu klip akışıyla uyuşmadı',
+      'Video effect/filter graph did not match this clip stream'
+    )}${hint} (${tag})`;
   }
   if (/no such file or directory/i.test(joined)) {
-    return ffMsg(
+    return `${ffMsg(
       'İşlem sırasında geçici medya dosyasına erişilemedi. Lütfen yeniden deneyin.',
       'Temporary media file could not be accessed during processing. Please try again.'
-    );
+    )} (${tag})`;
   }
-  return fallback;
+  const detailLine = [...tail]
+    .reverse()
+    .find(
+      (l) =>
+        !/^\s*(frame|fps|q|size|time|bitrate|speed)=/i.test(l) &&
+        /(error|failed|invalid|unable|cannot|unsupported|missing|denied|corrupt)/i.test(l)
+    );
+  if (detailLine) {
+    return `${fallback} · ${detailLine.trim().slice(0, 120)} (${tag})`;
+  }
+  return rc && rc !== 0 ? `${fallback} (${tag})` : fallback;
 }
 
 async function getFFmpeg(onStatus?: (msg: string) => void): Promise<FFmpeg> {
@@ -531,24 +877,119 @@ async function execSingle(
   signal?: AbortSignal
 ): Promise<Array<{name: string; blob: Blob}>> {
   if (signal?.aborted) throw new Error('Cancelled');
+  const cmdSummary = summarizeFfmpegCommand(args);
 
-  // Prefer native multi-core Android FFmpeg process when available; fall back seamlessly to WASM ST
+  // Prefer native multi-core Android FFmpeg process when available; fall back only when binary/codec unavailable
   if (hasNativeFfmpeg()) {
+    const nativeCtrl = new AbortController();
+    const nativeLines: string[] = [];
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    let maxTimer: ReturnType<typeof setTimeout> | null = null;
+    let timedOutReason: 'stall' | 'max' | null = null;
+    const resetNativeStall = () => {
+      if (stallTimer !== null) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        timedOutReason = 'stall';
+        nativeCtrl.abort();
+      }, 120_000);
+    };
+    const onParentAbort = () => nativeCtrl.abort();
+    signal?.addEventListener('abort', onParentAbort, {once: true});
+    resetNativeStall();
+    maxTimer = setTimeout(() => {
+      timedOutReason = 'max';
+      nativeCtrl.abort();
+    }, 15 * 60 * 1000);
+
     try {
       const nativeOutputs = await runNativeFfmpeg({
         args,
         inputFiles,
         outputNames,
-        onProgress,
-        signal,
+        onProgress: (r) => {
+          resetNativeStall();
+          onProgress?.(r);
+        },
+        onLine: (line) => {
+          if (line) {
+            nativeLines.push(line);
+            if (nativeLines.length > 40) nativeLines.shift();
+          }
+          resetNativeStall();
+        },
+        signal: nativeCtrl.signal,
       });
       if (import.meta.env.DEV) console.info(`[QA-DIAG] native ffmpeg rc=0 outs=${nativeOutputs.length}`);
       return nativeOutputs;
     } catch (nativeErr) {
-      if (signal?.aborted || (nativeErr instanceof Error && nativeErr.message === 'Cancelled')) {
+      if (signal?.aborted) {
         throw new Error('Cancelled');
       }
+      if (timedOutReason) {
+        const msg = ffMsg(
+          'FFmpeg işlemi ilerleme durduğu için zaman aşımına uğradı.',
+          'FFmpeg operation stalled and timed out.'
+        );
+        const code = timedOutReason === 'max' ? 'FFMPEG_MAX_TIMEOUT' : 'FFMPEG_STALL_TIMEOUT';
+        recordAdminError({
+          level: 'error',
+          source: 'ffmpeg',
+          code,
+          engine: 'native',
+          stage: 'execSingle',
+          message: msg,
+          command: cmdSummary,
+          logTail: nativeLines.slice(-24),
+        });
+        throw new FfmpegCodedError(msg, {
+          code,
+          engine: 'native',
+          stage: 'execSingle',
+          command: cmdSummary,
+          logTail: nativeLines.slice(-24),
+          recordedInAdminLog: true,
+        });
+      }
+      if (nativeErr instanceof Error && nativeErr.message === 'Cancelled') {
+        throw new Error('Cancelled');
+      }
+      const nErr = nativeErr instanceof NativeFfmpegError ? nativeErr : null;
+      const combinedTail = nErr?.logTail?.length ? nErr.logTail : nativeLines;
+      const errMsg = nativeErr instanceof Error ? nativeErr.message : String(nativeErr ?? '');
+      const canFallbackWasm =
+        Boolean(nErr?.isBinaryMissing) ||
+        /unknown encoder|unknown decoder|decoder .* not found|encoder .* not found|no such filter|protocol not found/i.test(
+          `${errMsg}\n${combinedTail.join('\n')}`
+        );
+      if (!canFallbackWasm) {
+        const msg = describeFfmpegFailure(combinedTail, 'FFmpeg işlemi tamamlanamadı.', nErr?.rc);
+        const code = classifyFfmpegFailureCode(combinedTail, errMsg, nErr?.rc);
+        recordAdminError({
+          level: 'error',
+          source: 'ffmpeg',
+          code,
+          engine: 'native',
+          stage: 'execSingle',
+          rc: nErr?.rc,
+          message: msg,
+          command: cmdSummary,
+          logTail: combinedTail.slice(-24),
+        });
+        throw new FfmpegCodedError(msg, {
+          code,
+          rc: nErr?.rc,
+          engine: 'native',
+          stage: 'execSingle',
+          command: cmdSummary,
+          logTail: combinedTail.slice(-24),
+          recordedInAdminLog: true,
+        });
+      }
       if (import.meta.env.DEV) console.warn('[QA-DIAG] native ffmpeg fallback to WASM:', nativeErr);
+    } finally {
+      if (stallTimer !== null) clearTimeout(stallTimer);
+      if (maxTimer !== null) clearTimeout(maxTimer);
+      signal?.removeEventListener('abort', onParentAbort);
     }
   }
 
@@ -583,21 +1024,37 @@ async function execSingle(
     }
     if (signal?.aborted) throw new Error('Cancelled');
 
-    let watchdogId: ReturnType<typeof setTimeout> | null = null;
-    const exitCode = await Promise.race([
-      ffmpeg.exec(args),
-      new Promise<number>((_, reject) => {
-        watchdogId = setTimeout(() => {
-          terminateFFmpegInstance();
-          reject(new Error('FFmpeg işlemi zaman aşımına uğradı.'));
-        }, 5 * 60 * 1000);
-      }),
-    ]).finally(() => {
-      if (watchdogId !== null) clearTimeout(watchdogId);
+    const exitCode = await execFfmpegWithWatchdog(ffmpeg as unknown as StudioFfmpegLike, args, {
+      stallTimeoutMs: 180_000,
+      maxTotalTimeoutMs: 45 * 60 * 1000,
+      signal,
+      stage: 'execSingle',
+      recentLogs: logTail,
     });
     if (signal?.aborted) throw new Error('Cancelled');
     if (exitCode !== 0) {
-      throw new Error(describeFfmpegFailure(logTail, 'FFmpeg işlemi tamamlanamadı.'));
+      const msg = describeFfmpegFailure(logTail, 'FFmpeg işlemi tamamlanamadı.', exitCode);
+      const code = classifyFfmpegFailureCode(logTail, msg, exitCode);
+      recordAdminError({
+        level: 'error',
+        source: 'ffmpeg',
+        code,
+        engine: 'wasm',
+        stage: 'execSingle',
+        rc: exitCode,
+        message: msg,
+        command: cmdSummary,
+        logTail: logTail.slice(-24),
+      });
+      throw new FfmpegCodedError(msg, {
+        code,
+        rc: exitCode,
+        engine: 'wasm',
+        stage: 'execSingle',
+        command: cmdSummary,
+        logTail: logTail.slice(-24),
+        recordedInAdminLog: true,
+      });
     }
 
     const outputs: Array<{name: string; blob: Blob}> = [];
@@ -606,7 +1063,25 @@ async function execSingle(
       const uint8 =
         data instanceof Uint8Array ? new Uint8Array(data) : new TextEncoder().encode(String(data));
       if (uint8.byteLength === 0) {
-        throw new Error(describeFfmpegFailure(logTail, 'FFmpeg boş çıktı üretti (0 bayt).'));
+        const msg = describeFfmpegFailure(logTail, 'FFmpeg boş çıktı üretti (0 bayt).');
+        recordAdminError({
+          level: 'error',
+          source: 'ffmpeg',
+          code: 'FFMPEG_EMPTY_OUTPUT',
+          engine: 'wasm',
+          stage: 'execSingle',
+          message: msg,
+          command: cmdSummary,
+          logTail: logTail.slice(-24),
+        });
+        throw new FfmpegCodedError(msg, {
+          code: 'FFMPEG_EMPTY_OUTPUT',
+          engine: 'wasm',
+          stage: 'execSingle',
+          command: cmdSummary,
+          logTail: logTail.slice(-24),
+          recordedInAdminLog: true,
+        });
       }
       const ext = outName.includes('.') ? outName.split('.').pop()! : '';
       outputs.push({
@@ -1930,16 +2405,40 @@ export async function runLocalFfmpegTool(
 ): Promise<Array<{name: string; blob: Blob; qualityNotice?: string}>> {
   const rawFxClips = (options as VideoEditOptions)?.fxClips;
   const fxClipsOverride = Array.isArray(rawFxClips) ? rawFxClips : undefined;
-  return enqueueFfmpegJob(() =>
-    runLocalFfmpegToolInternal(
-      toolId,
-      files,
-      options as Record<string, string>,
-      onProgress,
-      signal,
-      fxClipsOverride
-    )
-  );
+  return enqueueFfmpegJob(async () => {
+    try {
+      return await runLocalFfmpegToolInternal(
+        toolId,
+        files,
+        options as Record<string, string>,
+        onProgress,
+        signal,
+        fxClipsOverride
+      );
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) {
+        throw new Error('Cancelled');
+      }
+      const alreadyRecorded =
+        Boolean(err && typeof err === 'object' && (err as FfmpegCodedError).recordedInAdminLog);
+      if (!alreadyRecorded) {
+        const diag = extractErrorDiagnostics(err);
+        recordAdminError({
+          level: 'error',
+          source: toolId === 'video_studio' ? 'video_studio' : 'ffmpeg',
+          code: diag.code,
+          engine: diag.engine ?? (isNativeApp() && hasNativeFfmpeg() ? 'native' : 'wasm'),
+          stage: diag.stage || toolId,
+          rc: diag.rc,
+          message: diag.message,
+          command: diag.command,
+          logTail: diag.logTail,
+          stack: diag.stack,
+        });
+      }
+      throw err;
+    }
+  });
 }
 
 async function runLocalFfmpegToolInternal(
@@ -2648,8 +3147,15 @@ async function runLocalFfmpegToolInternal(
       return ['-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', encoderPreset, '-crf', crf];
     };
 
-    // [Roadmap Stage 1 #1] Optional Android MediaCodec hardware H.264 encoder with automatic safe fallback to libx264
-    const execStudioFfmpeg = async (args: string[], allowHwCodec = false): Promise<number> => {
+    let lastStudioCommand = '';
+    const studioStageLogs: string[] = [];
+
+    // [Roadmap Stage 1 #1] Optional Android MediaCodec hardware H.264 encoder with fast 25s stall probe & automatic safe fallback to libx264
+    const execStudioFfmpeg = async (
+      args: string[],
+      allowHwCodec = false,
+      stage = 'studio_encode'
+    ): Promise<number> => {
       if (allowHwCodec && useNativeStudio && useHwCodec) {
         const codecIdx = args.indexOf('libx264');
         if (codecIdx > 0 && args[codecIdx - 1] === '-c:v') {
@@ -2680,12 +3186,56 @@ async function runLocalFfmpegToolInternal(
               filtered.splice(cvIdx + 1, 0, '-b:v', `${targetMbps.toFixed(1)}M`);
             }
           }
-          const rcHw = await execFfmpegWithWatchdog(ffmpeg, filtered);
-          if (signal?.aborted) throw new Error('Cancelled');
-          if (rcHw === 0) return 0;
+          lastStudioCommand = summarizeFfmpegCommand(filtered);
+          try {
+            const rcHw = await execFfmpegWithWatchdog(ffmpeg, filtered, {
+              stallTimeoutMs: 25_000,
+              maxTotalTimeoutMs: 8 * 60 * 1000,
+              signal,
+              stage: `${stage}:hw_mediacodec`,
+              recentLogs: studioStageLogs,
+              silentTimeoutLog: true,
+            });
+            if (signal?.aborted) throw new Error('Cancelled');
+            if (rcHw === 0) return 0;
+            const hwMeta = ffmpeg.getLastExecError?.();
+            recordAdminError({
+              level: 'warn',
+              source: 'video_studio',
+              code: 'HW_CODEC_FALLBACK',
+              engine: 'native',
+              stage: `${stage}:hw_mediacodec`,
+              rc: rcHw,
+              message: hwMeta?.message || `h264_mediacodec failed (rc=${rcHw}), falling back to libx264`,
+              command: lastStudioCommand,
+              logTail: hwMeta?.logTail || studioStageLogs.slice(-16),
+            });
+          } catch (hwErr) {
+            if (signal?.aborted || (hwErr instanceof Error && hwErr.message === 'Cancelled')) {
+              throw new Error('Cancelled');
+            }
+            const hwMsg = hwErr instanceof Error ? hwErr.message : String(hwErr ?? 'HW codec stall');
+            recordAdminError({
+              level: 'warn',
+              source: 'video_studio',
+              code: 'HW_CODEC_FALLBACK',
+              engine: 'native',
+              stage: `${stage}:hw_mediacodec`,
+              message: `h264_mediacodec fallback to libx264: ${hwMsg}`,
+              command: lastStudioCommand,
+              logTail: studioStageLogs.slice(-16),
+            });
+          }
         }
       }
-      return execFfmpegWithWatchdog(ffmpeg, args);
+      lastStudioCommand = summarizeFfmpegCommand(args);
+      return execFfmpegWithWatchdog(ffmpeg, args, {
+        stallTimeoutMs: 180_000,
+        maxTotalTimeoutMs: 45 * 60 * 1000,
+        signal,
+        stage,
+        recentLogs: studioStageLogs,
+      });
     };
 
     const tempFilesToClean: string[] = [inName];
@@ -5954,7 +6504,36 @@ async function runLocalFfmpegToolInternal(
         }
       }
 
-      const studioLogTail: string[] = [];
+      const studioLogTail = studioStageLogs;
+      const failStudioStage = (stage: string, fallbackMsg: string, rc?: number): never => {
+        const meta = ffmpeg.getLastExecError?.();
+        const combinedLogs =
+          meta?.logTail && meta.logTail.length > 0 ? [...studioLogTail, ...meta.logTail] : studioLogTail;
+        const effectiveRc = typeof rc === 'number' ? rc : meta?.rc;
+        const msg = describeFfmpegFailure(combinedLogs, fallbackMsg, effectiveRc);
+        const code = classifyFfmpegFailureCode(combinedLogs, msg, effectiveRc);
+        const engine: 'native' | 'wasm' = useNativeStudio ? 'native' : 'wasm';
+        recordAdminError({
+          level: 'error',
+          source: 'video_studio',
+          code,
+          engine,
+          stage,
+          rc: effectiveRc,
+          message: msg,
+          command: meta?.command || lastStudioCommand || undefined,
+          logTail: combinedLogs.slice(-24),
+        });
+        throw new FfmpegCodedError(msg, {
+          code,
+          rc: effectiveRc,
+          engine,
+          stage,
+          command: meta?.command || lastStudioCommand || undefined,
+          logTail: combinedLogs.slice(-24),
+          recordedInAdminLog: true,
+        });
+      };
       let studioMaxRatio = 0.04;
       let passStartRatio = 0.08;
       let passEndRatio = 0.72;
@@ -6000,7 +6579,7 @@ async function runLocalFfmpegToolInternal(
       const studioLogHandler = ({message}: {message: string}) => {
         if (!message) return;
         studioLogTail.push(message);
-        if (studioLogTail.length > 40) studioLogTail.shift();
+        if (studioLogTail.length > 60) studioLogTail.shift();
 
         // Extract live FFmpeg speed=, size= and time= telemetry for honest progress & metrics
         let telemetryUpdated = false;
@@ -6461,9 +7040,15 @@ async function runLocalFfmpegToolInternal(
                     '-y',
                     gapName,
                   ];
-              const rcGap = await execFfmpegWithWatchdog(ffmpeg, gapArgs);
+              const rcGap = await execFfmpegWithWatchdog(ffmpeg, gapArgs, {
+                signal,
+                stage: 'timeline_gap',
+                recentLogs: studioLogTail,
+              });
               if (signal?.aborted) throw new Error('Cancelled');
-              if (rcGap !== 0) throw new Error('Timeline boşluk segmenti oluşturulamadı.');
+              if (rcGap !== 0) {
+                failStudioStage('timeline_gap', 'Timeline boşluk segmenti oluşturulamadı.', rcGap);
+              }
             }
 
             const segName = `nle_seg_${idx}.mp4`;
@@ -6649,9 +7234,15 @@ async function runLocalFfmpegToolInternal(
               ];
             }
 
-            const rcSeg = await execStudioFfmpeg(segExecArgs, !segIsIntermediate);
+            const rcSeg = await execStudioFfmpeg(
+              segExecArgs,
+              !segIsIntermediate,
+              `timeline_seg_${idx + 1}`
+            );
             if (signal?.aborted) throw new Error('Cancelled');
-            if (rcSeg !== 0) throw new Error(`Klip #${idx + 1} işlenemedi.`);
+            if (rcSeg !== 0) {
+              failStudioStage(`timeline_seg_${idx + 1}`, `Klip #${idx + 1} işlenemedi.`, rcSeg);
+            }
             timelineCursor = Math.max(timelineCursor, seg.timelineStart + segTimelineDur);
           }
 
@@ -6744,13 +7335,24 @@ async function runLocalFfmpegToolInternal(
                 '-y',
                 mergedFile,
               ],
-              !(hasDownstreamVideoPass || isGif || isBoomerang || isLoop)
+              !(hasDownstreamVideoPass || isGif || isBoomerang || isLoop),
+              'xfade_chain'
             );
             if (signal?.aborted) throw new Error('Cancelled');
             if (rcXf === 0) {
               xfadeShifts.push(...pendingShifts);
               finalConcatFiles.push(mergedFile);
             } else {
+              recordAdminError({
+                level: 'warn',
+                source: 'video_studio',
+                code: 'XFADE_FALLBACK_CONCAT',
+                engine: useNativeStudio ? 'native' : 'wasm',
+                stage: 'xfade_chain',
+                rc: rcXf,
+                message: 'Crossfade chain failed, falling back to direct concat',
+                logTail: studioLogTail.slice(-12),
+              });
               // Fallback: concatenate raw pieces cleanly if xfade filter graph fails
               run.forEach((item) => finalConcatFiles.push(item.piece.fileName));
             }
@@ -6767,39 +7369,51 @@ async function runLocalFfmpegToolInternal(
           const timelineBaseFile = needsMultiPostPass ? 'nle_timeline_base.mp4' : outFile;
           if (timelineBaseFile !== outFile) tempFilesToClean.push(timelineBaseFile);
           if (finalConcatFiles.length === 1 && (timelineBaseFile !== outFile || outFmt !== 'webm')) {
-            const rcSingle = await execFfmpegWithWatchdog(ffmpeg, [
-              '-i',
-              finalConcatFiles[0],
-              '-c',
-              'copy',
-              ...(timelineBaseFile === outFile ? faststartArgs : []),
-              '-y',
-              timelineBaseFile,
-            ]);
+            const rcSingle = await execFfmpegWithWatchdog(
+              ffmpeg,
+              [
+                '-i',
+                finalConcatFiles[0],
+                '-c',
+                'copy',
+                ...(timelineBaseFile === outFile ? faststartArgs : []),
+                '-y',
+                timelineBaseFile,
+              ],
+              {signal, stage: 'timeline_copy_out', recentLogs: studioLogTail}
+            );
             if (signal?.aborted) throw new Error('Cancelled');
-            if (rcSingle !== 0) throw new Error('Timeline çıktısı yazılamadı.');
+            if (rcSingle !== 0) {
+              failStudioStage('timeline_copy_out', 'Timeline çıktısı yazılamadı.', rcSingle);
+            }
           } else {
             const listFile = 'nle_concat.txt';
             tempFilesToClean.push(listFile);
             const listBody = finalConcatFiles.map((f) => `file '${f}'`).join('\n');
             await ffmpeg.writeFile(listFile, new TextEncoder().encode(listBody));
 
-            const rcConcat = await execFfmpegWithWatchdog(ffmpeg, [
-              '-f',
-              'concat',
-              '-safe',
-              '0',
-              '-i',
-              listFile,
-              ...(timelineBaseFile === outFile && outFmt === 'webm'
-                ? ['-c:v', 'libvpx', '-b:v', '1.8M', ...(anyAudio ? ['-c:a', 'libvorbis'] : ['-an'])]
-                : ['-c', 'copy']),
-              ...(timelineBaseFile === outFile ? faststartArgs : []),
-              '-y',
-              timelineBaseFile,
-            ]);
+            const rcConcat = await execFfmpegWithWatchdog(
+              ffmpeg,
+              [
+                '-f',
+                'concat',
+                '-safe',
+                '0',
+                '-i',
+                listFile,
+                ...(timelineBaseFile === outFile && outFmt === 'webm'
+                  ? ['-c:v', 'libvpx', '-b:v', '1.8M', ...(anyAudio ? ['-c:a', 'libvorbis'] : ['-an'])]
+                  : ['-c', 'copy']),
+                ...(timelineBaseFile === outFile ? faststartArgs : []),
+                '-y',
+                timelineBaseFile,
+              ],
+              {signal, stage: 'timeline_concat', recentLogs: studioLogTail}
+            );
             if (signal?.aborted) throw new Error('Cancelled');
-            if (rcConcat !== 0) throw new Error('Timeline klipleri birleştirilemedi.');
+            if (rcConcat !== 0) {
+              failStudioStage('timeline_concat', 'Timeline klipleri birleştirilemedi.', rcConcat);
+            }
             await cleanupVfsFiles(ffmpeg, [listFile]);
           }
 
@@ -6823,21 +7437,27 @@ async function runLocalFfmpegToolInternal(
               : outFmt === 'webm'
                 ? ['-c:v', 'libvpx', '-b:v', '1.8M', '-an']
                 : ['-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', crf, '-an'];
-            const rcPost = await execFfmpegWithWatchdog(ffmpeg, [
-              ...(isBoomerang ? ['-t', '9'] : []),
-              '-i',
-              timelineBaseFile,
-              '-filter_complex',
-              postGraph,
-              '-map',
-              '[vout]',
-              ...postCodec,
-              ...faststartArgs,
-              '-y',
-              outFile,
-            ]);
+            const rcPost = await execFfmpegWithWatchdog(
+              ffmpeg,
+              [
+                ...(isBoomerang ? ['-t', '9'] : []),
+                '-i',
+                timelineBaseFile,
+                '-filter_complex',
+                postGraph,
+                '-map',
+                '[vout]',
+                ...postCodec,
+                ...faststartArgs,
+                '-y',
+                outFile,
+              ],
+              {signal, stage: 'timeline_post_effect', recentLogs: studioLogTail}
+            );
             if (signal?.aborted) throw new Error('Cancelled');
-            if (rcPost !== 0) throw new Error('Çoklu klip efekt çıktısı oluşturulamadı.');
+            if (rcPost !== 0) {
+              failStudioStage('timeline_post_effect', 'Çoklu klip efekt çıktısı oluşturulamadı.', rcPost);
+            }
             await cleanupVfsFiles(ffmpeg, [timelineBaseFile]);
           } else if (isLoop) {
             beginStudioPass(
@@ -6846,20 +7466,26 @@ async function runLocalFfmpegToolInternal(
               ffMsg('Video döngüsü birleştiriliyor', 'Merging video loop'),
               Math.max(0.5, totalDur)
             );
-            const rcLoopMulti = await execFfmpegWithWatchdog(ffmpeg, [
-              '-stream_loop',
-              String(Math.max(1, loopCount - 1)),
-              '-i',
-              timelineBaseFile,
-              ...(outFmt === 'webm'
-                ? ['-c:v', 'libvpx', '-b:v', '1.8M', ...(anyAudio ? ['-c:a', 'libvorbis'] : ['-an'])]
-                : ['-c', 'copy']),
-              ...faststartArgs,
-              '-y',
-              outFile,
-            ]);
+            const rcLoopMulti = await execFfmpegWithWatchdog(
+              ffmpeg,
+              [
+                '-stream_loop',
+                String(Math.max(1, loopCount - 1)),
+                '-i',
+                timelineBaseFile,
+                ...(outFmt === 'webm'
+                  ? ['-c:v', 'libvpx', '-b:v', '1.8M', ...(anyAudio ? ['-c:a', 'libvorbis'] : ['-an'])]
+                  : ['-c', 'copy']),
+                ...faststartArgs,
+                '-y',
+                outFile,
+              ],
+              {signal, stage: 'timeline_loop', recentLogs: studioLogTail}
+            );
             if (signal?.aborted) throw new Error('Cancelled');
-            if (rcLoopMulti !== 0) throw new Error('Çoklu klip döngüsü oluşturulamadı.');
+            if (rcLoopMulti !== 0) {
+              failStudioStage('timeline_loop', 'Çoklu klip döngüsü oluşturulamadı.', rcLoopMulti);
+            }
             await cleanupVfsFiles(ffmpeg, [timelineBaseFile]);
           }
         } else {
@@ -6958,27 +7584,33 @@ async function runLocalFfmpegToolInternal(
                 })
               : null;
             const gSeg = attachAudioComplex(complex, segAf, keepAudio, segRampAudio);
-            const rcSeg = await execFfmpegWithWatchdog(ffmpeg, [
-              ...seekArgs,
-              '-filter_complex',
-              gSeg.fullComplex,
-              '-map',
-              `[${outPad}]`,
-              ...gSeg.audioMapArgs,
-              ...(keepAudio ? ['-c:a', 'aac', '-b:a', audioBitrate] : []),
-              '-pix_fmt',
-              'yuv420p',
-              '-c:v',
-              'libx264',
-              '-preset',
-              'ultrafast',
-              '-crf',
-              crf,
-              '-y',
-              segName,
-            ]);
+            const rcSeg = await execFfmpegWithWatchdog(
+              ffmpeg,
+              [
+                ...seekArgs,
+                '-filter_complex',
+                gSeg.fullComplex,
+                '-map',
+                `[${outPad}]`,
+                ...gSeg.audioMapArgs,
+                ...(keepAudio ? ['-c:a', 'aac', '-b:a', audioBitrate] : []),
+                '-pix_fmt',
+                'yuv420p',
+                '-c:v',
+                'libx264',
+                '-preset',
+                'ultrafast',
+                '-crf',
+                crf,
+                '-y',
+                segName,
+              ],
+              {signal, stage: 'single_loop_seg', recentLogs: studioLogTail}
+            );
             if (signal?.aborted) throw new Error('Cancelled');
-            if (rcSeg !== 0) throw new Error('Video segmenti hazırlanamadı.');
+            if (rcSeg !== 0) {
+              failStudioStage('single_loop_seg', 'Video segmenti hazırlanamadı.', rcSeg);
+            }
 
             beginStudioPass(
               0.62,
@@ -6986,20 +7618,26 @@ async function runLocalFfmpegToolInternal(
               ffMsg('Video döngüsü birleştiriliyor', 'Merging video loop'),
               Math.max(0.5, effectiveClipDur * loopCount)
             );
-            const rcLoop = await execFfmpegWithWatchdog(ffmpeg, [
-              '-stream_loop',
-              String(loopCount - 1),
-              '-i',
-              segName,
-              ...(outFmt === 'webm'
-                ? ['-c:v', 'libvpx', '-b:v', '1.5M', ...(keepAudio ? ['-c:a', 'libvorbis'] : ['-an'])]
-                : ['-c', 'copy']),
-              ...faststartArgs,
-              '-y',
-              outFile,
-            ]);
+            const rcLoop = await execFfmpegWithWatchdog(
+              ffmpeg,
+              [
+                '-stream_loop',
+                String(loopCount - 1),
+                '-i',
+                segName,
+                ...(outFmt === 'webm'
+                  ? ['-c:v', 'libvpx', '-b:v', '1.5M', ...(keepAudio ? ['-c:a', 'libvorbis'] : ['-an'])]
+                  : ['-c', 'copy']),
+                ...faststartArgs,
+                '-y',
+                outFile,
+              ],
+              {signal, stage: 'single_loop_concat', recentLogs: studioLogTail}
+            );
             if (signal?.aborted) throw new Error('Cancelled');
-            if (rcLoop !== 0) throw new Error('Video döngüsü oluşturulamadı.');
+            if (rcLoop !== 0) {
+              failStudioStage('single_loop_concat', 'Video döngüsü oluşturulamadı.', rcLoop);
+            }
           } else {
             const mode = isBoomerang ? 'boomerang' : singleClipReversed ? 'reverse' : 'normal';
             const {complex, outPad} = buildVideoComplexGraph(
@@ -7106,13 +7744,12 @@ async function runLocalFfmpegToolInternal(
                 '-y',
                 outFile,
               ],
-              !hasDownstreamVideoPass && !isGif && outFmt !== 'webm'
+              !hasDownstreamVideoPass && !isGif && outFmt !== 'webm',
+              'single_main_encode'
             );
             if (signal?.aborted) throw new Error('Cancelled');
             if (rc !== 0) {
-              throw new Error(
-                describeFfmpegFailure(studioLogTail, 'Video düzenlemesi dışa aktarılamadı.')
-              );
+              failStudioStage('single_main_encode', 'Video düzenlemesi dışa aktarılamadı.', rc);
             }
           }
         }
@@ -7598,16 +8235,12 @@ async function runLocalFfmpegToolInternal(
               '-y',
               pipOut,
             ],
-            !hasAfterPipPass && outFmt !== 'webm'
+            !hasAfterPipPass && outFmt !== 'webm',
+            'pip_overlay'
           );
           if (signal?.aborted) throw new Error('Cancelled');
           if (rcPip !== 0) {
-            throw new Error(
-              describeFfmpegFailure(
-                studioLogTail,
-                'Üst video (PiP) katmanı dışa aktarma sırasında işlenemedi.'
-              )
-            );
+            failStudioStage('pip_overlay', 'Üst video (PiP) katmanı dışa aktarma sırasında işlenemedi.', rcPip);
           }
           await advanceCurrentFile(pipOut);
           if (mixPipAudio) {
@@ -7837,16 +8470,12 @@ async function runLocalFfmpegToolInternal(
                 '-y',
                 fxOut,
               ],
-              !hasAfterFx && !isGif && outFmt !== 'webm'
+              !hasAfterFx && !isGif && outFmt !== 'webm',
+              'timeline_fx'
             );
             if (signal?.aborted) throw new Error('Cancelled');
             if (rcFx !== 0) {
-              throw new Error(
-                describeFfmpegFailure(
-                  studioLogTail,
-                  'Efekt kanalı dışa aktarma sırasında işlenemedi.'
-                )
-              );
+              failStudioStage('timeline_fx', 'Efekt kanalı dışa aktarma sırasında işlenemedi.', rcFx);
             }
             await advanceCurrentFile(fxOut);
           }
@@ -8027,15 +8656,15 @@ async function runLocalFfmpegToolInternal(
                 '-y',
                 txtOut,
               ],
-              !txtIsIntermediate && !isGif && outFmt !== 'webm'
+              !txtIsIntermediate && !isGif && outFmt !== 'webm',
+              `overlay_text_batch_${bIdx + 1}`
             );
             if (signal?.aborted) throw new Error('Cancelled');
             if (rcTxt !== 0) {
-              throw new Error(
-                describeFfmpegFailure(
-                  studioLogTail,
-                  'Metin, maske veya filigran katmanı dışa aktarma sırasında videoya işlenemedi.'
-                )
+              failStudioStage(
+                `overlay_text_batch_${bIdx + 1}`,
+                'Metin, maske veya filigran katmanı dışa aktarma sırasında videoya işlenemedi.',
+                rcTxt
               );
             }
             await advanceCurrentFile(txtOut);
@@ -8190,30 +8819,29 @@ async function runLocalFfmpegToolInternal(
                 ? ['-c:a', 'libvorbis']
                 : ['-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', audioBitrate];
 
-            const rcMix = await execFfmpegWithWatchdog(ffmpeg, [
-              ...mixInputs,
-              '-filter_complex',
-              filterChains.join(';'),
-              '-map',
-              '0:v:0',
-              '-map',
-              '[amixed]',
-              '-c:v',
-              'copy',
-              ...mixAudioCodecArgs,
-              '-shortest',
-              ...faststartArgs,
-              '-y',
-              mixedOut,
-            ]);
+            const rcMix = await execFfmpegWithWatchdog(
+              ffmpeg,
+              [
+                ...mixInputs,
+                '-filter_complex',
+                filterChains.join(';'),
+                '-map',
+                '0:v:0',
+                '-map',
+                '[amixed]',
+                '-c:v',
+                'copy',
+                ...mixAudioCodecArgs,
+                '-shortest',
+                ...faststartArgs,
+                '-y',
+                mixedOut,
+              ],
+              {signal, stage: 'audio_mix', recentLogs: studioLogTail}
+            );
             if (signal?.aborted) throw new Error('Cancelled');
             if (rcMix !== 0) {
-              throw new Error(
-                describeFfmpegFailure(
-                  studioLogTail,
-                  'Harici ses/müzik katmanı miksajı tamamlanamadı.'
-                )
-              );
+              failStudioStage('audio_mix', 'Harici ses/müzik katmanı miksajı tamamlanamadı.', rcMix);
             }
             await advanceCurrentFile(mixedOut);
           }
@@ -8232,21 +8860,25 @@ async function runLocalFfmpegToolInternal(
           const adjIn = mapTimelineSecToExportSec(inOutStartSec);
           const adjOut = Math.max(adjIn + 0.1, mapTimelineSecToExportSec(inOutEndSec));
           const rangeDur = Number((adjOut - adjIn).toFixed(3));
-          const rcRange = await execStudioFfmpeg([
-            '-ss',
-            adjIn.toFixed(3),
-            '-i',
-            currentFile,
-            '-t',
-            rangeDur.toFixed(3),
-            '-c',
-            'copy',
-            '-avoid_negative_ts',
-            'make_zero',
-            ...faststartArgs,
-            '-y',
-            rangeOut,
-          ]);
+          const rcRange = await execStudioFfmpeg(
+            [
+              '-ss',
+              adjIn.toFixed(3),
+              '-i',
+              currentFile,
+              '-t',
+              rangeDur.toFixed(3),
+              '-c',
+              'copy',
+              '-avoid_negative_ts',
+              'make_zero',
+              ...faststartArgs,
+              '-y',
+              rangeOut,
+            ],
+            false,
+            'in_out_range'
+          );
           if (signal?.aborted) throw new Error('Cancelled');
           if (rcRange === 0) {
             await advanceCurrentFile(rangeOut);
@@ -8265,24 +8897,28 @@ async function runLocalFfmpegToolInternal(
           );
           const hevcOut = `nle_hevc_${outFile}`;
           tempFilesToClean.push(hevcOut);
-          const rcHevc = await execFfmpegWithWatchdog(ffmpeg, [
-            '-i',
-            currentFile,
-            '-pix_fmt',
-            'yuv420p',
-            '-c:v',
-            'libx265',
-            '-preset',
-            encoderPreset,
-            '-crf',
-            crf,
-            ...(outFmt === 'mp4' || outFmt === 'mov' ? ['-tag:v', 'hvc1'] : []),
-            '-c:a',
-            'copy',
-            ...faststartArgs,
-            '-y',
-            hevcOut,
-          ]);
+          const rcHevc = await execFfmpegWithWatchdog(
+            ffmpeg,
+            [
+              '-i',
+              currentFile,
+              '-pix_fmt',
+              'yuv420p',
+              '-c:v',
+              'libx265',
+              '-preset',
+              encoderPreset,
+              '-crf',
+              crf,
+              ...(outFmt === 'mp4' || outFmt === 'mov' ? ['-tag:v', 'hvc1'] : []),
+              '-c:a',
+              'copy',
+              ...faststartArgs,
+              '-y',
+              hevcOut,
+            ],
+            {signal, stage: 'h265_final', recentLogs: studioLogTail}
+          );
           if (signal?.aborted) throw new Error('Cancelled');
           if (rcHevc === 0) {
             await advanceCurrentFile(hevcOut);
@@ -8318,9 +8954,7 @@ async function runLocalFfmpegToolInternal(
         const outData = await ffmpeg.readFile(currentFile);
         const uint8 = outData instanceof Uint8Array ? new Uint8Array(outData) : new Uint8Array();
         if (uint8.byteLength === 0) {
-          throw new Error(
-            describeFfmpegFailure(studioLogTail, 'Dışa aktarılan video dosyası boş (0 bayt) oluşturuldu.')
-          );
+          failStudioStage('final_output_read', 'Dışa aktarılan video dosyası boş (0 bayt) oluşturuldu.', 1);
         }
         emitStudioProgress(
           0.99,

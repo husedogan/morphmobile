@@ -8,6 +8,8 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clipboard,
   Clock,
   Contrast,
@@ -65,6 +67,15 @@ import {
   clampVideoEditorSizing,
   normalizeWheelMenuStyle,
 } from '../data/models';
+import {
+  AdminErrorLogEntry,
+  clearAdminErrorLogs,
+  formatAdminErrorEntryText,
+  formatAdminErrorLogsReport,
+  getAdminErrorLogs,
+  installGlobalAdminErrorListeners,
+  subscribeAdminErrorLogs,
+} from '../engine/adminErrorLog';
 import {clearFilmstripCache, getFilmstripCacheStats} from '../engine/filmstripEngine';
 import {DEFAULT_PREFS} from '../engine/libraryDb';
 import {isNativeApp, probeNativeFfmpegAvailable, saveOrDownloadBlob} from '../engine/nativeBridge';
@@ -249,12 +260,6 @@ interface StorageKeyInfo {
   key: string;
   bytes: number;
   protected: boolean;
-}
-
-interface RuntimeLogEntry {
-  ts: string;
-  kind: 'error' | 'rejection';
-  message: string;
 }
 
 interface DiagCheckResult {
@@ -840,7 +845,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [lsKeys, setLsKeys] = useState<StorageKeyInfo[]>([]);
   const [cacheNames, setCacheNames] = useState<string[]>([]);
   const [swCount, setSwCount] = useState<number>(0);
-  const [runtimeLogs, setRuntimeLogs] = useState<RuntimeLogEntry[]>([]);
+  const [errorLogs, setErrorLogs] = useState<AdminErrorLogEntry[]>(() => getAdminErrorLogs());
+  const [expandedErrorIds, setExpandedErrorIds] = useState<Record<string, boolean>>({});
 
   const [wireframe, setWireframe] = useState<boolean>(
     () => Boolean(prefs.devLayoutWireframe) || (typeof document !== 'undefined' && document.documentElement.dataset.devWireframe === 'on')
@@ -1023,18 +1029,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   }, [refreshAsyncStats]);
 
   useEffect(() => {
-    const pushLog = (kind: 'error' | 'rejection', message: string) => {
-      const ts = new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
-      setRuntimeLogs((prev) => [{ts, kind, message: redactSensitiveText(message).slice(0, 220)}, ...prev.slice(0, 24)]);
-    };
-    const onErr = (e: ErrorEvent) => pushLog('error', e.message || 'Script error');
-    const onRej = (e: PromiseRejectionEvent) =>
-      pushLog('rejection', e.reason instanceof Error ? e.reason.message : String(e.reason || 'Rejected'));
-    window.addEventListener('error', onErr);
-    window.addEventListener('unhandledrejection', onRej);
+    installGlobalAdminErrorListeners();
+    setErrorLogs(getAdminErrorLogs());
+    const unsubLogs = subscribeAdminErrorLogs(() => {
+      setErrorLogs(getAdminErrorLogs());
+    });
     return () => {
-      window.removeEventListener('error', onErr);
-      window.removeEventListener('unhandledrejection', onRej);
+      unsubLogs();
       netAbortRef.current?.abort();
       const root = document.documentElement;
       delete root.dataset.devGrid;
@@ -1713,6 +1714,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     });
   };
 
+  const copyTextSafely = useCallback(
+    async (txt: string): Promise<boolean> => {
+      let copiedOk = false;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(txt);
+          copiedOk = true;
+        }
+      } catch {
+        copiedOk = false;
+      }
+      if (!copiedOk) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = txt;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          copiedOk = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch {
+          copiedOk = false;
+        }
+      }
+      return copiedOk;
+    },
+    []
+  );
+
   const handleCopyPrefs = async () => {
     try {
       const safePrefs = {
@@ -1959,6 +1991,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-3">
+          {errorLogs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('system')}
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-left transition active:scale-[0.99]"
+              style={{
+                backgroundColor: 'rgba(244, 63, 94, 0.13)',
+                border: '1px solid rgba(244, 63, 94, 0.34)',
+                color: activeTheme.ink,
+              }}
+            >
+              <span className="flex min-w-0 flex-1 items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span className="min-w-0 flex-1">
+                  <span className="font-mono-num block truncate text-[11px] font-bold text-rose-300">
+                    {errorLogs[0].code}
+                    {typeof errorLogs[0].rc === 'number' ? ` · rc=${errorLogs[0].rc}` : ''}
+                  </span>
+                  <span className="block truncate text-[10.5px]" style={{color: activeTheme.muted}}>
+                    {errorLogs[0].message}
+                  </span>
+                </span>
+              </span>
+              <span
+                className="font-mono-num shrink-0 rounded-lg px-2 py-1 text-[10px] font-bold whitespace-nowrap"
+                style={{backgroundColor: 'rgba(244, 63, 94, 0.24)', color: '#FFF1F2'}}
+              >
+                {errorLogs.length} · {tr('Logları Aç', 'Open Logs')}
+              </span>
+            </button>
+          )}
           <section className="rounded-2xl p-3.5 sm:p-4" style={cardStyle}>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="min-w-0 rounded-xl p-2.5 sm:p-3" style={insetStyle}>
@@ -3813,72 +3876,245 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </button>
             </div>
 
-            {runtimeLogs.length > 0 && (
-              <div className="mt-3 max-h-40 space-y-1 overflow-y-auto">
-                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold" style={{color: activeTheme.muted}}>
-                  <div className="flex items-center gap-1.5">
-                    <AlertTriangle className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                    <span>{runtimeLogs.length} {tr('Log', 'Logs')}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const txt = runtimeLogs.map((l) => `[${l.ts}] ${l.kind.toUpperCase()}: ${l.message}`).join('\n');
-                        let copiedOk = false;
-                        try {
-                          if (navigator.clipboard?.writeText) {
-                            await navigator.clipboard.writeText(txt);
-                            copiedOk = true;
-                          }
-                        } catch {
-                          copiedOk = false;
-                        }
-                        if (!copiedOk) {
-                          try {
-                            const ta = document.createElement('textarea');
-                            ta.value = txt;
-                            ta.setAttribute('readonly', '');
-                            ta.style.position = 'fixed';
-                            ta.style.opacity = '0';
-                            document.body.appendChild(ta);
-                            ta.select();
-                            copiedOk = document.execCommand('copy');
-                            document.body.removeChild(ta);
-                          } catch {
-                            copiedOk = false;
-                          }
-                        }
-                        if (copiedOk) {
-                          onShowToast?.(tr('Loglar kopyalandı.', 'Logs copied.'));
-                        } else {
-                          onShowToast?.(tr('Kopyalama başarısız.', 'Copy failed.'));
-                        }
-                      }}
-                      aria-label="Copy logs"
-                      className="flex h-9 w-9 items-center justify-center rounded-lg"
-                      style={insetStyle}
-                    >
-                      <Copy className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRuntimeLogs([])}
-                      aria-label="Clear logs"
-                      className="flex h-9 w-9 items-center justify-center rounded-lg"
-                      style={insetStyle}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" style={{color: activeTheme.accent}} />
-                    </button>
-                  </div>
+            <div className="mt-3 rounded-xl p-2.5 sm:p-3" style={insetStyle}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <AlertTriangle
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{color: errorLogs.length > 0 ? '#FB7185' : activeTheme.accent}}
+                  />
+                  <span className="break-normal text-xs font-bold">
+                    {tr('Kodlu Hata Kayıtları', 'Coded Error Logs')}
+                  </span>
+                  <span
+                    className="font-mono-num rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                    style={{
+                      backgroundColor: errorLogs.length > 0 ? 'rgba(244, 63, 94, 0.22)' : activeTheme.accentSoft,
+                      color: errorLogs.length > 0 ? '#FECDD3' : activeTheme.accentText,
+                    }}
+                  >
+                    {errorLogs.length}
+                  </span>
                 </div>
-                {runtimeLogs.map((log, i) => (
-                  <div key={i} className="rounded-lg p-2 font-mono text-[11px] break-words" style={insetStyle}>
-                    <span style={{color: activeTheme.accentText}}>[{log.ts}] [{log.kind.toUpperCase()}]</span> {log.message}
+                {errorLogs.length > 0 && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void (async () => {
+                          const ok = await copyTextSafely(formatAdminErrorLogsReport(errorLogs));
+                          onShowToast?.(
+                            ok
+                              ? tr('Kodlu hata raporu kopyalandı.', 'Coded error report copied.')
+                              : tr('Kopyalama başarısız.', 'Copy failed.')
+                          );
+                        })();
+                      }}
+                      aria-label={tr('Tüm hataları kopyala', 'Copy all errors')}
+                      className="flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold"
+                      style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                    >
+                      <Copy className="h-3.5 w-3.5 shrink-0" />
+                      <span>{tr('Kopyala', 'Copy')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmPrompt({
+                          title: tr('Hata Kayıtlarını Temizle', 'Clear Error Logs'),
+                          detail: tr(
+                            'Kaydedilmiş tüm hata kodları ve günlükler silinecek.',
+                            'All recorded error codes and logs will be removed.'
+                          ),
+                          onConfirm: () => {
+                            clearAdminErrorLogs();
+                            setExpandedErrorIds({});
+                            onShowToast?.(tr('Hata kayıtları temizlendi.', 'Error logs cleared.'));
+                          },
+                        })
+                      }
+                      aria-label={tr('Hata kayıtlarını temizle', 'Clear error logs')}
+                      className="flex h-[38px] w-[38px] items-center justify-center rounded-lg"
+                      style={{
+                        backgroundColor: 'rgba(244, 63, 94, 0.14)',
+                        border: '1px solid rgba(244, 63, 94, 0.3)',
+                        color: '#FECDD3',
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
-                ))}
+                )}
               </div>
-            )}
+
+              {errorLogs.length === 0 ? (
+                <p className="mt-2 break-normal text-[11px] leading-relaxed" style={{color: activeTheme.muted}}>
+                  {tr(
+                    'Henüz kaydedilmiş bir hata yok. FFmpeg, Video Düzenleyici, indirme ve çalışma zamanı hataları burada koduyla listelenir.',
+                    'No errors recorded yet. FFmpeg, Video Editor, downloader, and runtime errors appear here with full codes.'
+                  )}
+                </p>
+              ) : (
+                <div className="mt-2.5 max-h-96 space-y-2 overflow-y-auto pr-0.5">
+                  {errorLogs.map((entry, idx) => {
+                    const isExpanded = expandedErrorIds[entry.id] ?? idx === 0;
+                    const hasDetail = Boolean(
+                      entry.command || (entry.logTail && entry.logTail.length > 0) || entry.stack || entry.context
+                    );
+                    const timeLabel = (() => {
+                      try {
+                        const d = new Date(entry.ts);
+                        return Number.isNaN(d.getTime())
+                          ? entry.ts
+                          : d.toLocaleString([], {
+                              month: '2-digit',
+                              day: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              second: '2-digit',
+                            });
+                      } catch {
+                        return entry.ts;
+                      }
+                    })();
+                    const isWarn = entry.level === 'warn';
+                    return (
+                      <div
+                        key={entry.id}
+                        className="rounded-xl p-2.5"
+                        style={{
+                          backgroundColor: activeTheme.card,
+                          border: `1px solid ${isWarn ? 'rgba(251, 191, 36, 0.32)' : 'rgba(244, 63, 94, 0.32)'}`,
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <span
+                              className="font-mono-num rounded-md px-1.5 py-0.5 text-[10px] font-extrabold"
+                              style={{
+                                backgroundColor: isWarn ? 'rgba(251, 191, 36, 0.18)' : 'rgba(244, 63, 94, 0.22)',
+                                color: isWarn ? '#FDE68A' : '#FECDD3',
+                              }}
+                            >
+                              {entry.code}
+                            </span>
+                            {typeof entry.rc === 'number' && (
+                              <span
+                                className="font-mono-num rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                                style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                              >
+                                rc={entry.rc}
+                              </span>
+                            )}
+                            {entry.engine && (
+                              <span
+                                className="font-mono rounded-md px-1.5 py-0.5 text-[10px]"
+                                style={{backgroundColor: activeTheme.inset, color: activeTheme.muted}}
+                              >
+                                {entry.engine}
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-mono-num text-[10px]" style={{color: activeTheme.muted}}>
+                            {timeLabel}
+                          </span>
+                        </div>
+
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]" style={{color: activeTheme.muted}}>
+                          <span className="font-semibold uppercase">{entry.source}</span>
+                          {entry.stage && (
+                            <>
+                              <span>·</span>
+                              <span className="font-mono">{entry.stage}</span>
+                            </>
+                          )}
+                          {entry.context && (
+                            <>
+                              <span>·</span>
+                              <span className="break-words">{entry.context}</span>
+                            </>
+                          )}
+                        </div>
+
+                        <p className="mt-1.5 break-normal text-[11px] leading-relaxed" style={{color: activeTheme.ink}}>
+                          {entry.message}
+                        </p>
+
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                          {hasDetail ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedErrorIds((prev) => ({
+                                  ...prev,
+                                  [entry.id]: !isExpanded,
+                                }))
+                              }
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2 text-[10px] font-semibold"
+                              style={{backgroundColor: activeTheme.inset, color: activeTheme.accentText}}
+                            >
+                              {isExpanded ? (
+                                <ChevronUp className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              )}
+                              <span>{isExpanded ? tr('Detayı Gizle', 'Hide Detail') : tr('Komut & Log', 'Cmd & Tail')}</span>
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void (async () => {
+                                const ok = await copyTextSafely(formatAdminErrorEntryText(entry));
+                                onShowToast?.(
+                                  ok
+                                    ? tr(`${entry.code} kopyalandı.`, `Copied ${entry.code}.`)
+                                    : tr('Kopyalama başarısız.', 'Copy failed.')
+                                );
+                              })();
+                            }}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2 text-[10px] font-semibold"
+                            style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                          >
+                            <Copy className="h-3 w-3" />
+                            <span>{tr('Kodu Kopyala', 'Copy Entry')}</span>
+                          </button>
+                        </div>
+
+                        {hasDetail && isExpanded && (
+                          <div className="mt-2 space-y-1.5 rounded-lg p-2 font-mono text-[10px] leading-relaxed" style={insetStyle}>
+                            {entry.command && (
+                              <div className="break-all" style={{color: activeTheme.accentText}}>
+                                <span className="font-bold opacity-80">CMD: </span>
+                                {entry.command}
+                              </div>
+                            )}
+                            {entry.logTail && entry.logTail.length > 0 && (
+                              <pre
+                                className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[10px]"
+                                style={{color: activeTheme.muted}}
+                              >
+                                {entry.logTail.join('\n')}
+                              </pre>
+                            )}
+                            {entry.stack && (
+                              <pre
+                                className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[9.5px]"
+                                style={{color: activeTheme.muted}}
+                              >
+                                {entry.stack}
+                              </pre>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </section>
         </div>
       )}

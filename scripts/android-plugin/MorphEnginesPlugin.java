@@ -157,6 +157,7 @@ public class MorphEnginesPlugin extends Plugin {
     private final List<WeakReference<Dialog>> activeDialogs = Collections.synchronizedList(new ArrayList<>());
     private final List<WeakReference<WebView>> activeWebViews = Collections.synchronizedList(new ArrayList<>());
     private static final AtomicInteger activeFgDownloads = new AtomicInteger(0);
+    private static final AtomicInteger activeJsBgNotifs = new AtomicInteger(0);
     private static final AtomicLong lastNotifProgressMs = new AtomicLong(0L);
     private static volatile WeakReference<MorphEnginesPlugin> activePluginRef = new WeakReference<>(null);
     private static final AtomicBoolean notifPermissionRequested = new AtomicBoolean(false);
@@ -261,6 +262,28 @@ public class MorphEnginesPlugin extends Plugin {
             } catch (Throwable ignored) {
             }
             inst.abortProcessResources(procId);
+        }
+    }
+
+    public static void cancelAllActiveJobs() {
+        cancelAllActiveDownloads();
+        MorphEnginesPlugin inst = activePluginRef != null ? activePluginRef.get() : null;
+        if (inst == null) return;
+        for (Map.Entry<String, Process> entry : new ArrayList<>(inst.activeFfmpegProcs.entrySet())) {
+            String fId = entry.getKey();
+            Process p = entry.getValue();
+            if (fId != null) inst.cancelledFfmpegIds.add(fId);
+            if (p != null) {
+                try {
+                    p.destroyForcibly();
+                } catch (Throwable ignored) {
+                }
+            }
+            inst.activeFfmpegProcs.remove(fId);
+        }
+        try {
+            inst.notifyListeners("bgJobCancelled", new JSObject());
+        } catch (Throwable ignored) {
         }
     }
 
@@ -2918,6 +2941,10 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private static void startDownloadServiceSafe(Context appCtx, String label) {
+        startDownloadServiceSafe(appCtx, label, null);
+    }
+
+    private static void startDownloadServiceSafe(Context appCtx, String label, String customTitle) {
         activeFgDownloads.incrementAndGet();
         lastNotifProgressMs.set(0L);
         if (appCtx == null) return;
@@ -2925,6 +2952,9 @@ public class MorphEnginesPlugin extends Plugin {
             Class<?> svcClass = resolveDownloadServiceClass(appCtx);
             Intent intent = new Intent(appCtx, svcClass);
             intent.setAction("com.morphstudio.app.START_DOWNLOAD");
+            if (customTitle != null && !customTitle.trim().isEmpty()) {
+                intent.putExtra("title", customTitle.trim());
+            }
             intent.putExtra("label", (label != null && !label.trim().isEmpty()) ? label.trim() : "İndirme sürüyor");
             intent.putExtra("progress", -1);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -2937,11 +2967,28 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private static void updateDownloadServiceProgressSafe(Context appCtx, String label, int progressPct) {
-        updateDownloadServiceProgressSafe(appCtx, label, progressPct, 0L, 0);
+        updateDownloadServiceProgressSafe(appCtx, label, progressPct, 0L, 0, null);
+    }
+
+    private static void updateDownloadServiceProgressSafe(Context appCtx, String label, int progressPct, long speedBps, int etaSec) {
+        updateDownloadServiceProgressSafe(appCtx, label, progressPct, speedBps, etaSec, null);
     }
 
     // [Roadmap 1.8 & 3C] Ongoing notification with live speed, ETA, and parallel active job count
-    private static void updateDownloadServiceProgressSafe(Context appCtx, String label, int progressPct, long speedBps, int etaSec) {
+    private static void updateDownloadServiceProgressSafe(Context appCtx, String label, int progressPct, long speedBps, int etaSec, String customTitle) {
+        updateDownloadServiceProgressSafe(appCtx, label, progressPct, speedBps, etaSec, customTitle, null, null);
+    }
+
+    private static void updateDownloadServiceProgressSafe(
+        Context appCtx,
+        String label,
+        int progressPct,
+        long speedBps,
+        int etaSec,
+        String customTitle,
+        String customSpeedText,
+        String customEtaText
+    ) {
         if (appCtx == null || activeFgDownloads.get() <= 0) return;
         long now = System.currentTimeMillis();
         long prev = lastNotifProgressMs.get();
@@ -2951,13 +2998,20 @@ public class MorphEnginesPlugin extends Plugin {
             Class<?> svcClass = resolveDownloadServiceClass(appCtx);
             Intent intent = new Intent(appCtx, svcClass);
             intent.setAction("com.morphstudio.app.PROGRESS_DOWNLOAD");
+            if (customTitle != null && !customTitle.trim().isEmpty()) {
+                intent.putExtra("title", customTitle.trim());
+            }
             intent.putExtra("label", (label != null && !label.trim().isEmpty()) ? label.trim() : "Medya indiriliyor…");
-            intent.putExtra("progress", Math.max(0, Math.min(100, progressPct)));
+            intent.putExtra("progress", progressPct >= 0 ? Math.max(0, Math.min(100, progressPct)) : -1);
             intent.putExtra("activeCount", Math.max(1, activeFgDownloads.get()));
-            if (speedBps > 0L) {
+            if (customSpeedText != null && !customSpeedText.trim().isEmpty()) {
+                intent.putExtra("speedText", customSpeedText.trim());
+            } else if (speedBps > 0L) {
                 intent.putExtra("speedText", formatBytesReadable(speedBps) + "/sn");
             }
-            if (etaSec > 0) {
+            if (customEtaText != null && !customEtaText.trim().isEmpty()) {
+                intent.putExtra("etaText", customEtaText.trim());
+            } else if (etaSec > 0) {
                 String etaStr = etaSec >= 60
                     ? ("~" + (etaSec / 60) + "dk " + (etaSec % 60) + "sn")
                     : ("~" + etaSec + "sn");
@@ -3072,8 +3126,12 @@ public class MorphEnginesPlugin extends Plugin {
         notifyDownloadCompleteSafe(appCtx, fileName, null, null);
     }
 
-    // [Roadmap 1.8 & 3C] Pass remaining active count + filePath/mimeType so foreground service stays alive in parallel queues and completion notification has Open & Share actions
     private void notifyDownloadCompleteSafe(Context appCtx, String fileName, String filePath, String mimeType) {
+        notifyDownloadCompleteSafe(appCtx, fileName, filePath, mimeType, null);
+    }
+
+    // [Roadmap 1.8 & 3C] Pass remaining active count + filePath/mimeType so foreground service stays alive in parallel queues and completion notification has Open & Share actions
+    private void notifyDownloadCompleteSafe(Context appCtx, String fileName, String filePath, String mimeType, String customCompleteTitle) {
         if (appCtx == null) return;
         // Y1: Clean up any temporary .morphpart / morphpart-*.json files left after successful download/mux
         cleanupOrphanMorphParts(appCtx);
@@ -3084,6 +3142,9 @@ public class MorphEnginesPlugin extends Plugin {
                 Intent intent = new Intent(appCtx, svcClass);
                 intent.setAction("com.morphstudio.app.COMPLETE_DOWNLOAD");
                 intent.putExtra("label", fileName != null ? fileName : "");
+                if (customCompleteTitle != null && !customCompleteTitle.trim().isEmpty()) {
+                    intent.putExtra("completeTitle", customCompleteTitle.trim());
+                }
                 intent.putExtra("remaining", remaining);
                 if (filePath != null && !filePath.trim().isEmpty()) {
                     intent.putExtra("filePath", filePath.trim());
@@ -10562,6 +10623,72 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void bgJobNotificationStart(PluginCall call) {
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        requestNotificationPermissionIfNeeded();
+        if (appCtx != null) {
+            String title = call.getString("title", "Morph Video İşleniyor");
+            String label = call.getString("label", "Video dışa aktarılıyor…");
+            activeJsBgNotifs.incrementAndGet();
+            startDownloadServiceSafe(appCtx, label, title);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void bgJobNotificationProgress(PluginCall call) {
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx != null && activeFgDownloads.get() > 0) {
+            String title = call.getString("title", "Morph Video İşleniyor");
+            String label = call.getString("label", "Video işleniyor…");
+            int progress = call.getInt("progress", -1);
+            String speedText = call.getString("speedText", null);
+            String etaText = call.getString("etaText", null);
+            updateDownloadServiceProgressSafe(appCtx, label, progress, 0L, 0, title, speedText, etaText);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void bgJobNotificationComplete(PluginCall call) {
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx != null) {
+            String completeTitle = call.getString("completeTitle", "Video hazır");
+            String label = call.getString("label", "Dışa aktarma tamamlandı");
+            String filePath = call.getString("filePath", null);
+            String mimeType = call.getString("mimeType", null);
+            notifyDownloadCompleteSafe(appCtx, label, filePath, mimeType, completeTitle);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void bgJobNotificationStop(PluginCall call) {
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        int cur = activeJsBgNotifs.decrementAndGet();
+        if (cur < 0) activeJsBgNotifs.set(0);
+        if (appCtx != null && activeFgDownloads.get() > 0) {
+            stopDownloadServiceSafe(appCtx);
+        }
+        call.resolve();
+    }
+
+    private static double parseFfmpegClockSec(String hms) {
+        if (hms == null || hms.trim().isEmpty()) return 0.0;
+        String[] parts = hms.trim().split(":");
+        if (parts.length != 3) return 0.0;
+        try {
+            double h = Double.parseDouble(parts[0]);
+            double m = Double.parseDouble(parts[1]);
+            double s = Double.parseDouble(parts[2]);
+            double total = h * 3600.0 + m * 60.0 + s;
+            return Double.isFinite(total) && total > 0.0 ? total : 0.0;
+        } catch (Throwable ignored) {
+            return 0.0;
+        }
+    }
+
+    @PluginMethod
     public void ffmpegRun(PluginCall call) {
         final String jobId = call.getString("jobId", "ff-" + System.currentTimeMillis());
         final String workDirRel = call.getString("workDirRel", "");
@@ -10591,8 +10718,15 @@ public class MorphEnginesPlugin extends Plugin {
             return;
         }
 
+        requestNotificationPermissionIfNeeded();
+        final boolean manageFgNotifHere = activeJsBgNotifs.get() <= 0;
+
         executor.execute(() -> {
             Process proc = null;
+            PowerManager.WakeLock wakeLock = acquireWakeLockSafe(appCtx, "ffmpeg");
+            if (manageFgNotifHere) {
+                startDownloadServiceSafe(appCtx, "Video işleniyor…", "Morph Video İşleniyor");
+            }
             try {
                 File bin = ensureNativeFfmpegReady(appCtx);
                 File cacheRoot = appCtx.getCacheDir().getCanonicalFile();
@@ -10603,8 +10737,11 @@ public class MorphEnginesPlugin extends Plugin {
                 }
                 if (!workDir.exists()) workDir.mkdirs();
 
-                List<String> cmd = new ArrayList<>(argList.size() + 1);
+                List<String> cmd = new ArrayList<>(argList.size() + 2);
                 cmd.add(bin.getAbsolutePath());
+                if (!argList.contains("-nostdin")) {
+                    cmd.add("-nostdin");
+                }
                 cmd.addAll(argList);
 
                 ProcessBuilder pb = new ProcessBuilder(cmd);
@@ -10650,20 +10787,86 @@ public class MorphEnginesPlugin extends Plugin {
                 }
 
                 List<String> logTail = new ArrayList<>();
-                try (java.io.BufferedReader br = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8)
+                StringBuilder lineBuf = new StringBuilder();
+                double totalDurationSec = 0.0;
+                Pattern durPat = Pattern.compile("Duration:\\s*(\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)");
+                Pattern timePat = Pattern.compile("time=(\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)");
+                Pattern speedPat = Pattern.compile("speed=\\s*([0-9.]+x)");
+                try (java.io.InputStreamReader isr = new java.io.InputStreamReader(
+                    proc.getInputStream(), StandardCharsets.UTF_8
                 )) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        if (logTail.size() >= 40) logTail.remove(0);
-                        logTail.add(line);
-                        JSObject ev = new JSObject();
-                        ev.put("jobId", jobId);
-                        ev.put("line", line);
-                        notifyListeners("ffmpegProgress", ev);
+                    int ch;
+                    while ((ch = isr.read()) != -1) {
+                        if (ch == '\r' || ch == '\n') {
+                            if (lineBuf.length() > 0) {
+                                String line = lineBuf.toString();
+                                lineBuf.setLength(0);
+                                if (!line.trim().isEmpty()) {
+                                    if (logTail.size() >= 60) logTail.remove(0);
+                                    logTail.add(line);
+                                    JSObject ev = new JSObject();
+                                    ev.put("jobId", jobId);
+                                    ev.put("line", line);
+                                    notifyListeners("ffmpegProgress", ev);
+                                    if (manageFgNotifHere) {
+                                        Matcher dm = durPat.matcher(line);
+                                        if (dm.find()) {
+                                            double d = parseFfmpegClockSec(dm.group(1));
+                                            if (d > totalDurationSec) totalDurationSec = d;
+                                        }
+                                        Matcher tm = timePat.matcher(line);
+                                        if (tm.find()) {
+                                            double curSec = parseFfmpegClockSec(tm.group(1));
+                                            int pct = totalDurationSec > 0.1
+                                                ? Math.max(1, Math.min(99, (int) Math.round((curSec / totalDurationSec) * 100.0)))
+                                                : -1;
+                                            Matcher sm = speedPat.matcher(line);
+                                            String spdTxt = sm.find() ? sm.group(1) : null;
+                                            updateDownloadServiceProgressSafe(
+                                                appCtx,
+                                                "Video kodlanıyor…",
+                                                pct,
+                                                0L,
+                                                0,
+                                                "Morph Video İşleniyor",
+                                                spdTxt,
+                                                null
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            lineBuf.append((char) ch);
+                            if (lineBuf.length() >= 2048) {
+                                String line = lineBuf.toString();
+                                lineBuf.setLength(0);
+                                if (logTail.size() >= 60) logTail.remove(0);
+                                logTail.add(line);
+                                JSObject ev = new JSObject();
+                                ev.put("jobId", jobId);
+                                ev.put("line", line);
+                                notifyListeners("ffmpegProgress", ev);
+                            }
+                        }
+                    }
+                    if (lineBuf.length() > 0) {
+                        String line = lineBuf.toString();
+                        if (!line.trim().isEmpty()) {
+                            if (logTail.size() >= 60) logTail.remove(0);
+                            logTail.add(line);
+                            JSObject ev = new JSObject();
+                            ev.put("jobId", jobId);
+                            ev.put("line", line);
+                            notifyListeners("ffmpegProgress", ev);
+                        }
                     }
                 }
                 int rc = proc.waitFor();
+                if (cancelledFfmpegIds.contains(jobId)) {
+                    call.reject("Cancelled");
+                    return;
+                }
                 JSObject ret = new JSObject();
                 ret.put("rc", rc);
                 ret.put("logTail", TextUtils.join("\n", logTail));
@@ -10680,6 +10883,10 @@ public class MorphEnginesPlugin extends Plugin {
                         proc.destroy();
                     } catch (Throwable ignored) {
                     }
+                }
+                releaseWakeLockSafe(wakeLock);
+                if (manageFgNotifHere) {
+                    stopDownloadServiceSafe(appCtx);
                 }
             }
         });

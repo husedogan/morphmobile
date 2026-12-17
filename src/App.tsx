@@ -185,6 +185,7 @@ import {
 } from './data/models';
 import {applyThemeTokens, resolveIsDark} from './data/themes';
 import {FloatingPerfHud} from './components/FloatingPerfHud';
+import {extractErrorDiagnostics, recordAdminError} from './engine/adminErrorLog';
 import {computeBatchRenamedNames} from './engine/fileInspector';
 import {
   GithubUpdateInfo,
@@ -218,13 +219,18 @@ import type {LinkDownloadFailureState} from './components/LinkDownloaderPro';
 import {MorphEnginesNative, applyScreenOrientationPref} from './engine/morphEnginesBridge';
 import {
   acquireJobWakeLock,
+  completeNativeBgJobNotification,
   ensureStoragePermission,
   isNativeApp,
   notifyJobCompleted,
+  onNativeBgJobCancelled,
   saveOrDownloadBlob,
   saveOrDownloadExportItem,
   shareExportItem,
   shareNativeOrWebBlob,
+  startNativeBgJobNotification,
+  stopNativeBgJobNotification,
+  updateNativeBgJobNotification,
 } from './engine/nativeBridge';
 import {ToolOptions, runEmbeddedMediaTool, runLocalTool} from './engine/processor';
 import {
@@ -1638,7 +1644,23 @@ export default function App() {
           return;
         }
         const message = errorText(err, t('ProcessFailed', lang));
-        setJob({status: 'failed', message});
+        const diag = extractErrorDiagnostics(err);
+        if (!(err && typeof err === 'object' && (err as {recordedInAdminLog?: boolean}).recordedInAdminLog)) {
+          recordAdminError({
+            level: 'error',
+            source: 'job',
+            code: diag.code,
+            engine: diag.engine ?? 'browser',
+            stage: diag.stage || toolId,
+            rc: diag.rc,
+            message,
+            command: diag.command,
+            logTail: diag.logTail,
+            stack: diag.stack,
+            context: title,
+          });
+        }
+        setJob({status: 'failed', title, message, reportCode: diag.code});
       }
     },
     [files, lang, prefs.expJobFloatingDefault]
@@ -1732,6 +1754,17 @@ export default function App() {
       });
 
       let transientPicked: PickedFile | null = null;
+      const useVideoBgNotif = isVideoStudio && isNativeApp() && options.action !== 'snapshot';
+      let unsubBgCancelPromise: Promise<() => void> | null = null;
+      if (useVideoBgNotif) {
+        void startNativeBgJobNotification({
+          title: lang === 'tr' ? 'Morph Video Düzenleyici' : 'Morph Video Editor',
+          label: lang === 'tr' ? 'Dışa aktarma hazırlanıyor…' : 'Preparing export…',
+        });
+        unsubBgCancelPromise = onNativeBgJobCancelled(() => {
+          ctrl.abort();
+        });
+      }
       try {
         if (serverReady && !isVideoStudio) {
           const jobId = await submitServerJob(
@@ -1764,6 +1797,16 @@ export default function App() {
           (progress, step) => {
             if (!ctrl.signal.aborted) {
               setJob({status: 'running', title, progress, step, canCancel: true});
+              if (useVideoBgNotif) {
+                const pct = Math.max(1, Math.min(99, Math.round(progress * 100)));
+                const speedMatch = step ? step.match(/(\d+(?:\.\d+)?x)\b/i) : null;
+                void updateNativeBgJobNotification({
+                  title: lang === 'tr' ? 'Morph Video Düzenleyici' : 'Morph Video Editor',
+                  label: (step && step.trim()) || (lang === 'tr' ? 'Video dışa aktarılıyor…' : 'Exporting video…'),
+                  progress: pct,
+                  speedText: speedMatch ? speedMatch[1] : undefined,
+                });
+              }
             }
           },
           ctrl.signal
@@ -1780,6 +1823,13 @@ export default function App() {
           );
         }
         prependLibraryItems(result.items);
+        if (useVideoBgNotif && result.items.length > 0) {
+          void completeNativeBgJobNotification({
+            completeTitle: lang === 'tr' ? 'Video hazır' : 'Video ready',
+            label: result.items[0]?.name || title,
+            mimeType: result.items[0]?.mime || 'video/mp4',
+          });
+        }
         if (isVideoStudio && options.action === 'snapshot') {
           showToast(
             lang === 'tr' ? 'Kare yakalandı · Kitaplıkta' : 'Frame captured · In library'
@@ -1800,11 +1850,36 @@ export default function App() {
           setJob({status: 'idle'});
           return;
         }
+        const message = errorText(err, t('ProcessFailed', lang));
+        const diag = extractErrorDiagnostics(err);
+        if (!(err && typeof err === 'object' && (err as {recordedInAdminLog?: boolean}).recordedInAdminLog)) {
+          recordAdminError({
+            level: 'error',
+            source: isVideoStudio ? 'video_studio' : 'job',
+            code: diag.code,
+            engine: diag.engine ?? (serverReady && !isVideoStudio ? 'server' : 'browser'),
+            stage: diag.stage || tool.id,
+            rc: diag.rc,
+            message,
+            command: diag.command,
+            logTail: diag.logTail,
+            stack: diag.stack,
+            context: title,
+          });
+        }
         setJob({
           status: 'failed',
-          message: errorText(err, t('ProcessFailed', lang)),
+          title,
+          message,
+          reportCode: diag.code,
         });
       } finally {
+        if (unsubBgCancelPromise) {
+          void unsubBgCancelPromise.then((unsub) => unsub());
+        }
+        if (useVideoBgNotif) {
+          void stopNativeBgJobNotification();
+        }
         if (abortRef.current === ctrl) {
           setActiveVideoStudioJob(false);
         }
@@ -2131,6 +2206,18 @@ export default function App() {
             ? err.meta.triedEngines
             : [((options.engine as Prefs['downloadEngine']) || prefs.downloadEngine || 'builtin')];
         const reportCode = err instanceof LinkDownloadError ? err.meta.reportId : undefined;
+        const linkDiag = extractErrorDiagnostics(err);
+        recordAdminError({
+          level: 'error',
+          source: 'downloader',
+          code: reportCode || (linkDiag.code === 'ERR_PROCESS' ? 'LINK_DOWNLOAD_FAILED' : linkDiag.code),
+          engine: serverReady ? 'server' : isNativeApp() ? 'native' : 'browser',
+          stage: options.format || 'video',
+          rc: linkDiag.rc,
+          message: rawMessage,
+          stack: linkDiag.stack,
+          context: safeHost ? `${safeHost} (${triedEngines.join(',')})` : triedEngines.join(','),
+        });
         const isInstagram = err instanceof LinkDownloadError ? err.meta.isInstagram : /instagram\.com|instagr\.am/i.test(url);
         const isSocial = err instanceof LinkDownloadError ? err.meta.isSocial : true;
         setLinkDownloadError({
