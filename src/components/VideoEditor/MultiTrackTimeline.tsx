@@ -3978,10 +3978,10 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
           isCompactLandscape && landscapeTimelineState === 'collapsed'
             ? 'hidden'
             : isCompactLandscape
-              ? 'px-[var(--ve-tl-side-pad,2px)] pt-0 pb-1'
+              ? 'px-[var(--ve-tl-side-pad,6px)] pt-0 pb-1'
               : isPortraitMode
-                ? 'px-[var(--ve-tl-side-pad,2px)] pt-0 pb-6'
-                : 'px-[var(--ve-tl-side-pad,2px)] pt-0 pb-1.5'
+                ? 'px-[var(--ve-tl-side-pad,6px)] pt-0 pb-6'
+                : 'px-[var(--ve-tl-side-pad,6px)] pt-0 pb-1.5'
         }`}
       >
         <div

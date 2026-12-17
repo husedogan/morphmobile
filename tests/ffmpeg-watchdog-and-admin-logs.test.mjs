@@ -240,17 +240,37 @@ test('AdminPanel displays error logs exclusively (no GodMode strings, no leak to
   assert.ok(!settingsSrc.includes('adminErrorLog'), 'SettingsScreen must never leak admin error logs');
 });
 
-test('Video Editor omits FFmpeg x-speed from UI/notifications and transitions prepare->process cleanly', () => {
+test('Local jobs display Process Speed via metadata (clean notifications) and transition prepare->process cleanly', () => {
   const ffSrc = read('src/engine/ffmpegOps.ts');
   const jobSrc = read('src/components/JobOverlay.tsx');
   const appSrc = read('src/App.tsx');
   const javaSrc = read('scripts/android-plugin/MorphEnginesPlugin.java');
 
   assert.ok(!ffSrc.includes('liveSpeedBadge'), 'formatStudioStepText must not inject FFmpeg 0.xx speed into step');
+  assert.ok(ffSrc.includes('liveProcessSpeed') && ffSrc.includes('processSpeedText'), 'ffmpegOps must report processSpeedText via metadata');
   assert.ok(ffSrc.includes('let passActive = false;'), 'prep probes must not prematurely jump into process pass');
   assert.ok(ffSrc.includes('getPostPassRange'), 'downstream passes must allocate contiguous progress ranges');
   assert.ok(jobSrc.includes('const prepSpan = isDl ? 0.14 : 0.08;'), 'prepare stage pct must scale smoothly to process boundary');
-  assert.ok(jobSrc.includes('!isDlJobForEta\n    ? null'), 'speedReal must stay hidden for non-download local jobs');
+  assert.ok(
+    jobSrc.includes("İşlem Hızı") && jobSrc.includes("'Process Speed'") && jobSrc.includes('localSpeedDisplay'),
+    'JobOverlay must display İşlem Hızı / Process Speed instead of duplicate Stage tile'
+  );
   assert.ok(!appSrc.includes("step.match(/(\\d+(?:\\.\\d+)?x)\\b/i)"), 'video_studio notification must not pass FFmpeg x speed');
   assert.ok(!javaSrc.includes('String spdTxt = sm.find()'), 'ffmpegRun notification must pass null instead of FFmpeg x speed');
+});
+
+test('Video Editor layout sizing (6px default padding, 0-24px range, equal Play button) and single-pass FFmpeg optimizations stay intact', () => {
+  const modelsSrc = read('src/data/models.ts');
+  const previewSrc = read('src/components/VideoEditor/PreviewMonitor.tsx');
+  const ffSrc = read('src/engine/ffmpegOps.ts');
+  const editorSrc = read('src/components/VideoEditor.tsx');
+
+  assert.ok(
+    modelsSrc.includes('timelineSidePadding: {min: 0, max: 24, step: 1, def: 6}'),
+    'timelineSidePadding bounds must default to 6px with 0-24px range'
+  );
+  assert.ok(!previewSrc.includes('playBtnSizeClass'), 'Play/Pause button must match sibling transport button sizing');
+  assert.ok(ffSrc.includes('canFuseSinglePass') && ffSrc.includes('fusedFxAndOverlaysInMain'), 'FFmpeg Video Studio must fuse eligible single-clip exports into one pass');
+  assert.ok(ffSrc.includes("'-bf', '0'") && ffSrc.includes('stallTimeoutMs: 45_000'), 'MediaCodec HW encode must include -bf 0 and 45s warmup probe');
+  assert.ok(editorSrc.includes('renderCroppedTextClipPng') && editorSrc.includes('NATIVE_FFMPEG_OUT_ANIMS'), 'VideoEditor must use tight cropped text PNGs and native out/loop expressions');
 });

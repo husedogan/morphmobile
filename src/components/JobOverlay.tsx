@@ -1715,6 +1715,10 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       : jobMeta?.bytesLoaded && jobMeta.bytesLoaded > 0
         ? formatBytes(jobMeta.bytesLoaded)
         : telemetry.bytesSummary;
+  const rawLocalSpeed = jobMeta?.processSpeedText || telemetry.speedText || null;
+  const localProcessSpeed = rawLocalSpeed
+    ? rawLocalSpeed.replace(/(\d+(?:[.,]\d+)?)\s*x\b/i, '$1×')
+    : null;
   const speedReal = !isDlJobForEta
     ? null
     : jobMeta?.speedBps && jobMeta.speedBps > 0
@@ -1978,6 +1982,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         : isDlJob && activeStageKind === 'download'
           ? measuringText
           : naText;
+  const localSpeedDisplay = localProcessSpeed
+    ? localProcessSpeed
+    : activeStageKind === 'prepare' || elapsedSec < 4
+      ? measuringText
+      : naText;
   const hasRealDataOrSegments =
     (segDoneReal !== null && segDoneReal !== undefined && Boolean(segTotalReal)) ||
     Boolean(bytesSummaryReal);
@@ -2369,20 +2378,19 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
               <div className="grid grid-cols-2 divide-x divide-[var(--line)]/50">
                 <div className="min-w-0 px-3 py-2.5">
                   <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--muted)]">
-                    {isDlJob ? (
-                      <>
-                        <Gauge className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                        <span className="break-normal">{lang === 'tr' ? 'Hız' : 'Speed'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <ActiveStageIcon className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
-                        <span className="break-normal">{lang === 'tr' ? 'Aşama' : 'Stage'}</span>
-                      </>
-                    )}
+                    <Gauge className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                    <span className="break-normal">
+                      {isDlJob
+                        ? lang === 'tr'
+                          ? 'Hız'
+                          : 'Speed'
+                        : lang === 'tr'
+                          ? 'İşlem Hızı'
+                          : 'Process Speed'}
+                    </span>
                   </div>
                   <p className="font-mono-num mt-1 break-normal text-xs font-bold leading-tight text-[var(--ink)]">
-                    {isDlJob ? speedDisplay : activeStageVisual.label}
+                    {isDlJob ? speedDisplay : localSpeedDisplay}
                   </p>
                 </div>
 

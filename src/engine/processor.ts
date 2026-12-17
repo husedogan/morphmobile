@@ -165,7 +165,7 @@ export async function runLocalTool(
   toolTitle: string,
   files: PickedFile[],
   options: ToolOptions,
-  onProgress: (progress: number, step: string) => void,
+  onProgress: (progress: number, step: string, meta?: {processSpeedText?: string}) => void,
   signal?: AbortSignal
 ): Promise<ExportResult> {
   if (files.length === 0) throw new Error('Nothing to export.');
@@ -825,7 +825,7 @@ export async function runEmbeddedMediaTool(
   toolTitle: string,
   files: PickedFile[],
   options: Record<string, string>,
-  onProgress: (progress: number, step: string) => void,
+  onProgress: (progress: number, step: string, meta?: {processSpeedText?: string}) => void,
   signal?: AbortSignal
 ): Promise<ExportResult> {
   if (files.length === 0) throw new Error('Nothing to export.');

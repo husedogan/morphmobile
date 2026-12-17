@@ -2593,9 +2593,6 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
         const transportBtnSizeClass = isCompactLandscape
           ? 'h-7 w-[min(28px,var(--ve-tr-btn-w,28px))]'
           : "relative h-9 w-[var(--ve-tr-btn-w,26px)] sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)] sm:rounded-xl after:absolute after:-inset-x-1 after:inset-y-0 after:content-['']";
-        const playBtnSizeClass = isCompactLandscape
-          ? 'h-7 w-7 shrink-0'
-          : 'h-8 w-8 shrink-0 min-[390px]:h-9 min-[390px]:w-9 sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)] sm:rounded-xl';
         const transportIconSizeClass = isCompactLandscape
           ? 'h-3.5 w-3.5'
           : 'h-3.5 w-3.5 min-[390px]:h-4 min-[390px]:w-4';
@@ -2617,7 +2614,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                 tooltip={isPlaying ? tr('Duraklat', 'Pause') : tr('Oynat', 'Play')}
                 align="left"
                 onClick={onTogglePlay}
-                className={`flex items-center justify-center rounded-lg border border-white/[0.12] bg-[#16161A] text-white transition-colors hover:bg-white/[0.14] active:scale-95 ${playBtnSizeClass}`}
+                className={`flex shrink-0 items-center justify-center rounded-lg border border-white/[0.12] bg-[#16161A] text-white transition-colors hover:bg-white/[0.14] active:scale-95 ${transportBtnSizeClass}`}
               >
                 {isPlaying ? (
                   <Pause className={`${transportIconSizeClass} fill-current`} />

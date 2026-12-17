@@ -9553,24 +9553,24 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     [totalTimelineDur, project.exportSettings, targetDimensions]
   );
 
-  // Render a single timed Text/Caption Overlay Canvas PNG for FFmpeg burn-in (supports P5 EvaluatedTextAnimStyle)
-  const renderSingleTextClipPng = useCallback(
+  // Draw a single timed Text/Caption clip onto target canvas (supports P5 EvaluatedTextAnimStyle)
+  const drawTextClipToCanvas = useCallback(
     (
+      canvas: HTMLCanvasElement,
       tItem: NleProjectState['textClips'][number],
       cw: number,
       ch: number,
       animOverride?: EvaluatedTextAnimStyle
-    ): string => {
-      const canvas = document.createElement('canvas');
+    ): boolean => {
       canvas.width = cw;
       canvas.height = ch;
       const ctx = canvas.getContext('2d');
-      if (!ctx) return '';
+      if (!ctx) return false;
 
       ctx.clearRect(0, 0, cw, ch);
       const rawText = animOverride ? animOverride.visibleText : tItem.text;
-      if (!rawText || rawText.trim().length === 0) return '';
-      if (animOverride && animOverride.opacity <= 0.01) return '';
+      if (!rawText || rawText.trim().length === 0) return false;
+      if (animOverride && animOverride.opacity <= 0.01) return false;
 
       const shortEdge = Math.min(cw, ch);
       const sizeFactor =
@@ -9612,7 +9612,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         if (lines.length >= 4) break;
       }
       const clampedLines = lines.slice(0, 4);
-      if (clampedLines.length === 0) return '';
+      if (clampedLines.length === 0) return false;
 
       const lineHeight = Math.round(fontPx * 1.26);
       const blockH = clampedLines.length * lineHeight;
@@ -9703,22 +9703,113 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         ctx.fillText(line, anchorX, ly);
       });
       ctx.restore();
-
-      try {
-        return canvas.toDataURL('image/png');
-      } catch {
-        return '';
-      }
+      return true;
     },
     []
   );
 
-  // Render ALL timed text/caption clips with exact timeline windows & stepped P5 In/Out/Loop PNG frames for FFmpeg export
+  // Render a tight-cropped PNG bounding box for massive FFmpeg overlay speedup (~15x fewer pixels)
+  const renderCroppedTextClipPng = useCallback(
+    (
+      tItem: NleProjectState['textClips'][number],
+      cw: number,
+      ch: number,
+      animOverride?: EvaluatedTextAnimStyle
+    ): {
+      pngDataUrl: string;
+      cropX: number;
+      cropY: number;
+      cropW: number;
+      cropH: number;
+      canvasW: number;
+      canvasH: number;
+    } | null => {
+      const canvas = document.createElement('canvas');
+      if (!drawTextClipToCanvas(canvas, tItem, cw, ch, animOverride)) return null;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+
+      try {
+        const imgData = ctx.getImageData(0, 0, cw, ch);
+        const data = imgData.data;
+        let minX = cw;
+        let minY = ch;
+        let maxX = -1;
+        let maxY = -1;
+        // 2px stride scan cuts scanning overhead 4x while guaranteeing tight bounding box within 8px pad
+        for (let y = 0; y < ch; y += 2) {
+          const rowOff = y * cw * 4;
+          for (let x = 0; x < cw; x += 2) {
+            if (data[rowOff + x * 4 + 3] > 2) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        if (maxX < minX || maxY < minY) return null;
+        const pad = 8;
+        const rawX = Math.max(0, (minX - pad) & ~1);
+        const rawY = Math.max(0, (minY - pad) & ~1);
+        const rawRight = Math.min(cw, maxX + pad + 2);
+        const rawBot = Math.min(ch, maxY + pad + 2);
+        let cropW = Math.max(16, (rawRight - rawX + 1) & ~1);
+        let cropH = Math.max(16, (rawBot - rawY + 1) & ~1);
+        const cropX = Math.max(0, Math.min(cw - cropW, rawX));
+        const cropY = Math.max(0, Math.min(ch - cropH, rawY));
+        cropW = Math.min(cw - cropX, cropW) & ~1 || 16;
+        cropH = Math.min(ch - cropY, cropH) & ~1 || 16;
+
+        const cropCanvas = document.createElement('canvas');
+        cropCanvas.width = cropW;
+        cropCanvas.height = cropH;
+        const cropCtx = cropCanvas.getContext('2d');
+        if (!cropCtx) return null;
+        cropCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+        return {
+          pngDataUrl: cropCanvas.toDataURL('image/png'),
+          cropX,
+          cropY,
+          cropW,
+          cropH,
+          canvasW: cw,
+          canvasH: ch,
+        };
+      } catch {
+        try {
+          return {
+            pngDataUrl: canvas.toDataURL('image/png'),
+            cropX: 0,
+            cropY: 0,
+            cropW: cw,
+            cropH: ch,
+            canvasW: cw,
+            canvasH: ch,
+          };
+        } catch {
+          return null;
+        }
+      }
+    },
+    [drawTextClipToCanvas]
+  );
+
+  // Render ALL timed text/caption clips with exact timeline windows, tight PNGs & native FFmpeg anim priority
   const buildTimedTextOverlays = useCallback((): Array<{
     pngDataUrl: string;
     startSec: number;
     endSec: number;
     animation: string;
+    animOut?: string;
+    loopAnimation?: string;
+    loopSpeed?: number;
+    cropX?: number;
+    cropY?: number;
+    cropW?: number;
+    cropH?: number;
+    canvasW?: number;
+    canvasH?: number;
   }> => {
     const activeTexts = project.textClips
       .filter((tItem) => tItem.text.trim().length > 0 && tItem.durationSec > 0.05)
@@ -9726,7 +9817,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (activeTexts.length === 0) return [];
     const cw = Math.min(1920, Math.max(320, targetDimensions.w));
     const ch = Math.min(1920, Math.max(320, targetDimensions.h));
-    const list: Array<{pngDataUrl: string; startSec: number; endSec: number; animation: string}> = [];
+    const list: Array<{
+      pngDataUrl: string;
+      startSec: number;
+      endSec: number;
+      animation: string;
+      animOut?: string;
+      loopAnimation?: string;
+      loopSpeed?: number;
+      cropX?: number;
+      cropY?: number;
+      cropW?: number;
+      cropH?: number;
+      canvasW?: number;
+      canvasH?: number;
+    }> = [];
 
     const NATIVE_FFMPEG_TEXT_ANIMS = new Set([
       'none',
@@ -9736,15 +9841,34 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       'slide_left',
       'slide_right',
       'pop',
+      'bounce',
     ]);
-    const MAX_GLOBAL_STEPPED_FRAMES = 72;
+    const NATIVE_FFMPEG_OUT_ANIMS = new Set(['none', 'fade']);
+    const NATIVE_FFMPEG_LOOP_ANIMS = new Set([
+      'none',
+      'pulse',
+      'blink',
+      'float',
+      'shake',
+      'wave',
+      'loop_pulse',
+      'loop_blink',
+      'loop_float',
+      'loop_shake',
+      'loop_wave',
+    ]);
+    const MAX_GLOBAL_STEPPED_FRAMES = 24;
     let steppedFramesUsed = 0;
 
     const isSimpleNativeClip = (tItem: TimelineTextClip) => {
       const inAnim = tItem.animation || 'none';
-      const hasOut = Boolean(tItem.animOut && tItem.animOut !== 'none');
-      const hasLoop = Boolean(tItem.loopAnimation && tItem.loopAnimation !== 'none');
-      return !hasOut && !hasLoop && NATIVE_FFMPEG_TEXT_ANIMS.has(inAnim);
+      const outAnim = tItem.animOut || 'none';
+      const loopAnim = tItem.loopAnimation || 'none';
+      return (
+        NATIVE_FFMPEG_TEXT_ANIMS.has(inAnim) &&
+        NATIVE_FFMPEG_OUT_ANIMS.has(outAnim) &&
+        NATIVE_FFMPEG_LOOP_ANIMS.has(loopAnim)
+      );
     };
 
     const complexClipCount = activeTexts.reduce(
@@ -9757,28 +9881,41 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const dur = Math.max(0.15, tItem.durationSec);
       const endSec = Number((startSec + dur).toFixed(3));
       const inAnim = tItem.animation || 'none';
+      const outAnim = tItem.animOut || 'none';
+      const loopAnim = tItem.loopAnimation || 'none';
       const hasIn = inAnim !== 'none';
-      const hasOut = Boolean(tItem.animOut && tItem.animOut !== 'none');
-      const hasLoop = Boolean(tItem.loopAnimation && tItem.loopAnimation !== 'none');
+      const hasOut = Boolean(outAnim && outAnim !== 'none');
+      const hasLoop = Boolean(loopAnim && loopAnim !== 'none');
 
-      // Native FFmpeg-supported simple entry animations without out/loop emit a single lightweight PNG
-      if (!hasOut && !hasLoop && NATIVE_FFMPEG_TEXT_ANIMS.has(inAnim)) {
-        const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
-        if (pngDataUrl) {
-          list.push({pngDataUrl, startSec, endSec, animation: inAnim});
+      // Native FFmpeg-supported In / Out(fade) / Loop(pulse|blink|float|shake|wave) clips emit 1 single tight-cropped PNG
+      if (isSimpleNativeClip(tItem)) {
+        const cropped = renderCroppedTextClipPng(tItem, cw, ch);
+        if (cropped) {
+          list.push({
+            ...cropped,
+            startSec,
+            endSec,
+            animation: inAnim,
+            ...(hasOut ? {animOut: outAnim} : {}),
+            ...(hasLoop ? {loopAnimation: loopAnim, loopSpeed: tItem.loopAnimationSpeed ?? 1} : {}),
+          });
         }
         continue;
       }
 
       const remainingGlobalBudget = MAX_GLOBAL_STEPPED_FRAMES - steppedFramesUsed;
       if (remainingGlobalBudget < 2) {
-        const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
-        if (pngDataUrl) {
+        const cropped = renderCroppedTextClipPng(tItem, cw, ch);
+        if (cropped) {
           list.push({
-            pngDataUrl,
+            ...cropped,
             startSec,
             endSec,
             animation: NATIVE_FFMPEG_TEXT_ANIMS.has(inAnim) ? inAnim : 'none',
+            ...(NATIVE_FFMPEG_OUT_ANIMS.has(outAnim) && hasOut ? {animOut: outAnim} : {}),
+            ...(NATIVE_FFMPEG_LOOP_ANIMS.has(loopAnim) && hasLoop
+              ? {loopAnimation: loopAnim, loopSpeed: tItem.loopAnimationSpeed ?? 1}
+              : {}),
           });
         }
         continue;
@@ -9802,14 +9939,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         Math.max(2, Math.floor(MAX_GLOBAL_STEPPED_FRAMES / Math.max(1, complexClipCount)))
       );
 
-      let inSteps = hasIn && inDur > 0.04 ? Math.min(16, Math.max(5, Math.round(inDur * 14))) : 0;
+      let inSteps = hasIn && inDur > 0.04 ? Math.min(8, Math.max(4, Math.round(inDur * 9))) : 0;
       let loopSteps =
         outStartLocal > inDur + 0.02 && hasLoop
-          ? Math.min(16, Math.max(6, Math.round((outStartLocal - inDur) * 8)))
+          ? Math.min(8, Math.max(4, Math.round((outStartLocal - inDur) * 5)))
           : 0;
       let outSteps =
         hasOut && dur - outStartLocal > 0.04
-          ? Math.min(12, Math.max(5, Math.round((dur - outStartLocal) * 14)))
+          ? Math.min(8, Math.max(4, Math.round((dur - outStartLocal) * 9)))
           : 0;
 
       const requestedSteps = inSteps + loopSteps + outSteps;
@@ -9846,9 +9983,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           const fEnd = Number((startSec + winStartLocal + (i + 1) * dt).toFixed(3));
           if (fEnd <= fStart + 0.005) continue;
           const animStyle = evaluateTextAnimation(tItem, midLocal, dur);
-          const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch, animStyle);
-          if (pngDataUrl) {
-            list.push({pngDataUrl, startSec: fStart, endSec: fEnd, animation: 'none'});
+          const cropped = renderCroppedTextClipPng(tItem, cw, ch, animStyle);
+          if (cropped) {
+            list.push({...cropped, startSec: fStart, endSec: fEnd, animation: 'none'});
             steppedFramesUsed++;
           }
         }
@@ -9862,10 +9999,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         if (loopSteps > 0) {
           emitSteppedWindow(inDur, outStartLocal, loopSteps);
         } else {
-          const pngDataUrl = renderSingleTextClipPng(tItem, cw, ch);
-          if (pngDataUrl) {
+          const cropped = renderCroppedTextClipPng(tItem, cw, ch);
+          if (cropped) {
             list.push({
-              pngDataUrl,
+              ...cropped,
               startSec: Number((startSec + inDur).toFixed(3)),
               endSec: Number((startSec + outStartLocal).toFixed(3)),
               animation: 'none',
@@ -9879,7 +10016,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
     }
     return list;
-  }, [project.textClips, renderSingleTextClipPng, targetDimensions]);
+  }, [project.textClips, renderCroppedTextClipPng, targetDimensions]);
 
   // Render pixel-accurate transparent-hole Mask Overlay PNG (circle / framed rect) for instant FFmpeg compositing
   const buildMaskOverlayPngDataUrl = useCallback((): string => {
@@ -10176,7 +10313,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         );
         if (activeAtPlayhead.length > 0) {
           payload.textOverlaysJson = JSON.stringify(activeAtPlayhead);
-          payload.overlayPng = activeAtPlayhead[0].pngDataUrl;
+          if (!activeAtPlayhead[0].cropW) {
+            payload.overlayPng = activeAtPlayhead[0].pngDataUrl;
+          }
         }
       } else {
         payload.textOverlaysJson = JSON.stringify(timedTextOverlays);

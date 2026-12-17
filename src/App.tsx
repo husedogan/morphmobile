@@ -221,6 +221,7 @@ import {
   acquireJobWakeLock,
   completeNativeBgJobNotification,
   ensureStoragePermission,
+  hasNativeFfmpeg,
   isNativeApp,
   notifyJobCompleted,
   onNativeBgJobCancelled,
@@ -1796,14 +1797,30 @@ export default function App() {
           : options;
 
         transientPicked = sourceFile ? buildPickedFile(sourceFile) : null;
+        let latestProcessSpeed = '';
         const result = await runEmbeddedMediaTool(
           tool,
           title,
           transientPicked ? [transientPicked] : files,
           effectiveOptions,
-          (progress, step) => {
+          (progress, step, progMeta) => {
             if (!ctrl.signal.aborted) {
-              setJob({status: 'running', title, progress, step, canCancel: true});
+              if (progMeta?.processSpeedText) {
+                latestProcessSpeed = progMeta.processSpeedText;
+              }
+              setJob({
+                status: 'running',
+                title,
+                progress,
+                step,
+                canCancel: true,
+                meta: {
+                  isDownload: false,
+                  activeEngine: isNativeApp() && hasNativeFfmpeg() ? 'native' : 'wasm',
+                  platform: isNativeApp() ? 'android' : 'pwa',
+                  ...(latestProcessSpeed ? {processSpeedText: latestProcessSpeed} : {}),
+                },
+              });
               if (useVideoBgNotif) {
                 const pct = Math.max(1, Math.min(99, Math.round(progress * 100)));
                 void updateNativeBgJobNotification({

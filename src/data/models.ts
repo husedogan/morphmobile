@@ -138,6 +138,7 @@ export interface JobTelemetryMeta {
   indeterminate?: boolean;
   reportCode?: string;
   sourceDomain?: string;
+  processSpeedText?: string;
 }
 
 export type JobState =
@@ -1490,7 +1491,7 @@ export const VE_SIZING_BOUNDS = {
   colorSwatchSize: {min: 24, max: 44, step: 2, def: 34},
   watermarkGridHeight: {min: 28, max: 48, step: 2, def: 40},
   utilityBarHeight: {min: 28, max: 44, step: 2, def: 34},
-  timelineSidePadding: {min: 0, max: 8, step: 1, def: 2},
+  timelineSidePadding: {min: 0, max: 24, step: 1, def: 6},
 } as const;
 
 export const DEFAULT_VE_SIZING: VideoEditorSizingPrefs = {
@@ -1509,7 +1510,7 @@ export const VE_SIZING_PRESETS: Record<'compact' | 'default' | 'large', VideoEdi
     colorSwatchSize: 26,
     watermarkGridHeight: 32,
     utilityBarHeight: 30,
-    timelineSidePadding: 0,
+    timelineSidePadding: 2,
   },
   default: DEFAULT_VE_SIZING,
   large: {
@@ -1518,7 +1519,7 @@ export const VE_SIZING_PRESETS: Record<'compact' | 'default' | 'large', VideoEdi
     colorSwatchSize: 38,
     watermarkGridHeight: 46,
     utilityBarHeight: 40,
-    timelineSidePadding: 4,
+    timelineSidePadding: 12,
   },
 };
 
@@ -1591,7 +1592,7 @@ export function computeDeviceOptimalVeSizing(
         colorSwatchSize: 30,
         watermarkGridHeight: 34,
         utilityBarHeight: 30,
-        timelineSidePadding: 1,
+        timelineSidePadding: 4,
       },
     };
   }
@@ -1609,7 +1610,7 @@ export function computeDeviceOptimalVeSizing(
               colorSwatchSize: 32,
               watermarkGridHeight: 36,
               utilityBarHeight: 32,
-              timelineSidePadding: 2,
+              timelineSidePadding: 6,
             }
           : {
               dockTabHeight: 44,
@@ -1617,7 +1618,7 @@ export function computeDeviceOptimalVeSizing(
               colorSwatchSize: 34,
               watermarkGridHeight: 40,
               utilityBarHeight: 34,
-              timelineSidePadding: 2,
+              timelineSidePadding: 6,
             },
     };
   }
@@ -1633,7 +1634,7 @@ export function computeDeviceOptimalVeSizing(
         colorSwatchSize: 36,
         watermarkGridHeight: 42,
         utilityBarHeight: 36,
-        timelineSidePadding: 2,
+        timelineSidePadding: 6,
       },
     };
   }
@@ -1649,7 +1650,7 @@ export function computeDeviceOptimalVeSizing(
         colorSwatchSize: 36,
         watermarkGridHeight: 44,
         utilityBarHeight: 38,
-        timelineSidePadding: 4,
+        timelineSidePadding: 8,
       },
     };
   }
@@ -1664,7 +1665,7 @@ export function computeDeviceOptimalVeSizing(
       colorSwatchSize: 32,
       watermarkGridHeight: 38,
       utilityBarHeight: 34,
-      timelineSidePadding: 2,
+      timelineSidePadding: 10,
     },
   };
 }
@@ -1683,7 +1684,7 @@ export function resolveEffectiveVideoEditorSizing(
         colorSwatchSize: base.colorSwatchSize - 2,
         watermarkGridHeight: base.watermarkGridHeight - 2,
         utilityBarHeight: base.utilityBarHeight - 2,
-        timelineSidePadding: base.timelineSidePadding - 1,
+        timelineSidePadding: base.timelineSidePadding - 2,
       });
     }
     if (scaleBias === 'comfort_read') {
@@ -1693,7 +1694,7 @@ export function resolveEffectiveVideoEditorSizing(
         colorSwatchSize: base.colorSwatchSize + 2,
         watermarkGridHeight: base.watermarkGridHeight + 2,
         utilityBarHeight: base.utilityBarHeight + 2,
-        timelineSidePadding: base.timelineSidePadding + 1,
+        timelineSidePadding: base.timelineSidePadding + 2,
       });
     }
     return base;
