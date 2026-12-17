@@ -65,7 +65,12 @@ import {
 import {Lang, t} from '../data/i18n';
 import {ExportItem, detectFileKind, formatBytes, formatDate} from '../data/models';
 import {MorphEnginesNative} from '../engine/morphEnginesBridge';
-import {isNativeApp, saveOrDownloadBlob} from '../engine/nativeBridge';
+import {
+  isNativeApp,
+  saveOrDownloadBlob,
+  shareExportItem,
+  shareNativeOrWebBlob,
+} from '../engine/nativeBridge';
 import {fileExtLower, isRichDocumentExt} from '../engine/previewParsers';
 import {
   LibraryFolder,
@@ -103,18 +108,117 @@ interface LibraryScreenProps {
   onOpenArchivePreview?: (item: ExportItem) => void;
   onOpenDocumentPreview?: (item: ExportItem) => void;
   onModalCountChange?: (count: number) => void;
+  // [Roadmap Stage 1 #15] Optional Studio navigation CTA for true empty library state
+  onGoStudio?: () => void;
   closeSignal?: number;
 }
 
-type FilterKind = 'all' | 'image' | 'pdf' | 'archive' | 'other';
-type SortKind = 'newest' | 'oldest' | 'largest' | 'smallest';
+// [Roadmap Stage 3D] Expanded media/document categories & A-Z sort
+type FilterKind = 'all' | 'image' | 'video' | 'audio' | 'pdf' | 'document' | 'archive' | 'other';
+type SortKind = 'newest' | 'oldest' | 'largest' | 'smallest' | 'name_asc';
+type FolderPickerTarget =
+  | {mode: 'single'; itemId: string; title: string}
+  | {mode: 'batch'; itemIds: string[]};
 
 const ALL_FOLDER_ICON_KEY = 'morph_lib_all_icon_v1';
 const FOLDER_ICON_SIZE_KEY = 'morph_lib_folder_icon_px_v1';
+// [Roadmap Stage 3D] Persisted favorites/starred map merged with item.starred
+const LIBRARY_STARRED_KEY = 'morph_library_starred_v1';
+const CLEANUP_OLD_MS = 30 * 24 * 60 * 60 * 1000;
+const CLEANUP_LARGE_BYTES = 100 * 1024 * 1024;
 const MIN_FOLDER_ICON_PX = 28;
 const MAX_FOLDER_ICON_PX = 52;
 const DEFAULT_FOLDER_ICON_PX = 36;
 const FOLDER_HOLD_MS = 850;
+
+function loadLibraryStarredMap(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(LIBRARY_STARRED_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLibraryStarredMap(map: Record<string, boolean>): void {
+  try {
+    window.localStorage.setItem(LIBRARY_STARRED_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+// [Roadmap Stage 3D] Classify video, audio & document files cleanly by mime & extension
+function classifyLibraryKind(item: ExportItem): Exclude<FilterKind, 'all'> {
+  const base = detectFileKind(item.name, item.mime);
+  if (base !== 'other') return base;
+  const ext = fileExtLower(item.name);
+  const mime = (item.mime || '').split(';')[0].trim().toLowerCase();
+  if (
+    mime.startsWith('video/') ||
+    ['mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v', '3gp', 'ts', 'flv', 'wmv', 'mpeg', 'mpg'].includes(ext)
+  ) {
+    return 'video';
+  }
+  if (
+    mime.startsWith('audio/') ||
+    ['mp3', 'wav', 'aac', 'flac', 'ogg', 'm4a', 'opus', 'aiff', 'wma', 'amr', 'mid', 'midi'].includes(ext)
+  ) {
+    return 'audio';
+  }
+  if (mime === 'application/pdf' || ext === 'pdf') {
+    return 'pdf';
+  }
+  if (
+    isRichDocumentExt(ext) ||
+    mime.startsWith('text/') ||
+    mime.includes('document') ||
+    mime.includes('spreadsheet') ||
+    mime.includes('presentation') ||
+    [
+      'doc',
+      'docx',
+      'xls',
+      'xlsx',
+      'ppt',
+      'pptx',
+      'odt',
+      'ods',
+      'odp',
+      'rtf',
+      'txt',
+      'md',
+      'csv',
+      'tsv',
+      'json',
+      'xml',
+      'html',
+      'htm',
+      'epub',
+      'yaml',
+      'yml',
+      'log',
+    ].includes(ext)
+  ) {
+    return 'document';
+  }
+  if (
+    mime.includes('zip') ||
+    mime.includes('tar') ||
+    mime.includes('rar') ||
+    mime.includes('7z') ||
+    mime.includes('gzip') ||
+    ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz'].includes(ext)
+  ) {
+    return 'archive';
+  }
+  if (mime.startsWith('image/')) {
+    return 'image';
+  }
+  return 'other';
+}
 
 function clampFolderIconPx(raw: number): number {
   if (!Number.isFinite(raw)) return DEFAULT_FOLDER_ICON_PX;
@@ -222,16 +326,22 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   onOpenArchivePreview,
   onOpenDocumentPreview,
   onModalCountChange,
+  onGoStudio,
   closeSignal = 0,
 }) => {
   const [filter, setFilter] = useState<FilterKind>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKind>('newest');
+  const [onlyStarred, setOnlyStarred] = useState(false);
+  const [starredMap, setStarredMap] = useState<Record<string, boolean>>(() => loadLibraryStarredMap());
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [zipping, setZipping] = useState(false);
+  const [sharingBatch, setSharingBatch] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmCleanOld, setConfirmCleanOld] = useState(false);
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+  const [folderPickerTarget, setFolderPickerTarget] = useState<FolderPickerTarget | null>(null);
   const [previewItem, setPreviewItem] = useState<{item: ExportItem; url: string} | null>(null);
   const [previewVideoError, setPreviewVideoError] = useState(false);
   const ownedPreviewUrlRef = useRef<string | null>(null);
@@ -314,6 +424,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       setFilter('all');
       setSearchQuery('');
       setSortBy('newest');
+      setOnlyStarred(false);
       setSelectMode(false);
       setSelectedIds([]);
     }
@@ -321,19 +432,86 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 
   const storage = useMemo(() => computeLibraryStorage(items), [items]);
 
+  // [Roadmap Stage 3D] Multi-hue per-category storage breakdown & Old/100MB+ cleanup candidates
+  const storageSegments = useMemo(() => {
+    let imageBytes = 0;
+    let videoBytes = 0;
+    let audioBytes = 0;
+    let docPdfBytes = 0;
+    let archiveOtherBytes = 0;
+    let totalBytes = 0;
+    const now = Date.now();
+    const cleanupItems: ExportItem[] = [];
+    let cleanupTotalBytes = 0;
+
+    for (const item of items) {
+      const sz = Math.max(0, item.size || 0);
+      totalBytes += sz;
+      const kind = classifyLibraryKind(item);
+      if (kind === 'image') imageBytes += sz;
+      else if (kind === 'video') videoBytes += sz;
+      else if (kind === 'audio') audioBytes += sz;
+      else if (kind === 'pdf' || kind === 'document') docPdfBytes += sz;
+      else archiveOtherBytes += sz;
+
+      if (now - item.createdAt >= CLEANUP_OLD_MS || sz >= CLEANUP_LARGE_BYTES) {
+        cleanupItems.push(item);
+        cleanupTotalBytes += sz;
+      }
+    }
+
+    return {
+      totalBytes: totalBytes || storage.totalBytes,
+      imageBytes,
+      videoBytes,
+      audioBytes,
+      docPdfBytes,
+      archiveOtherBytes,
+      cleanupIds: cleanupItems.map((i) => i.id),
+      cleanupTotalBytes,
+    };
+  }, [items, storage.totalBytes]);
+
+  const isItemStarred = (item: ExportItem): boolean =>
+    Object.prototype.hasOwnProperty.call(starredMap, item.id)
+      ? Boolean(starredMap[item.id])
+      : Boolean(item.starred);
+
+  const toggleStarItem = (item: ExportItem) => {
+    const nextVal = !isItemStarred(item);
+    setStarredMap((prev) => {
+      const next = {...prev, [item.id]: nextVal};
+      saveLibraryStarredMap(next);
+      return next;
+    });
+  };
+
+  const starredCount = useMemo(
+    () => items.filter((item) => isItemStarred(item)).length,
+    [items, starredMap]
+  );
+
   const isExpiredItem = (item: ExportItem) =>
     !item.nativeUri && item.size > 0 && (!item.blob || item.blob.size === 0);
+
+  const clearAllFilters = () => {
+    setFilter('all');
+    setActiveFolder('all');
+    setOnlyStarred(false);
+    setSearchQuery('');
+  };
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = items.filter((item) => {
       if (filter !== 'all') {
-        const kind = detectFileKind(item.name, item.mime);
-        if (filter === 'other') {
-          if (kind === 'image' || kind === 'pdf' || kind === 'archive') return false;
-        } else if (kind !== filter) {
+        const kind = classifyLibraryKind(item);
+        if (kind !== filter) {
           return false;
         }
+      }
+      if (onlyStarred && !isItemStarred(item)) {
+        return false;
       }
       if (activeFolder !== 'all' && itemTags[item.id] !== activeFolder) {
         return false;
@@ -349,10 +527,16 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       if (sortBy === 'oldest') return a.createdAt - b.createdAt;
       if (sortBy === 'largest') return b.size - a.size;
       if (sortBy === 'smallest') return a.size - b.size;
+      if (sortBy === 'name_asc') {
+        return a.name.localeCompare(b.name, lang === 'tr' ? 'tr' : 'en', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+      }
       return b.createdAt - a.createdAt;
     });
     return sorted;
-  }, [items, filter, searchQuery, sortBy, activeFolder, itemTags]);
+  }, [items, filter, onlyStarred, starredMap, searchQuery, sortBy, activeFolder, itemTags, lang]);
 
   useEffect(() => {
     // Prune deleted IDs from selection
@@ -441,37 +625,75 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       (previewItem ? 1 : 0) +
         (confirmClear ? 1 : 0) +
         (confirmCleanOld ? 1 : 0) +
+        (confirmBatchDelete ? 1 : 0) +
+        (folderPickerTarget ? 1 : 0) +
         (moreMenuItem ? 1 : 0) +
         (renamingItem ? 1 : 0)
     );
-  }, [previewItem, confirmClear, confirmCleanOld, moreMenuItem, renamingItem, onModalCountChange]);
+  }, [
+    previewItem,
+    confirmClear,
+    confirmCleanOld,
+    confirmBatchDelete,
+    folderPickerTarget,
+    moreMenuItem,
+    renamingItem,
+    onModalCountChange,
+  ]);
 
   useEffect(() => {
     if (closeSignal === prevCloseSignalRef.current) return;
     prevCloseSignalRef.current = closeSignal;
     if (previewItem) {
       closePreview();
+    } else if (folderPickerTarget) {
+      setFolderPickerTarget(null);
     } else if (renamingItem) {
       setRenamingItem(null);
     } else if (moreMenuItem) {
       setMoreMenuItem(null);
+    } else if (confirmBatchDelete) {
+      setConfirmBatchDelete(false);
     } else if (confirmCleanOld) {
       setConfirmCleanOld(false);
     } else if (confirmClear) {
       setConfirmClear(false);
     }
-  }, [closeSignal, previewItem, confirmClear, confirmCleanOld, moreMenuItem, renamingItem]);
+  }, [
+    closeSignal,
+    previewItem,
+    confirmClear,
+    confirmCleanOld,
+    confirmBatchDelete,
+    folderPickerTarget,
+    moreMenuItem,
+    renamingItem,
+  ]);
 
   useEffect(() => {
-    if (!confirmClear && !confirmCleanOld && !previewItem && !moreMenuItem && !renamingItem) return;
+    if (
+      !confirmClear &&
+      !confirmCleanOld &&
+      !confirmBatchDelete &&
+      !folderPickerTarget &&
+      !previewItem &&
+      !moreMenuItem &&
+      !renamingItem
+    ) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (previewItem) {
           closePreview();
+        } else if (folderPickerTarget) {
+          setFolderPickerTarget(null);
         } else if (renamingItem) {
           setRenamingItem(null);
         } else if (moreMenuItem) {
           setMoreMenuItem(null);
+        } else if (confirmBatchDelete) {
+          setConfirmBatchDelete(false);
         } else if (confirmCleanOld) {
           setConfirmCleanOld(false);
         } else if (confirmClear) {
@@ -481,7 +703,15 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmClear, confirmCleanOld, previewItem, moreMenuItem, renamingItem]);
+  }, [
+    confirmClear,
+    confirmCleanOld,
+    confirmBatchDelete,
+    folderPickerTarget,
+    previewItem,
+    moreMenuItem,
+    renamingItem,
+  ]);
 
   const toggleSelectItem = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -490,10 +720,47 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const hasReadableContent = (item: ExportItem) =>
     Boolean((item.blob && item.blob.size > 0) || (item.nativeUri && isNativeApp()));
 
-  const selectableFiltered = useMemo(
-    () => filtered.filter((item) => !isExpiredItem(item) && hasReadableContent(item)),
-    [filtered]
-  );
+  // [Roadmap Stage 2 #18] Allow selecting any filtered item so expired items can also be batch-deleted or moved
+  const selectableFiltered = useMemo(() => filtered, [filtered]);
+
+  // [Roadmap Stage 1 #15 & Stage 2 #18] Apply chosen folder from Folder Picker (single or batch)
+  const applyFolderSelection = (folderId: string | null) => {
+    if (!folderPickerTarget) return;
+    const chosenFolder = folderId ? folders.find((f) => f.id === folderId) : null;
+    if (folderPickerTarget.mode === 'single') {
+      setItemTags(setLibraryItemFolder(folderPickerTarget.itemId, folderId));
+      onShowToast?.(
+        chosenFolder
+          ? lang === 'tr'
+            ? `"${chosenFolder.name}" klasörüne taşındı.`
+            : `Moved to "${chosenFolder.name}".`
+          : lang === 'tr'
+            ? 'Klasörden çıkarıldı.'
+            : 'Removed from folder.'
+      );
+    } else {
+      const nextTags: Record<string, string> = {...itemTags};
+      for (const id of folderPickerTarget.itemIds) {
+        if (folderId) nextTags[id] = folderId;
+        else delete nextTags[id];
+      }
+      saveLibraryItemTags(nextTags);
+      setItemTags(nextTags);
+      const count = folderPickerTarget.itemIds.length;
+      onShowToast?.(
+        chosenFolder
+          ? lang === 'tr'
+            ? `${count} dosya "${chosenFolder.name}" klasörüne taşındı.`
+            : `Moved ${count} files to "${chosenFolder.name}".`
+          : lang === 'tr'
+            ? `${count} dosya klasörsüz olarak işaretlendi.`
+            : `Cleared folder for ${count} files.`
+      );
+      setSelectMode(false);
+      setSelectedIds([]);
+    }
+    setFolderPickerTarget(null);
+  };
 
   const openFolderEditor = (targetId: string) => {
     setAddingFolder(false);
@@ -685,6 +952,92 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     }
   };
 
+  // [Roadmap Stage 2 #18] Batch Share selected items via shareExportItem / Web Share API / native ZIP bundle
+  const handleBatchShare = async () => {
+    const picked = items.filter(
+      (i) => selectedIds.includes(i.id) && !isExpiredItem(i) && hasReadableContent(i)
+    );
+    if (picked.length === 0) {
+      onShowToast?.(
+        lang === 'tr' ? 'Paylaşım için geçerli dosya seçilmedi.' : 'No valid files selected to share.'
+      );
+      return;
+    }
+    setSharingBatch(true);
+    try {
+      if (picked.length === 1) {
+        await shareExportItem(picked[0]);
+        setSelectMode(false);
+        setSelectedIds([]);
+        return;
+      }
+
+      // On web, try native multi-file navigator.share first
+      if (!isNativeApp() && typeof navigator !== 'undefined' && navigator.canShare) {
+        const webFiles = picked
+          .filter((it) => it.blob && it.blob.size > 0)
+          .map((it) => new File([it.blob], it.name || 'file', {type: it.mime || 'application/octet-stream'}));
+        if (webFiles.length === picked.length && navigator.canShare({files: webFiles})) {
+          await navigator.share({
+            files: webFiles,
+            title: lang === 'tr' ? `${webFiles.length} Morph dosyası` : `${webFiles.length} Morph files`,
+          });
+          setSelectMode(false);
+          setSelectedIds([]);
+          return;
+        }
+      }
+
+      // Bundle multiple items into a single shareable ZIP so Android & desktop get one clean share sheet
+      const zip = new JSZip();
+      const usedNames = new Set<string>();
+      let addedCount = 0;
+      for (const item of picked) {
+        let blob: Blob | null = item.blob && item.blob.size > 0 ? item.blob : null;
+        if (!blob && item.nativeUri && isNativeApp()) {
+          try {
+            const resp = await fetch(Capacitor.convertFileSrc(item.nativeUri));
+            if (resp.ok) blob = await resp.blob();
+          } catch {
+            blob = null;
+          }
+        }
+        if (!blob || blob.size === 0) continue;
+        let safeName = item.name || 'file';
+        if (usedNames.has(safeName.toLowerCase())) {
+          const dot = safeName.lastIndexOf('.');
+          const base = dot > 0 ? safeName.slice(0, dot) : safeName;
+          const ext = dot > 0 ? safeName.slice(dot) : '';
+          let n = 2;
+          while (usedNames.has(`${base}-${n}${ext}`.toLowerCase())) n++;
+          safeName = `${base}-${n}${ext}`;
+        }
+        usedNames.add(safeName.toLowerCase());
+        zip.file(safeName, blob);
+        addedCount += 1;
+      }
+
+      if (addedCount === 0) {
+        onShowToast?.(
+          lang === 'tr' ? 'Paylaşılacak okunabilir dosya bulunamadı.' : 'No readable files found to share.'
+        );
+        return;
+      }
+      const zipBlob = await zip.generateAsync({type: 'blob'});
+      const now = new Date();
+      const pad = (v: number) => String(v).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+      await shareNativeOrWebBlob(zipBlob, `morph-share-${stamp}.zip`, 'application/zip');
+      setSelectMode(false);
+      setSelectedIds([]);
+    } catch {
+      onShowToast?.(t('ProcessFailed', lang));
+    } finally {
+      setSharingBatch(false);
+    }
+  };
+
+  // [Roadmap Stage 3D] Expanded Filter Tabs including Video, Audio & Document
   const filterTabs: Array<{
     id: FilterKind;
     label: string;
@@ -692,9 +1045,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   }> = [
     {id: 'all', label: t('FilterAll', lang), Icon: LayoutGrid},
     {id: 'image', label: t('FilterImages', lang), Icon: ImageIcon},
+    {id: 'video', label: 'Video', Icon: Video},
+    {id: 'audio', label: lang === 'tr' ? 'Ses' : 'Audio', Icon: Music},
     {id: 'pdf', label: t('FilterPdf', lang), Icon: FileText},
+    {id: 'document', label: lang === 'tr' ? 'Belge' : 'Docs', Icon: BookOpen},
     {id: 'archive', label: t('FilterZip', lang), Icon: Archive},
-    {id: 'other', label: t('FilterOther', lang), Icon: Film},
+    {id: 'other', label: t('FilterOther', lang), Icon: Package},
   ];
 
   const previewKind = previewItem
@@ -750,7 +1106,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         )}
       </div>
 
-      {/* Visual Storage Breakdown & 1-Tap Cleanup + Project Folders Strip (Item 25) */}
+      {/* [Roadmap Stage 3D] Visual Storage Breakdown (Multi-Hue) & Old/100MB+ 1-Tap Cleanup + Project Folders Strip */}
       {!simpleMode && items.length > 0 && (showStorageSummary || showFoldersBar) && (
         <div className="mt-4 space-y-2.5">
           {showStorageSummary && (
@@ -760,84 +1116,102 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 <HardDrive className="h-4 w-4 text-[var(--accent-text)]" />
                 <span className="text-xs font-extrabold text-[var(--ink)]">
                   {lang === 'tr' ? 'Depolama Özeti:' : 'Storage Summary:'}{' '}
-                  <span className="font-mono-num text-[var(--accent-text)]">{formatBytes(storage.totalBytes)}</span>
+                  <span className="font-mono-num text-[var(--accent-text)]">
+                    {formatBytes(storageSegments.totalBytes)}
+                  </span>
                 </span>
               </div>
-              {storage.olderThan7DaysIds.length > 0 && (
+              {storageSegments.cleanupIds.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setConfirmCleanOld(true)}
-                  className="min-h-[36px] rounded-xl border border-[var(--accent)]/45 bg-[var(--accent)]/12 px-3 py-1 text-[11px] font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
+                  className="min-h-[36px] rounded-xl border border-amber-500/45 bg-amber-500/12 px-3 py-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 transition-colors hover:bg-amber-500/20"
                 >
                   {lang === 'tr'
-                    ? `7+ Gün Eskileri Temizle (${storage.olderThan7DaysIds.length})`
-                    : `Clean 7d+ Old (${storage.olderThan7DaysIds.length})`}
+                    ? `Eski / 100 MB+ Kayıtları Temizle (${storageSegments.cleanupIds.length})`
+                    : `Clean Old / 100 MB+ Items (${storageSegments.cleanupIds.length})`}
                 </button>
               )}
             </div>
-            {storage.totalBytes > 0 && (
+            {storageSegments.totalBytes > 0 && (
               <>
-                <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full bg-[var(--inset)]">
-                  {storage.videoBytes > 0 && (
+                <div className="mt-2.5 flex h-2 w-full gap-px overflow-hidden rounded-full bg-[var(--inset)]">
+                  {storageSegments.imageBytes > 0 && (
                     <div
-                      className="h-full bg-[var(--accent)]"
-                      style={{width: `${Math.max(2, (storage.videoBytes / storage.totalBytes) * 100)}%`}}
+                      title={`${lang === 'tr' ? 'Görsel' : 'Images'}: ${formatBytes(storageSegments.imageBytes)}`}
+                      className="h-full bg-blue-600 dark:bg-blue-400"
+                      style={{
+                        width: `${Math.max(2, (storageSegments.imageBytes / storageSegments.totalBytes) * 100)}%`,
+                      }}
                     />
                   )}
-                  {storage.audioBytes > 0 && (
+                  {storageSegments.videoBytes > 0 && (
                     <div
-                      className="h-full bg-[var(--accent)]/75"
-                      style={{width: `${Math.max(2, (storage.audioBytes / storage.totalBytes) * 100)}%`}}
+                      title={`Video: ${formatBytes(storageSegments.videoBytes)}`}
+                      className="h-full bg-violet-600 dark:bg-violet-400"
+                      style={{
+                        width: `${Math.max(2, (storageSegments.videoBytes / storageSegments.totalBytes) * 100)}%`,
+                      }}
                     />
                   )}
-                  {storage.imageBytes > 0 && (
+                  {storageSegments.audioBytes > 0 && (
                     <div
-                      className="h-full bg-[var(--accent)]/55"
-                      style={{width: `${Math.max(2, (storage.imageBytes / storage.totalBytes) * 100)}%`}}
+                      title={`${lang === 'tr' ? 'Ses' : 'Audio'}: ${formatBytes(storageSegments.audioBytes)}`}
+                      className="h-full bg-emerald-600 dark:bg-emerald-400"
+                      style={{
+                        width: `${Math.max(2, (storageSegments.audioBytes / storageSegments.totalBytes) * 100)}%`,
+                      }}
                     />
                   )}
-                  {storage.pdfBytes > 0 && (
+                  {storageSegments.docPdfBytes > 0 && (
                     <div
-                      className="h-full bg-[var(--accent)]/35"
-                      style={{width: `${Math.max(2, (storage.pdfBytes / storage.totalBytes) * 100)}%`}}
+                      title={`${lang === 'tr' ? 'PDF / Belge' : 'PDF / Docs'}: ${formatBytes(storageSegments.docPdfBytes)}`}
+                      className="h-full bg-amber-600 dark:bg-amber-400"
+                      style={{
+                        width: `${Math.max(2, (storageSegments.docPdfBytes / storageSegments.totalBytes) * 100)}%`,
+                      }}
                     />
                   )}
-                  {storage.otherBytes > 0 && (
+                  {storageSegments.archiveOtherBytes > 0 && (
                     <div
-                      className="h-full bg-[var(--muted)]/55"
-                      style={{width: `${Math.max(2, (storage.otherBytes / storage.totalBytes) * 100)}%`}}
+                      title={`${lang === 'tr' ? 'Arşiv / Diğer' : 'Archive / Other'}: ${formatBytes(storageSegments.archiveOtherBytes)}`}
+                      className="h-full bg-slate-500 dark:bg-slate-400"
+                      style={{
+                        width: `${Math.max(2, (storageSegments.archiveOtherBytes / storageSegments.totalBytes) * 100)}%`,
+                      }}
                     />
                   )}
                 </div>
                 <div className="font-mono-num mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] font-semibold text-[var(--muted)]">
-                  {storage.videoBytes > 0 && (
+                  {storageSegments.imageBytes > 0 && (
                     <span className="inline-flex items-center gap-1 text-[var(--ink)]">
-                      <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-                      Video {formatBytes(storage.videoBytes)}
+                      <span className="h-2 w-2 rounded-full bg-blue-600 dark:bg-blue-400" />
+                      {lang === 'tr' ? 'Görsel' : 'Image'} {formatBytes(storageSegments.imageBytes)}
                     </span>
                   )}
-                  {storage.audioBytes > 0 && (
+                  {storageSegments.videoBytes > 0 && (
                     <span className="inline-flex items-center gap-1 text-[var(--ink)]">
-                      <span className="h-2 w-2 rounded-full bg-[var(--accent)]/75" />
-                      {lang === 'tr' ? 'Ses' : 'Audio'} {formatBytes(storage.audioBytes)}
+                      <span className="h-2 w-2 rounded-full bg-violet-600 dark:bg-violet-400" />
+                      Video {formatBytes(storageSegments.videoBytes)}
                     </span>
                   )}
-                  {storage.imageBytes > 0 && (
+                  {storageSegments.audioBytes > 0 && (
                     <span className="inline-flex items-center gap-1 text-[var(--ink)]">
-                      <span className="h-2 w-2 rounded-full bg-[var(--accent)]/55" />
-                      {lang === 'tr' ? 'Görsel' : 'Image'} {formatBytes(storage.imageBytes)}
+                      <span className="h-2 w-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+                      {lang === 'tr' ? 'Ses' : 'Audio'} {formatBytes(storageSegments.audioBytes)}
                     </span>
                   )}
-                  {storage.pdfBytes > 0 && (
+                  {storageSegments.docPdfBytes > 0 && (
+                    <span className="inline-flex items-center gap-1 text-[var(--ink)]">
+                      <span className="h-2 w-2 rounded-full bg-amber-600 dark:bg-amber-400" />
+                      {lang === 'tr' ? 'PDF / Belge' : 'PDF / Docs'} {formatBytes(storageSegments.docPdfBytes)}
+                    </span>
+                  )}
+                  {storageSegments.archiveOtherBytes > 0 && (
                     <span className="inline-flex items-center gap-1 text-[var(--muted)]">
-                      <span className="h-2 w-2 rounded-full bg-[var(--accent)]/35" />
-                      PDF {formatBytes(storage.pdfBytes)}
-                    </span>
-                  )}
-                  {storage.otherBytes > 0 && (
-                    <span className="inline-flex items-center gap-1 text-[var(--muted)]">
-                      <span className="h-2 w-2 rounded-full bg-[var(--muted)]/55" />
-                      {lang === 'tr' ? 'Diğer' : 'Other'} {formatBytes(storage.otherBytes)}
+                      <span className="h-2 w-2 rounded-full bg-slate-500 dark:bg-slate-400" />
+                      {lang === 'tr' ? 'Arşiv / Diğer' : 'Archive / Other'}{' '}
+                      {formatBytes(storageSegments.archiveOtherBytes)}
                     </span>
                   )}
                 </div>
@@ -1193,8 +1567,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             className="md:inline-flex md:w-auto md:gap-1.5"
           />
 
-          <div className="flex items-center gap-2">
-            <div className="relative min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[160px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
               <input
                 type="search"
@@ -1216,6 +1590,31 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               )}
             </div>
 
+            {/* [Roadmap Stage 3D] Starred / Favorites filter chip */}
+            <button
+              type="button"
+              onClick={() => setOnlyStarred((v) => !v)}
+              aria-pressed={onlyStarred}
+              className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-2xl border px-3 text-xs font-bold transition-colors ${
+                onlyStarred
+                  ? 'border-amber-500/60 bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                  : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]'
+              }`}
+            >
+              <Star
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  onlyStarred ? 'text-amber-700 dark:text-amber-400' : 'text-[var(--muted)]'
+                }`}
+                fill={onlyStarred ? 'currentColor' : 'none'}
+              />
+              <span>{lang === 'tr' ? 'Yıldızlılar' : 'Starred'}</span>
+              {starredCount > 0 && (
+                <span className="font-mono-num rounded-full bg-[var(--inset)] px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--ink)]">
+                  {starredCount}
+                </span>
+              )}
+            </button>
+
             <div className="relative shrink-0">
               <select
                 value={sortBy}
@@ -1227,6 +1626,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 <option value="oldest">{lang === 'tr' ? 'En Eski' : 'Oldest'}</option>
                 <option value="largest">{lang === 'tr' ? 'En Büyük' : 'Largest'}</option>
                 <option value="smallest">{lang === 'tr' ? 'En Küçük' : 'Smallest'}</option>
+                <option value="name_asc">{lang === 'tr' ? 'Ad (A-Z)' : 'Name (A-Z)'}</option>
               </select>
               <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
             </div>
@@ -1244,7 +1644,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             )}
           </div>
 
-          {/* Multi-Select Batch Actions Bar */}
+          {/* [Roadmap Stage 2 #18] Multi-Select Batch Actions Bar (Move to Folder, Share, Send to Studio, ZIP, Delete) */}
           {selectMode && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--accent)]/40 bg-[var(--surface)] px-3.5 py-2.5">
               <div className="flex items-center gap-2">
@@ -1272,13 +1672,52 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {showFoldersBar && (
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0}
+                    onClick={() => setFolderPickerTarget({mode: 'batch', itemIds: selectedIds})}
+                    className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-45"
+                  >
+                    <Tag className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    <span className="break-normal">
+                      {lang === 'tr' ? 'Klasöre Taşı' : 'Move Folder'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={selectedIds.length === 0 || sharingBatch}
+                  onClick={() => void handleBatchShare()}
+                  className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-45"
+                >
+                  {sharingBatch ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-text)]" />
+                  ) : (
+                    <Share2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                  )}
+                  <span className="break-normal">
+                    {lang === 'tr'
+                      ? `Paylaş (${selectedIds.length})`
+                      : `Share (${selectedIds.length})`}
+                  </span>
+                </button>
                 {onSendToStudio && (
                   <button
                     type="button"
                     disabled={selectedIds.length === 0}
                     onClick={() => {
-                      const picked = items.filter((i) => selectedIds.includes(i.id));
-                      if (picked.length === 0) return;
+                      const picked = items.filter(
+                        (i) => selectedIds.includes(i.id) && !isExpiredItem(i) && hasReadableContent(i)
+                      );
+                      if (picked.length === 0) {
+                        onShowToast?.(
+                          lang === 'tr'
+                            ? 'Stüdyoya gönderilecek okunabilir dosya yok.'
+                            : 'No readable files to send to Studio.'
+                        );
+                        return;
+                      }
                       setSelectMode(false);
                       setSelectedIds([]);
                       void onSendToStudio(picked);
@@ -1318,35 +1757,74 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                           : `Download ZIP (${selectedIds.length})`}
                   </span>
                 </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => setConfirmBatchDelete(true)}
+                  className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--danger)]/45 bg-[var(--danger)]/10 px-3 text-xs font-bold text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 disabled:opacity-45"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span className="break-normal">
+                    {lang === 'tr'
+                      ? `Sil (${selectedIds.length})`
+                      : `Delete (${selectedIds.length})`}
+                  </span>
+                </button>
               </div>
             </div>
           )}
         </div>
       )}
 
-      {/* Items List */}
+      {/* [Roadmap Stage 1 #15] Items List with True Empty vs Filtered Empty Distinction */}
       <div className="mt-4">
-        {filtered.length === 0 ? (
-          <div className="flex items-center gap-4 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
-              <FolderOpen className="h-5 w-5" />
+        {items.length === 0 ? (
+          <div className="flex flex-col items-start justify-between gap-4 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-4">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)]">
+                <FolderOpen className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-[var(--ink)]">{t('NoExportsYet', lang)}</p>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">{t('LibrarySubtitleEmpty', lang)}</p>
+              </div>
             </div>
-            <div>
-              <p className="text-sm font-bold text-[var(--ink)]">
-                {searchQuery.trim()
-                  ? lang === 'tr'
-                    ? 'Eşleşen dosya bulunamadı'
-                    : 'No matching files'
-                  : t('NoExportsYet', lang)}
-              </p>
-              <p className="mt-0.5 text-xs text-[var(--muted)]">
-                {searchQuery.trim()
-                  ? lang === 'tr'
-                    ? 'Arama filtresini temizleyip tekrar deneyin.'
-                    : 'Clear your search query and try again.'
-                  : t('LibrarySubtitleEmpty', lang)}
-              </p>
+            {onGoStudio && (
+              <button
+                type="button"
+                onClick={onGoStudio}
+                className="morph-accent-btn flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl px-4 text-xs font-bold"
+              >
+                <Send className="h-3.5 w-3.5 shrink-0" />
+                <span>{lang === 'tr' ? 'Stüdyoya Git' : 'Go to Studio'}</span>
+              </button>
+            )}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="flex flex-col items-start justify-between gap-4 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-4">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)]">
+                <Search className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-[var(--ink)]">
+                  {lang === 'tr' ? 'Bu filtrede dosya yok' : 'No files match this filter'}
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">
+                  {lang === 'tr'
+                    ? 'Aktif klasör, kategori, yıldızlı veya arama filtresini temizleyip tüm dosyaları görebilirsin.'
+                    : 'Clear active folder, category, starred, or search filters to view all files.'}
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-4 text-xs font-bold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+              <span>{lang === 'tr' ? 'Filtreyi Temizle' : 'Clear Filters'}</span>
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
@@ -1369,16 +1847,13 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                     hasReadable &&
                     Boolean(onOpenDocumentPreview)));
               const isSelected = selectedIds.includes(item.id);
+              const starred = isItemStarred(item);
               return (
                 <div
                   key={item.id}
-                  onClick={
-                    selectMode && !isBlobExpired && hasReadable
-                      ? () => toggleSelectItem(item.id)
-                      : undefined
-                  }
+                  onClick={selectMode ? () => toggleSelectItem(item.id) : undefined}
                   className={`flex flex-wrap items-center gap-2.5 rounded-2xl border p-2.5 transition-colors sm:flex-nowrap sm:gap-3 sm:p-3 ${
-                    selectMode && !isBlobExpired && hasReadable ? 'cursor-pointer' : ''
+                    selectMode ? 'cursor-pointer' : ''
                   } ${
                     isSelected
                       ? 'border-[var(--accent)] bg-[var(--accent)]/10'
@@ -1388,13 +1863,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   {selectMode && (
                     <button
                       type="button"
-                      disabled={isBlobExpired || !hasReadable}
                       onClick={(e) => {
                         e.stopPropagation();
                         toggleSelectItem(item.id);
                       }}
                       aria-label={item.name}
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors hover:bg-[var(--inset)] disabled:opacity-30"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors hover:bg-[var(--inset)]"
                     >
                       <span
                         className={`flex h-5 w-5 items-center justify-center rounded-md border transition-colors ${
@@ -1416,6 +1890,39 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                         as="p"
                         className="truncate text-sm font-semibold text-[var(--ink)]"
                       />
+                      {/* [Roadmap Stage 3D] 1-tap Favorites / Star toggle */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleStarItem(item);
+                        }}
+                        aria-label={
+                          starred
+                            ? lang === 'tr'
+                              ? 'Yıldızı kaldır'
+                              : 'Remove star'
+                            : lang === 'tr'
+                              ? 'Yıldızla'
+                              : 'Star item'
+                        }
+                        title={
+                          starred
+                            ? lang === 'tr'
+                              ? 'Yıldızı kaldır'
+                              : 'Remove star'
+                            : lang === 'tr'
+                              ? 'Yıldızla'
+                              : 'Star item'
+                        }
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ${
+                          starred
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-[var(--muted)] hover:text-amber-700 dark:hover:text-amber-400'
+                        }`}
+                      >
+                        <Star className="h-3.5 w-3.5" fill={starred ? 'currentColor' : 'none'} />
+                      </button>
                       {showFoldersBar && itemTags[item.id] && (() => {
                         const fld = folders.find((f) => f.id === itemTags[item.id]);
                         if (!fld) return null;
@@ -1605,20 +2112,52 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   <span>{lang === 'tr' ? 'Dosyayı Sistemde Aç' : 'Open File'}</span>
                 </button>
               )}
+              {/* [Roadmap Stage 3D] Star / Unstar action inside More sheet */}
+              <button
+                type="button"
+                onClick={() => {
+                  toggleStarItem(moreMenuItem);
+                  setMoreMenuItem(null);
+                }}
+                className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <Star
+                  className={`h-4 w-4 shrink-0 ${
+                    isItemStarred(moreMenuItem)
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-[var(--accent-text)]'
+                  }`}
+                  fill={isItemStarred(moreMenuItem) ? 'currentColor' : 'none'}
+                />
+                <span>
+                  {isItemStarred(moreMenuItem)
+                    ? lang === 'tr'
+                      ? 'Yıldızdan Çıkar'
+                      : 'Remove from Starred'
+                    : lang === 'tr'
+                      ? 'Yıldızlılara Ekle'
+                      : 'Add to Starred'}
+                </span>
+              </button>
+              {/* [Roadmap Stage 1 #15] Real Folder Picker trigger replacing blind idx+1 cycle */}
               {showFoldersBar && (
                 <button
                   type="button"
                   onClick={() => {
-                    const curId = itemTags[moreMenuItem.id];
-                    const idx = curId ? folders.findIndex((f) => f.id === curId) : -1;
-                    const nextFolder = idx + 1 < folders.length ? folders[idx + 1] : null;
-                    setItemTags(setLibraryItemFolder(moreMenuItem.id, nextFolder ? nextFolder.id : null));
+                    const target = moreMenuItem;
                     setMoreMenuItem(null);
+                    setFolderPickerTarget({mode: 'single', itemId: target.id, title: target.name});
                   }}
-                  className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                  className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
                 >
-                  <Tag className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
-                  <span>{lang === 'tr' ? 'Klasör / Etiket Değiştir' : 'Change Folder Tag'}</span>
+                  <span className="flex items-center gap-3">
+                    <Tag className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                    <span>{lang === 'tr' ? 'Klasör Seç' : 'Choose Folder'}</span>
+                  </span>
+                  <span className="truncate text-[11px] font-bold text-[var(--muted)]">
+                    {folders.find((f) => f.id === itemTags[moreMenuItem.id])?.name ||
+                      (lang === 'tr' ? 'Klasörsüz' : 'No Folder')}
+                  </span>
                 </button>
               )}
               {Boolean(moreMenuItem.blob && moreMenuItem.blob.size > 0) && (
@@ -1725,9 +2264,171 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </div>
       )}
 
+      {/* [Roadmap Stage 1 #15 & Stage 2 #18] Real 1-Tap Folder Picker Sheet (Single & Batch) */}
+      {folderPickerTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'tr' ? 'Klasör Seç' : 'Choose Folder'}
+          onClick={() => setFolderPickerTarget(null)}
+          className="fixed inset-0 z-[84] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[82dvh] w-full max-w-sm overflow-y-auto rounded-t-3xl border-t border-[var(--line)] bg-[var(--surface)] p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] text-[var(--ink)] shadow-2xl sm:rounded-3xl sm:border sm:p-5"
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--line)] sm:hidden" />
+            <div className="flex items-start justify-between gap-2 border-b border-[var(--line)] pb-3">
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-extrabold text-[var(--ink)]">
+                  {lang === 'tr' ? 'Klasör Seç' : 'Choose Folder'}
+                </h3>
+                <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
+                  {folderPickerTarget.mode === 'single'
+                    ? folderPickerTarget.title
+                    : lang === 'tr'
+                      ? `${folderPickerTarget.itemIds.length} seçili dosya taşınacak`
+                      : `Move ${folderPickerTarget.itemIds.length} selected files`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFolderPickerTarget(null)}
+                aria-label={t('Close', lang)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 space-y-1.5">
+              {(() => {
+                const isNoneActive =
+                  folderPickerTarget.mode === 'single'
+                    ? !itemTags[folderPickerTarget.itemId]
+                    : folderPickerTarget.itemIds.length > 0 &&
+                      folderPickerTarget.itemIds.every((id) => !itemTags[id]);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => applyFolderSelection(null)}
+                    className={`flex min-h-[46px] w-full items-center justify-between gap-3 rounded-2xl border px-3.5 text-xs font-semibold transition-colors ${
+                      isNoneActive
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--accent-text)]'
+                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <FolderOpen className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+                      <span>{lang === 'tr' ? 'Klasörsüz' : 'No Folder'}</span>
+                    </span>
+                    {isNoneActive && <Check className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />}
+                  </button>
+                );
+              })()}
+              {folders.map((f) => {
+                const iconId = resolveFolderIconId(f);
+                const FolderIcon = FOLDER_ICON_OPTIONS.find((o) => o.id === iconId)?.Icon ?? FolderOpen;
+                const isActive =
+                  folderPickerTarget.mode === 'single'
+                    ? itemTags[folderPickerTarget.itemId] === f.id
+                    : folderPickerTarget.itemIds.length > 0 &&
+                      folderPickerTarget.itemIds.every((id) => itemTags[id] === f.id);
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => applyFolderSelection(f.id)}
+                    className={`flex min-h-[46px] w-full items-center justify-between gap-3 rounded-2xl border px-3.5 text-xs font-semibold transition-colors ${
+                      isActive
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--ink)]'
+                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                        style={{backgroundColor: `${f.color}20`}}
+                      >
+                        <FolderIcon className="h-3.5 w-3.5" style={{color: f.color}} />
+                      </span>
+                      <span className="truncate">{f.name}</span>
+                    </span>
+                    {isActive && <Check className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* [Roadmap Stage 2 #18] Confirm Batch Delete Dialog */}
+      {confirmBatchDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'tr' ? 'Seçili dosyaları sil' : 'Delete selected files'}
+          className="fixed inset-0 z-[84] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:p-4"
+          onClick={() => setConfirmBatchDelete(false)}
+        >
+          <div
+            className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-3xl border-t border-[var(--line)] bg-[var(--surface)] px-5 pt-3 pb-[calc(var(--morph-safe-bottom)+1.25rem)] text-[var(--ink)] shadow-2xl sm:rounded-3xl sm:border sm:px-6 sm:pt-6 sm:pb-[max(1.5rem,var(--morph-safe-bottom))]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3.5 h-1.5 w-11 rounded-full bg-[var(--line)] sm:hidden" />
+            <h3 className="text-lg font-bold">
+              {lang === 'tr'
+                ? `${selectedIds.length} seçili dosya silinsin mi?`
+                : `Delete ${selectedIds.length} selected files?`}
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
+              {(() => {
+                const totalSelBytes = items
+                  .filter((i) => selectedIds.includes(i.id))
+                  .reduce((acc, it) => acc + Math.max(0, it.size || 0), 0);
+                return lang === 'tr'
+                  ? `Toplam ${formatBytes(totalSelBytes)} boyutundaki seçili kayıtlar kitaplıktan kalıcı olarak kaldırılacak.`
+                  : `Selected items totaling ${formatBytes(totalSelBytes)} will be permanently removed from the library.`;
+              })()}
+            </p>
+            <div className="mt-5 flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmBatchDelete(false)}
+                className="min-h-[46px] flex-1 rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-sm font-semibold text-[var(--ink)]"
+              >
+                {t('Cancel', lang)}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ids = [...selectedIds];
+                  if (onDeleteBatch) {
+                    onDeleteBatch(ids);
+                  } else {
+                    ids.forEach((id) => onDelete(id));
+                  }
+                  setConfirmBatchDelete(false);
+                  setSelectMode(false);
+                  setSelectedIds([]);
+                  onShowToast?.(
+                    lang === 'tr'
+                      ? `${ids.length} dosya silindi.`
+                      : `Deleted ${ids.length} files.`
+                  );
+                }}
+                className="min-h-[46px] flex-1 rounded-2xl border border-[var(--danger-btn,var(--danger))] bg-[var(--danger-btn,var(--danger))] text-sm font-bold text-[var(--danger-ink,#ffffff)] shadow-sm transition-transform active:scale-[0.98]"
+              >
+                {lang === 'tr' ? 'Sil' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {!simpleMode && (
         <p className="mt-4 flex items-start gap-1.5 text-[11px] leading-snug text-[var(--muted)] sm:text-xs">
-          <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
           <span>{t('OriginalSafeNote', lang)}</span>
         </p>
       )}
@@ -1771,12 +2472,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </div>
       )}
 
-      {/* Confirm Clean 7+ Days Old Files Dialog */}
+      {/* [Roadmap Stage 3D] Confirm Clean Old (30d+) / 100 MB+ Files Dialog */}
       {confirmCleanOld && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={lang === 'tr' ? 'Eski dosyaları temizle' : 'Clean old files'}
+          aria-label={lang === 'tr' ? 'Eski / 100 MB+ kayıtları temizle' : 'Clean old / 100 MB+ items'}
           className="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 px-safe backdrop-blur-sm sm:items-center sm:pt-[max(1rem,var(--morph-safe-top))] sm:pb-[max(1rem,var(--morph-safe-bottom))] sm:pl-[max(1rem,var(--morph-safe-left))] sm:pr-[max(1rem,var(--morph-safe-right))]"
           onClick={() => setConfirmCleanOld(false)}
         >
@@ -1787,13 +2488,16 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             <div className="mx-auto mb-3.5 h-1.5 w-11 rounded-full bg-[var(--line)] sm:hidden" />
             <h3 className="text-lg font-bold">
               {lang === 'tr'
-                ? `7 günden eski ${storage.olderThan7DaysIds.length} dosya silinsin mi?`
-                : `Delete ${storage.olderThan7DaysIds.length} files older than 7 days?`}
+                ? `${storageSegments.cleanupIds.length} eski / 100 MB+ kayıt silinsin mi?`
+                : `Clean ${storageSegments.cleanupIds.length} old / 100 MB+ items?`}
             </h3>
+            <p className="font-mono-num mt-2 inline-flex rounded-xl border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 text-xs font-bold text-amber-700 dark:text-amber-400">
+              {`${storageSegments.cleanupIds.length} ${lang === 'tr' ? 'dosya' : 'files'} · ${(storageSegments.cleanupTotalBytes / (1024 * 1024)).toFixed(1)} MB (${formatBytes(storageSegments.cleanupTotalBytes)})`}
+            </p>
             <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
               {lang === 'tr'
-                ? 'Bu işlem kitaplıktaki eski kayıtları kalıcı olarak kaldırır. Cihazına indirdiğin kopyalar etkilenmez.'
-                : 'This permanently removes older items from the library. Copies already saved to your device are not affected.'}
+                ? '30 günden eski veya 100 MB ve üzeri boyutundaki kitaplık kayıtları kalıcı olarak kaldırılır. Cihazına indirdiğin kopyalar etkilenmez.'
+                : 'Removes library items older than 30 days or 100 MB and larger. Copies already saved to your device are not affected.'}
             </p>
             <div className="mt-5 flex gap-2.5">
               <button
@@ -1806,7 +2510,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const ids = storage.olderThan7DaysIds;
+                  const ids = storageSegments.cleanupIds;
                   if (onDeleteBatch) {
                     onDeleteBatch(ids);
                   } else {
@@ -1815,8 +2519,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   setConfirmCleanOld(false);
                   onShowToast?.(
                     lang === 'tr'
-                      ? `7 günden eski ${ids.length} dosya temizlendi.`
-                      : `Cleaned ${ids.length} files older than 7 days.`
+                      ? `${ids.length} eski / 100 MB+ kayıt temizlendi.`
+                      : `Cleaned ${ids.length} old / 100 MB+ items.`
                   );
                 }}
                 className="min-h-[46px] flex-1 rounded-2xl border border-[var(--danger-btn,var(--danger))] bg-[var(--danger-btn,var(--danger))] text-sm font-bold text-[var(--danger-ink,#ffffff)] shadow-sm transition-transform active:scale-[0.98]"
@@ -1909,7 +2613,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                     type="button"
                     onClick={closePreview}
                     aria-label={t('Close', lang)}
-                    className="absolute top-4 right-4 flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent-text,var(--accent))] transition hover:bg-[var(--accent)]/20 active:scale-95"
+                    className="absolute top-4 right-4 flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent-text)] transition hover:bg-[var(--accent)]/20 active:scale-95"
                   >
                     <X className="h-5 w-5" />
                   </button>
@@ -1969,13 +2673,14 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 />
               )
             ) : (
-              <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-3xl border border-white/15 bg-[#141418] p-6 text-white shadow-2xl">
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent)]/20 text-white/90">
+              /* [Roadmap Stage 3D] Theme-aware audio preview card replacing hardcoded dark surface */
+              <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 text-[var(--ink)] shadow-2xl">
+                <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)]">
                   <Music className="h-8 w-8" />
                 </div>
                 <div className="w-full text-center">
-                  <p className="truncate text-sm font-bold">{previewItem.item.name}</p>
-                  <p className="font-mono-num mt-1 text-xs text-white/60">
+                  <p className="break-words text-sm font-bold text-[var(--ink)]">{previewItem.item.name}</p>
+                  <p className="font-mono-num mt-1 text-xs text-[var(--muted)]">
                     {formatBytes(previewItem.item.size)}
                   </p>
                 </div>

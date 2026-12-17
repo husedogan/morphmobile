@@ -25,6 +25,9 @@
   --warn-bg: rgba(245, 158, 11, 0.12);
   --warn-border: rgba(245, 158, 11, 0.35);
   --warn-text: #FDE68A;
+  /* Roadmap Stage 4 #4: Standardized modal & lightbox scrim tokens */
+  --scrim-modal: rgba(0, 0, 0, 0.72);
+  --scrim-lightbox: rgba(0, 0, 0, 0.90);
 
   /* Unified safe-area insets for Capacitor 8 Android (--safe-area-inset-*) and iOS Safari (env) */
   --morph-safe-top: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
@@ -57,6 +60,9 @@ html:not(.dark) {
   --warn-bg: rgba(217, 119, 6, 0.14);
   --warn-border: rgba(217, 119, 6, 0.42);
   --warn-text: #92400E;
+  /* Roadmap Stage 4 #4: Standardized light-mode modal & lightbox scrim tokens */
+  --scrim-modal: rgba(0, 0, 0, 0.62);
+  --scrim-lightbox: rgba(0, 0, 0, 0.88);
   color-scheme: light;
 }
 
@@ -64,6 +70,8 @@ html.dark {
   --warn-bg: rgba(245, 158, 11, 0.12);
   --warn-border: rgba(245, 158, 11, 0.35);
   --warn-text: #FDE68A;
+  --scrim-modal: rgba(0, 0, 0, 0.72);
+  --scrim-lightbox: rgba(0, 0, 0, 0.90);
   color-scheme: dark;
 }
 
@@ -90,6 +98,8 @@ html.dark {
   --warn-bg: rgba(245, 158, 11, 0.14);
   --warn-border: rgba(245, 158, 11, 0.38);
   --warn-text: #FDE68A;
+  --scrim-modal: rgba(0, 0, 0, 0.76);
+  --scrim-lightbox: rgba(0, 0, 0, 0.92);
   color-scheme: dark;
 }
 
@@ -294,11 +304,13 @@ input[type="search"]::-webkit-search-decoration {
   background: linear-gradient(180deg, var(--paper) 0%, var(--sidebar) 100%);
 }
 
+/* Roadmap Stage 3D / Stage 4 #4: Adaptive border for both light-ink and dark-ink accent buttons */
 .morph-accent-btn {
   background-image: linear-gradient(135deg, var(--accent-btn-start, var(--accent)) 0%, var(--accent-btn-end, var(--accent-end)) 100%);
   background-origin: border-box;
   background-clip: border-box;
   background-repeat: no-repeat;
+  border: 1px solid color-mix(in srgb, var(--accent-ink, #ffffff) 20%, transparent);
   color: var(--accent-ink);
 }
 
@@ -1595,17 +1607,7 @@ html[data-dev-hitboxes="on"] [role="switch"] {
   box-shadow: inset 0 0 0 1.5px rgba(56, 189, 248, 0.72) !important;
 }
 
-html[data-dev-grid="on"] body::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: 9998;
-  pointer-events: none;
-  background-image:
-    linear-gradient(to right, rgba(139, 92, 246, 0.14) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(139, 92, 246, 0.14) 1px, transparent 1px);
-  background-size: 16px 16px;
-}
+/* Roadmap Stage 2 #16: Removed duplicate legacy html[data-dev-grid="on"] body::after; unified below on html::before */
 
 html[data-dev-radius="on"] .rounded-3xl {
   border-radius: var(--dev-radius-3xl, 1.5rem) !important;
@@ -1683,7 +1685,9 @@ html[data-chaos-filter="on"] [data-chaos-canvas="true"] {
   filter: var(--dev-chaos-filter, brightness(1));
 }
 
-html[data-dev-pixel-grid="on"]::before {
+/* Roadmap Stage 2 #16: Unified single-layer pixel grid (prevents double-grid overlap with legacy data-dev-grid) */
+html[data-dev-pixel-grid="on"]::before,
+html[data-dev-grid="on"]::before {
   content: '';
   position: fixed;
   inset: 0;

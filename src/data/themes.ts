@@ -1,7 +1,7 @@
 import {Capacitor, SystemBars, SystemBarsStyle} from '@capacitor/core';
+/* Roadmap Stage 2 #16: Removed unused AppAutoScaleModePref import and dead appAutoUiScale* fields */
 import {
   resolveEffectiveVideoEditorSizing,
-  type AppAutoScaleModePref,
   type CornerStylePref,
   type DevColorVisionMode,
   type DevFontFamily,
@@ -31,11 +31,6 @@ export interface ThemePreset {
 
 export interface AppearanceRuntimePrefs {
   uiScale?: UiScalePref;
-  appAutoUiScale?: boolean;
-  appAutoScaleMode?: AppAutoScaleModePref;
-  appAutoScaleFinePct?: number;
-  appAutoScaleCorners?: boolean;
-  appAutoSyncVideoEditor?: boolean;
   cornerStyle?: CornerStylePref;
   reducedMotion?: boolean;
   hapticsEnabled?: boolean;
@@ -265,14 +260,15 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: 'studio',
     nameTr: 'Stüdyo',
     nameEn: 'Studio',
+    /* Roadmap Stage 3D: Improved dark-mode surface/paper/line separation on studio */
     dark: {
       paper: '#09090D',
       sidebar: '#050508',
-      surface: '#16161E',
-      inset: '#101016',
+      surface: '#1A1A24',
+      inset: '#12121A',
       ink: '#F8F8FA',
-      muted: '#9E9EAD',
-      line: '#2A2A36',
+      muted: '#A3A3B3',
+      line: '#303040',
       accent: '#F43F5E',
       accentEnd: '#FB923C',
     },
@@ -373,14 +369,15 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: 'ruby',
     nameTr: 'Yakut',
     nameEn: 'Ruby',
+    /* Roadmap Stage 3D: Improved dark-mode surface/paper/line separation on ruby */
     dark: {
-      paper: '#1A0E15',
-      sidebar: '#11090E',
-      surface: '#291722',
-      inset: '#21121B',
+      paper: '#170B12',
+      sidebar: '#0F070C',
+      surface: '#2B1824',
+      inset: '#20111B',
       ink: '#FCF3F7',
-      muted: '#C6A8B8',
-      line: '#472B3C',
+      muted: '#CAAABB',
+      line: '#4E3042',
       accent: '#FB7185',
       accentEnd: '#F59E0B',
     },
@@ -454,14 +451,15 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: 'obsidian',
     nameTr: 'Obsidyen',
     nameEn: 'Obsidian',
+    /* Roadmap Stage 3D: Improved dark-mode surface/paper/line separation on obsidian */
     dark: {
-      paper: '#121118',
-      sidebar: '#0A090F',
-      surface: '#1D1B27',
-      inset: '#171520',
+      paper: '#100F16',
+      sidebar: '#09080E',
+      surface: '#201E2C',
+      inset: '#181622',
       ink: '#F7F6FC',
-      muted: '#AEA9C2',
-      line: '#353147',
+      muted: '#B2ADC7',
+      line: '#3B3750',
       accent: '#8B5CF6',
       accentEnd: '#38BDF8',
     },
@@ -562,14 +560,15 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: 'onyx',
     nameTr: 'Oniks',
     nameEn: 'Onyx',
+    /* Roadmap Stage 3D: Improved dark-mode surface/paper/line separation on onyx */
     dark: {
       paper: '#000000',
-      sidebar: '#060504',
-      surface: '#151310',
-      inset: '#0C0B09',
+      sidebar: '#050404',
+      surface: '#1A1713',
+      inset: '#100E0B',
       ink: '#FAF6F0',
-      muted: '#B3A899',
-      line: '#2F2A22',
+      muted: '#B8AD9E',
+      line: '#383228',
       accent: '#FBBF24',
       accentEnd: '#F97316',
     },
@@ -616,14 +615,15 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: 'bordeaux',
     nameTr: 'Bordo',
     nameEn: 'Bordeaux',
+    /* Roadmap Stage 3D: Improved dark-mode surface/paper/line separation on bordeaux */
     dark: {
-      paper: '#180B10',
-      sidebar: '#10070B',
-      surface: '#28141D',
-      inset: '#1F0F16',
+      paper: '#15090E',
+      sidebar: '#0D0509',
+      surface: '#2B1620',
+      inset: '#200F17',
       ink: '#FCF3F6',
-      muted: '#C6AAB5',
-      line: '#472634',
+      muted: '#CBAEB9',
+      line: '#502C3C',
       accent: '#F43F5E',
       accentEnd: '#C084FC',
     },
@@ -680,10 +680,12 @@ function contrastRatio(lumA: number, lumB: number): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-const DARK_INK = '#09090B';
+/* Roadmap Stage 3D: High-contrast dark ink (#09090D) for bright accent buttons */
+const DARK_INK = '#09090D';
 const LIGHT_INK = '#FFFFFF';
 const LIGHT_INK_LUM = 1.0;
 const DARK_INK_LUM = hexLuminance(DARK_INK);
+const DARK_MODE_BRIGHT_ACCENT_THRESHOLD = 0.43;
 
 export function resolveIsDark(mode: 'system' | 'dark' | 'light'): boolean {
   if (mode === 'dark') return true;
@@ -725,30 +727,57 @@ function isNearWhiteAchromatic(hex: string): boolean {
   return hexLuminance(hex) >= 0.5 && saturation < 0.14;
 }
 
+/* Roadmap Stage 3D: Lower bright accent threshold to 0.43 so platinum/sand/aurora/nordic stay vibrant */
 export function getAccentButtonAppearance(accentHex: string): {bg: string; ink: string} {
-  const useDark = hexLuminance(accentHex) >= 0.55 || isNearWhiteAchromatic(accentHex);
+  const useDark =
+    hexLuminance(accentHex) >= DARK_MODE_BRIGHT_ACCENT_THRESHOLD || isNearWhiteAchromatic(accentHex);
   return {
     bg: useDark ? ensureDarkInkSurface(accentHex, 4.5) : ensureWhiteInkSurface(accentHex, 4.5),
     ink: useDark ? DARK_INK : LIGHT_INK,
   };
 }
 
+/* Roadmap Stage 1 #11: Verify --accent-text contrast against surface, inset, AND blended --accent-soft backgrounds */
 function ensureAccentTextContrast(
   accentHex: string,
   surfaceHex: string,
   insetHex: string,
-  isDark: boolean
+  isDark: boolean,
+  softAlpha = isDark ? 0.22 : 0.18
 ): string {
   const surfaceLum = hexLuminance(surfaceHex);
   const insetLum = hexLuminance(insetHex);
+  const softOnSurfaceLum = hexLuminance(mixHex(surfaceHex, accentHex, softAlpha));
+  const softOnInsetLum = hexLuminance(mixHex(insetHex, accentHex, softAlpha));
   let candidate = accentHex;
   const targetHex = isDark ? '#FFFFFF' : '#0B101B';
-  for (let step = 0; step <= 8; step += 1) {
+  for (let step = 0; step <= 20; step += 1) {
     const lum = hexLuminance(candidate);
-    if (Math.min(contrastRatio(lum, surfaceLum), contrastRatio(lum, insetLum)) >= 4.8) {
+    const minContrast = Math.min(
+      contrastRatio(lum, surfaceLum),
+      contrastRatio(lum, insetLum),
+      contrastRatio(lum, softOnSurfaceLum),
+      contrastRatio(lum, softOnInsetLum)
+    );
+    if (minContrast >= 4.7) {
       return candidate;
     }
-    candidate = mixHex(accentHex, targetHex, (step + 1) * 0.1);
+    candidate = mixHex(accentHex, targetHex, (step + 1) * 0.05);
+  }
+  return candidate;
+}
+
+/* Roadmap Stage 2 #16 / Stage 3D: Safely derive muted ink contrast when devCustomPaper is set */
+function ensureMutedContrast(mutedHex: string, inkHex: string, paperHex: string, surfaceHex: string): string {
+  const paperLum = hexLuminance(paperHex);
+  const surfaceLum = hexLuminance(surfaceHex);
+  let candidate = mutedHex;
+  for (let step = 0; step <= 14; step += 1) {
+    const lum = hexLuminance(candidate);
+    if (Math.min(contrastRatio(lum, paperLum), contrastRatio(lum, surfaceLum)) >= 4.5) {
+      return candidate;
+    }
+    candidate = mixHex(mutedHex, inkHex, (step + 1) * 0.07);
   }
   return candidate;
 }
@@ -769,14 +798,60 @@ export function applyThemeTokens(
   const customInk = validHex(appearance?.devCustomInk);
   const customLine = validHex(appearance?.devCustomLine);
 
+  /* Roadmap Stage 2 #16: Wire appearance.devOledBlack in dark mode before custom hex overrides */
+  const oledOverrides: Partial<Palette> =
+    isDark && appearance?.devOledBlack
+      ? {
+          paper: '#000000',
+          sidebar: '#000000',
+          surface: '#070709',
+          inset: '#0E0E12',
+        }
+      : {};
+
+  /* Roadmap Stage 3D: Safely derive surface/inset/muted when devCustomPaper is set without devCustomSurface */
+  let customPaperOverrides: Partial<Palette> = {};
+  if (customPaper) {
+    const paperLum = hexLuminance(customPaper);
+    const paperIsDark = paperLum < 0.25;
+    const derivedSurface = customSurface
+      ? customSurface
+      : paperIsDark
+        ? mixHex(customPaper, '#FFFFFF', 0.08)
+        : mixHex(customPaper, '#FFFFFF', 0.72);
+    const derivedInset = customSurface
+      ? mixHex(customPaper, customSurface, 0.45)
+      : paperIsDark
+        ? mixHex(customPaper, '#FFFFFF', 0.04)
+        : mixHex(customPaper, '#0B101B', 0.05);
+    const fallbackInk =
+      customInk ||
+      (contrastRatio(hexLuminance(basePalette.ink), paperLum) >= 4.5
+        ? basePalette.ink
+        : paperIsDark
+          ? '#F8FAFC'
+          : '#0F172A');
+    const derivedMuted = ensureMutedContrast(
+      mixHex(fallbackInk, customPaper, 0.34),
+      fallbackInk,
+      customPaper,
+      derivedSurface
+    );
+    customPaperOverrides = {
+      paper: customPaper,
+      sidebar: mixHex(customPaper, paperIsDark ? '#000000' : '#0B101B', paperIsDark ? 0.28 : 0.06),
+      ...(customSurface ? {} : {surface: derivedSurface}),
+      inset: derivedInset,
+      ...(customInk ? {} : {ink: fallbackInk}),
+      muted: derivedMuted,
+      ...(customLine ? {} : {line: mixHex(customPaper, fallbackInk, paperIsDark ? 0.2 : 0.18)}),
+    };
+  }
+
   const palette: Palette = {
     ...basePalette,
-    ...(customPaper
-      ? {
-          paper: customPaper,
-          sidebar: mixHex(customPaper, isDark ? '#000000' : '#0B101B', isDark ? 0.28 : 0.06),
-        }
-      : {}),
+    ...oledOverrides,
+    ...customPaperOverrides,
     ...(customSurface ? {surface: customSurface} : {}),
     ...(customInk ? {ink: customInk} : {}),
     ...(customLine ? {line: customLine} : {}),
@@ -784,8 +859,10 @@ export function applyThemeTokens(
     ...(customAccentEnd ? {accentEnd: customAccentEnd} : customAccent ? {accentEnd: customAccent} : {}),
   };
 
+  /* Roadmap Stage 3D: Dark-mode bright accent threshold 0.43 keeps platinum/sand/aurora/nordic/midnight vibrant */
+  const brightThreshold = isDark ? DARK_MODE_BRIGHT_ACCENT_THRESHOLD : 0.55;
   const useDarkInkOnLightMono =
-    hexLuminance(palette.accent) >= 0.55 || isNearWhiteAchromatic(palette.accent);
+    hexLuminance(palette.accent) >= brightThreshold || isNearWhiteAchromatic(palette.accent);
   const accentInk = useDarkInkOnLightMono ? DARK_INK : LIGHT_INK;
   const accentSingleInk = useDarkInkOnLightMono ? DARK_INK : LIGHT_INK;
   const accentBtnStart = useDarkInkOnLightMono
@@ -794,15 +871,21 @@ export function applyThemeTokens(
   const accentBtnEnd = useDarkInkOnLightMono
     ? ensureDarkInkSurface(palette.accentEnd, 4.5)
     : ensureWhiteInkSurface(palette.accentEnd, 4.5);
-  const accentText = ensureAccentTextContrast(palette.accent, palette.surface, palette.inset, isDark);
+  const softAlpha = isDark ? 0.22 : 0.18;
+  const endSoftAlpha = isDark ? 0.2 : 0.16;
+  const accentText = ensureAccentTextContrast(
+    palette.accent,
+    palette.surface,
+    palette.inset,
+    isDark,
+    softAlpha
+  );
   const dangerColor = isDark ? '#F87171' : '#DC2626';
   const dangerBtn = ensureWhiteInkSurface(dangerColor, 4.6);
   const dangerInk = LIGHT_INK;
   const sliderThumbBorder = useDarkInkOnLightMono ? DARK_INK : LIGHT_INK;
   const [ar, ag, ab] = hexToRgb(palette.accent);
   const [er, eg, eb] = hexToRgb(palette.accentEnd);
-  const softAlpha = isDark ? 0.22 : 0.18;
-  const endSoftAlpha = isDark ? 0.2 : 0.16;
   const accentSoft = `rgba(${ar}, ${ag}, ${ab}, ${softAlpha})`;
   const accentEndSoft = `rgba(${er}, ${eg}, ${eb}, ${endSoftAlpha})`;
 

@@ -1,5 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.1] - Pre-release
+- **Ön sürüm (deneme):** GitHub benchmark yol haritasından Aşama 1-4 maddelerinin ilk dalgası. Beğenilmezse `v1.4.7` (`e209fa8`) sürümüne dönülebilir.
+  - Tema/UX: 21 tema açılış paleti eşitlendi (FOUC yok), 42 modda `--accent-text` AA kontrastı, `devOledBlack` bağlandı, 361px kırpma düzeltmeleri, Stüdyo keşif çipleri.
+  - QR Stüdyo: Android PNG/SVG kayıt, paylaş, ECC seviyesi, logo, flaş/kamera, Wi-Fi/vCard/tel/mail kartları.
+  - Kitaplık: klasör seçici, toplu sil/taşı/paylaş, video/ses/belge sekmeleri, A-Z sıralama, yıldız, eski kayıt temizliği.
+  - Kırpma ve Görsel Stüdyo: döndür/aynala, pinch-zoom, daire kırpma, toplu işlem, damlalık, loupe.
+  - Ayarlar şeması: kalıcı `exp*` ayarları normal ayarlara taşındı (eski anahtarlar korunur), ölü tercihler temizlendi.
+  - Kısmi (henüz doğrulanmadı): Ses Stüdyosu, İndirici/Android native, Video Editör ve PDF/Arşiv geliştirmeleri.
+
 ## [1.4.7] - Beta
 - **Zaman Çizelgesi, Kitaplık Simgeleri & Yönetici Paneli Düzeltmeleri (`MultiTrackTimeline.tsx`, `libraryFolderIcons.tsx`, `AdminPanel.tsx`, `models.ts`):**
   - Çok katmanlı zaman çizelgesinde 5. FX satırına sürüklemeyi engelleyen `Math.min(4, ...)` sınırı `MAX_FX_TRACK_ROW` ile değiştirildi (F-40).

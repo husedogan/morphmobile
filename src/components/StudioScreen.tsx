@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Film,
   FolderArchive,
   FolderOpen,
   Image as ImageIcon,
@@ -58,6 +59,25 @@ interface StudioScreenProps {
   showHeroSubtitle?: boolean;
   onHideSuitesBar?: () => void;
   onHidePinnedStrip?: () => void;
+  /* Roadmap Stage 2 #17: Optional backward-compatible Quick Discovery dismissal controls */
+  studioDiscoveryDismissed?: boolean;
+  onDismissDiscovery?: () => void;
+}
+
+const STUDIO_DISCOVERY_STORAGE_KEY = 'morph_studio_discovery_dismissed_v1';
+
+function readPersistedDiscoveryDismissed(): boolean {
+  try {
+    if (window.localStorage.getItem(STUDIO_DISCOVERY_STORAGE_KEY) === '1') return true;
+    const raw = window.localStorage.getItem('morph_studio_prefs_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw) as {studioDiscoveryDismissed?: boolean};
+      if (parsed?.studioDiscoveryDismissed) return true;
+    }
+  } catch {
+    // Ignore storage failures
+  }
+  return false;
 }
 
 export const StudioScreen: React.FC<StudioScreenProps> = ({
@@ -88,11 +108,36 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
   showHeroSubtitle = true,
   onHideSuitesBar,
   onHidePinnedStrip,
+  studioDiscoveryDismissed,
+  onDismissDiscovery,
 }) => {
   const docInputRef = useRef<HTMLInputElement>(null);
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const dragDepthRef = useRef(0);
+  /* Roadmap Stage 2 #17: Dismissible Quick Discovery state respecting prop + persisted prefs */
+  const [localDiscoveryDismissed, setLocalDiscoveryDismissed] = useState<boolean>(() =>
+    readPersistedDiscoveryDismissed()
+  );
+  const isDiscoveryDismissed = Boolean(studioDiscoveryDismissed) || localDiscoveryDismissed;
+
+  const handleDismissDiscovery = () => {
+    setLocalDiscoveryDismissed(true);
+    try {
+      window.localStorage.setItem(STUDIO_DISCOVERY_STORAGE_KEY, '1');
+      const raw = window.localStorage.getItem('morph_studio_prefs_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object') {
+          parsed.studioDiscoveryDismissed = true;
+          window.localStorage.setItem('morph_studio_prefs_v1', JSON.stringify(parsed));
+        }
+      }
+    } catch {
+      // Ignore storage failures
+    }
+    onDismissDiscovery?.();
+  };
 
   const handleDragEnter = (e: React.DragEvent) => {
     e.preventDefault();
@@ -156,13 +201,13 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
         </h1>
 
         <div className="mt-5 space-y-3.5">
-          {/* Primary Simple Card: Pick / Process Files */}
+          {/* Roadmap Stage 4 #4: Standardized card radius (rounded-2xl) */}
           <section
             onDragEnter={handleDragEnter}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            className={`w-full rounded-3xl border bg-[var(--surface)] p-5 transition-colors ${
+            className={`w-full rounded-2xl border bg-[var(--surface)] p-5 transition-colors ${
               dragging ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/30' : 'border-[var(--line)]'
             }`}
           >
@@ -197,7 +242,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
               <button
                 type="button"
                 onClick={() => docInputRef.current?.click()}
-                className="morph-accent-btn flex min-h-[54px] flex-1 items-center justify-center gap-2 rounded-2xl border border-white/20 px-5 text-sm font-bold shadow-sm transition-transform active:scale-[0.98]"
+                className="morph-accent-btn flex min-h-[54px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 text-sm font-bold shadow-sm transition-transform active:scale-[0.98]"
               >
                 <Plus className="h-5 w-5 shrink-0" />
                 <span>{files.length === 0 ? t('ChooseFiles', lang) : t('AddFiles', lang)}</span>
@@ -244,7 +289,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                   <button
                     type="button"
                     onClick={onOpenConvert}
-                    className="morph-accent-btn flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl border border-white/20 px-4 text-sm font-bold shadow-sm transition-transform active:scale-[0.98]"
+                    className="morph-accent-btn flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-sm font-bold shadow-sm transition-transform active:scale-[0.98]"
                   >
                     <ArrowLeftRight className="h-4.5 w-4.5" />
                     <span>{t('Convert', lang)}</span>
@@ -266,9 +311,9 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
           <button
             type="button"
             onClick={onOpenLinkDownload}
-            className="flex min-h-[70px] w-full items-center gap-3.5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] px-5 py-4 text-left transition-colors hover:border-[var(--accent)]"
+            className="flex min-h-[70px] w-full items-center gap-3.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-5 py-4 text-left transition-colors hover:border-[var(--accent)]"
           >
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent)]/12 text-[var(--accent-text)]">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)]">
               <Download className="h-5 w-5" />
             </div>
             <div className="min-w-0 flex-1">
@@ -284,7 +329,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
             <button
               type="button"
               onClick={onOpenLibrary}
-              className="flex min-h-[56px] w-full items-center gap-3 rounded-3xl border border-[var(--line)] bg-[var(--surface)] px-5 py-3.5 text-left transition-colors hover:border-[var(--accent)]"
+              className="flex min-h-[56px] w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-5 py-3.5 text-left transition-colors hover:border-[var(--accent)]"
             >
               <FolderOpen className="h-5 w-5 shrink-0 text-[var(--accent-text)]" />
               <span className="flex-1 text-sm font-bold text-[var(--ink)]">
@@ -410,6 +455,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                     </button>
                   )}
                 </div>
+                {/* Roadmap Stage 2 #15: Replace whitespace-nowrap clipping with break-normal leading-tight on 2-col 361px grid */}
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {visibleSuites.map((suite) => {
                     const Icon = suite.icon;
@@ -418,10 +464,10 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                         key={suite.id}
                         type="button"
                         onClick={() => onOpenProSuite(suite.id)}
-                        className="flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)]/75 px-1.5 py-2 text-[10.5px] font-bold tracking-tight text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface)] active:scale-[0.98] sm:gap-1.5 sm:px-2.5 sm:text-xs"
+                        className="flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)]/75 px-2 py-2 text-center text-[10.5px] font-bold leading-tight tracking-tight text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface)] active:scale-[0.98] sm:px-2.5 sm:text-xs"
                       >
                         <Icon className={`h-3.5 w-3.5 shrink-0 ${suite.color}`} />
-                        <span className="whitespace-nowrap break-normal">{lang === 'tr' ? suite.tr : suite.en}</span>
+                        <span className="break-normal leading-tight">{lang === 'tr' ? suite.tr : suite.en}</span>
                       </button>
                     );
                   })}
@@ -456,9 +502,9 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                       key={entry.id}
                       type="button"
                       onClick={() => onQuickLaunchTool(entry.id)}
-                      className="flex min-h-[40px] min-w-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 py-1.5 text-center text-[11px] font-semibold tracking-tight text-[var(--ink)]/90 transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-[0.98] sm:px-2.5 sm:text-[11.5px]"
+                      className="flex min-h-[40px] min-w-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 py-1.5 text-center text-[11px] font-semibold leading-tight tracking-tight text-[var(--ink)]/90 transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-[0.98] sm:px-2.5 sm:text-[11.5px]"
                     >
-                      <span className="whitespace-nowrap break-normal">
+                      <span className="break-normal leading-tight">
                         {lang === 'tr' ? entry.labelTr : entry.labelEn}
                       </span>
                     </button>
@@ -516,7 +562,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
             <button
               type="button"
               onClick={() => docInputRef.current?.click()}
-              className="morph-accent-btn flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl border border-white/20 px-5 text-sm font-bold shadow-md transition-transform active:scale-[0.98]"
+              className="morph-accent-btn flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 text-sm font-bold shadow-md transition-transform active:scale-[0.98]"
             >
               <Plus className="h-4.5 w-4.5 shrink-0" />
               <span>{files.length === 0 ? t('ChooseFiles', lang) : t('AddFiles', lang)}</span>
@@ -665,13 +711,104 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
           )}
         </section>
 
+        {/* Roadmap Stage 2 #17: Compact dismissible Quick Discovery strip on empty Studio state */}
+        {files.length === 0 &&
+          !showSuitesBar &&
+          !isDiscoveryDismissed &&
+          (onOpenProSuite || onQuickLaunchTool) && (
+            <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-bold tracking-tight text-[var(--muted)]">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                  <span className="break-normal leading-tight">
+                    {lang === 'tr' ? 'Hızlı Başlangıç · Stüdyo Araçları' : 'Quick Start · Studio Tools'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleDismissDiscovery}
+                  title={lang === 'tr' ? 'Hızlı başlangıç çubuğunu gizle' : 'Dismiss quick start strip'}
+                  aria-label={lang === 'tr' ? 'Gizle' : 'Dismiss'}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-95"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  {
+                    id: 'video_editor',
+                    icon: Film,
+                    tr: 'Video Editör',
+                    en: 'Video Editor',
+                    onClick: () =>
+                      onQuickLaunchTool ? onQuickLaunchTool('server:video_studio') : onOpenTools(),
+                  },
+                  {
+                    id: 'audio_studio',
+                    icon: Music,
+                    tr: 'Ses Stüdyosu',
+                    en: 'Audio Studio',
+                    onClick: () =>
+                      onOpenProSuite
+                        ? onOpenProSuite('audio_studio')
+                        : onQuickLaunchTool?.('pro:audio_studio'),
+                  },
+                  {
+                    id: 'image_pro',
+                    icon: Columns2,
+                    tr: 'Görsel Pro',
+                    en: 'Image Pro',
+                    onClick: () =>
+                      onOpenProSuite
+                        ? onOpenProSuite('image_pro')
+                        : onQuickLaunchTool?.('pro:image_pro'),
+                  },
+                  {
+                    id: 'pdf_archive',
+                    icon: FileText,
+                    tr: 'PDF & Arşiv',
+                    en: 'PDF & Archive',
+                    onClick: () =>
+                      onOpenProSuite
+                        ? onOpenProSuite('pdf_organize')
+                        : onQuickLaunchTool?.('pro:pdf_organize'),
+                  },
+                  {
+                    id: 'qr_studio',
+                    icon: QrCode,
+                    tr: 'QR Stüdyo',
+                    en: 'QR Studio',
+                    onClick: () =>
+                      onOpenProSuite
+                        ? onOpenProSuite('qr_studio')
+                        : onQuickLaunchTool?.('pro:qr_studio'),
+                  },
+                ].map((item) => {
+                  const ItemIcon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={item.onClick}
+                      className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-[11px] font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface)] active:scale-[0.98]"
+                    >
+                      <ItemIcon className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                      <span className="break-normal">{lang === 'tr' ? item.tr : item.en}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
         {/* Card 2: WEB & MEDYA / Bağlantıdan indir */}
         <button
           type="button"
           onClick={onOpenLinkDownload}
           className="flex w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--accent)]"
         >
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)]">
             <Download className="h-4.5 w-4.5" />
           </div>
           <div className="min-w-0 flex-1">
@@ -692,7 +829,7 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
             onClick={onOpenLibrary}
             className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-left transition-colors hover:border-[var(--accent)]"
           >
-            <FolderOpen className="h-4.5 w-4.5 shrink-0 text-[var(--accent)]" />
+            <FolderOpen className="h-4.5 w-4.5 shrink-0 text-[var(--accent-text)]" />
             <span className="flex-1 text-xs font-semibold text-[var(--ink)]">
               {t('Library', lang)} · {exportCount} {t('HistoryRecords', lang)}
             </span>

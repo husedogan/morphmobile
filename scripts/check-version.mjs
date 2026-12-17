@@ -10,7 +10,7 @@ function read(rel) {
 
 const pkg = JSON.parse(read('package.json'));
 const version = String(pkg.version || '').trim();
-if (!/^\d+\.\d+\.\d+$/.test(version)) {
+if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(version)) {
   console.error(`[check-version] Invalid semver in package.json: "${version}"`);
   process.exit(1);
 }
@@ -45,8 +45,8 @@ const checks = [
     ? [
         {
           file: 'android/app/build.gradle',
-          ok: read('android/app/build.gradle').includes(`versionName "${version}"`),
-          hint: `versionName "${version}"`,
+          ok: read('android/app/build.gradle').includes(`versionName "${version.split('-')[0]}"`),
+          hint: `versionName "${version.split('-')[0]}"`,
         },
       ]
     : []),

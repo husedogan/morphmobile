@@ -1,5 +1,19 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {ArrowLeft, Check, RotateCcw, X} from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  FlipHorizontal2,
+  FlipVertical2,
+  Move,
+  RotateCcw,
+  RotateCw,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {PickedFile} from '../data/models';
 import {computeStraightenScale, decodeImage} from '../engine/imaging';
@@ -7,16 +21,24 @@ import {isNativeApp} from '../engine/nativeBridge';
 import type {ToolFlowBottomJobBar} from './ToolFlow';
 import {BottomProgressBarCard} from './JobOverlay';
 
-interface CropRect {
+// [Roadmap 3C] Exported CropRect with backward-compatible transform, circle mask, and batch fields
+export interface CropRect {
   left: number;
   top: number;
   right: number;
   bottom: number;
   angleDeg?: number;
+  rotate90Deg?: 0 | 90 | 180 | 270;
+  flipH?: boolean;
+  flipV?: boolean;
+  circleMask?: boolean;
+  applyToAll?: boolean;
 }
 
 interface CropEditorProps {
   file: PickedFile;
+  // [Roadmap 3C] Optional batch list for multi-image preview & batch crop apply
+  files?: PickedFile[];
   lang: Lang;
   showToolLabels?: boolean;
   bottomJobBar?: ToolFlowBottomJobBar | null;
@@ -25,6 +47,8 @@ interface CropEditorProps {
 }
 
 const DEFAULT_RECT: CropRect = {left: 0.06, top: 0.06, right: 0.94, bottom: 0.94};
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 4;
 
 function rectForAspect(aspect: number | null, imgW: number, imgH: number): CropRect {
   if (!aspect || imgW <= 0 || imgH <= 0) return DEFAULT_RECT;
@@ -44,19 +68,57 @@ function rectForAspect(aspect: number | null, imgW: number, imgH: number): CropR
 
 export const CropEditor: React.FC<CropEditorProps> = ({
   file,
+  files,
   lang,
   showToolLabels = false,
   bottomJobBar = null,
   onBack,
   onApply,
 }) => {
+  const isTr = lang === 'tr';
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // [Roadmap 3C] Batch file switcher & apply-to-all state
+  const batchList = useMemo(() => (files && files.length > 0 ? files : [file]), [files, file]);
+  const isBatch = batchList.length > 1;
+  const [batchIdx, setBatchIdx] = useState<number>(() => {
+    const idx = batchList.findIndex((f) => f.id === file.id);
+    return idx >= 0 ? idx : 0;
+  });
+  const [applyToAll, setApplyToAll] = useState<boolean>(true);
+
+  useEffect(() => {
+    const idx = batchList.findIndex((f) => f.id === file.id);
+    setBatchIdx(idx >= 0 ? idx : 0);
+  }, [file.id, batchList]);
+
+  const activeFile = batchList[Math.min(batchIdx, Math.max(0, batchList.length - 1))] ?? file;
+
   const [imgSize, setImgSize] = useState<{w: number; h: number} | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string>('');
   const [decodeError, setDecodeError] = useState<boolean>(false);
   const [rect, setRect] = useState<CropRect>(DEFAULT_RECT);
   const [aspect, setAspect] = useState<number | null>(null);
   const [straightenDeg, setStraightenDeg] = useState<number>(0);
+
+  // [Roadmap 3C] 90-degree rotation, flip H/V, circle/avatar mask, custom W:H aspect ratio
+  const [rotate90Deg, setRotate90Deg] = useState<0 | 90 | 180 | 270>(0);
+  const [flipH, setFlipH] = useState<boolean>(false);
+  const [flipV, setFlipV] = useState<boolean>(false);
+  const [circleMask, setCircleMask] = useState<boolean>(false);
+  const [customRatioOpen, setCustomRatioOpen] = useState<boolean>(false);
+  const [customAspectW, setCustomAspectW] = useState<string>('');
+  const [customAspectH, setCustomAspectH] = useState<string>('');
+
+  // [Roadmap 3C] Pinch-to-zoom & viewport pan state
+  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{x: number; y: number}>({x: 0, y: 0});
+  const [panMode, setPanMode] = useState<boolean>(false);
+  const zoomRef = useRef<number>(1);
+  const panRef = useRef<{x: number; y: number}>({x: 0, y: 0});
+  zoomRef.current = zoom;
+  panRef.current = pan;
+
   const [wDraft, setWDraft] = useState<string>('');
   const [hDraft, setHDraft] = useState<string>('');
   const [editingDim, setEditingDim] = useState<'w' | 'h' | null>(null);
@@ -74,6 +136,34 @@ export const CropEditor: React.FC<CropEditorProps> = ({
     startRect: CropRect;
   } | null>(null);
 
+  // [Roadmap 3C] Separate refs for pan dragging and two-finger pinch zoom
+  const panDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startPan: {x: number; y: number};
+  } | null>(null);
+  const activePointersRef = useRef<Map<number, {x: number; y: number}>>(new Map());
+  const pinchRef = useRef<{
+    startDist: number;
+    startMidX: number;
+    startMidY: number;
+    startZoom: number;
+    startPan: {x: number; y: number};
+  } | null>(null);
+
+  // [Roadmap 3C] Effective visual dimensions accounting for 90°/270° rotation
+  const isQuarterTurn = rotate90Deg === 90 || rotate90Deg === 270;
+  const effectiveImgSize = useMemo(
+    () =>
+      imgSize
+        ? isQuarterTurn
+          ? {w: imgSize.h, h: imgSize.w}
+          : {w: imgSize.w, h: imgSize.h}
+        : null,
+    [imgSize, isQuarterTurn]
+  );
+
   useEffect(() => {
     let active = true;
     let url = '';
@@ -81,8 +171,8 @@ export const CropEditor: React.FC<CropEditorProps> = ({
     setPreviewSrc('');
     setImgSize(null);
 
-    const extLower = (file.ext || '').toLowerCase();
-    const mimeLower = (file.file.type || '').toLowerCase();
+    const extLower = (activeFile.ext || '').toLowerCase();
+    const mimeLower = (activeFile.file.type || '').toLowerCase();
     const isHeic =
       extLower === 'heic' ||
       extLower === 'heif' ||
@@ -90,7 +180,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       mimeLower.includes('heif');
 
     const fallbackCanvasDecode = () => {
-      decodeImage(file.file)
+      decodeImage(activeFile.file)
         .then((decoded) => {
           if (!active) {
             decoded.bitmap.close();
@@ -128,11 +218,11 @@ export const CropEditor: React.FC<CropEditorProps> = ({
         });
     };
 
-    if (isHeic || file.file.size > 12 * 1024 * 1024) {
+    if (isHeic || activeFile.file.size > 12 * 1024 * 1024) {
       fallbackCanvasDecode();
     } else {
       // Fast path: bind ObjectURL directly without slow full-res canvas re-encoding
-      url = URL.createObjectURL(file.file);
+      url = URL.createObjectURL(activeFile.file);
       const probe = new Image();
       probe.onload = () => {
         if (!active) return;
@@ -156,7 +246,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [file]);
+  }, [activeFile]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -171,26 +261,86 @@ export const CropEditor: React.FC<CropEditorProps> = ({
 
   const recomputeBounds = useCallback(() => {
     const el = containerRef.current;
-    if (!el || !imgSize) return;
+    if (!el || !effectiveImgSize) return;
     const cw = el.clientWidth;
     const ch = el.clientHeight;
     if (cw <= 0 || ch <= 0) return;
-    const scale = Math.min(cw / imgSize.w, ch / imgSize.h);
-    const w = imgSize.w * scale;
-    const h = imgSize.h * scale;
+    const scale = Math.min(cw / effectiveImgSize.w, ch / effectiveImgSize.h);
+    const w = effectiveImgSize.w * scale;
+    const h = effectiveImgSize.h * scale;
     setBounds({
       left: (cw - w) / 2,
       top: (ch - h) / 2,
       width: w,
       height: h,
     });
-  }, [imgSize]);
+  }, [effectiveImgSize]);
 
   useEffect(() => {
     recomputeBounds();
     window.addEventListener('resize', recomputeBounds);
     return () => window.removeEventListener('resize', recomputeBounds);
   }, [recomputeBounds]);
+
+  // [Roadmap 3C] Clamp pan offsets cleanly for any zoom level
+  const clampPan = useCallback((nx: number, ny: number, targetZoom: number) => {
+    if (targetZoom <= 1.001) return {x: 0, y: 0};
+    const el = containerRef.current;
+    if (!el) return {x: 0, y: 0};
+    const maxX = (el.clientWidth * (targetZoom - 1)) / 2 + 48;
+    const maxY = (el.clientHeight * (targetZoom - 1)) / 2 + 48;
+    return {
+      x: Math.max(-maxX, Math.min(maxX, nx)),
+      y: Math.max(-maxY, Math.min(maxY, ny)),
+    };
+  }, []);
+
+  // [Roadmap 3C] Smooth zoom centered around an optional screen focal point
+  const setZoomAround = useCallback(
+    (rawNextZoom: number, focalClientX?: number, focalClientY?: number) => {
+      const prevZoom = zoomRef.current;
+      const prevPan = panRef.current;
+      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(rawNextZoom * 100) / 100));
+      if (nextZoom <= 1.01) {
+        zoomRef.current = 1;
+        panRef.current = {x: 0, y: 0};
+        setZoom(1);
+        setPan({x: 0, y: 0});
+        setPanMode(false);
+        return;
+      }
+      const el = containerRef.current;
+      let nextPan: {x: number; y: number};
+      if (el && focalClientX !== undefined && focalClientY !== undefined) {
+        const box = el.getBoundingClientRect();
+        const fx = focalClientX - box.left - box.width / 2;
+        const fy = focalClientY - box.top - box.height / 2;
+        const ratio = nextZoom / Math.max(0.01, prevZoom);
+        nextPan = clampPan(fx - (fx - prevPan.x) * ratio, fy - (fy - prevPan.y) * ratio, nextZoom);
+      } else {
+        const ratio = nextZoom / Math.max(0.01, prevZoom);
+        nextPan = clampPan(prevPan.x * ratio, prevPan.y * ratio, nextZoom);
+      }
+      zoomRef.current = nextZoom;
+      panRef.current = nextPan;
+      setZoom(nextZoom);
+      setPan(nextPan);
+    },
+    [clampPan]
+  );
+
+  // [Roadmap 3C] Non-passive wheel zoom listener on preview viewport
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setZoomAround(zoomRef.current * factor, e.clientX, e.clientY);
+    };
+    el.addEventListener('wheel', onWheel, {passive: false});
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [setZoomAround]);
 
   const aspectOptions = useMemo(
     () => [
@@ -204,53 +354,150 @@ export const CropEditor: React.FC<CropEditorProps> = ({
     [lang]
   );
 
-  const outPixels = imgSize
+  const isCustomAspectActive =
+    aspect !== null &&
+    !aspectOptions.some((opt) => opt.value !== null && Math.abs(opt.value - aspect) < 0.001);
+
+  const outPixels = effectiveImgSize
     ? {
-        w: Math.max(1, Math.round((rect.right - rect.left) * imgSize.w)),
-        h: Math.max(1, Math.round((rect.bottom - rect.top) * imgSize.h)),
+        w: Math.max(1, Math.round((rect.right - rect.left) * effectiveImgSize.w)),
+        h: Math.max(1, Math.round((rect.bottom - rect.top) * effectiveImgSize.h)),
       }
     : null;
 
   const applyExactPixels = useCallback(
     (nextW: number, nextH: number) => {
-      if (!imgSize || imgSize.w <= 0 || imgSize.h <= 0) return;
-      const minW = Math.max(16, Math.round(imgSize.w * 0.08));
-      const minH = Math.max(16, Math.round(imgSize.h * 0.08));
-      let wPxClamped = Math.max(minW, Math.min(imgSize.w, Math.round(nextW)));
-      let hPxClamped = Math.max(minH, Math.min(imgSize.h, Math.round(nextH)));
+      if (!effectiveImgSize || effectiveImgSize.w <= 0 || effectiveImgSize.h <= 0) return;
+      const minW = Math.max(16, Math.round(effectiveImgSize.w * 0.08));
+      const minH = Math.max(16, Math.round(effectiveImgSize.h * 0.08));
+      let wPxClamped = Math.max(minW, Math.min(effectiveImgSize.w, Math.round(nextW)));
+      let hPxClamped = Math.max(minH, Math.min(effectiveImgSize.h, Math.round(nextH)));
       if (aspect && aspect > 0) {
         if (Math.abs(nextW - (outPixels?.w ?? nextW)) >= Math.abs(nextH - (outPixels?.h ?? nextH))) {
-          hPxClamped = Math.max(minH, Math.min(imgSize.h, Math.round(wPxClamped / aspect)));
-          wPxClamped = Math.max(minW, Math.min(imgSize.w, Math.round(hPxClamped * aspect)));
+          hPxClamped = Math.max(minH, Math.min(effectiveImgSize.h, Math.round(wPxClamped / aspect)));
+          wPxClamped = Math.max(minW, Math.min(effectiveImgSize.w, Math.round(hPxClamped * aspect)));
         } else {
-          wPxClamped = Math.max(minW, Math.min(imgSize.w, Math.round(hPxClamped * aspect)));
-          hPxClamped = Math.max(minH, Math.min(imgSize.h, Math.round(wPxClamped / aspect)));
+          wPxClamped = Math.max(minW, Math.min(effectiveImgSize.w, Math.round(hPxClamped * aspect)));
+          hPxClamped = Math.max(minH, Math.min(effectiveImgSize.h, Math.round(wPxClamped / aspect)));
         }
       }
-      const nw = wPxClamped / imgSize.w;
-      const nh = hPxClamped / imgSize.h;
+      const nw = wPxClamped / effectiveImgSize.w;
+      const nh = hPxClamped / effectiveImgSize.h;
       const cx = (rect.left + rect.right) / 2;
       const cy = (rect.top + rect.bottom) / 2;
       const left = Math.max(0, Math.min(1 - nw, cx - nw / 2));
       const top = Math.max(0, Math.min(1 - nh, cy - nh / 2));
       setRect({left, top, right: left + nw, bottom: top + nh});
     },
-    [imgSize, aspect, outPixels, rect]
+    [effectiveImgSize, aspect, outPixels, rect]
   );
+
+  // [Roadmap 3C] 90° rotation handler with aspect-lock preservation
+  const handleRotate90 = useCallback(
+    (delta: -90 | 90) => {
+      setRotate90Deg((prev) => {
+        const next = ((((prev + delta) % 360) + 360) % 360) as 0 | 90 | 180 | 270;
+        if (imgSize && aspect !== null) {
+          const nextQuarter = next === 90 || next === 270;
+          const effW = nextQuarter ? imgSize.h : imgSize.w;
+          const effH = nextQuarter ? imgSize.w : imgSize.h;
+          setRect(rectForAspect(aspect, effW, effH));
+        }
+        return next;
+      });
+    },
+    [imgSize, aspect]
+  );
+
+  // [Roadmap 3C] Circle / Avatar mask toggle (locks 1:1 ratio)
+  const handleToggleCircleMask = useCallback(() => {
+    setCircleMask((prev) => {
+      const next = !prev;
+      if (next) {
+        setAspect(1);
+        if (effectiveImgSize) {
+          setRect(rectForAspect(1, effectiveImgSize.w, effectiveImgSize.h));
+        }
+      }
+      return next;
+    });
+  }, [effectiveImgSize]);
+
+  // [Roadmap 3C] Custom W:H aspect ratio apply
+  const handleApplyCustomAspect = useCallback(() => {
+    const wVal = Number(customAspectW);
+    const hVal = Number(customAspectH);
+    if (!Number.isFinite(wVal) || !Number.isFinite(hVal) || wVal <= 0 || hVal <= 0) return;
+    const ratio = wVal / hVal;
+    setAspect(ratio);
+    if (Math.abs(ratio - 1) > 0.001) {
+      setCircleMask(false);
+    }
+    if (effectiveImgSize) {
+      setRect(rectForAspect(ratio, effectiveImgSize.w, effectiveImgSize.h));
+    }
+    setCustomRatioOpen(false);
+  }, [customAspectW, customAspectH, effectiveImgSize]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = containerRef.current;
     if (!el || bounds.width <= 1) return;
+
+    activePointersRef.current.set(e.pointerId, {x: e.clientX, y: e.clientY});
+
+    // [Roadmap 3C] Two-finger pinch-to-zoom & pan gesture
+    if (activePointersRef.current.size === 2) {
+      dragRef.current = null;
+      panDragRef.current = null;
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      pinchRef.current = {
+        startDist: dist,
+        startMidX: (pts[0].x + pts[1].x) / 2,
+        startMidY: (pts[0].y + pts[1].y) / 2,
+        startZoom: zoomRef.current,
+        startPan: {...panRef.current},
+      };
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture error on multi-touch
+      }
+      return;
+    }
+
+    if (activePointersRef.current.size > 2) return;
+
     const box = el.getBoundingClientRect();
-    const px = e.clientX - box.left;
-    const py = e.clientY - box.top;
+    const curZoom = zoomRef.current;
+    const curPan = panRef.current;
+
+    // [Roadmap 3C] Explicit pan mode when zoomed > 1x
+    if (panMode && curZoom > 1) {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture error
+      }
+      panDragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startPan: {...curPan},
+      };
+      return;
+    }
+
+    // [Roadmap 3C] Inverse-transform screen coordinates into stage-local pixel coordinates
+    const px = (e.clientX - box.left - box.width / 2 - curPan.x) / curZoom + box.width / 2;
+    const py = (e.clientY - box.top - box.height / 2 - curPan.y) / curZoom + box.height / 2;
 
     const lPx = bounds.left + rect.left * bounds.width;
     const tPx = bounds.top + rect.top * bounds.height;
     const rPx = bounds.left + rect.right * bounds.width;
     const bPx = bounds.top + rect.bottom * bounds.height;
-    const hitR = 28; // Generous 28px corner touch radius
-    const edgeHit = 20; // Generous 20px edge bar touch band
+    const hitR = 28 / curZoom; // Constant 28px screen corner touch radius
+    const edgeHit = 20 / curZoom; // Constant 20px screen edge bar touch band
 
     const near = (cx: number, cy: number) => Math.hypot(px - cx, py - cy) <= hitR;
     let mode: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 = 0;
@@ -264,17 +511,91 @@ export const CropEditor: React.FC<CropEditorProps> = ({
     else if (Math.abs(px - lPx) <= edgeHit && py >= tPx - edgeHit && py <= bPx + edgeHit) mode = 9; // left edge
     else if (px >= lPx && px <= rPx && py >= tPx && py <= bPx) mode = 1;
 
-    if (mode === 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    // [Roadmap 3C] When zoomed > 1x and dragging outside crop box/handles, pan the viewport
+    if (mode === 0) {
+      if (curZoom > 1) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore capture error
+        }
+        panDragRef.current = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          startPan: {...curPan},
+        };
+      }
+      return;
+    }
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture error
+    }
     dragRef.current = {mode, startX: e.clientX, startY: e.clientY, startRect: {...rect}};
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || !imgSize || bounds.width <= 1 || bounds.height <= 1) return;
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    }
 
-    const dx = (e.clientX - drag.startX) / bounds.width;
-    const dy = (e.clientY - drag.startY) / bounds.height;
+    // [Roadmap 3C] Handle active two-finger pinch zoom + pan
+    if (pinchRef.current && activePointersRef.current.size >= 2) {
+      const el = containerRef.current;
+      if (!el) return;
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      const p = pinchRef.current;
+      const nextZoom = Math.max(
+        MIN_ZOOM,
+        Math.min(MAX_ZOOM, Math.round(p.startZoom * (dist / p.startDist) * 100) / 100)
+      );
+      if (nextZoom <= 1.01) {
+        zoomRef.current = 1;
+        panRef.current = {x: 0, y: 0};
+        setZoom(1);
+        setPan({x: 0, y: 0});
+        setPanMode(false);
+        return;
+      }
+      const box = el.getBoundingClientRect();
+      const startFx = p.startMidX - box.left - box.width / 2;
+      const startFy = p.startMidY - box.top - box.height / 2;
+      const ratio = nextZoom / Math.max(0.01, p.startZoom);
+      const rawX = startFx - (startFx - p.startPan.x) * ratio + (midX - p.startMidX);
+      const rawY = startFy - (startFy - p.startPan.y) * ratio + (midY - p.startMidY);
+      const nextPan = clampPan(rawX, rawY, nextZoom);
+      zoomRef.current = nextZoom;
+      panRef.current = nextPan;
+      setZoom(nextZoom);
+      setPan(nextPan);
+      return;
+    }
+
+    // [Roadmap 3C] Handle viewport pan drag when zoomed > 1x
+    if (panDragRef.current && panDragRef.current.pointerId === e.pointerId) {
+      const pd = panDragRef.current;
+      const nextPan = clampPan(
+        pd.startPan.x + (e.clientX - pd.startX),
+        pd.startPan.y + (e.clientY - pd.startY),
+        zoomRef.current
+      );
+      panRef.current = nextPan;
+      setPan(nextPan);
+      return;
+    }
+
+    const drag = dragRef.current;
+    if (!drag || !effectiveImgSize || bounds.width <= 1 || bounds.height <= 1) return;
+
+    const curZoom = zoomRef.current;
+    const dx = (e.clientX - drag.startX) / (bounds.width * curZoom);
+    const dy = (e.clientY - drag.startY) / (bounds.height * curZoom);
     const sr = drag.startRect;
     const minSize = 0.08;
 
@@ -318,7 +639,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
     }
 
     // Exact mathematical aspect-ratio clamping so corners & edges never distort
-    const k = imgSize.w / (aspect * imgSize.h);
+    const k = effectiveImgSize.w / (aspect * effectiveImgSize.h);
     if (drag.mode >= 6) {
       const cx = (sr.left + sr.right) / 2;
       const cy = (sr.top + sr.bottom) / 2;
@@ -374,8 +695,18 @@ export const CropEditor: React.FC<CropEditorProps> = ({
     setRect(r);
   };
 
-  const handlePointerUp = () => {
-    dragRef.current = null;
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    if (panDragRef.current?.pointerId === e.pointerId) {
+      panDragRef.current = null;
+    }
+    if (activePointersRef.current.size === 0) {
+      dragRef.current = null;
+      panDragRef.current = null;
+    }
   };
 
   const lPx = bounds.left + rect.left * bounds.width;
@@ -383,11 +714,16 @@ export const CropEditor: React.FC<CropEditorProps> = ({
   const wPx = Math.max(4, (rect.right - rect.left) * bounds.width);
   const hPx = Math.max(4, (rect.bottom - rect.top) * bounds.height);
 
+  const straightenScale =
+    Math.abs(straightenDeg) >= 0.05 && effectiveImgSize
+      ? computeStraightenScale(effectiveImgSize.w, effectiveImgSize.h, straightenDeg)
+      : 1;
+
   return (
     <div className="morph-bg fixed inset-0 z-[60] flex flex-col overflow-hidden px-safe text-[var(--ink)]">
       {/* Compact Top Bar with Safe-Area Top Inset */}
       <header className="shrink-0 border-b border-[var(--line)] bg-[var(--paper)]/92 pt-safe backdrop-blur-md">
-        <div className="flex h-14 items-center justify-between px-3 [@media(max-height:560px)]:h-11">
+        <div className="flex h-14 items-center justify-between gap-2 px-3 [@media(max-height:560px)]:h-11">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -400,17 +736,83 @@ export const CropEditor: React.FC<CropEditorProps> = ({
             <div className="min-w-0">
               <h2 className="truncate text-sm font-bold">{t('ToolCrop', lang)}</h2>
               <p className="font-mono-num truncate text-xs text-[var(--muted)]">
-                {outPixels ? `${outPixels.w} × ${outPixels.h} px · ${file.name}` : file.name}
+                {outPixels ? `${outPixels.w} × ${outPixels.h} px · ${activeFile.name}` : activeFile.name}
               </p>
             </div>
           </div>
+          {(rotate90Deg !== 0 || flipH || flipV || circleMask) && (
+            <div className="flex shrink-0 items-center gap-1">
+              {rotate90Deg !== 0 && (
+                <span className="font-mono-num rounded-lg border border-[var(--line)] bg-[var(--inset)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
+                  {rotate90Deg}°
+                </span>
+              )}
+              {(flipH || flipV) && (
+                <span className="rounded-lg border border-[var(--line)] bg-[var(--inset)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
+                  {flipH && flipV ? 'H+V' : flipH ? 'H' : 'V'}
+                </span>
+              )}
+              {circleMask && (
+                <span className="rounded-lg border border-[var(--accent)]/50 bg-[var(--accent)]/15 px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
+                  {isTr ? 'Daire' : 'Circle'}
+                </span>
+              )}
+            </div>
+          )}
         </div>
+
+        {/* [Roadmap 3C] Compact Batch Crop Bar when multiple images are provided */}
+        {isBatch && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)]/70 bg-[var(--inset)]/70 px-3 py-1.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setBatchIdx((i) => (i - 1 + batchList.length) % batchList.length)}
+                aria-label={isTr ? 'Önceki görsel' : 'Previous image'}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span className="font-mono-num shrink-0 text-[11px] font-bold text-[var(--ink)]">
+                {batchIdx + 1} / {batchList.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setBatchIdx((i) => (i + 1) % batchList.length)}
+                aria-label={isTr ? 'Sonraki görsel' : 'Next image'}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+              <span className="hidden truncate text-[11px] text-[var(--muted)] sm:inline max-w-[160px]">
+                {activeFile.name}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setApplyToAll((v) => !v)}
+              aria-pressed={applyToAll}
+              className={`flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${
+                applyToAll
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
+                  : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <Check className={`h-3.5 w-3.5 ${applyToAll ? 'opacity-100' : 'opacity-35'}`} />
+              <span>
+                {isTr ? `Tümüne Uygula (${batchList.length})` : `Apply to all (${batchList.length})`}
+              </span>
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Interactive Crop Canvas */}
       <div
         ref={containerRef}
-        className="relative m-3 min-h-0 flex-1 overflow-hidden rounded-2xl border border-[var(--line)] bg-black/40 touch-none select-none [@media(max-height:560px)]:m-1.5"
+        className={`relative m-3 min-h-0 flex-1 overflow-hidden rounded-2xl border border-[var(--line)] bg-black/40 touch-none select-none [@media(max-height:560px)]:m-1.5 ${
+          panMode && zoom > 1 ? 'cursor-grab active:cursor-grabbing' : ''
+        }`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -418,72 +820,153 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       >
         {previewSrc ? (
           <>
+            {/* [Roadmap 3C] Zoomable & Pannable Stage Layer */}
             <div
-              className="pointer-events-none absolute overflow-hidden"
+              className="pointer-events-none absolute inset-0"
               style={{
-                left: bounds.left,
-                top: bounds.top,
-                width: bounds.width,
-                height: bounds.height,
+                transform:
+                  zoom > 1 || pan.x !== 0 || pan.y !== 0
+                    ? `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`
+                    : undefined,
+                transformOrigin: '50% 50%',
               }}
             >
-              <img
-                src={previewSrc}
-                alt={file.name}
-                draggable={false}
-                className="h-full w-full object-contain will-change-transform"
+              <div
+                className="pointer-events-none absolute overflow-hidden"
                 style={{
-                  transform:
-                    Math.abs(straightenDeg) >= 0.05 && imgSize
-                      ? `rotate(${straightenDeg}deg) scale(${computeStraightenScale(imgSize.w, imgSize.h, straightenDeg)})`
-                      : undefined,
+                  left: bounds.left,
+                  top: bounds.top,
+                  width: bounds.width,
+                  height: bounds.height,
                 }}
-              />
+              >
+                <img
+                  src={previewSrc}
+                  alt={activeFile.name}
+                  draggable={false}
+                  className="pointer-events-none absolute left-1/2 top-1/2 max-h-none max-w-none object-contain will-change-transform"
+                  style={{
+                    width: isQuarterTurn ? bounds.height : bounds.width,
+                    height: isQuarterTurn ? bounds.width : bounds.height,
+                    transform: `translate(-50%, -50%) scale(${flipH ? -1 : 1}, ${flipV ? -1 : 1}) rotate(${
+                      rotate90Deg + straightenDeg
+                    }deg) scale(${straightenScale})`,
+                  }}
+                />
+              </div>
+
+              {/* Darkened outer overlay via box-shadow (Rectangular or Circle Avatar Mask) */}
+              <div
+                className={`pointer-events-none absolute ${
+                  circleMask ? 'border border-dashed border-white/45' : 'border border-white/85'
+                }`}
+                style={{
+                  left: lPx,
+                  top: tPx,
+                  width: wPx,
+                  height: hPx,
+                  boxShadow: circleMask ? undefined : '0 0 0 9999px rgba(0, 0, 0, 0.62)',
+                }}
+              >
+                {/* [Roadmap 3C] Circular mask cutout scrim when Circle / Avatar mode is active */}
+                {circleMask && (
+                  <div
+                    className="pointer-events-none absolute inset-0 rounded-full border-2 border-white/90"
+                    style={{boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.66)'}}
+                  />
+                )}
+
+                {/* Rule of thirds */}
+                <div className="absolute inset-y-0 left-1/3 w-px bg-white/30" />
+                <div className="absolute inset-y-0 left-2/3 w-px bg-white/30" />
+                <div className="absolute inset-x-0 top-1/3 h-px bg-white/30" />
+                <div className="absolute inset-x-0 top-2/3 h-px bg-white/30" />
+
+                {/* Live floating output dimensions pill */}
+                {outPixels && (
+                  <div className="font-mono-num absolute left-1/2 top-2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-black/75 px-2 py-0.5 text-[11px] font-bold text-white shadow backdrop-blur-sm">
+                    {outPixels.w} × {outPixels.h} px
+                  </div>
+                )}
+
+                {/* Professional thick L-shaped Corner Brackets */}
+                <span className="absolute -left-[3px] -top-[3px] h-6 w-6 rounded-tl-sm border-l-[4px] border-t-[4px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" />
+                <span className="absolute -right-[3px] -top-[3px] h-6 w-6 rounded-tr-sm border-r-[4px] border-t-[4px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" />
+                <span className="absolute -bottom-[3px] -right-[3px] h-6 w-6 rounded-br-sm border-b-[4px] border-r-[4px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" />
+                <span className="absolute -bottom-[3px] -left-[3px] h-6 w-6 rounded-bl-sm border-b-[4px] border-l-[4px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" />
+
+                {/* Edge mid-bar visual cues */}
+                <span className="absolute -top-[2px] left-1/2 h-[3px] w-7 -translate-x-1/2 rounded-full bg-white/90 shadow" />
+                <span className="absolute -bottom-[2px] left-1/2 h-[3px] w-7 -translate-x-1/2 rounded-full bg-white/90 shadow" />
+                <span className="absolute -left-[2px] top-1/2 h-7 w-[3px] -translate-y-1/2 rounded-full bg-white/90 shadow" />
+                <span className="absolute -right-[2px] top-1/2 h-7 w-[3px] -translate-y-1/2 rounded-full bg-white/90 shadow" />
+              </div>
             </div>
-            {/* Darkened outer overlay via box-shadow */}
+
+            {/* [Roadmap 3C] Compact Zoom +/-/Reset & Pan Indicator Overlay */}
             <div
-              className="pointer-events-none absolute border border-white/85"
-              style={{
-                left: lPx,
-                top: tPx,
-                width: wPx,
-                height: hPx,
-                boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.62)',
-              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute bottom-2.5 right-2.5 z-10 flex items-center gap-1 rounded-xl border border-white/20 bg-black/70 p-1 text-white shadow-lg backdrop-blur-md"
             >
-              {/* Rule of thirds */}
-              <div className="absolute inset-y-0 left-1/3 w-px bg-white/30" />
-              <div className="absolute inset-y-0 left-2/3 w-px bg-white/30" />
-              <div className="absolute inset-x-0 top-1/3 h-px bg-white/30" />
-              <div className="absolute inset-x-0 top-2/3 h-px bg-white/30" />
-
-              {/* Live floating output dimensions pill */}
-              {outPixels && (
-                <div className="font-mono-num absolute left-1/2 top-2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-black/75 px-2 py-0.5 text-[11px] font-bold text-white shadow backdrop-blur-sm">
-                  {outPixels.w} × {outPixels.h} px
-                </div>
+              <button
+                type="button"
+                disabled={zoom <= MIN_ZOOM}
+                onClick={() => setZoomAround(zoom - 0.5)}
+                aria-label={isTr ? 'Uzaklaştır' : 'Zoom out'}
+                className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-white/15 disabled:opacity-35"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomAround(1)}
+                title={isTr ? 'Yakınlaştırmayı sıfırla (1×)' : 'Reset zoom (1×)'}
+                className="font-mono-num min-w-[38px] rounded-lg px-1.5 py-1 text-center text-[11px] font-bold hover:bg-white/15"
+              >
+                {zoom.toFixed(zoom % 1 === 0 ? 0 : 1)}×
+              </button>
+              <button
+                type="button"
+                disabled={zoom >= MAX_ZOOM}
+                onClick={() => setZoomAround(zoom + 0.5)}
+                aria-label={isTr ? 'Yakınlaştır' : 'Zoom in'}
+                className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-white/15 disabled:opacity-35"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+              {zoom > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPanMode((v) => !v)}
+                    aria-pressed={panMode}
+                    aria-label={isTr ? 'Kaydırma modu' : 'Pan mode'}
+                    title={isTr ? 'Görüntüyü kaydır' : 'Pan viewport'}
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                      panMode ? 'bg-white text-black' : 'hover:bg-white/15'
+                    }`}
+                  >
+                    <Move className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoomAround(1)}
+                    aria-label={isTr ? 'Sıfırla' : 'Reset zoom'}
+                    className="rounded-lg bg-white/15 px-1.5 py-1 text-[10px] font-bold hover:bg-white/25"
+                  >
+                    {isTr ? 'Sıfırla' : 'Reset'}
+                  </button>
+                </>
               )}
-
-              {/* Professional thick L-shaped Corner Brackets */}
-              <span className="absolute -left-[3px] -top-[3px] h-6 w-6 rounded-tl-sm border-l-[4px] border-t-[4px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" />
-              <span className="absolute -right-[3px] -top-[3px] h-6 w-6 rounded-tr-sm border-r-[4px] border-t-[4px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" />
-              <span className="absolute -bottom-[3px] -right-[3px] h-6 w-6 rounded-br-sm border-b-[4px] border-r-[4px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" />
-              <span className="absolute -bottom-[3px] -left-[3px] h-6 w-6 rounded-bl-sm border-b-[4px] border-l-[4px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" />
-
-              {/* Edge mid-bar visual cues */}
-              <span className="absolute -top-[2px] left-1/2 h-[3px] w-7 -translate-x-1/2 rounded-full bg-white/90 shadow" />
-              <span className="absolute -bottom-[2px] left-1/2 h-[3px] w-7 -translate-x-1/2 rounded-full bg-white/90 shadow" />
-              <span className="absolute -left-[2px] top-1/2 h-7 w-[3px] -translate-y-1/2 rounded-full bg-white/90 shadow" />
-              <span className="absolute -right-[2px] top-1/2 h-7 w-[3px] -translate-y-1/2 rounded-full bg-white/90 shadow" />
             </div>
           </>
         ) : decodeError ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
             <p className="text-sm font-semibold text-[var(--ink)]">
-              {lang === 'tr' ? 'Görsel okunamadı' : 'Unable to decode image'}
+              {isTr ? 'Görsel okunamadı' : 'Unable to decode image'}
             </p>
             <p className="max-w-xs text-xs text-[var(--muted)]">
-              {lang === 'tr'
+              {isTr
                 ? 'Dosya bozuk veya desteklenmeyen bir görsel biçiminde olabilir.'
                 : 'The file may be corrupted or in an unsupported image format.'}
             </p>
@@ -503,20 +986,20 @@ export const CropEditor: React.FC<CropEditorProps> = ({
       </div>
 
       {/* Bottom Controls */}
-      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--paper)] px-4 pb-safe pt-3 [@media(max-height:560px)]:max-h-[46dvh] [@media(max-height:560px)]:overflow-y-auto [@media(max-height:560px)]:px-3 [@media(max-height:560px)]:pt-1.5 [@media(max-height:560px)]:pb-[max(0.5rem,var(--morph-safe-bottom))]">
+      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--paper)] px-4 pb-safe pt-2.5 [@media(max-height:560px)]:max-h-[46dvh] [@media(max-height:560px)]:overflow-y-auto [@media(max-height:560px)]:px-3 [@media(max-height:560px)]:pt-1.5 [@media(max-height:560px)]:pb-[max(0.5rem,var(--morph-safe-bottom))]">
         <div className="mx-auto max-w-xl">
-          {imgSize && outPixels && (
-            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)]/70 px-3 py-1.5 [@media(max-height:560px)]:mb-1.5 [@media(max-height:560px)]:py-1">
+          {effectiveImgSize && outPixels && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)]/70 px-3 py-1.5 [@media(max-height:560px)]:mb-1.5 [@media(max-height:560px)]:py-1">
               <span className="text-[11px] font-semibold text-[var(--muted)]">
-                {lang === 'tr' ? 'Piksel Boyutu' : 'Pixel Size'}
+                {isTr ? 'Piksel Boyutu' : 'Pixel Size'}
               </span>
               <div className="flex items-center gap-1.5">
                 <input
                   type="number"
                   inputMode="numeric"
                   min={16}
-                  max={imgSize.w}
-                  aria-label={lang === 'tr' ? 'Genişlik (px)' : 'Width (px)'}
+                  max={effectiveImgSize.w}
+                  aria-label={isTr ? 'Genişlik (px)' : 'Width (px)'}
                   value={editingDim === 'w' ? wDraft : outPixels.w}
                   onFocus={() => {
                     setEditingDim('w');
@@ -544,8 +1027,8 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                   type="number"
                   inputMode="numeric"
                   min={16}
-                  max={imgSize.h}
-                  aria-label={lang === 'tr' ? 'Yükseklik (px)' : 'Height (px)'}
+                  max={effectiveImgSize.h}
+                  aria-label={isTr ? 'Yükseklik (px)' : 'Height (px)'}
                   value={editingDim === 'h' ? hDraft : outPixels.h}
                   onFocus={() => {
                     setEditingDim('h');
@@ -573,6 +1056,137 @@ export const CropEditor: React.FC<CropEditorProps> = ({
             </div>
           )}
 
+          {/* [Roadmap 3C] Rotate 90°, Flip H/V, Circle Mask & Custom W:H Toolbar */}
+          <div className="mb-2 grid grid-cols-6 gap-1.5 [@media(max-height:560px)]:mb-1.5">
+            <button
+              type="button"
+              onClick={() => handleRotate90(-90)}
+              aria-label={isTr ? '90° Sola Döndür' : 'Rotate 90° Left'}
+              title={isTr ? '90° Sola Döndür' : 'Rotate 90° Left'}
+              className="flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-1.5 text-[11px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">-90°</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRotate90(90)}
+              aria-label={isTr ? '90° Sağa Döndür' : 'Rotate 90° Right'}
+              title={isTr ? '90° Sağa Döndür' : 'Rotate 90° Right'}
+              className="flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-1.5 text-[11px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+            >
+              <RotateCw className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">+90°</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFlipH((v) => !v)}
+              aria-pressed={flipH}
+              aria-label={isTr ? 'Yatay Çevir' : 'Flip Horizontal'}
+              title={isTr ? 'Yatay Çevir' : 'Flip Horizontal'}
+              className={`flex min-h-[38px] items-center justify-center gap-1 rounded-xl border px-1.5 text-[11px] font-semibold transition-colors ${
+                flipH
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
+                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <FlipHorizontal2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">{isTr ? 'Yatay' : 'Flip H'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFlipV((v) => !v)}
+              aria-pressed={flipV}
+              aria-label={isTr ? 'Dikey Çevir' : 'Flip Vertical'}
+              title={isTr ? 'Dikey Çevir' : 'Flip Vertical'}
+              className={`flex min-h-[38px] items-center justify-center gap-1 rounded-xl border px-1.5 text-[11px] font-semibold transition-colors ${
+                flipV
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
+                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <FlipVertical2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">{isTr ? 'Dikey' : 'Flip V'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleCircleMask}
+              aria-pressed={circleMask}
+              aria-label={isTr ? 'Daire / Avatar Maskesi' : 'Circle / Avatar Mask'}
+              title={isTr ? 'Daire / Avatar Maskesi (1:1)' : 'Circle / Avatar Mask (1:1)'}
+              className={`flex min-h-[38px] items-center justify-center gap-1 rounded-xl border px-1.5 text-[11px] font-semibold transition-colors ${
+                circleMask
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
+                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <Circle className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">{isTr ? 'Daire' : 'Circle'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCustomRatioOpen((v) => !v)}
+              aria-expanded={customRatioOpen}
+              aria-label={isTr ? 'Özel En-Boy Oranı' : 'Custom Aspect Ratio'}
+              title={isTr ? 'Özel Oran (W:H)' : 'Custom Ratio (W:H)'}
+              className={`flex min-h-[38px] items-center justify-center rounded-xl border px-1.5 font-mono text-[11px] font-bold transition-colors ${
+                customRatioOpen || isCustomAspectActive
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
+                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              W:H
+            </button>
+          </div>
+
+          {/* [Roadmap 3C] Custom Aspect Ratio (W:H) compact inline input */}
+          {customRatioOpen && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--accent)]/40 bg-[var(--inset)]/85 px-3 py-1.5">
+              <span className="text-[11px] font-semibold text-[var(--muted)]">
+                {isTr ? 'Özel Oran' : 'Custom Ratio'}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min={0.1}
+                  step="any"
+                  placeholder="W"
+                  aria-label={isTr ? 'Oran Genişliği' : 'Ratio Width'}
+                  value={customAspectW}
+                  onChange={(e) => setCustomAspectW(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleApplyCustomAspect();
+                  }}
+                  className="font-mono-num h-8 w-14 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-1.5 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                />
+                <span className="text-xs font-bold text-[var(--muted)]">:</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min={0.1}
+                  step="any"
+                  placeholder="H"
+                  aria-label={isTr ? 'Oran Yüksekliği' : 'Ratio Height'}
+                  value={customAspectH}
+                  onChange={(e) => setCustomAspectH(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleApplyCustomAspect();
+                  }}
+                  className="font-mono-num h-8 w-14 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-1.5 text-center text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--accent)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyCustomAspect}
+                  className="morph-accent-btn h-8 rounded-lg border border-[var(--accent)]/60 px-2.5 text-[11px] font-bold"
+                >
+                  {isTr ? 'Uygula' : 'Apply'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Preserved 6 Mobile Aspect Ratios in 3x2 Grid */}
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 [@media(max-height:560px)]:grid-cols-6 [@media(max-height:560px)]:gap-1.5">
             {aspectOptions.map((opt) => {
               const active = aspect === opt.value;
@@ -582,8 +1196,9 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                   type="button"
                   onClick={() => {
                     setAspect(opt.value);
-                    if (imgSize) {
-                      setRect(rectForAspect(opt.value, imgSize.w, imgSize.h));
+                    if (opt.value !== 1) setCircleMask(false);
+                    if (effectiveImgSize) {
+                      setRect(rectForAspect(opt.value, effectiveImgSize.w, effectiveImgSize.h));
                     }
                   }}
                   className={`min-h-[42px] w-full rounded-xl border px-2 text-xs font-semibold whitespace-nowrap transition-colors [@media(max-height:560px)]:min-h-[38px] [@media(max-height:560px)]:px-1.5 ${
@@ -599,16 +1214,16 @@ export const CropEditor: React.FC<CropEditorProps> = ({
           </div>
 
           {/* ±45° Free Horizon Straighten Slider */}
-          <div className="mt-2.5 flex items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--inset)]/70 px-3 py-1.5 [@media(max-height:560px)]:mt-1.5 [@media(max-height:560px)]:py-1">
+          <div className="mt-2 flex items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--inset)]/70 px-3 py-1.5 [@media(max-height:560px)]:mt-1.5 [@media(max-height:560px)]:py-1">
             <span className="shrink-0 text-[11px] font-semibold text-[var(--muted)] break-normal">
-              {lang === 'tr' ? 'Ufuk Düzelt' : 'Straighten'}
+              {isTr ? 'Ufuk Düzelt' : 'Straighten'}
             </span>
             <input
               type="range"
               min={-45}
               max={45}
               step={0.5}
-              aria-label={lang === 'tr' ? 'Ufuk Düzeltme Açısı' : 'Straighten Angle'}
+              aria-label={isTr ? 'Ufuk Düzeltme Açısı' : 'Straighten Angle'}
               value={straightenDeg}
               onChange={(e) => setStraightenDeg(Number(e.target.value))}
               style={{
@@ -630,7 +1245,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
             )}
           </div>
 
-          <div className="mt-3 flex gap-2.5 pb-2 [@media(max-height:560px)]:mt-1.5 [@media(max-height:560px)]:pb-1">
+          <div className="mt-2.5 flex gap-2.5 pb-2 [@media(max-height:560px)]:mt-1.5 [@media(max-height:560px)]:pb-1">
             {bottomJobBar?.status === 'running' ? (
               <BottomProgressBarCard
                 pct={bottomJobBar.pct}
@@ -654,10 +1269,10 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                   <Check className="h-4 w-4 shrink-0" />
                   <span className="whitespace-nowrap">
                     {isNativeApp()
-                      ? lang === 'tr'
+                      ? isTr
                         ? 'Tamamlandı · Klasöre Kaydet'
                         : 'Completed · Save to Folder'
-                      : lang === 'tr'
+                      : isTr
                         ? 'Tamamlandı · İndir'
                         : 'Completed · Download'}
                   </span>
@@ -665,8 +1280,8 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                 <button
                   type="button"
                   onClick={bottomJobBar.onCancel}
-                  aria-label={lang === 'tr' ? 'Tamamlandı çubuğunu kapat' : 'Dismiss completed bar'}
-                  title={lang === 'tr' ? 'Kapat — tekrar kırp' : 'Dismiss — crop again'}
+                  aria-label={isTr ? 'Tamamlandı çubuğunu kapat' : 'Dismiss completed bar'}
+                  title={isTr ? 'Kapat — tekrar kırp' : 'Dismiss — crop again'}
                   className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:text-[var(--ink)] active:scale-95"
                 >
                   <X className="h-4 w-4" />
@@ -679,6 +1294,14 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                   onClick={() => {
                     setAspect(null);
                     setStraightenDeg(0);
+                    setRotate90Deg(0);
+                    setFlipH(false);
+                    setFlipV(false);
+                    setCircleMask(false);
+                    setCustomRatioOpen(false);
+                    setCustomAspectW('');
+                    setCustomAspectH('');
+                    setZoomAround(1);
                     setRect(DEFAULT_RECT);
                   }}
                   aria-label={t('Reset', lang)}
@@ -692,17 +1315,24 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={!imgSize}
+                  disabled={!effectiveImgSize}
                   onClick={() =>
                     onApply({
                       ...rect,
                       angleDeg: Math.abs(straightenDeg) >= 0.05 ? straightenDeg : undefined,
+                      rotate90Deg: rotate90Deg !== 0 ? rotate90Deg : undefined,
+                      flipH: flipH ? true : undefined,
+                      flipV: flipV ? true : undefined,
+                      circleMask: circleMask ? true : undefined,
+                      applyToAll: isBatch ? applyToAll : undefined,
                     })
                   }
                   className="morph-accent-btn flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/60 text-sm font-bold shadow-md transition-transform active:scale-[0.98] disabled:opacity-40"
                 >
                   <Check className="h-4 w-4" />
-                  <span>{t('Apply', lang)}</span>
+                  <span>
+                    {isBatch && applyToAll ? `${t('Apply', lang)} (${batchList.length})` : t('Apply', lang)}
+                  </span>
                 </button>
               </>
             )}

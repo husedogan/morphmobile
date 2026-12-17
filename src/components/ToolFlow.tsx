@@ -15,6 +15,7 @@ import {
   Contrast,
   Copy,
   Crop,
+  Download,
   Droplets,
   Eye,
   EyeOff,
@@ -55,6 +56,7 @@ import {
   ScanText,
   Scissors,
   Search,
+  Share2,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -66,14 +68,18 @@ import {
   Undo2,
   Unlock,
   VolumeX,
+  WifiOff,
   X,
   ZoomIn,
 } from 'lucide-react';
+import {PDFDocument, StandardFonts, rgb} from 'pdf-lib';
+import * as pdfjsLib from 'pdfjs-dist';
 import {Lang, t} from '../data/i18n';
 import {
   ALL_TOOLS,
   DownloadEngineId,
   ENCODABLE_IMAGE_FORMATS,
+  ExportItem,
   PickedFile,
   Prefs,
   SERVER_TOOLS,
@@ -110,6 +116,7 @@ import {
   WatermarkPosition,
   compressImageBlob,
   computeCollageLayout,
+  computeStraightenScale,
   convertImageBlob,
   decodeImage,
   readImageDpiFromBlob,
@@ -124,13 +131,16 @@ import {
   renderWatermarkToCanvas,
 } from '../engine/imaging';
 import {extractRealAudioWaveform} from '../engine/audioEngine';
+import {runLocalFfmpegTool} from '../engine/ffmpegOps';
+import {saveExportItems} from '../engine/libraryDb';
 import {EngineCardInfo, getAllEnginesStatus} from '../engine/morphEnginesBridge';
-import {isNativeApp} from '../engine/nativeBridge';
+import {isNativeApp, saveOrDownloadBlob, shareNativeOrWebBlob} from '../engine/nativeBridge';
 import {extractDocumentText} from '../engine/officeOps';
+import {ensurePdfWorker} from '../engine/pdfOps';
 import {fileExtLower, isQuickViewOfficeExt, isRichDocumentExt} from '../engine/previewParsers';
 import {ToolOptions} from '../engine/processor';
 import {NleProjectState} from '../engine/videoTimelineEngine';
-import {CropEditor} from './CropEditor';
+import {CropEditor, CropRect} from './CropEditor';
 import {AudioEffectPreview, AudioEffectToolId} from './AudioEffectPreview';
 import {FileThumb} from './FileThumb';
 import {LongPressTruncatedText} from './LongPressFullName';
@@ -166,6 +176,628 @@ export interface ToolFlowBottomJobBar {
 }
 
 const ConfigShellJobContext = React.createContext<ToolFlowBottomJobBar | null>(null);
+
+// [Roadmap 2 #18, #19 & 3C, 4] Extended OCR languages, filename templating, AVIF, batch crop, metadata write & searchable PDF OCR helpers
+type ExtendedOcrLang = 'tur+eng' | 'tur' | 'eng' | 'deu' | 'fra' | 'spa' | 'ara' | 'rus';
+
+interface CustomExportResultState {
+  title: string;
+  items: Array<{id: string; name: string; blob: Blob; mime: string}>;
+  notice?: string;
+}
+
+function sanitizeOutputStem(raw: string, fallback: string): string {
+  const cleaned = raw.replace(/[<>:"/\\|?*\x00-\x1F]+/g, '_').replace(/\s+/g, ' ').trim();
+  return cleaned || fallback;
+}
+
+function formatDateIso(ts: number): string {
+  const d = new Date(Number.isFinite(ts) && ts > 0 ? ts : Date.now());
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function applyFilenameTemplate(
+  baseName: string,
+  toolSlug: string,
+  ext: string,
+  template?: string
+): string {
+  const cleanExt = ext.replace(/^\.+/, '').toLowerCase() || 'bin';
+  const tpl = (template || '').trim();
+  const now = new Date();
+  const dateStr = formatDateIso(now.getTime());
+  const timeStr = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+  const stem = tpl
+    ? tpl
+        .replace(/\{name\}/gi, baseName)
+        .replace(/\{tool\}/gi, toolSlug)
+        .replace(/\{date\}/gi, dateStr)
+        .replace(/\{time\}/gi, timeStr)
+        .replace(/\{ext\}/gi, cleanExt)
+    : `${baseName}_${toolSlug}`;
+  const safeStem = sanitizeOutputStem(stem, `${baseName}_${toolSlug}`);
+  if (safeStem.toLowerCase().endsWith(`.${cleanExt}`)) return safeStem;
+  return `${safeStem}.${cleanExt}`;
+}
+
+function mimeForExt(ext: string): string {
+  const e = ext.toLowerCase().replace(/^\.+/, '');
+  if (e === 'jpg' || e === 'jpeg') return 'image/jpeg';
+  if (e === 'png') return 'image/png';
+  if (e === 'webp') return 'image/webp';
+  if (e === 'avif') return 'image/avif';
+  if (e === 'gif') return 'image/gif';
+  if (e === 'bmp') return 'image/bmp';
+  if (e === 'svg') return 'image/svg+xml';
+  if (e === 'ico') return 'image/x-icon';
+  if (e === 'pdf') return 'application/pdf';
+  if (e === 'txt') return 'text/plain;charset=utf-8';
+  if (e === 'html') return 'text/html;charset=utf-8';
+  if (e === 'mp4') return 'video/mp4';
+  if (e === 'webm') return 'video/webm';
+  if (e === 'mp3') return 'audio/mpeg';
+  if (e === 'wav') return 'audio/wav';
+  if (e === 'm4a') return 'audio/mp4';
+  if (e === 'ogg') return 'audio/ogg';
+  return 'application/octet-stream';
+}
+
+// [Roadmap 2 #18] Real AVIF canvas encoder with graceful WebP fallback when browser lacks AVIF encoding
+async function encodeImageAvifWithFallback(
+  file: File | Blob,
+  quality: number,
+  maxDim?: number
+): Promise<{blob: Blob; ext: 'avif' | 'webp'; fellBack: boolean}> {
+  const decoded = await decodeImage(file, maxDim && maxDim > 0 ? maxDim : 4096);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, decoded.width);
+  canvas.height = Math.max(1, decoded.height);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    decoded.bitmap.close();
+    throw new Error('Canvas 2D context unavailable.');
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(decoded.bitmap, 0, 0, canvas.width, canvas.height);
+  decoded.bitmap.close();
+
+  const q = Math.max(0.1, Math.min(1, quality / 100));
+  const avifBlob = await new Promise<Blob | null>((resolve) => {
+    try {
+      canvas.toBlob((b) => resolve(b), 'image/avif', q);
+    } catch {
+      resolve(null);
+    }
+  });
+
+  if (avifBlob && avifBlob.type === 'image/avif' && avifBlob.size > 0) {
+    canvas.width = 0;
+    canvas.height = 0;
+    return {blob: avifBlob, ext: 'avif', fellBack: false};
+  }
+
+  const webpBlob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob((b) => resolve(b), 'image/webp', q);
+  });
+  canvas.width = 0;
+  canvas.height = 0;
+  if (!webpBlob) throw new Error('Image encoding failed.');
+  return {blob: webpBlob, ext: 'webp', fellBack: true};
+}
+
+// [Roadmap 3C] Extended Cropper supporting 90° Rotate, Flip H/V, Straighten, Circle Avatar Mask & Batch
+async function cropImageWithTransforms(
+  file: File | Blob,
+  srcExt: string,
+  rect: CropRect,
+  quality = 92
+): Promise<{blob: Blob; ext: string}> {
+  const decoded = await decodeImage(file);
+  const rot90 = ((rect.rotate90Deg ?? 0) % 360 + 360) % 360;
+  const swap = rot90 === 90 || rot90 === 270;
+  const baseW = swap ? decoded.height : decoded.width;
+  const baseH = swap ? decoded.width : decoded.height;
+
+  // Step 1: Apply 90° rotation + Flip H/V + Straighten onto oriented canvas
+  const oriented = document.createElement('canvas');
+  oriented.width = Math.max(1, baseW);
+  oriented.height = Math.max(1, baseH);
+  const octx = oriented.getContext('2d');
+  if (!octx) {
+    decoded.bitmap.close();
+    throw new Error('Canvas 2D context unavailable.');
+  }
+  octx.imageSmoothingEnabled = true;
+  octx.imageSmoothingQuality = 'high';
+  octx.save();
+  octx.translate(oriented.width / 2, oriented.height / 2);
+  const angleDeg = rect.angleDeg ?? 0;
+  if (angleDeg !== 0) {
+    const scaleFactor = computeStraightenScale(oriented.width, oriented.height, angleDeg);
+    octx.scale(scaleFactor, scaleFactor);
+    octx.rotate((angleDeg * Math.PI) / 180);
+  }
+  octx.scale(rect.flipH ? -1 : 1, rect.flipV ? -1 : 1);
+  if (rot90 !== 0) {
+    octx.rotate((rot90 * Math.PI) / 180);
+  }
+  octx.drawImage(decoded.bitmap, -decoded.width / 2, -decoded.height / 2);
+  octx.restore();
+  decoded.bitmap.close();
+
+  // Step 2: Crop normalized rectangle
+  const sx = Math.max(0, Math.min(oriented.width - 1, Math.round(rect.left * oriented.width)));
+  const sy = Math.max(0, Math.min(oriented.height - 1, Math.round(rect.top * oriented.height)));
+  const ex = Math.max(sx + 1, Math.min(oriented.width, Math.round(rect.right * oriented.width)));
+  const ey = Math.max(sy + 1, Math.min(oriented.height, Math.round(rect.bottom * oriented.height)));
+  const outW = Math.max(1, ex - sx);
+  const outH = Math.max(1, ey - sy);
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const ctx = outCanvas.getContext('2d');
+  if (!ctx) {
+    oriented.width = 0;
+    oriented.height = 0;
+    throw new Error('Canvas 2D context unavailable.');
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  if (rect.circleMask) {
+    const r = Math.min(outW, outH) / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(outW / 2, outH / 2, r, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.clip();
+    ctx.drawImage(oriented, sx, sy, outW, outH, 0, 0, outW, outH);
+    ctx.restore();
+  } else {
+    ctx.drawImage(oriented, sx, sy, outW, outH, 0, 0, outW, outH);
+  }
+  oriented.width = 0;
+  oriented.height = 0;
+
+  const targetExt = rect.circleMask
+    ? 'png'
+    : ['png', 'webp'].includes(srcExt.toLowerCase())
+      ? srcExt.toLowerCase()
+      : 'jpg';
+  const targetMime = targetExt === 'png' ? 'image/png' : targetExt === 'webp' ? 'image/webp' : 'image/jpeg';
+  const blob = await new Promise<Blob | null>((resolve) =>
+    outCanvas.toBlob((b) => resolve(b), targetMime, targetExt === 'png' ? undefined : quality / 100)
+  );
+  outCanvas.width = 0;
+  outCanvas.height = 0;
+  if (!blob) throw new Error('Crop encoding failed.');
+  return {blob, ext: targetExt};
+}
+
+// [Roadmap 4] Real PNG tEXt chunk & JPEG COM marker binary metadata writers
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32Bytes(data: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < data.length; i++) {
+    c = CRC32_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function encodeLatin1Bytes(text: string): Uint8Array {
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    out[i] = code <= 0xff ? code : 0x3f;
+  }
+  return out;
+}
+
+function buildPngTextChunk(keyword: string, value: string): Uint8Array {
+  const keyBytes = encodeLatin1Bytes(keyword.slice(0, 79));
+  const valBytes = encodeLatin1Bytes(value);
+  const dataLen = keyBytes.length + 1 + valBytes.length;
+  const chunk = new Uint8Array(12 + dataLen);
+  const dv = new DataView(chunk.buffer);
+  dv.setUint32(0, dataLen, false);
+  chunk[4] = 0x74; // 't'
+  chunk[5] = 0x45; // 'E'
+  chunk[6] = 0x58; // 'X'
+  chunk[7] = 0x74; // 't'
+  chunk.set(keyBytes, 8);
+  chunk[8 + keyBytes.length] = 0;
+  chunk.set(valBytes, 9 + keyBytes.length);
+  const crc = crc32Bytes(chunk.subarray(4, 8 + dataLen));
+  dv.setUint32(8 + dataLen, crc, false);
+  return chunk;
+}
+
+async function injectPngTextMetadata(
+  pngBlob: Blob,
+  entries: Array<{key: string; value: string}>
+): Promise<Blob> {
+  const valid = entries.filter((e) => e.value.trim().length > 0);
+  if (valid.length === 0) return pngBlob;
+  const bytes = new Uint8Array(await pngBlob.arrayBuffer());
+  if (bytes.length < 33 || bytes[0] !== 0x89 || bytes[1] !== 0x50) return pngBlob;
+  // Find IEND chunk (last 12 bytes in standard canvas PNG, or scan chunks)
+  let offset = 8;
+  let iendOffset = bytes.length - 12;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  while (offset + 12 <= bytes.length) {
+    const len = dv.getUint32(offset, false);
+    const type =
+      String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]);
+    if (type === 'IEND') {
+      iendOffset = offset;
+      break;
+    }
+    offset += 12 + len;
+  }
+  const textChunks = valid.map((e) => buildPngTextChunk(e.key, e.value.trim()));
+  const extraLen = textChunks.reduce((sum, c) => sum + c.length, 0);
+  const merged = new Uint8Array(bytes.length + extraLen);
+  merged.set(bytes.subarray(0, iendOffset), 0);
+  let pos = iendOffset;
+  for (const ch of textChunks) {
+    merged.set(ch, pos);
+    pos += ch.length;
+  }
+  merged.set(bytes.subarray(iendOffset), pos);
+  return new Blob([merged], {type: 'image/png'});
+}
+
+async function injectJpegCommentMetadata(jpegBlob: Blob, comment: string): Promise<Blob> {
+  const clean = comment.trim();
+  if (!clean) return jpegBlob;
+  const bytes = new Uint8Array(await jpegBlob.arrayBuffer());
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return jpegBlob;
+  const commentBytes = new TextEncoder().encode(clean.slice(0, 60000));
+  const segLen = commentBytes.length + 2;
+  const seg = new Uint8Array(2 + segLen);
+  seg[0] = 0xff;
+  seg[1] = 0xfe; // JPEG COM marker
+  seg[2] = (segLen >>> 8) & 0xff;
+  seg[3] = segLen & 0xff;
+  seg.set(commentBytes, 4);
+  const merged = new Uint8Array(bytes.length + seg.length);
+  merged.set(bytes.subarray(0, 2), 0);
+  merged.set(seg, 2);
+  merged.set(bytes.subarray(2), 2 + seg.length);
+  return new Blob([merged], {type: 'image/jpeg'});
+}
+
+function transliterateForWinAnsi(text: string): string {
+  const map: Record<string, string> = {
+    ç: 'c', Ç: 'C', ğ: 'g', Ğ: 'G', ı: 'i', İ: 'I',
+    ö: 'o', Ö: 'O', ş: 's', Ş: 'S', ü: 'u', Ü: 'U',
+    '—': '-', '–': '-', '’': "'", '‘': "'", '“': '"', '”': '"', '…': '...',
+  };
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (map[ch]) {
+      out += map[ch];
+    } else {
+      const code = ch.charCodeAt(0);
+      if (code >= 0x20 && code <= 0x7e) out += ch;
+      else if (code >= 0xa0 && code <= 0xff) out += ch;
+      else out += ' ';
+    }
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+// [Roadmap 2 #19] Scanned PDF -> OCR Text or Searchable PDF (invisible selectable text layer via pdf-lib)
+async function runPdfOcrEngine(
+  file: File,
+  ocrLang: ExtendedOcrLang,
+  outputMode: 'txt' | 'searchable_pdf',
+  onProgress: (pct: number, label: string) => void
+): Promise<{text: string; pdfBlob?: Blob; pageCount: number; processedPages: number}> {
+  await ensurePdfWorker();
+  const rawBytes = new Uint8Array(await file.arrayBuffer());
+  const loadingTask = pdfjsLib.getDocument({data: rawBytes.slice()});
+  const pdfDoc = await loadingTask.promise;
+  const totalPages = pdfDoc.numPages;
+  const maxPages = Math.min(totalPages, 30);
+  const Tesseract = await import('tesseract.js');
+
+  let outPdf: PDFDocument | null = null;
+  let helvFont: Awaited<ReturnType<PDFDocument['embedFont']>> | null = null;
+  if (outputMode === 'searchable_pdf') {
+    outPdf = await PDFDocument.load(rawBytes, {ignoreEncryption: true});
+    helvFont = await outPdf.embedFont(StandardFonts.Helvetica);
+  }
+
+  const textChunks: string[] = [];
+  const renderScale = 1.75;
+
+  for (let p = 1; p <= maxPages; p++) {
+    const page = await pdfDoc.getPage(p);
+    const viewport = page.getViewport({scale: renderScale});
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) continue;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({canvasContext: ctx, viewport, canvas}).promise;
+
+    const res = await Tesseract.recognize(canvas, ocrLang, {
+      logger: (m) => {
+        if (typeof m.progress === 'number') {
+          const overall = Math.round((((p - 1) + m.progress) / maxPages) * 95);
+          onProgress(Math.max(5, Math.min(98, overall)), `${p}/${maxPages}`);
+        }
+      },
+    });
+
+    const pageText = (res.data?.text || '').trim();
+    textChunks.push(`--- Sayfa ${p} / Page ${p} ---\n${pageText || '(Boş / Empty)'}`);
+
+    if (outPdf && helvFont) {
+      const pdfPage = outPdf.getPage(p - 1);
+      const {width: pdfW, height: pdfH} = pdfPage.getSize();
+      const sx = pdfW / canvas.width;
+      const sy = pdfH / canvas.height;
+      const ocrData = res.data as unknown as {
+        lines?: Array<{text?: string; bbox?: {x0: number; y0: number; x1: number; y1: number}}>;
+        blocks?: Array<{
+          paragraphs?: Array<{
+            lines?: Array<{text?: string; bbox?: {x0: number; y0: number; x1: number; y1: number}}>;
+          }>;
+        }>;
+      };
+      const lines: Array<{text?: string; bbox?: {x0: number; y0: number; x1: number; y1: number}}> = [];
+      if (Array.isArray(ocrData.lines) && ocrData.lines.length > 0) {
+        lines.push(...ocrData.lines);
+      } else if (Array.isArray(ocrData.blocks)) {
+        for (const blk of ocrData.blocks) {
+          for (const para of blk.paragraphs ?? []) {
+            for (const ln of para.lines ?? []) lines.push(ln);
+          }
+        }
+      }
+
+      if (lines.length > 0) {
+        for (const ln of lines) {
+          const safeText = transliterateForWinAnsi(ln.text || '');
+          if (!safeText || !ln.bbox) continue;
+          const x = Math.max(0, ln.bbox.x0 * sx);
+          const boxH = Math.max(4, (ln.bbox.y1 - ln.bbox.y0) * sy);
+          const y = Math.max(2, pdfH - ln.bbox.y1 * sy);
+          const fontSize = Math.max(5, Math.min(32, boxH * 0.82));
+          try {
+            pdfPage.drawText(safeText, {
+              x,
+              y,
+              size: fontSize,
+              font: helvFont,
+              color: rgb(0, 0, 0),
+              opacity: 0.001,
+            });
+          } catch {
+            // Skip unencodable line safely
+          }
+        }
+      } else if (pageText) {
+        // Fallback: embed full page text lines invisibly at top margin if bbox lines absent
+        const fallbackLines = pageText.split(/\r?\n/).slice(0, 80);
+        fallbackLines.forEach((line, idx) => {
+          const safeText = transliterateForWinAnsi(line);
+          if (!safeText) return;
+          try {
+            pdfPage.drawText(safeText, {
+              x: 16,
+              y: Math.max(12, pdfH - 20 - idx * 10),
+              size: 8,
+              font: helvFont!,
+              color: rgb(0, 0, 0),
+              opacity: 0.001,
+            });
+          } catch {
+            // Skip safely
+          }
+        });
+      }
+    }
+
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+
+  await (pdfDoc as unknown as {destroy?: () => Promise<void>}).destroy?.();
+  let pdfBlob: Blob | undefined;
+  if (outPdf) {
+    const saved = await outPdf.save({useObjectStreams: true});
+    const copy = new Uint8Array(saved.byteLength);
+    copy.set(saved);
+    pdfBlob = new Blob([copy], {type: 'application/pdf'});
+  }
+  onProgress(100, `${maxPages}/${maxPages}`);
+  return {
+    text: textChunks.join('\n\n'),
+    pdfBlob,
+    pageCount: totalPages,
+    processedPages: maxPages,
+  };
+}
+
+// [Roadmap 2 #18 & 3C] Shared Export Result Overlay for ToolFlow local Pro exports (persisted to Library)
+const CustomExportResultOverlay: React.FC<{
+  result: CustomExportResultState;
+  lang: Lang;
+  onClose: () => void;
+}> = ({result, lang, onClose}) => {
+  const isTr = lang === 'tr';
+  const [savingIdx, setSavingIdx] = useState<number | null>(null);
+  const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+  const [savingAll, setSavingAll] = useState(false);
+
+  const handleSaveOne = async (idx: number) => {
+    const item = result.items[idx];
+    if (!item) return;
+    setSavingIdx(idx);
+    try {
+      await saveOrDownloadBlob(item.blob, item.name);
+      setSavedIds((prev) => ({...prev, [item.id]: true}));
+    } catch {
+      // ignore user cancel
+    } finally {
+      setSavingIdx(null);
+    }
+  };
+
+  const handleSaveAll = async () => {
+    if (savingAll) return;
+    setSavingAll(true);
+    try {
+      for (let i = 0; i < result.items.length; i++) {
+        await saveOrDownloadBlob(result.items[i].blob, result.items[i].name);
+        setSavedIds((prev) => ({...prev, [result.items[i].id]: true}));
+      }
+    } catch {
+      // ignore user cancel
+    } finally {
+      setSavingAll(false);
+    }
+  };
+
+  const handleShareOne = async (item: {name: string; blob: Blob; mime: string}) => {
+    try {
+      await shareNativeOrWebBlob(item.blob, item.name, item.mime);
+    } catch {
+      // ignore user cancel
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[82] flex items-end justify-center bg-black/65 px-safe backdrop-blur-sm sm:items-center sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[86dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl sm:rounded-3xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Check className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
+              <h3 className="truncate text-base font-extrabold text-[var(--ink)]">{result.title}</h3>
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--muted)]">
+              {isTr
+                ? `${result.items.length} dosya Kitaplığa kaydedildi.`
+                : `${result.items.length} file(s) saved to Library.`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('Close', lang)}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
+          {result.notice && (
+            <div className="flex items-start gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+              <Info className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="break-normal leading-relaxed">{result.notice}</span>
+            </div>
+          )}
+
+          <div className="divide-y divide-[var(--line)] rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+            {result.items.map((item, idx) => (
+              <div key={item.id} className="flex items-center gap-2.5 px-3.5 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-bold text-[var(--ink)]">{item.name}</p>
+                  <p className="font-mono-num text-[10.5px] text-[var(--muted)]">
+                    {formatBytes(item.blob.size)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleShareOne(item)}
+                  aria-label={t('Share', lang)}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  <Share2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                </button>
+                <button
+                  type="button"
+                  disabled={savingIdx === idx}
+                  onClick={() => void handleSaveOne(idx)}
+                  aria-label={t('Download', lang)}
+                  className="flex h-9 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  {savingIdx === idx ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-text)]" />
+                  ) : savedIds[item.id] ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                  )}
+                  <span>{isTr ? 'Kaydet' : 'Save'}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 border-t border-[var(--line)] px-5 py-3.5 pb-[max(0.875rem,var(--morph-safe-bottom))]">
+          <button
+            type="button"
+            disabled={savingAll}
+            onClick={() => void handleSaveAll()}
+            className="morph-accent-btn flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl px-4 text-xs font-bold shadow"
+          >
+            {savingAll ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+            <span>
+              {result.items.length > 1
+                ? isTr
+                  ? `Tümünü Kaydet (${result.items.length})`
+                  : `Save All (${result.items.length})`
+                : isTr
+                  ? 'Cihaza Kaydet'
+                  : 'Save to Device'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex min-h-[46px] items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 text-xs font-bold text-[var(--ink)]"
+          >
+            {isTr ? 'Tamam' : 'Done'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 const AUDIO_EFFECT_TOOL_IDS = new Set<AudioEffectToolId>([
   'audio_normalize',
@@ -667,6 +1299,8 @@ interface ToolFlowProps {
   subCloseSignal?: number;
   onSubOverlayChange?: (open: boolean) => void;
   bottomJobBar?: ToolFlowBottomJobBar | null;
+  // [Roadmap 2 #18 & 3C] Optional direct custom-blob export hook (backward-compatible)
+  onExportBlobs?: (outputs: Array<{blob: Blob; name: string}>, toolLabel: string) => void | Promise<void>;
 }
 
 const FRAME_SWATCHES = [
@@ -866,6 +1500,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
   subCloseSignal = 0,
   onSubOverlayChange,
   bottomJobBar = null,
+  onExportBlobs,
 }) => {
   const [selectedTool, setSelectedTool] = useState<ToolId | null>(initialTool);
   const [convertFormat, setConvertFormat] = useState<string | null>(initialConvertFormat);
@@ -875,7 +1510,56 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
   const [activeCategory, setActiveCategory] = useState<ToolCategory>('all');
   const [localShowLabels, setLocalShowLabels] = useState(Boolean(prefs?.showToolLabels));
   const [simpleShowAllTools, setSimpleShowAllTools] = useState(false);
+  // [Roadmap 2 #18, #19 & 3C] Local Pro job runner state for AVIF, mixed batch, batch crop, PDF OCR, metadata write
+  const [customBusy, setCustomBusy] = useState<{label: string; pct: number} | null>(null);
+  const [customResult, setCustomResult] = useState<CustomExportResultState | null>(null);
   const simpleMode = Boolean(prefs?.simpleMode);
+
+  const commitCustomOutputs = useCallback(
+    async (
+      title: string,
+      outputs: Array<{name: string; blob: Blob; mime?: string}>,
+      notice?: string
+    ) => {
+      if (outputs.length === 0) return;
+      const now = Date.now();
+      const exportItems: ExportItem[] = outputs.map((o, idx) => ({
+        id: `exp_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        name: o.name,
+        mime: o.mime || o.blob.type || 'application/octet-stream',
+        size: o.blob.size,
+        createdAt: now + idx,
+        tool: title,
+        blob: o.blob,
+      }));
+      try {
+        await saveExportItems(exportItems);
+      } catch {
+        // Non-fatal IDB quota issue; still allow direct save/share in overlay
+      }
+      if (onExportBlobs) {
+        try {
+          await onExportBlobs(
+            outputs.map((o) => ({blob: o.blob, name: o.name})),
+            title
+          );
+        } catch {
+          // Ignore optional hook failure
+        }
+      }
+      setCustomResult({
+        title,
+        items: exportItems.map((it) => ({
+          id: it.id,
+          name: it.name,
+          blob: it.blob,
+          mime: it.mime,
+        })),
+        notice,
+      });
+    },
+    [onExportBlobs]
+  );
   const showToolLabels = simpleMode ? true : onChangePrefs ? Boolean(prefs?.showToolLabels) : localShowLabels;
   const toggleToolLabels = useCallback(() => {
     if (onChangePrefs) {
@@ -951,6 +1635,47 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
   const serverTools = useMemo(() => serverToolsForSelection(files), [files]);
   const targets = useMemo(() => convertTargetsForSelection(files), [files]);
   const firstKind = files[0]?.kind;
+  // [Roadmap 2 #18] Detect heterogeneous (mixed-type) batch selection
+  const isHeterogeneousBatch = useMemo(() => {
+    if (files.length <= 1) return false;
+    return new Set(files.map((f) => f.kind)).size > 1;
+  }, [files]);
+  const hasCustomFilenameTemplate = Boolean(
+    prefs?.defaultFilenameTemplate &&
+      prefs.defaultFilenameTemplate.trim() &&
+      prefs.defaultFilenameTemplate.trim() !== '{name}_{tool}'
+  );
+
+  const renderCustomOverlays = () => (
+    <>
+      {customBusy && (
+        <div className="fixed inset-0 z-[81] flex items-center justify-center bg-black/55 px-4 backdrop-blur-sm">
+          <div className="w-full max-w-xs space-y-3 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-2xl">
+            <div className="flex items-center gap-2.5">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-text)]" />
+              <p className="truncate text-xs font-bold text-[var(--ink)]">{customBusy.label}</p>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--inset)]">
+              <div
+                className="h-full rounded-full bg-[var(--accent)] transition-all duration-200"
+                style={{width: `${Math.max(4, Math.min(100, customBusy.pct))}%`}}
+              />
+            </div>
+            <p className="font-mono-num text-right text-[11px] font-bold text-[var(--muted)]">
+              %{Math.round(customBusy.pct)}
+            </p>
+          </div>
+        </div>
+      )}
+      {customResult && (
+        <CustomExportResultOverlay
+          result={customResult}
+          lang={lang}
+          onClose={() => setCustomResult(null)}
+        />
+      )}
+    </>
+  );
 
   const availableCategories = useMemo(() => {
     const present = new Set<ToolCategory>();
@@ -1010,8 +1735,211 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
     );
   }
 
+  // [Roadmap 2 #18] Heterogeneous (Mixed-Type) Batch Converter view
+  if (convertFormat === '__mixed__' || (mode === 'convert' && isHeterogeneousBatch && !convertFormat)) {
+    return (
+      <>
+        <ConfigShellJobContext.Provider value={bottomJobBar}>
+          <MixedBatchConvertConfig
+            files={files}
+            lang={lang}
+            prefs={prefs}
+            onBack={() => (convertFormat === '__mixed__' && !directEntry ? setConvertFormat(null) : onBack())}
+            onRunMixed={async (perFileFormats, quality, maxDim) => {
+              const title = lang === 'tr' ? 'Karışık Toplu Dönüştürme' : 'Mixed Batch Convert';
+              setCustomBusy({
+                label: lang === 'tr' ? 'Dönüştürülüyor...' : 'Converting...',
+                pct: 5,
+              });
+              const outputs: Array<{name: string; blob: Blob; mime?: string}> = [];
+              const notices: string[] = [];
+              let avifFallbackCount = 0;
+              try {
+                for (let i = 0; i < files.length; i++) {
+                  const f = files[i];
+                  const fmt = (perFileFormats[f.id] || '').toLowerCase();
+                  if (!fmt) continue;
+                  const basePct = Math.round((i / files.length) * 90) + 5;
+                  setCustomBusy({
+                    label: `${i + 1}/${files.length} · ${f.name} → ${fmt.toUpperCase()}`,
+                    pct: basePct,
+                  });
+                  try {
+                    if (f.kind === 'image') {
+                      if (fmt === 'avif') {
+                        const res = await encodeImageAvifWithFallback(f.file, quality, maxDim > 0 ? maxDim : undefined);
+                        if (res.fellBack) avifFallbackCount++;
+                        outputs.push({
+                          name: applyFilenameTemplate(f.baseName, 'convert', res.ext, prefs?.defaultFilenameTemplate),
+                          blob: res.blob,
+                          mime: mimeForExt(res.ext),
+                        });
+                      } else if (fmt === 'pdf') {
+                        const pdfDoc = await PDFDocument.create();
+                        const jpgBlob = await convertImageBlob(f.file, 'jpg', quality, maxDim > 0 ? maxDim : undefined);
+                        const img = await pdfDoc.embedJpg(await jpgBlob.arrayBuffer());
+                        const page = pdfDoc.addPage([img.width, img.height]);
+                        page.drawImage(img, {x: 0, y: 0, width: img.width, height: img.height});
+                        const pdfBytes = await pdfDoc.save({useObjectStreams: true});
+                        const copy = new Uint8Array(pdfBytes.byteLength);
+                        copy.set(pdfBytes);
+                        outputs.push({
+                          name: applyFilenameTemplate(f.baseName, 'convert', 'pdf', prefs?.defaultFilenameTemplate),
+                          blob: new Blob([copy], {type: 'application/pdf'}),
+                          mime: 'application/pdf',
+                        });
+                      } else {
+                        const blob = await convertImageBlob(f.file, fmt, quality, maxDim > 0 ? maxDim : undefined);
+                        outputs.push({
+                          name: applyFilenameTemplate(f.baseName, 'convert', fmt, prefs?.defaultFilenameTemplate),
+                          blob,
+                          mime: mimeForExt(fmt),
+                        });
+                      }
+                    } else if (f.kind === 'pdf') {
+                      await ensurePdfWorker();
+                      const raw = new Uint8Array(await f.file.arrayBuffer());
+                      const doc = await pdfjsLib.getDocument({data: raw}).promise;
+                      if (fmt === 'txt') {
+                        const pagesTxt: string[] = [];
+                        for (let p = 1; p <= doc.numPages; p++) {
+                          const page = await doc.getPage(p);
+                          const content = await page.getTextContent();
+                          const str = content.items
+                            .map((it) => ('str' in it ? it.str : ''))
+                            .join(' ');
+                          pagesTxt.push(str);
+                        }
+                        const txtBlob = new Blob([pagesTxt.join('\n\n')], {type: 'text/plain;charset=utf-8'});
+                        outputs.push({
+                          name: applyFilenameTemplate(f.baseName, 'convert', 'txt', prefs?.defaultFilenameTemplate),
+                          blob: txtBlob,
+                          mime: 'text/plain;charset=utf-8',
+                        });
+                      } else {
+                        const limit = Math.min(doc.numPages, 20);
+                        for (let p = 1; p <= limit; p++) {
+                          const page = await doc.getPage(p);
+                          const vp = page.getViewport({scale: 1.5});
+                          const canvas = document.createElement('canvas');
+                          canvas.width = Math.max(1, Math.round(vp.width));
+                          canvas.height = Math.max(1, Math.round(vp.height));
+                          const ctx = canvas.getContext('2d');
+                          if (ctx) {
+                            ctx.fillStyle = '#FFFFFF';
+                            ctx.fillRect(0, 0, canvas.width, canvas.height);
+                            await page.render({canvasContext: ctx, viewport: vp, canvas}).promise;
+                            const mime = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
+                            const blob = await new Promise<Blob | null>((r) =>
+                              canvas.toBlob((b) => r(b), mime, fmt === 'png' ? undefined : quality / 100)
+                            );
+                            if (blob) {
+                              outputs.push({
+                                name: applyFilenameTemplate(`${f.baseName}_p${p}`, 'convert', fmt, prefs?.defaultFilenameTemplate),
+                                blob,
+                                mime,
+                              });
+                            }
+                          }
+                          canvas.width = 0;
+                          canvas.height = 0;
+                        }
+                      }
+                      await (doc as unknown as {destroy?: () => Promise<void>}).destroy?.();
+                    } else if (f.kind === 'document') {
+                      const extracted = await extractDocumentText(f);
+                      if (fmt === 'html') {
+                        const esc = extracted.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        const html = `<!doctype html><html><head><meta charset="utf-8"><title>${f.baseName}</title></head><body><pre style="white-space:pre-wrap;font-family:system-ui,sans-serif">${esc}</pre></body></html>`;
+                        outputs.push({
+                          name: applyFilenameTemplate(f.baseName, 'convert', 'html', prefs?.defaultFilenameTemplate),
+                          blob: new Blob([html], {type: 'text/html;charset=utf-8'}),
+                          mime: 'text/html;charset=utf-8',
+                        });
+                      } else if (fmt === 'pdf') {
+                        const pdfDoc = await PDFDocument.create();
+                        const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+                        const lines = transliterateForWinAnsi(extracted || f.name).match(/.{1,86}/g) ?? [''];
+                        let page = pdfDoc.addPage([595, 842]);
+                        let y = 790;
+                        for (const ln of lines) {
+                          if (y < 48) {
+                            page = pdfDoc.addPage([595, 842]);
+                            y = 790;
+                          }
+                          page.drawText(ln, {x: 42, y, size: 10.5, font, color: rgb(0.1, 0.1, 0.1)});
+                          y -= 15;
+                        }
+                        const pdfBytes = await pdfDoc.save({useObjectStreams: true});
+                        const copy = new Uint8Array(pdfBytes.byteLength);
+                        copy.set(pdfBytes);
+                        outputs.push({
+                          name: applyFilenameTemplate(f.baseName, 'convert', 'pdf', prefs?.defaultFilenameTemplate),
+                          blob: new Blob([copy], {type: 'application/pdf'}),
+                          mime: 'application/pdf',
+                        });
+                      } else {
+                        outputs.push({
+                          name: applyFilenameTemplate(f.baseName, 'convert', 'txt', prefs?.defaultFilenameTemplate),
+                          blob: new Blob([extracted], {type: 'text/plain;charset=utf-8'}),
+                          mime: 'text/plain;charset=utf-8',
+                        });
+                      }
+                    } else if (f.kind === 'video' || f.kind === 'audio') {
+                      const ffRes = await runLocalFfmpegTool(
+                        f.kind === 'video' ? 'video_convert' : 'audio_convert',
+                        [f],
+                        {format: fmt, quality: String(quality)},
+                        (r) =>
+                          setCustomBusy({
+                            label: `${i + 1}/${files.length} · ${f.name} → ${fmt.toUpperCase()}`,
+                            pct: Math.min(98, basePct + Math.round(r * (90 / files.length))),
+                          })
+                      );
+                      for (const out of ffRes) {
+                        const outExt = out.name.split('.').pop() || fmt;
+                        outputs.push({
+                          name: applyFilenameTemplate(f.baseName, 'convert', outExt, prefs?.defaultFilenameTemplate),
+                          blob: out.blob,
+                          mime: out.blob.type || mimeForExt(outExt),
+                        });
+                      }
+                    }
+                  } catch (err) {
+                    notices.push(
+                      `${f.name}: ${err instanceof Error ? err.message : lang === 'tr' ? 'dönüştürülemedi' : 'failed'}`
+                    );
+                  }
+                }
+                if (avifFallbackCount > 0) {
+                  notices.unshift(
+                    lang === 'tr'
+                      ? `${avifFallbackCount} görselde tarayıcı AVIF kodlayıcısı bulunmadığı için yüksek verimli WEBP olarak kaydedildi.`
+                      : `${avifFallbackCount} image(s) fell back to high-efficiency WEBP because this browser lacks an AVIF encoder.`
+                  );
+                }
+                if (prefs?.autoStripExifOnExport) {
+                  notices.push(
+                    lang === 'tr'
+                      ? 'EXIF/GPS gizlilik temizliği aktif: görsel üstverileri temizlendi.'
+                      : 'Auto EXIF/GPS strip active: image metadata stripped.'
+                  );
+                }
+                await commitCustomOutputs(title, outputs, notices.length > 0 ? notices.join(' · ') : undefined);
+              } finally {
+                setCustomBusy(null);
+              }
+            }}
+          />
+        </ConfigShellJobContext.Provider>
+        {renderCustomOverlays()}
+      </>
+    );
+  }
+
   if (convertFormat) {
     return (
+      <>
       <ConfigShellJobContext.Provider value={bottomJobBar}>
       <ConvertConfig
         files={files}
@@ -1019,6 +1947,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         availableFormats={targets}
         onChangeFormat={setConvertFormat}
         lang={lang}
+        prefs={prefs}
         onBack={() => (directEntry ? onBack() : setConvertFormat(null))}
         onOpenVideoEditor={
           files.length === 1 && files[0]?.kind === 'video'
@@ -1028,6 +1957,66 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         onOpenDocumentPreview={onOpenDocumentPreview}
         onExport={(opts) => {
           const kind = files[0]?.kind;
+          // [Roadmap 2 #18 & 3A] Handle AVIF output conversion & custom filename templates cleanly
+          if (
+            kind === 'image' &&
+            opts.kind === 'convert' &&
+            (convertFormat === 'avif' || hasCustomFilenameTemplate)
+          ) {
+            void (async () => {
+              const title = `${t('Convert', lang)} · ${convertFormat.toUpperCase()}`;
+              setCustomBusy({
+                label: lang === 'tr' ? 'Görseller dönüştürülüyor...' : 'Converting images...',
+                pct: 8,
+              });
+              const outputs: Array<{name: string; blob: Blob; mime?: string}> = [];
+              let fellBackCount = 0;
+              try {
+                for (let i = 0; i < files.length; i++) {
+                  const f = files[i];
+                  setCustomBusy({
+                    label: `${i + 1}/${files.length} · ${f.name}`,
+                    pct: Math.round(((i + 0.5) / files.length) * 90) + 5,
+                  });
+                  if (convertFormat === 'avif') {
+                    const res = await encodeImageAvifWithFallback(f.file, opts.quality, opts.maxDim);
+                    if (res.fellBack) fellBackCount++;
+                    outputs.push({
+                      name: applyFilenameTemplate(f.baseName, 'convert', res.ext, prefs?.defaultFilenameTemplate),
+                      blob: res.blob,
+                      mime: mimeForExt(res.ext),
+                    });
+                  } else {
+                    const blob = await convertImageBlob(f.file, convertFormat, opts.quality, opts.maxDim);
+                    outputs.push({
+                      name: applyFilenameTemplate(f.baseName, 'convert', convertFormat, prefs?.defaultFilenameTemplate),
+                      blob,
+                      mime: mimeForExt(convertFormat),
+                    });
+                  }
+                }
+                const notices: string[] = [];
+                if (fellBackCount > 0) {
+                  notices.push(
+                    lang === 'tr'
+                      ? 'Bu tarayıcı yerleşik AVIF kodlayıcı desteklemediği için çıktılar yüksek verimli WEBP olarak kaydedildi.'
+                      : 'This browser lacks a built-in AVIF encoder; outputs were saved as high-efficiency WEBP instead.'
+                  );
+                }
+                if (prefs?.autoStripExifOnExport) {
+                  notices.push(
+                    lang === 'tr'
+                      ? 'Otomatik EXIF/GPS temizleme uygulandı.'
+                      : 'Automatic EXIF/GPS stripping applied.'
+                  );
+                }
+                await commitCustomOutputs(title, outputs, notices.length > 0 ? notices.join(' · ') : undefined);
+              } finally {
+                setCustomBusy(null);
+              }
+            })();
+            return;
+          }
           if (kind === 'pdf' && (convertFormat === 'docx' || convertFormat === 'txt' || convertFormat === 'html')) {
             const toolId =
               convertFormat === 'docx'
@@ -1088,6 +2077,8 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         }}
       />
       </ConfigShellJobContext.Provider>
+      {renderCustomOverlays()}
+      </>
     );
   }
 
@@ -1253,39 +2244,98 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
   }
 
   if (selectedTool === 'CROP' && files[0]) {
+    const imageFiles = files.filter((f) => f.kind === 'image');
+    const primaryImg = imageFiles[0] ?? files[0];
     return (
-      <CropEditor
-        file={files[0]}
-        lang={lang}
-        showToolLabels={showToolLabels}
-        bottomJobBar={bottomJobBar}
-        onBack={() => (directEntry ? onBack() : setSelectedTool(null))}
-        onApply={(rect) =>
-          onRunLocal('CROP', t('ToolCrop', lang), {
-            kind: 'crop',
-            left: rect.left,
-            top: rect.top,
-            right: rect.right,
-            bottom: rect.bottom,
-            angleDeg: rect.angleDeg,
-          })
-        }
-      />
+      <>
+        <CropEditor
+          file={primaryImg}
+          files={imageFiles}
+          lang={lang}
+          showToolLabels={showToolLabels}
+          bottomJobBar={bottomJobBar}
+          onBack={() => (directEntry ? onBack() : setSelectedTool(null))}
+          onApply={(rect) => {
+            // [Roadmap 3C] Handle Batch Crop, 90° Rotate, Flip H/V, Circle Avatar Mask, and custom filename template
+            const applyBatch = Boolean(rect.applyToAll) && imageFiles.length > 1;
+            const needsExtended =
+              applyBatch ||
+              Boolean(rect.rotate90Deg) ||
+              Boolean(rect.flipH) ||
+              Boolean(rect.flipV) ||
+              Boolean(rect.circleMask) ||
+              hasCustomFilenameTemplate;
+            if (!needsExtended) {
+              onRunLocal('CROP', t('ToolCrop', lang), {
+                kind: 'crop',
+                left: rect.left,
+                top: rect.top,
+                right: rect.right,
+                bottom: rect.bottom,
+                angleDeg: rect.angleDeg,
+              });
+              return;
+            }
+            const targetsToCrop = applyBatch ? imageFiles : [primaryImg];
+            void (async () => {
+              const title = applyBatch
+                ? lang === 'tr'
+                  ? `Toplu Kırpma (${targetsToCrop.length})`
+                  : `Batch Crop (${targetsToCrop.length})`
+                : t('ToolCrop', lang);
+              setCustomBusy({
+                label: lang === 'tr' ? 'Kırpılıyor...' : 'Cropping...',
+                pct: 8,
+              });
+              try {
+                const outputs: Array<{name: string; blob: Blob; mime?: string}> = [];
+                for (let i = 0; i < targetsToCrop.length; i++) {
+                  const f = targetsToCrop[i];
+                  setCustomBusy({
+                    label: `${i + 1}/${targetsToCrop.length} · ${f.name}`,
+                    pct: Math.round(((i + 0.5) / targetsToCrop.length) * 90) + 5,
+                  });
+                  const {blob, ext} = await cropImageWithTransforms(f.file, f.ext, rect, 92);
+                  const slug = rect.circleMask ? 'avatar' : 'crop';
+                  outputs.push({
+                    name: applyFilenameTemplate(f.baseName, slug, ext, prefs?.defaultFilenameTemplate),
+                    blob,
+                    mime: mimeForExt(ext),
+                  });
+                }
+                const notice = prefs?.autoStripExifOnExport
+                  ? lang === 'tr'
+                    ? 'Otomatik EXIF/GPS temizleme uygulandı.'
+                    : 'Automatic EXIF/GPS stripping applied.'
+                  : undefined;
+                await commitCustomOutputs(title, outputs, notice);
+              } finally {
+                setCustomBusy(null);
+              }
+            })();
+          }}
+        />
+        {renderCustomOverlays()}
+      </>
     );
   }
 
   if (selectedTool) {
     return (
+      <>
       <ConfigShellJobContext.Provider value={bottomJobBar}>
       <LocalToolConfig
         key={selectedTool}
         toolId={selectedTool}
         files={files}
         lang={lang}
+        prefs={prefs}
         showToolLabels={showToolLabels}
         onToggleToolLabels={toggleToolLabels}
         onBack={() => (directEntry ? onBack() : setSelectedTool(null))}
         onOpenPdfPro={onOpenPdfPro}
+        onCommitCustomOutputs={commitCustomOutputs}
+        onSetCustomBusy={setCustomBusy}
         onExport={(opts) => {
           const def = ALL_TOOLS[selectedTool];
           const title = def ? t(def.titleKey, lang) : selectedTool;
@@ -1293,6 +2343,8 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         }}
       />
       </ConfigShellJobContext.Provider>
+      {renderCustomOverlays()}
+      </>
     );
   }
 
@@ -1524,7 +2576,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                               type="button"
                               onClick={() => {
                                 if (tool.id === 'CONVERT') {
-                                  setConvertFormat(targets[0] ?? 'jpg');
+                                  setConvertFormat(isHeterogeneousBatch ? '__mixed__' : targets[0] ?? 'jpg');
                                 } else {
                                   setSelectedTool(tool.id);
                                 }
@@ -1554,7 +2606,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                               type="button"
                               onClick={() => {
                                 if (tool.id === 'CONVERT') {
-                                  setConvertFormat(targets[0] ?? 'jpg');
+                                  setConvertFormat(isHeterogeneousBatch ? '__mixed__' : targets[0] ?? 'jpg');
                                 } else {
                                   setSelectedTool(tool.id);
                                 }
@@ -2076,12 +3128,14 @@ const ImageLiveEstimatePreview: React.FC<{
   const [outDims, setOutDims] = useState<{w: number; h: number} | null>(null);
   const [showOriginal, setShowOriginal] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [avifFellBack, setAvifFellBack] = useState(false);
 
   useEffect(() => {
     let active = true;
     let objUrl = '';
     const timer = window.setTimeout(async () => {
       setBusy(true);
+      setAvifFellBack(false);
       try {
         let blob: Blob;
         if (mode === 'compress') {
@@ -2093,6 +3147,14 @@ const ImageLiveEstimatePreview: React.FC<{
             targetPercent && targetPercent > 0 ? targetPercent : undefined
           );
           blob = res.blob;
+        } else if (format === 'avif') {
+          const avifRes = await encodeImageAvifWithFallback(
+            file.file,
+            quality,
+            maxDim > 0 ? maxDim : undefined
+          );
+          blob = avifRes.blob;
+          if (active) setAvifFellBack(avifRes.fellBack);
         } else {
           blob = await convertImageBlob(
             file.file,
@@ -2181,8 +3243,8 @@ const ImageLiveEstimatePreview: React.FC<{
                 <span
                   className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
                     savingsPct > 0
-                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                      : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                   }`}
                 >
                   {savingsPct > 0 ? `-%${savingsPct}` : `+%${Math.abs(savingsPct)}`}
@@ -2210,10 +3272,25 @@ const ImageLiveEstimatePreview: React.FC<{
               ? lang === 'tr'
                 ? 'Orijinal'
                 : 'Original'
-              : `${mode === 'compress' ? (lang === 'tr' ? 'Sıkıştırılmış' : 'Compressed') : format.toUpperCase()}`}
+              : `${
+                  mode === 'compress'
+                    ? lang === 'tr'
+                      ? 'Sıkıştırılmış'
+                      : 'Compressed'
+                    : avifFellBack
+                      ? 'WEBP (AVIF Fallback)'
+                      : format.toUpperCase()
+                }`}
           </span>
         </div>
       ) : null}
+      {avifFellBack && (
+        <p className="mt-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 break-normal text-[11px] font-medium text-amber-700 dark:text-amber-300">
+          {lang === 'tr'
+            ? 'Bu tarayıcı yerel AVIF kodlayıcı desteklemiyor; dışa aktarmada otomatik WEBP kullanılacak.'
+            : 'This browser lacks a native AVIF encoder; export will gracefully fall back to WEBP.'}
+        </p>
+      )}
     </div>
   );
 };
@@ -2224,6 +3301,7 @@ const ConvertConfig: React.FC<{
   availableFormats?: string[];
   onChangeFormat?: (nextFmt: string) => void;
   lang: Lang;
+  prefs?: Prefs;
   onBack: () => void;
   onOpenVideoEditor?: () => void;
   onOpenDocumentPreview?: (file: PickedFile) => void;
@@ -2234,6 +3312,7 @@ const ConvertConfig: React.FC<{
   availableFormats = [],
   onChangeFormat,
   lang,
+  prefs,
   onBack,
   onOpenVideoEditor,
   onOpenDocumentPreview,
@@ -2246,7 +3325,7 @@ const ConvertConfig: React.FC<{
   const isRasterConvert =
     (firstKind === 'image' && !['pdf', 'ico', 'svg'].includes(format)) ||
     (firstKind === 'pdf' && ['jpg', 'png', 'webp'].includes(format));
-  const lossy = isRasterConvert && (format === 'jpg' || format === 'webp');
+  const lossy = isRasterConvert && (format === 'jpg' || format === 'webp' || format === 'avif');
   const isVideoTranscode =
     firstKind === 'video' && ['mp4', 'mov', 'webm', 'mkv'].includes(format.toLowerCase());
   const formatChoices = useMemo(() => {
@@ -2284,6 +3363,23 @@ const ConvertConfig: React.FC<{
         </div>
       )}
 
+      {(prefs?.autoStripExifOnExport || (prefs?.defaultFilenameTemplate && prefs.defaultFilenameTemplate !== '{name}_{tool}')) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {prefs?.autoStripExifOnExport && firstKind === 'image' && (
+            <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>{lang === 'tr' ? 'Oto EXIF/GPS Temizliği Aktif' : 'Auto EXIF/GPS Strip Active'}</span>
+            </span>
+          )}
+          {prefs?.defaultFilenameTemplate && prefs.defaultFilenameTemplate !== '{name}_{tool}' && (
+            <span className="font-mono-num inline-flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[10.5px] font-semibold text-[var(--muted)]">
+              <Tag className="h-3 w-3 text-[var(--accent-text)]" />
+              <span>{prefs.defaultFilenameTemplate}</span>
+            </span>
+          )}
+        </div>
+      )}
+
       {(firstKind === 'video' || firstKind === 'audio') && (
         <InlineMediaPreview files={files} lang={lang} />
       )}
@@ -2302,7 +3398,7 @@ const ConvertConfig: React.FC<{
           onClick={onOpenVideoEditor}
           className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--accent)]/12 px-4 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
         >
-          <Scissors className="h-4 w-4 text-[var(--accent)]" />
+          <Scissors className="h-4 w-4 text-[var(--accent-text)]" />
           <span>{t('VeOpenStudioBtn', lang)}</span>
         </button>
       )}
@@ -2352,10 +3448,10 @@ const ConvertConfig: React.FC<{
         <div className="divide-y divide-[var(--line)] rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
           {files.map((f, i) => (
             <div key={f.id} className="flex items-center gap-3 px-4 py-2.5">
-              <span className="font-mono-num text-xs font-bold text-[var(--accent)]">{i + 1}.</span>
+              <span className="font-mono-num text-xs font-bold text-[var(--accent-text)]">{i + 1}.</span>
               <FileThumb previewUrl={f.previewUrl} kind={f.kind} alt={f.name} sizeClass="h-9 w-9" />
               <LongPressTruncatedText text={f.name} lang={lang} className="flex-1 truncate text-sm text-[var(--ink)]" />
-              <span className="font-mono-num text-xs font-semibold text-[var(--accent)]">
+              <span className="font-mono-num text-xs font-semibold text-[var(--accent-text)]">
                 → {format.toUpperCase()}
               </span>
             </div>
@@ -2366,16 +3462,161 @@ const ConvertConfig: React.FC<{
   );
 };
 
+// [Roadmap 2 #18] Heterogeneous (Mixed-Type) Batch Converter — per-file target format selector
+const MixedBatchConvertConfig: React.FC<{
+  files: PickedFile[];
+  lang: Lang;
+  prefs?: Prefs;
+  onBack: () => void;
+  onRunMixed: (perFileFormats: Record<string, string>, quality: number, maxDim: number) => Promise<void>;
+}> = ({files, lang, prefs, onBack, onRunMixed}) => {
+  const isTr = lang === 'tr';
+  const [quality, setQuality] = useState(88);
+  const [maxDim, setMaxDim] = useState('0');
+  const [formatsById, setFormatsById] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {};
+    for (const f of files) {
+      const choices = convertTargetsForSelection([f]).filter((c) => {
+        if (f.kind === 'pdf') return ['jpg', 'png', 'webp', 'txt'].includes(c);
+        if (f.kind === 'document') return ['pdf', 'txt', 'html'].includes(c);
+        return true;
+      });
+      const preferred = choices.find((c) => c !== f.ext.toLowerCase()) ?? choices[0] ?? '';
+      if (preferred) init[f.id] = preferred;
+    }
+    return init;
+  });
+
+  useEffect(() => {
+    setFormatsById((prev) => {
+      const next: Record<string, string> = {};
+      for (const f of files) {
+        if (prev[f.id]) {
+          next[f.id] = prev[f.id];
+          continue;
+        }
+        const choices = convertTargetsForSelection([f]).filter((c) => {
+          if (f.kind === 'pdf') return ['jpg', 'png', 'webp', 'txt'].includes(c);
+          if (f.kind === 'document') return ['pdf', 'txt', 'html'].includes(c);
+          return true;
+        });
+        const preferred = choices.find((c) => c !== f.ext.toLowerCase()) ?? choices[0] ?? '';
+        if (preferred) next[f.id] = preferred;
+      }
+      return next;
+    });
+  }, [files]);
+
+  const convertibleCount = files.filter((f) => Boolean(formatsById[f.id])).length;
+
+  return (
+    <ConfigShell
+      title={isTr ? 'Karışık Toplu Dönüştürme' : 'Mixed-Type Batch Convert'}
+      subtitle={`${files.length} ${t('FilesCount', lang)}`}
+      lang={lang}
+      exportLabel={
+        isTr ? `Tümünü Dönüştür (${convertibleCount})` : `Convert All (${convertibleCount})`
+      }
+      exportDisabled={convertibleCount === 0}
+      onBack={onBack}
+      onExport={() => {
+        void onRunMixed(formatsById, quality, Number(maxDim) || 0);
+      }}
+    >
+      <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 text-xs leading-relaxed text-[var(--muted)]">
+        <p className="break-normal">
+          {isTr
+            ? 'Farklı türdeki dosyalar için her satırdan ayrı hedef format seçebilirsiniz. Tüm dönüşümler cihazınızda yerel olarak çalışır.'
+            : 'Choose an individual target format for each file across mixed types. All conversions run locally on your device.'}
+        </p>
+        {prefs?.autoStripExifOnExport && (
+          <p className="mt-1.5 inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>{isTr ? 'Oto EXIF/GPS Temizliği Aktif' : 'Auto EXIF/GPS Strip Active'}</span>
+          </p>
+        )}
+      </div>
+
+      <div className="divide-y divide-[var(--line)] rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
+        {files.map((f, idx) => {
+          const choices = convertTargetsForSelection([f]).filter((c) => {
+            if (f.kind === 'pdf') return ['jpg', 'png', 'webp', 'txt'].includes(c);
+            if (f.kind === 'document') return ['pdf', 'txt', 'html'].includes(c);
+            return true;
+          });
+          const selected = formatsById[f.id] || '';
+          return (
+            <div key={f.id} className="flex items-center gap-3 px-4 py-3">
+              <span className="font-mono-num shrink-0 text-xs font-bold text-[var(--accent-text)]">
+                {idx + 1}.
+              </span>
+              <FileThumb previewUrl={f.previewUrl} kind={f.kind} alt={f.name} sizeClass="h-10 w-10" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-bold text-[var(--ink)]">{f.name}</p>
+                <p className="font-mono-num text-[10.5px] text-[var(--muted)]">
+                  {(f.ext || f.kind).toUpperCase()} · {formatBytes(f.size)}
+                </p>
+              </div>
+              {choices.length > 0 ? (
+                <select
+                  aria-label={`${f.name} ${isTr ? 'hedef format' : 'target format'}`}
+                  value={selected}
+                  onChange={(e) =>
+                    setFormatsById((prev) => ({...prev, [f.id]: e.target.value}))
+                  }
+                  className="font-mono-num min-h-[40px] shrink-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold uppercase text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                >
+                  {choices.map((c) => (
+                    <option key={c} value={c}>
+                      → {c.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="shrink-0 rounded-lg bg-[var(--inset)] px-2 py-1 text-[10px] font-semibold text-[var(--muted)]">
+                  {isTr ? 'Desteklenmez' : 'Unsupported'}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <SliderField label={t('Quality', lang)} value={quality} min={40} max={100} onChange={setQuality} />
+      <MaxDimControl value={maxDim} onChange={setMaxDim} lang={lang} />
+    </ConfigShell>
+  );
+};
+
 const LocalToolConfig: React.FC<{
   toolId: ToolId;
   files: PickedFile[];
   lang: Lang;
+  prefs?: Prefs;
   showToolLabels?: boolean;
   onToggleToolLabels?: () => void;
   onBack: () => void;
   onOpenPdfPro?: (tab: 'pdf_organize' | 'pdf_sign', file?: PickedFile) => void;
+  onCommitCustomOutputs?: (
+    title: string,
+    outputs: Array<{name: string; blob: Blob; mime?: string}>,
+    notice?: string
+  ) => Promise<void>;
+  onSetCustomBusy?: (busy: {label: string; pct: number} | null) => void;
   onExport: (opts: ToolOptions) => void;
-}> = ({toolId, files, lang, showToolLabels = false, onToggleToolLabels, onBack, onOpenPdfPro, onExport}) => {
+}> = ({
+  toolId,
+  files,
+  lang,
+  prefs,
+  showToolLabels = false,
+  onToggleToolLabels,
+  onBack,
+  onOpenPdfPro,
+  onCommitCustomOutputs,
+  onSetCustomBusy,
+  onExport,
+}) => {
   // Compress
   const [quality, setQuality] = useState(toolId === 'COMPRESS' ? 82 : 92);
   const [maxDim, setMaxDim] = useState('0');
@@ -2557,6 +3798,44 @@ const LocalToolConfig: React.FC<{
   const [renameCase, setRenameCase] = useState<BatchRenameRules['letterCase']>('keep');
   const [renameAdvancedOpen, setRenameAdvancedOpen] = useState(false);
   const [renameShowAllPreview, setRenameShowAllPreview] = useState(false);
+  // [Roadmap 4] Batch Rename tokens ({date}, {w}x{h}) & Regex Find/Replace
+  const [renameUseRegex, setRenameUseRegex] = useState(false);
+  const [renameMetaById, setRenameMetaById] = useState<Record<string, {date: string; dims: string}>>({});
+
+  useEffect(() => {
+    if (toolId !== 'BATCH_RENAME') return;
+    let active = true;
+    void (async () => {
+      const next: Record<string, {date: string; dims: string}> = {};
+      for (const f of files.slice(0, 60)) {
+        let dateStr = formatDateIso(f.file.lastModified || Date.now());
+        let dimsStr = '';
+        if (f.kind === 'image') {
+          try {
+            const exif = await readImageExif(f.file);
+            if (exif?.dateTaken) {
+              const m = exif.dateTaken.match(/(\d{4})[:/-](\d{2})[:/-](\d{2})/);
+              if (m) dateStr = `${m[1]}-${m[2]}-${m[3]}`;
+            }
+          } catch {
+            // Keep lastModified fallback
+          }
+          try {
+            const dec = await decodeImage(f.file, 4096);
+            dimsStr = `${dec.width}x${dec.height}`;
+            dec.bitmap.close();
+          } catch {
+            // Ignore dim decode errors
+          }
+        }
+        next[f.id] = {date: dateStr, dims: dimsStr};
+      }
+      if (active) setRenameMetaById(next);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [toolId, files]);
 
   // File Hash Report & Optional Verification
   const [hashReportFmt, setHashReportFmt] = useState<'txt' | 'json'>('txt');
@@ -2565,18 +3844,65 @@ const LocalToolConfig: React.FC<{
   const [hashLiveLoading, setHashLiveLoading] = useState(false);
   const [hashCopiedKey, setHashCopiedKey] = useState<string | null>(null);
 
-  // EXIF & GPS Viewer (METADATA)
+  // EXIF & GPS Viewer + Metadata Editor (METADATA)
   const [exifInfo, setExifInfo] = useState<ExifSummary | null>(null);
   const [exifLoading, setExifLoading] = useState(false);
   const [exifCopied, setExifCopied] = useState(false);
+  // [Roadmap 4] Metadata edit & write state for PDF (Title/Author/Subject/Keywords) & Image (Description/Copyright)
+  const [metaMode, setMetaMode] = useState<'strip' | 'edit'>('strip');
+  const [pdfMetaTitle, setPdfMetaTitle] = useState('');
+  const [pdfMetaAuthor, setPdfMetaAuthor] = useState('');
+  const [pdfMetaSubject, setPdfMetaSubject] = useState('');
+  const [pdfMetaKeywords, setPdfMetaKeywords] = useState('');
+  const [imgMetaDesc, setImgMetaDesc] = useState('');
+  const [imgMetaCopyright, setImgMetaCopyright] = useState('');
 
-  // Offline OCR (OCR_TEXT)
-  const [ocrLang, setOcrLang] = useState<'tur+eng' | 'tur' | 'eng'>('tur+eng');
+  useEffect(() => {
+    if (toolId !== 'METADATA' || files[0]?.kind !== 'pdf') return;
+    let active = true;
+    void (async () => {
+      try {
+        const doc = await PDFDocument.load(await files[0].file.arrayBuffer(), {ignoreEncryption: true});
+        if (!active) return;
+        setPdfMetaTitle(doc.getTitle() || '');
+        setPdfMetaAuthor(doc.getAuthor() || '');
+        setPdfMetaSubject(doc.getSubject() || '');
+        setPdfMetaKeywords(doc.getKeywords() || '');
+      } catch {
+        // Ignore encrypted/unreadable PDF metadata
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [toolId, files]);
+
+  // [Roadmap 2 #19] Offline OCR (OCR_TEXT) — 8 languages respecting prefs?.defaultOcrLang, multi-image & PDF searchable output
+  const [ocrLang, setOcrLang] = useState<ExtendedOcrLang>(
+    (prefs?.defaultOcrLang as ExtendedOcrLang) || 'tur+eng'
+  );
+  const [ocrPdfOutputMode, setOcrPdfOutputMode] = useState<'txt' | 'searchable_pdf'>('searchable_pdf');
   const [ocrRunning, setOcrRunning] = useState(false);
   const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrStatusLabel, setOcrStatusLabel] = useState('');
   const [ocrText, setOcrText] = useState('');
   const [ocrError, setOcrError] = useState('');
   const [ocrCopied, setOcrCopied] = useState(false);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+
+  useEffect(() => {
+    if (toolId !== 'OCR_TEXT') return;
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [toolId]);
 
   // Offline AES-256-GCM File Encryption / Decryption
   const [cryptoPassword, setCryptoPassword] = useState('');
@@ -2961,22 +4287,232 @@ const LocalToolConfig: React.FC<{
       .filter(Boolean)
       .join(' · ');
 
+    // [Roadmap 4] Real PDF & Image Metadata Writer (Title/Author/Subject/Keywords or Description/Copyright)
+    const handleMetadataExport = () => {
+      if (metaMode === 'strip' && (!prefs?.defaultFilenameTemplate || prefs.defaultFilenameTemplate === '{name}_{tool}')) {
+        onExport({kind: 'strip', format: firstIsPdf ? 'pdf' : format, quality});
+        return;
+      }
+      if (!onCommitCustomOutputs) {
+        onExport({kind: 'strip', format: firstIsPdf ? 'pdf' : format, quality});
+        return;
+      }
+      void (async () => {
+        const title =
+          metaMode === 'edit'
+            ? lang === 'tr'
+              ? 'Üstveri Güncellendi'
+              : 'Metadata Updated'
+            : t('ToolMetadata', lang);
+        onSetCustomBusy?.({
+          label: lang === 'tr' ? 'Üstveri işleniyor...' : 'Processing metadata...',
+          pct: 12,
+        });
+        try {
+          const outputs: Array<{name: string; blob: Blob; mime?: string}> = [];
+          for (let i = 0; i < files.length; i++) {
+            const f = files[i];
+            onSetCustomBusy?.({
+              label: `${i + 1}/${files.length} · ${f.name}`,
+              pct: Math.round(((i + 0.5) / files.length) * 85) + 10,
+            });
+            if (f.kind === 'pdf') {
+              const doc = await PDFDocument.load(await f.file.arrayBuffer(), {ignoreEncryption: true});
+              if (metaMode === 'edit') {
+                if (pdfMetaTitle.trim()) doc.setTitle(pdfMetaTitle.trim());
+                if (pdfMetaAuthor.trim()) doc.setAuthor(pdfMetaAuthor.trim());
+                if (pdfMetaSubject.trim()) doc.setSubject(pdfMetaSubject.trim());
+                if (pdfMetaKeywords.trim()) {
+                  doc.setKeywords(
+                    pdfMetaKeywords
+                      .split(/[,;]+/)
+                      .map((k) => k.trim())
+                      .filter(Boolean)
+                  );
+                }
+                doc.setProducer('MorphMobile');
+                doc.setModificationDate(new Date());
+              } else {
+                doc.setTitle('');
+                doc.setAuthor('');
+                doc.setSubject('');
+                doc.setKeywords([]);
+                doc.setCreator('');
+                doc.setProducer('');
+              }
+              const saved = await doc.save({useObjectStreams: true});
+              const copy = new Uint8Array(saved.byteLength);
+              copy.set(saved);
+              outputs.push({
+                name: applyFilenameTemplate(
+                  f.baseName,
+                  metaMode === 'edit' ? 'meta' : 'clean',
+                  'pdf',
+                  prefs?.defaultFilenameTemplate
+                ),
+                blob: new Blob([copy], {type: 'application/pdf'}),
+                mime: 'application/pdf',
+              });
+            } else {
+              const targetFmt = metaMode === 'edit' && format === 'webp' ? 'png' : format;
+              let blob = await convertImageBlob(f.file, targetFmt, quality);
+              if (metaMode === 'edit' && (imgMetaDesc.trim() || imgMetaCopyright.trim())) {
+                if (targetFmt === 'png') {
+                  blob = await injectPngTextMetadata(blob, [
+                    {key: 'Description', value: imgMetaDesc},
+                    {key: 'Copyright', value: imgMetaCopyright},
+                  ]);
+                } else {
+                  const commentParts: string[] = [];
+                  if (imgMetaDesc.trim()) commentParts.push(`Description: ${imgMetaDesc.trim()}`);
+                  if (imgMetaCopyright.trim()) commentParts.push(`Copyright: ${imgMetaCopyright.trim()}`);
+                  blob = await injectJpegCommentMetadata(blob, commentParts.join(' | '));
+                }
+              }
+              outputs.push({
+                name: applyFilenameTemplate(
+                  f.baseName,
+                  metaMode === 'edit' ? 'meta' : 'clean',
+                  targetFmt,
+                  prefs?.defaultFilenameTemplate
+                ),
+                blob,
+                mime: mimeForExt(targetFmt),
+              });
+            }
+          }
+          const notice =
+            metaMode === 'edit' && !firstIsPdf && format === 'webp'
+              ? lang === 'tr'
+                ? 'WEBP yerine gömülü üstveri destekleyen PNG olarak kaydedildi (eski EXIF/GPS temizlendi).'
+                : 'Saved as PNG to embed Description/Copyright chunks cleanly (old EXIF/GPS stripped).'
+              : metaMode === 'edit'
+                ? lang === 'tr'
+                  ? 'Yeni üstveriler yazıldı ve eski hassas konum/kamera etiketleri temizlendi.'
+                  : 'Updated metadata written; sensitive camera/GPS tags stripped.'
+                : undefined;
+          await onCommitCustomOutputs(title, outputs, notice);
+        } finally {
+          onSetCustomBusy?.(null);
+        }
+      })();
+    };
+
     return (
       <ConfigShell
         title={t('ToolMetadata', lang)}
         subtitle={firstIsPdf ? 'PDF' : `${files.length} ${t('FilesCount', lang)}`}
         lang={lang}
+        exportLabel={
+          metaMode === 'edit'
+            ? lang === 'tr'
+              ? 'Üstveriyi Yaz & Kaydet'
+              : 'Write Metadata & Save'
+            : lang === 'tr'
+              ? 'EXIF/Üstveriyi Temizle'
+              : 'Strip Metadata'
+        }
         showToolLabels={showToolLabels}
         onToggleToolLabels={onToggleToolLabels}
         onBack={onBack}
         pdfFile={firstIsPdf ? files[0] : null}
-        onExport={() => onExport({kind: 'strip', format: firstIsPdf ? 'pdf' : format, quality})}
+        onExport={handleMetadataExport}
       >
         {showToolLabels && (
           <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4 text-xs text-[var(--muted)]">
             {t('ToolMetadataDesc', lang)}
           </div>
         )}
+
+        {/* [Roadmap 4] Mode toggle: Strip EXIF vs Edit & Write Metadata */}
+        <div>
+          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+            {lang === 'tr' ? 'İşlem Modu' : 'Operation Mode'}
+          </p>
+          <OptionPills
+            selected={metaMode}
+            onSelect={(v) => setMetaMode(v as 'strip' | 'edit')}
+            options={[
+              {
+                value: 'strip',
+                label: lang === 'tr' ? 'Tümünü Temizle (Gizlilik)' : 'Strip All (Privacy)',
+              },
+              {
+                value: 'edit',
+                label: firstIsPdf
+                  ? lang === 'tr'
+                    ? 'PDF Üstverisi Düzenle'
+                    : 'Edit PDF Metadata'
+                  : lang === 'tr'
+                    ? 'Açıklama / Telif Yaz'
+                    : 'Write Description / Copyright',
+              },
+            ]}
+          />
+        </div>
+
+        {firstIsPdf && metaMode === 'edit' && (
+          <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4">
+            <p className="text-xs font-bold text-[var(--ink)]">
+              {lang === 'tr' ? 'PDF Belge Üstverisi' : 'PDF Document Metadata'}
+            </p>
+            <div>
+              <label htmlFor="morph-pdf-meta-title" className="mb-1 block text-[11px] font-semibold text-[var(--muted)]">
+                {lang === 'tr' ? 'Başlık (Title)' : 'Title'}
+              </label>
+              <input
+                id="morph-pdf-meta-title"
+                type="text"
+                value={pdfMetaTitle}
+                onChange={(e) => setPdfMetaTitle(e.target.value)}
+                placeholder={files[0]?.baseName || ''}
+                className="min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="morph-pdf-meta-author" className="mb-1 block text-[11px] font-semibold text-[var(--muted)]">
+                  {lang === 'tr' ? 'Yazar (Author)' : 'Author'}
+                </label>
+                <input
+                  id="morph-pdf-meta-author"
+                  type="text"
+                  value={pdfMetaAuthor}
+                  onChange={(e) => setPdfMetaAuthor(e.target.value)}
+                  placeholder={lang === 'tr' ? 'Ad Soyad / Kurum' : 'Name / Organization'}
+                  className="min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              <div>
+                <label htmlFor="morph-pdf-meta-subject" className="mb-1 block text-[11px] font-semibold text-[var(--muted)]">
+                  {lang === 'tr' ? 'Konu (Subject)' : 'Subject'}
+                </label>
+                <input
+                  id="morph-pdf-meta-subject"
+                  type="text"
+                  value={pdfMetaSubject}
+                  onChange={(e) => setPdfMetaSubject(e.target.value)}
+                  placeholder={lang === 'tr' ? 'Belge özeti' : 'Document subject'}
+                  className="min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="morph-pdf-meta-kw" className="mb-1 block text-[11px] font-semibold text-[var(--muted)]">
+                {lang === 'tr' ? 'Anahtar Kelimeler (virgülle ayırın)' : 'Keywords (comma-separated)'}
+              </label>
+              <input
+                id="morph-pdf-meta-kw"
+                type="text"
+                value={pdfMetaKeywords}
+                onChange={(e) => setPdfMetaKeywords(e.target.value)}
+                placeholder={lang === 'tr' ? 'fatura, 2026, arşiv' : 'invoice, 2026, archive'}
+                className="min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+          </div>
+        )}
+
         {!firstIsPdf && (
           <>
             <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-2.5">
@@ -2996,7 +4532,7 @@ const LocalToolConfig: React.FC<{
 
               {exifLoading ? (
                 <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2.5 text-xs text-[var(--muted)]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-text)]" />
                   <span>{lang === 'tr' ? 'EXIF başlıkları okunuyor…' : 'Reading EXIF headers…'}</span>
                 </div>
               ) : exifInfo?.hasExif ? (
@@ -3055,7 +4591,7 @@ const LocalToolConfig: React.FC<{
                   {gpsCoords && (
                     <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/45 bg-amber-500/10 px-3 py-2.5">
                       <div className="flex min-w-0 items-center gap-2">
-                        <MapPin className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <MapPin className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
                         <div className="min-w-0">
                           <p className="text-[10.5px] font-bold text-amber-700 dark:text-amber-300">
                             {lang === 'tr' ? 'GPS Konum Verisi Bulundu' : 'GPS Location Detected'}
@@ -3078,7 +4614,7 @@ const LocalToolConfig: React.FC<{
                         className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
                       >
                         {exifCopied ? (
-                          <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                          <Check className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
                         ) : (
                           <Copy className="h-4 w-4 text-[var(--accent-text)]" />
                         )}
@@ -3100,6 +4636,47 @@ const LocalToolConfig: React.FC<{
                 </p>
               )}
             </div>
+
+            {metaMode === 'edit' && (
+              <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4">
+                <p className="text-xs font-bold text-[var(--ink)]">
+                  {lang === 'tr'
+                    ? 'Görsel Açıklama & Telif Hakkı Yaz'
+                    : 'Write Image Description & Copyright'}
+                </p>
+                <div>
+                  <label htmlFor="morph-img-desc" className="mb-1 block text-[11px] font-semibold text-[var(--muted)]">
+                    {lang === 'tr' ? 'Açıklama (Description)' : 'Description'}
+                  </label>
+                  <input
+                    id="morph-img-desc"
+                    type="text"
+                    value={imgMetaDesc}
+                    onChange={(e) => setImgMetaDesc(e.target.value)}
+                    placeholder={lang === 'tr' ? 'Fotoğraf açıklaması...' : 'Photo description...'}
+                    className="min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="morph-img-copy" className="mb-1 block text-[11px] font-semibold text-[var(--muted)]">
+                    {lang === 'tr' ? 'Telif Hakkı (Copyright)' : 'Copyright'}
+                  </label>
+                  <input
+                    id="morph-img-copy"
+                    type="text"
+                    value={imgMetaCopyright}
+                    onChange={(e) => setImgMetaCopyright(e.target.value)}
+                    placeholder={`© ${new Date().getFullYear()}`}
+                    className="min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <p className="break-normal text-[11px] text-[var(--muted)]">
+                  {lang === 'tr'
+                    ? 'PNG tEXt bloklarına veya JPEG yorum başlığına yazılır; eski GPS/kamera verileri silinir.'
+                    : 'Embedded into PNG tEXt chunks or JPEG comment header; old GPS/camera tags are removed.'}
+                </p>
+              </div>
+            )}
 
             <div>
               <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('Format', lang)}</p>
@@ -4955,18 +6532,85 @@ const LocalToolConfig: React.FC<{
       baseName: renameBase,
       prefix: renamePrefix,
       suffix: renameSuffix,
-      findText: renameFind,
-      replaceText: renameReplace,
+      findText: renameUseRegex ? '' : renameFind,
+      replaceText: renameUseRegex ? '' : renameReplace,
       numbering: renameNumbering,
       startNumber: Math.max(0, renameStartNum),
       letterCase: renameCase,
     };
-    const previewList = computeBatchRenamedNames(files, rules);
+
+    // [Roadmap 4] Support {date}, {w}x{h} tokens + Regex Find/Replace in live preview & export
+    let regexError = '';
+    let compiledRegex: RegExp | null = null;
+    if (renameUseRegex && renameFind.trim()) {
+      try {
+        compiledRegex = new RegExp(renameFind, 'g');
+      } catch (err) {
+        regexError = err instanceof Error ? err.message : 'Invalid regex';
+      }
+    }
+
+    const usesSpecialTokens =
+      /\{date\}|\{w\}x\{h\}/i.test(renameBase) ||
+      /\{date\}|\{w\}x\{h\}/i.test(renamePrefix) ||
+      /\{date\}|\{w\}x\{h\}/i.test(renameSuffix);
+    const usesExtendedRename =
+      usesSpecialTokens ||
+      (renameUseRegex && Boolean(renameFind.trim())) ||
+      Boolean(prefs?.autoStripExifOnExport);
+
+    const previewList = (() => {
+      const baseList = computeBatchRenamedNames(files, rules);
+      if (!usesSpecialTokens && !(renameUseRegex && compiledRegex)) return baseList;
+      const used = new Set<string>();
+      return files.map((file, idx) => {
+        const meta = renameMetaById[file.id] ?? {
+          date: formatDateIso(file.file.lastModified || Date.now()),
+          dims: '',
+        };
+        const expandTokens = (s: string) =>
+          s
+            .replace(/\{date\}/gi, meta.date)
+            .replace(/\{w\}x\{h\}/gi, meta.dims || '');
+        const singleRule: BatchRenameRules = {
+          baseName: expandTokens(renameBase),
+          prefix: expandTokens(renamePrefix),
+          suffix: expandTokens(renameSuffix),
+          findText: renameUseRegex ? '' : renameFind,
+          replaceText: renameUseRegex ? '' : renameReplace,
+          numbering: renameNumbering,
+          startNumber: Math.max(0, renameStartNum) + idx,
+          letterCase: renameCase,
+        };
+        const computed = computeBatchRenamedNames([file], singleRule)[0];
+        let stem = computed.newBaseName;
+        if (renameUseRegex && compiledRegex) {
+          stem = stem.replace(compiledRegex, renameReplace);
+        }
+        stem = sanitizeOutputStem(stem, file.baseName);
+        const extPart = file.ext ? `.${file.ext}` : '';
+        let candidate = `${stem}${extPart}`;
+        let dedupe = 2;
+        while (used.has(candidate.toLowerCase())) {
+          candidate = `${stem}_${dedupe}${extPart}`;
+          dedupe++;
+        }
+        used.add(candidate.toLowerCase());
+        return {
+          id: file.id,
+          oldName: file.name,
+          newName: candidate,
+          newBaseName: stem,
+        };
+      });
+    })();
+
     const changedCount = previewList.filter((item) => item.oldName !== item.newName).length;
     const advancedActiveCount =
       (renamePrefix.trim() ? 1 : 0) +
       (renameSuffix.trim() ? 1 : 0) +
-      (renameFind ? 1 : 0);
+      (renameFind ? 1 : 0) +
+      (renameUseRegex ? 1 : 0);
     const hasAnyRule =
       Boolean(renameBase.trim()) ||
       advancedActiveCount > 0 ||
@@ -4988,9 +6632,56 @@ const LocalToolConfig: React.FC<{
       setRenameSuffix('');
       setRenameFind('');
       setRenameReplace('');
+      setRenameUseRegex(false);
       setRenameNumbering(files.length > 1);
       setRenameStartNum(1);
       setRenameCase('keep');
+    };
+
+    const handleBatchRenameExport = () => {
+      if (!usesExtendedRename || !onCommitCustomOutputs) {
+        onExport({kind: 'batchRename', rules});
+        return;
+      }
+      void (async () => {
+        onSetCustomBusy?.({
+          label: lang === 'tr' ? 'Dosyalar adlandırılıyor...' : 'Renaming files...',
+          pct: 12,
+        });
+        try {
+          const outputs: Array<{name: string; blob: Blob; mime?: string}> = [];
+          for (let i = 0; i < files.length; i++) {
+            const f = files[i];
+            const nextName = previewList[i]?.newName || f.name;
+            onSetCustomBusy?.({
+              label: `${i + 1}/${files.length} · ${nextName}`,
+              pct: Math.round(((i + 0.5) / files.length) * 85) + 10,
+            });
+            let outBlob: Blob = f.file;
+            if (prefs?.autoStripExifOnExport && f.kind === 'image') {
+              try {
+                const fmt = ['png', 'webp'].includes(f.ext.toLowerCase()) ? f.ext.toLowerCase() : 'jpg';
+                outBlob = await convertImageBlob(f.file, fmt, 95);
+              } catch {
+                outBlob = f.file;
+              }
+            }
+            outputs.push({
+              name: nextName,
+              blob: outBlob,
+              mime: outBlob.type || f.mime || 'application/octet-stream',
+            });
+          }
+          const notice = prefs?.autoStripExifOnExport
+            ? lang === 'tr'
+              ? 'Otomatik EXIF/GPS temizliği görsellere uygulandı.'
+              : 'Auto EXIF/GPS stripping applied to images.'
+            : undefined;
+          await onCommitCustomOutputs(t('ToolBatchRename', lang), outputs, notice);
+        } finally {
+          onSetCustomBusy?.(null);
+        }
+      })();
     };
 
     return (
@@ -5004,8 +6695,9 @@ const LocalToolConfig: React.FC<{
         }
         subtitle={`${files.length} ${t('FilesCount', lang)}`}
         lang={lang}
+        exportDisabled={Boolean(regexError)}
         onBack={onBack}
-        onExport={() => onExport({kind: 'batchRename', rules})}
+        onExport={handleBatchRenameExport}
       >
         {/* 1. Live Preview pinned at top — immediately visible, never buried under export bar */}
         <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
@@ -5062,7 +6754,7 @@ const LocalToolConfig: React.FC<{
                     </span>
                   </div>
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="shrink-0 text-[11px] font-bold text-[var(--accent)]">→</span>
+                    <span className="shrink-0 text-[11px] font-bold text-[var(--accent-text)]">→</span>
                     <span
                       className={`font-mono-num truncate text-xs font-semibold ${
                         changed ? 'text-[var(--ink)]' : 'text-[var(--muted)]'
@@ -5126,6 +6818,28 @@ const LocalToolConfig: React.FC<{
                   className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
                 >
                   <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            {/* [Roadmap 4] Dynamic EXIF {date} & {w}x{h} token chips */}
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <span className="text-[10.5px] font-semibold text-[var(--muted)]">
+                {lang === 'tr' ? 'Etiket ekle:' : 'Insert token:'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setRenameBase((v) => `${v}${v && !v.endsWith('_') && !v.endsWith('-') ? '_' : ''}{date}`)}
+                className="font-mono-num rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 py-1 text-[10.5px] font-bold text-[var(--accent-text)] hover:border-[var(--accent)]"
+              >
+                + {'{date}'}
+              </button>
+              {files.some((f) => f.kind === 'image') && (
+                <button
+                  type="button"
+                  onClick={() => setRenameBase((v) => `${v}${v && !v.endsWith('_') && !v.endsWith('-') ? '_' : ''}{w}x{h}`)}
+                  className="font-mono-num rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 py-1 text-[10.5px] font-bold text-[var(--accent-text)] hover:border-[var(--accent)]"
+                >
+                  + {'{w}x{h}'}
                 </button>
               )}
             </div>
@@ -5296,7 +7010,7 @@ const LocalToolConfig: React.FC<{
                     type="text"
                     value={renameFind}
                     onChange={(e) => setRenameFind(e.target.value)}
-                    placeholder="IMG_"
+                    placeholder={renameUseRegex ? 'IMG_(\\d+)' : 'IMG_'}
                     className="min-h-[42px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
@@ -5308,11 +7022,38 @@ const LocalToolConfig: React.FC<{
                     type="text"
                     value={renameReplace}
                     onChange={(e) => setRenameReplace(e.target.value)}
-                    placeholder={lang === 'tr' ? 'foto-' : 'photo-'}
+                    placeholder={renameUseRegex ? 'foto_$1' : lang === 'tr' ? 'foto-' : 'photo-'}
                     className="min-h-[42px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
               </div>
+
+              {/* [Roadmap 4] Regex Find/Replace toggle + syntax error indicator */}
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--ink)]">
+                    {lang === 'tr' ? 'Regex (Düzenli İfade) Kullan' : 'Use Regular Expression (Regex)'}
+                  </p>
+                  <p className="text-[10.5px] text-[var(--muted)]">
+                    {lang === 'tr' ? 'Örn: (\\d+) → $1 gruplarıyla değiştir' : 'E.g. (\\d+) → $1 capture groups'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={renameUseRegex}
+                  onClick={() => setRenameUseRegex((v) => !v)}
+                  className="morph-switch shrink-0"
+                  data-checked={renameUseRegex ? 'true' : 'false'}
+                >
+                  <span className="morph-switch-thumb" />
+                </button>
+              </div>
+              {regexError && (
+                <p className="break-normal text-[11px] font-semibold text-[var(--danger)]">
+                  {lang === 'tr' ? `Geçersiz Regex: ${regexError}` : `Invalid Regex: ${regexError}`}
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -5598,33 +7339,208 @@ const LocalToolConfig: React.FC<{
   }
 
   if (toolId === 'OCR_TEXT') {
+    const isPdfOcr = files.some((f) => f.kind === 'pdf');
+    const ocrLangOptions: Array<{value: ExtendedOcrLang; label: string}> = [
+      {value: 'tur+eng', label: 'TR + EN'},
+      {value: 'tur', label: 'Türkçe'},
+      {value: 'eng', label: 'English'},
+      {value: 'deu', label: 'Deutsch'},
+      {value: 'fra', label: 'Français'},
+      {value: 'spa', label: 'Español'},
+      {value: 'ara', label: 'العربية'},
+      {value: 'rus', label: 'Русский'},
+    ];
+
+    // [Roadmap 2 #19] Fix Multi-Image OCR (loop over ALL selected files!) + Scanned PDF -> OCR Text / Searchable PDF
     const runLiveOcr = async () => {
-      if (ocrRunning || !files[0]) return;
+      if (ocrRunning || files.length === 0) return;
       setOcrRunning(true);
       setOcrError('');
       setOcrProgress(5);
+      setOcrStatusLabel('');
       try {
-        const Tesseract = await import('tesseract.js');
-        const res = await Tesseract.recognize(files[0].file, ocrLang, {
-          logger: (m) => {
-            if (typeof m.progress === 'number') {
-              setOcrProgress(Math.max(5, Math.min(99, Math.round(m.progress * 100))));
-            }
-          },
-        });
-        setOcrText((res.data?.text || '').trim());
-        setOcrProgress(100);
+        if (isPdfOcr) {
+          const allTextParts: string[] = [];
+          for (let idx = 0; idx < files.length; idx++) {
+            const f = files[idx];
+            if (f.kind !== 'pdf') continue;
+            const res = await runPdfOcrEngine(f.file, ocrLang, 'txt', (pct, pageTag) => {
+              const overall = Math.round(((idx + pct / 100) / files.length) * 100);
+              setOcrProgress(Math.max(5, Math.min(99, overall)));
+              setOcrStatusLabel(`${f.name} · ${pageTag}`);
+            });
+            allTextParts.push(files.length > 1 ? `=== ${idx + 1}. ${f.name} ===\n${res.text}` : res.text);
+          }
+          setOcrText(allTextParts.join('\n\n'));
+          setOcrProgress(100);
+        } else {
+          const Tesseract = await import('tesseract.js');
+          const chunks: string[] = [];
+          for (let idx = 0; idx < files.length; idx++) {
+            const f = files[idx];
+            setOcrStatusLabel(`${idx + 1}/${files.length} · ${f.name}`);
+            const res = await Tesseract.recognize(f.file, ocrLang, {
+              logger: (m) => {
+                if (typeof m.progress === 'number') {
+                  const overall = Math.round(((idx + m.progress) / files.length) * 100);
+                  setOcrProgress(Math.max(5, Math.min(99, overall)));
+                }
+              },
+            });
+            const extracted = (res.data?.text || '').trim();
+            chunks.push(
+              files.length > 1
+                ? `=== ${idx + 1}. ${f.name} ===\n${extracted || (lang === 'tr' ? '(Metin bulunamadı)' : '(No text found)')}`
+                : extracted
+            );
+          }
+          setOcrText(chunks.join('\n\n'));
+          setOcrProgress(100);
+        }
       } catch (err) {
         setOcrError(
           err instanceof Error
             ? err.message
             : lang === 'tr'
-              ? 'Metin okuma başlatılamadı.'
-              : 'Could not run OCR.'
+              ? 'Metin okuma başlatılamadı (çevrimdışıysa dil paketi indirilmemiş olabilir).'
+              : 'Could not run OCR (if offline, the language pack may not be cached yet).'
         );
       } finally {
         setOcrRunning(false);
+        setOcrStatusLabel('');
       }
+    };
+
+    const handleOcrExport = () => {
+      if (isPdfOcr && onCommitCustomOutputs) {
+        void (async () => {
+          const title =
+            ocrPdfOutputMode === 'searchable_pdf'
+              ? lang === 'tr'
+                ? 'Aranabilir PDF (OCR)'
+                : 'Searchable PDF (OCR)'
+              : lang === 'tr'
+                ? 'PDF OCR Metni'
+                : 'PDF OCR Text';
+          onSetCustomBusy?.({
+            label: lang === 'tr' ? 'PDF OCR işleniyor...' : 'Running PDF OCR...',
+            pct: 5,
+          });
+          try {
+            const outputs: Array<{name: string; blob: Blob; mime?: string}> = [];
+            let truncatedNotice = '';
+            for (let idx = 0; idx < files.length; idx++) {
+              const f = files[idx];
+              if (f.kind !== 'pdf') continue;
+              const res = await runPdfOcrEngine(f.file, ocrLang, ocrPdfOutputMode, (pct, pageTag) => {
+                const overall = Math.round(((idx + pct / 100) / files.length) * 95) + 4;
+                onSetCustomBusy?.({
+                  label: `${f.name} (${pageTag})`,
+                  pct: Math.min(99, overall),
+                });
+              });
+              if (res.pageCount > res.processedPages) {
+                truncatedNotice =
+                  lang === 'tr'
+                    ? `Bellek koruması için ilk ${res.processedPages}/${res.pageCount} sayfa OCR işlendi.`
+                    : `First ${res.processedPages}/${res.pageCount} pages processed for memory safety.`;
+              }
+              if (ocrPdfOutputMode === 'searchable_pdf' && res.pdfBlob) {
+                outputs.push({
+                  name: applyFilenameTemplate(f.baseName, 'searchable', 'pdf', prefs?.defaultFilenameTemplate),
+                  blob: res.pdfBlob,
+                  mime: 'application/pdf',
+                });
+              } else {
+                outputs.push({
+                  name: applyFilenameTemplate(f.baseName, 'ocr', 'txt', prefs?.defaultFilenameTemplate),
+                  blob: new Blob([res.text], {type: 'text/plain;charset=utf-8'}),
+                  mime: 'text/plain;charset=utf-8',
+                });
+              }
+            }
+            await onCommitCustomOutputs(title, outputs, truncatedNotice || undefined);
+          } catch (err) {
+            setOcrError(
+              err instanceof Error
+                ? err.message
+                : lang === 'tr'
+                  ? 'PDF OCR başarısız oldu.'
+                  : 'PDF OCR failed.'
+            );
+          } finally {
+            onSetCustomBusy?.(null);
+          }
+        })();
+        return;
+      }
+
+      // Multi-image OCR or extra languages (deu/fra/spa/ara/rus) or custom filename template
+      const needsCustomOcrRun =
+        files.length > 1 ||
+        !['tur+eng', 'tur', 'eng'].includes(ocrLang) ||
+        Boolean(ocrText.trim()) ||
+        Boolean(prefs?.defaultFilenameTemplate && prefs.defaultFilenameTemplate !== '{name}_{tool}');
+
+      if (needsCustomOcrRun && onCommitCustomOutputs) {
+        void (async () => {
+          onSetCustomBusy?.({
+            label: lang === 'tr' ? 'Görseller okunuyor...' : 'Reading images...',
+            pct: 8,
+          });
+          try {
+            let finalText = ocrText.trim();
+            if (!finalText) {
+              const Tesseract = await import('tesseract.js');
+              const chunks: string[] = [];
+              for (let idx = 0; idx < files.length; idx++) {
+                const f = files[idx];
+                const res = await Tesseract.recognize(f.file, ocrLang, {
+                  logger: (m) => {
+                    if (typeof m.progress === 'number') {
+                      const overall = Math.round(((idx + m.progress) / files.length) * 92) + 5;
+                      onSetCustomBusy?.({
+                        label: `${idx + 1}/${files.length} · ${f.name}`,
+                        pct: Math.min(99, overall),
+                      });
+                    }
+                  },
+                });
+                const txt = (res.data?.text || '').trim();
+                chunks.push(files.length > 1 ? `=== ${idx + 1}. ${f.name} ===\n${txt}` : txt);
+              }
+              finalText = chunks.join('\n\n');
+              setOcrText(finalText);
+            }
+            const base = files.length === 1 ? files[0].baseName : `${files[0].baseName}_${files.length}files`;
+            const outName = applyFilenameTemplate(base, 'ocr', 'txt', prefs?.defaultFilenameTemplate);
+            await onCommitCustomOutputs(t('ToolOcrText', lang), [
+              {
+                name: outName,
+                blob: new Blob([finalText], {type: 'text/plain;charset=utf-8'}),
+                mime: 'text/plain;charset=utf-8',
+              },
+            ]);
+          } catch (err) {
+            setOcrError(
+              err instanceof Error
+                ? err.message
+                : lang === 'tr'
+                  ? 'Metin okuma başarısız oldu.'
+                  : 'OCR failed.'
+            );
+          } finally {
+            onSetCustomBusy?.(null);
+          }
+        })();
+        return;
+      }
+
+      onExport({
+        kind: 'ocrText',
+        ocrLang: ocrLang as 'tur+eng' | 'tur' | 'eng',
+        precomputedText: files.length === 1 && ocrText.trim() ? ocrText : undefined,
+      });
     };
 
     return (
@@ -5632,17 +7548,20 @@ const LocalToolConfig: React.FC<{
         title={t('ToolOcrText', lang)}
         subtitle={`${files.length} ${t('FilesCount', lang)}`}
         lang={lang}
-        exportLabel={lang === 'tr' ? 'TXT Olarak Dışa Aktar' : 'Export as TXT'}
+        exportLabel={
+          isPdfOcr && ocrPdfOutputMode === 'searchable_pdf'
+            ? lang === 'tr'
+              ? 'Aranabilir PDF Oluştur'
+              : 'Create Searchable PDF'
+            : lang === 'tr'
+              ? 'TXT Olarak Dışa Aktar'
+              : 'Export as TXT'
+        }
         showToolLabels={showToolLabels}
         onToggleToolLabels={onToggleToolLabels}
         onBack={onBack}
-        onExport={() =>
-          onExport({
-            kind: 'ocrText',
-            ocrLang,
-            precomputedText: files.length === 1 && ocrText.trim() ? ocrText : undefined,
-          })
-        }
+        pdfFile={isPdfOcr ? files.find((f) => f.kind === 'pdf') ?? null : null}
+        onExport={handleOcrExport}
       >
         {showToolLabels && (
           <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4 text-xs text-[var(--muted)]">
@@ -5650,7 +7569,53 @@ const LocalToolConfig: React.FC<{
           </div>
         )}
 
-        {files[0]?.previewUrl && (
+        {/* [Roadmap 2 #19] Offline language pack warning banner */}
+        <div
+          className={`flex items-start gap-2 rounded-2xl border px-3.5 py-2.5 text-xs ${
+            isOffline
+              ? 'border-amber-500/45 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+          }`}
+        >
+          {isOffline ? (
+            <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+          ) : (
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+          )}
+          <span className="break-normal leading-relaxed">
+            {isOffline
+              ? lang === 'tr'
+                ? 'Çevrimdışısınız: seçili OCR dil paketi daha önce cihazda önbelleğe alınmadıysa indirme başarısız olabilir.'
+                : 'You are offline: OCR requires the selected language pack to have been cached once while online.'
+              : lang === 'tr'
+                ? 'Seçilen dil paketi ilk kullanımda bir kez cihaz önbelleğine indirilir; ardından çevrimdışı çalışır.'
+                : 'The selected language pack downloads once on first use, then runs offline from device cache.'}
+          </span>
+        </div>
+
+        {isPdfOcr && (
+          <div>
+            <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+              {lang === 'tr' ? 'PDF Çıktı Modu' : 'PDF Output Mode'}
+            </p>
+            <OptionPills
+              selected={ocrPdfOutputMode}
+              onSelect={(v) => setOcrPdfOutputMode(v as 'txt' | 'searchable_pdf')}
+              options={[
+                {
+                  value: 'searchable_pdf',
+                  label: lang === 'tr' ? 'Aranabilir PDF (Searchable)' : 'Searchable PDF',
+                },
+                {
+                  value: 'txt',
+                  label: lang === 'tr' ? 'Yalnızca Metin (.txt)' : 'Plain Text (.txt)',
+                },
+              ]}
+            />
+          </div>
+        )}
+
+        {!isPdfOcr && files.length === 1 && files[0]?.previewUrl && (
           <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-2.5">
             <img
               src={files[0].previewUrl}
@@ -5660,18 +7625,34 @@ const LocalToolConfig: React.FC<{
           </div>
         )}
 
+        {!isPdfOcr && files.length > 1 && (
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+            <p className="mb-2 text-[11px] font-bold text-[var(--ink)]">
+              {lang === 'tr'
+                ? `Toplu OCR: Seçili ${files.length} görselin tamamı sırayla okunacak`
+                : `Batch OCR: All ${files.length} selected images will be recognized in sequence`}
+            </p>
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {files.slice(0, 8).map((f) => (
+                <FileThumb key={f.id} previewUrl={f.previewUrl} kind={f.kind} alt={f.name} sizeClass="h-12 w-12" />
+              ))}
+              {files.length > 8 && (
+                <span className="font-mono-num flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs font-bold text-[var(--muted)]">
+                  +{files.length - 8}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         <div>
           <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
             {lang === 'tr' ? 'Metin Dili' : 'Recognition Language'}
           </p>
           <OptionPills
             selected={ocrLang}
-            onSelect={(v) => setOcrLang(v as 'tur+eng' | 'tur' | 'eng')}
-            options={[
-              {value: 'tur+eng', label: 'TR + EN'},
-              {value: 'tur', label: 'Türkçe'},
-              {value: 'eng', label: 'English'},
-            ]}
+            onSelect={(v) => setOcrLang(v as ExtendedOcrLang)}
+            options={ocrLangOptions}
           />
         </div>
 
@@ -5691,11 +7672,15 @@ const LocalToolConfig: React.FC<{
               <span>
                 {ocrRunning
                   ? lang === 'tr'
-                    ? `Okunuyor… %${ocrProgress}`
-                    : `Reading… ${ocrProgress}%`
-                  : lang === 'tr'
-                    ? 'Metni Şimdi Oku'
-                    : 'Extract Text Now'}
+                    ? `Okunuyor… %${ocrProgress}${ocrStatusLabel ? ` (${ocrStatusLabel})` : ''}`
+                    : `Reading… ${ocrProgress}%${ocrStatusLabel ? ` (${ocrStatusLabel})` : ''}`
+                  : files.length > 1
+                    ? lang === 'tr'
+                      ? `Tümünü Şimdi Oku (${files.length})`
+                      : `Extract All Now (${files.length})`
+                    : lang === 'tr'
+                      ? 'Metni Şimdi Oku'
+                      : 'Extract Text Now'}
               </span>
             </button>
             {ocrText && (
@@ -5711,7 +7696,7 @@ const LocalToolConfig: React.FC<{
                 className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
               >
                 {ocrCopied ? (
-                  <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <Check className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
                 ) : (
                   <Copy className="h-4 w-4 text-[var(--accent-text)]" />
                 )}
@@ -5738,8 +7723,8 @@ const LocalToolConfig: React.FC<{
             onChange={(e) => setOcrText(e.target.value)}
             placeholder={
               lang === 'tr'
-                ? 'Çıkarılan metin burada görünür. Dilersen düzenleyip kopyalayabilir veya TXT olarak dışa aktarabilirsin.'
-                : 'Extracted text appears here. You can edit, copy, or export as a .txt file.'
+                ? 'Çıkarılan metin burada görünür. Dilersen düzenleyip kopyalayabilir veya dışa aktarabilirsin.'
+                : 'Extracted text appears here. You can edit, copy, or export.'
             }
             className="w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 text-xs leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
           />

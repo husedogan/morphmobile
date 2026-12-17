@@ -36,6 +36,7 @@ import {
 import {
   MorphEnginesNative,
   MorphNetworkStatus,
+  NativePlaylistExpandResult,
   NetworkPolicyBlockedError,
   checkNetworkPolicyAgainstStatus,
   getLiveNetworkStatus,
@@ -871,6 +872,16 @@ export interface LinkDownloadExtraOptions {
   embedChapters?: boolean;
   embedMetadata?: boolean;
   preferredFilename?: string;
+  // [Roadmap 2.10-4] Pro downloader options
+  resumeHashKey?: string;
+  separateSrt?: boolean;
+  splitChapters?: boolean;
+  filenameTemplate?: string;
+  poToken?: string;
+  proxyUrl?: string;
+  forceH264?: boolean;
+  rateLimitKbps?: number;
+  autoSubFolder?: boolean;
 }
 
 async function downloadNativeHlsStream(
@@ -970,6 +981,8 @@ async function downloadNativeHlsStream(
       autoNetworkResume: prefs.dlAutoNetworkResume !== false,
       concurrentFragments: concurrency,
       rateLimited: isRateLimited,
+      rateLimitKbps: extraOptions?.rateLimitKbps ?? prefs.dlRateLimitKbps ?? 0,
+      autoSubFolder: extraOptions?.autoSubFolder ?? Boolean(prefs.dlAutoSubFolder),
       processId: procId,
     });
 
@@ -1273,6 +1286,25 @@ async function finalizeNativeDiskDownload(
     try {
       listener = await MorphEnginesNative.addListener('diskProgress', (ev) => {
         if (ev.processId !== procId || signal?.aborted) return;
+        if (ev.state === 'offline_wait') {
+          const ratio = ev.total > 0 ? Math.min(0.96, 0.24 + (ev.bytes / ev.total) * 0.72) : -1;
+          onProgress(
+            ratio,
+            lang === 'tr'
+              ? 'İnternet bağlantısı bekleniyor (otomatik devam)…'
+              : 'Waiting for network reconnection (auto-resume)…',
+            {
+              isDownload: true,
+              phase: 'offline_wait',
+              filename: fileNameHint,
+              bytesLoaded: ev.bytes > 0 ? ev.bytes : undefined,
+              bytesTotal: ev.total > 0 ? ev.total : undefined,
+              concurrency: conns,
+              indeterminate: true,
+            }
+          );
+          return;
+        }
         if (ev.state === 'rate_limited') {
           const sec = Math.max(1, Number(ev.retryAfterSec) || 1);
           const ratio = ev.total > 0 ? Math.min(0.96, 0.24 + (ev.bytes / ev.total) * 0.72) : -1;
@@ -1339,7 +1371,13 @@ async function finalizeNativeDiskDownload(
         cookie: effectiveCookie || undefined,
         userAgent: uaHdr || undefined,
         extraHeaders: Object.keys(nativeExtraHeaders).length > 0 ? nativeExtraHeaders : undefined,
+        autoNetworkResume: prefs.dlAutoNetworkResume !== false,
+        integrityGuard: prefs.dlIntegrityGuard !== false,
+        tokenRefresh: prefs.dlTokenRefresh !== false,
         connections: conns,
+        rateLimitKbps: extraOptions?.rateLimitKbps ?? prefs.dlRateLimitKbps ?? 0,
+        resumeHashKey: extraOptions?.resumeHashKey?.trim() || undefined,
+        autoSubFolder: extraOptions?.autoSubFolder ?? Boolean(prefs.dlAutoSubFolder),
         processId: procId,
       });
 
@@ -1716,6 +1754,14 @@ async function runSingleEngineAttempt(
         subtitles: extraOptions?.subtitles,
         embedChapters: extraOptions?.embedChapters,
         embedMetadata: extraOptions?.embedMetadata,
+        rateLimitKbps: extraOptions?.rateLimitKbps ?? prefs.dlRateLimitKbps ?? 0,
+        poToken: (extraOptions?.poToken ?? prefs.dlPoToken ?? '').trim() || undefined,
+        proxyUrl: (extraOptions?.proxyUrl ?? prefs.dlProxyUrl ?? '').trim() || undefined,
+        forceH264: extraOptions?.forceH264 ?? Boolean(prefs.dlForceH264),
+        filenameTemplate: (extraOptions?.filenameTemplate ?? prefs.dlFilenameTemplate ?? '').trim() || undefined,
+        autoSubFolder: extraOptions?.autoSubFolder ?? Boolean(prefs.dlAutoSubFolder),
+        separateSrt: Boolean(extraOptions?.separateSrt),
+        splitChapters: Boolean(extraOptions?.splitChapters),
       });
 
       diag.setEffectiveEngine('ytdlp_native', res.ytdlpVersion || '0.18.1');
@@ -1816,6 +1862,7 @@ async function runSingleEngineAttempt(
         processId: procId,
         trimStart: extraOptions?.trimStart?.trim() || undefined,
         trimEnd: extraOptions?.trimEnd?.trim() || undefined,
+        autoSubFolder: extraOptions?.autoSubFolder ?? Boolean(prefs.dlAutoSubFolder),
       });
 
       diag.setEffectiveEngine('newpipe', 'v0.27.1');
@@ -2934,6 +2981,37 @@ async function downloadAndMuxHlsStream(
   };
 }
 
+// [Roadmap 2.11 & 3C] Runtime per-request hints bridge (for resumeHashKey, separateSrt, splitChapters across App.tsx onRun boundary)
+interface PendingDownloadHints {
+  resumeHashKey?: string;
+  separateSrt?: boolean;
+  splitChapters?: boolean;
+  expiresAt: number;
+}
+const pendingDownloadHintsMap = new Map<string, PendingDownloadHints>();
+
+export function setPendingDownloadRuntimeHints(
+  rawUrl: string,
+  hints: {resumeHashKey?: string; separateSrt?: boolean; splitChapters?: boolean}
+): void {
+  const key = rawUrl.trim();
+  if (!key) return;
+  pendingDownloadHintsMap.set(key, {...hints, expiresAt: Date.now() + 20_000});
+}
+
+function consumePendingDownloadRuntimeHints(rawUrl: string): Partial<LinkDownloadExtraOptions> {
+  const key = rawUrl.trim();
+  const entry = pendingDownloadHintsMap.get(key);
+  if (!entry) return {};
+  pendingDownloadHintsMap.delete(key);
+  if (Date.now() > entry.expiresAt) return {};
+  return {
+    resumeHashKey: entry.resumeHashKey,
+    separateSrt: entry.separateSrt,
+    splitChapters: entry.splitChapters,
+  };
+}
+
 export async function downloadBuiltInLink(
   rawUrl: string,
   format: string,
@@ -2941,8 +3019,13 @@ export async function downloadBuiltInLink(
   rawOnProgress: LinkProgressCallback,
   signal?: AbortSignal,
   prefs?: Prefs,
-  extraOptions?: LinkDownloadExtraOptions
+  rawExtraOptions?: LinkDownloadExtraOptions
 ): Promise<ExportItem> {
+  const runtimeHints = consumePendingDownloadRuntimeHints(rawUrl);
+  const extraOptions: LinkDownloadExtraOptions | undefined =
+    rawExtraOptions || Object.keys(runtimeHints).length > 0
+      ? {...runtimeHints, ...(rawExtraOptions || {})}
+      : undefined;
   const effectivePrefs: Prefs = prefs ?? {
     theme: 'dark',
     preset: 'midnight',
@@ -2963,9 +3046,11 @@ export async function downloadBuiltInLink(
   const autoFallback = effectivePrefs.autoFallbackEngine !== false;
   const mode = (format || 'video').toLowerCase();
 
-  const withProto = /^https?:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : `https://${rawUrl.trim()}`;
+  const trimmedRaw = rawUrl.trim();
+  const isYtSearch = /^ytsearch\d?:/i.test(trimmedRaw);
+  const withProto = isYtSearch || /^https?:\/\//i.test(trimmedRaw) ? trimmedRaw : `https://${trimmedRaw}`;
   const normalized =
-    effectivePrefs.expDlExtraCloudResolvers !== false ? rewriteCloudDirectUrl(withProto) : withProto;
+    !isYtSearch && effectivePrefs.expDlExtraCloudResolvers !== false ? rewriteCloudDirectUrl(withProto) : withProto;
 
   const platformKind: 'android' | 'pwa' = isNativeApp() ? 'android' : 'pwa';
   const sourceDomain = formatSafeHostLabel(normalized);
@@ -3636,4 +3721,222 @@ export async function downloadBuiltInLink(
     isSocial: isSocialPlatformUrl(normalized),
     reportId: rep.id,
   });
+}
+
+// [Roadmap 1.9] Real Playlist Expander helper (Android Native NewPipe/yt-dlp + Web YouTube/fallback)
+export async function expandPlaylistLinks(
+  rawUrl: string,
+  lang: 'tr' | 'en' = 'tr',
+  maxItems = 100
+): Promise<NativePlaylistExpandResult> {
+  const clean = rawUrl.trim();
+  if (!/^https?:\/\/.+/i.test(clean)) {
+    throw new Error(
+      lang === 'tr' ? 'Geçerli bir oynatma listesi bağlantısı girin.' : 'Enter a valid playlist URL.'
+    );
+  }
+  if (isNativeApp()) {
+    return await MorphEnginesNative.expandPlaylist({url: clean, maxItems});
+  }
+  // Web fallback: attempt YouTube RSS feed for channel/playlist IDs (`list=PL...`)
+  const listMatch = clean.match(/[?&]list=([a-zA-Z0-9_-]{8,})/);
+  if (listMatch?.[1]) {
+    try {
+      const rssUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(listMatch[1])}`;
+      const res = await fetch(rssUrl, {signal: AbortSignal.timeout(12_000)});
+      if (res.ok) {
+        const xml = await res.text();
+        const titleMatch = xml.match(/<title>([^<]+)<\/title>/i);
+        const plTitle = titleMatch?.[1]?.trim() || 'YouTube Playlist';
+        const items: NativePlaylistExpandResult['items'] = [];
+        const entryRe = /<entry>([\s\S]*?)<\/entry>/gi;
+        let m: RegExpExecArray | null;
+        while ((m = entryRe.exec(xml)) !== null && items.length < maxItems) {
+          const block = m[1];
+          const vidId = block.match(/<yt:videoId>([^<]+)<\/yt:videoId>/i)?.[1]?.trim();
+          const vTitle = block.match(/<title>([^<]+)<\/title>/i)?.[1]?.trim() || vidId || '';
+          const thumb = block.match(/<media:thumbnail[^>]+url="([^"]+)"/i)?.[1] || '';
+          if (vidId) {
+            items.push({
+              url: `https://www.youtube.com/watch?v=${vidId}`,
+              title: vTitle,
+              durationSec: 0,
+              thumbnail: thumb || `https://i.ytimg.com/vi/${vidId}/hqdefault.jpg`,
+            });
+          }
+        }
+        if (items.length > 0) {
+          return {title: plTitle, count: items.length, items, engine: 'rss'};
+        }
+      }
+    } catch {
+      // Fall through to informative message below
+    }
+  }
+  throw new Error(
+    lang === 'tr'
+      ? 'Oynatma listesi açıcı Android uygulamasında NewPipe ve yt-dlp ile tam desteklenir; web modunda tarayıcı CORS kısıtı nedeniyle liste okunamadı.'
+      : 'Playlist expansion runs natively via NewPipe & yt-dlp in the Android app; browser CORS blocked direct playlist reading.'
+  );
+}
+
+// [Roadmap 4] Spotify -> YouTube smart audio search bridge (uses official Spotify oEmbed metadata)
+export async function resolveSpotifyToYouTubeBridge(
+  spotifyUrl: string,
+  lang: 'tr' | 'en' = 'tr'
+): Promise<{searchQuery: string; ytDlpSearchUrl: string; youtubeSearchPageUrl: string; title: string; artist: string; thumbnailUrl?: string} | null> {
+  const clean = spotifyUrl.trim();
+  if (!/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(?:track|episode)\//i.test(clean)) {
+    return null;
+  }
+  try {
+    const oembedUrl = `https://open.spotify.com/oembed?url=${encodeURIComponent(clean)}`;
+    let rawJson = '';
+    if (isNativeApp()) {
+      const res = await CapacitorHttp.get({
+        url: oembedUrl,
+        responseType: 'text',
+        connectTimeout: 10_000,
+        readTimeout: 10_000,
+      });
+      if (res.status >= 200 && res.status < 300) {
+        rawJson = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? {});
+      }
+    } else {
+      const res = await fetch(oembedUrl, {signal: AbortSignal.timeout(10_000)});
+      if (res.ok) rawJson = await res.text();
+    }
+    if (!rawJson) return null;
+    const data = JSON.parse(rawJson) as {title?: string; author_name?: string; thumbnail_url?: string};
+    const title = String(data.title || '').trim();
+    if (!title) return null;
+    const artist = String(data.author_name || '').trim();
+    const query = artist && !title.toLowerCase().includes(artist.toLowerCase())
+      ? `${artist} - ${title} audio`
+      : `${title} official audio`;
+    return {
+      searchQuery: query,
+      ytDlpSearchUrl: `ytsearch1:${query}`,
+      youtubeSearchPageUrl: `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
+      title,
+      artist: artist || (lang === 'tr' ? 'Spotify Parçası' : 'Spotify Track'),
+      thumbnailUrl: data.thumbnail_url || undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// [Roadmap 3A] Live preview generator for custom download filename templates
+export function previewFilenameTemplate(
+  template: string,
+  sample?: {title?: string; uploader?: string; ext?: string; date?: string; resolution?: string}
+): string {
+  const t = (template || '').trim() || '%(title)s';
+  const title = (sample?.title || 'Morph Studio Demo').replace(/[<>:"/\\|?*]/g, '_');
+  const uploader = (sample?.uploader || 'MorphCreator').replace(/[<>:"/\\|?*]/g, '_');
+  const ext = (sample?.ext || 'mp4').replace(/^\./, '');
+  const now = new Date();
+  const dateStr =
+    sample?.date ||
+    `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+  const res = sample?.resolution || '1080p';
+
+  let out = t
+    .replace(/%\(title\)(?:\.\d+B)?s/gi, title)
+    .replace(/%\(uploader\)(?:\.\d+B)?s/gi, uploader)
+    .replace(/%\(channel\)(?:\.\d+B)?s/gi, uploader)
+    .replace(/%\(upload_date\)s/gi, dateStr)
+    .replace(/%\(resolution\)s/gi, res)
+    .replace(/%\(ext\)s/gi, ext)
+    .replace(/\{title\}/gi, title)
+    .replace(/\{name\}/gi, title)
+    .replace(/\{uploader\}/gi, uploader)
+    .replace(/\{date\}/gi, dateStr)
+    .replace(/\{res\}/gi, res)
+    .replace(/\{ext\}/gi, ext);
+
+  out = out.replace(/[<>:"/\\|?*\x00-\x1F]+/g, '_').trim();
+  if (!out) out = `${title}.${ext}`;
+  if (!/\.[a-z0-9]{2,5}$/i.test(out)) out = `${out}.${ext}`;
+  return out;
+}
+
+// [Roadmap 4] Queue Charge + Wi-Fi scheduler check
+export async function checkQueueChargeWifiSchedule(
+  prefs: Prefs | undefined,
+  lang: 'tr' | 'en' = 'tr'
+): Promise<{allowed: boolean; reason?: string}> {
+  if (!prefs?.dlScheduleChargeWifiOnly) return {allowed: true};
+  const net = await getLiveNetworkStatus();
+  if (!net.connected || (net.connectionType !== 'wifi' && net.connectionType !== 'ethernet')) {
+    return {
+      allowed: false,
+      reason:
+        lang === 'tr'
+          ? 'Kuyruk zamanlayıcı aktif: Yalnızca Wi-Fi + Şarj durumunda başlatılır (Wi-Fi bekleniyor).'
+          : 'Queue scheduler active: Requires Wi-Fi + Charging (waiting for Wi-Fi).',
+    };
+  }
+  try {
+    const nav = navigator as Navigator & {
+      getBattery?: () => Promise<{charging: boolean; level: number}>;
+    };
+    if (typeof nav.getBattery === 'function') {
+      const bat = await nav.getBattery();
+      if (bat && bat.charging === false) {
+        return {
+          allowed: false,
+          reason:
+            lang === 'tr'
+              ? 'Kuyruk zamanlayıcı aktif: Cihaz şarja takılı değil (Şarj + Wi-Fi bekleniyor).'
+              : 'Queue scheduler active: Device is not charging (waiting for Charging + Wi-Fi).',
+        };
+      }
+    }
+  } catch {
+    // Battery API unavailable on some browsers — allow if Wi-Fi is connected
+  }
+  return {allowed: true};
+}
+
+// [Roadmap 3C] Multi-media / Carousel item picker (Instagram / X / Reddit / gallery pages)
+export interface CarouselMediaItem {
+  url: string;
+  kind: 'video' | 'image';
+  label: string;
+  thumbnail?: string;
+}
+
+export async function extractCarouselMediaItems(
+  rawUrl: string,
+  signal?: AbortSignal
+): Promise<CarouselMediaItem[]> {
+  const clean = rawUrl.trim();
+  if (!/^https?:\/\/.+/i.test(clean)) return [];
+  try {
+    const sniffed = await sniffMediaStreams(clean, signal, {
+      followIframes: false,
+      useNativeFetch: isNativeApp(),
+      grabAllFiles: false,
+    });
+    const seen = new Set<string>();
+    const out: CarouselMediaItem[] = [];
+    for (const s of sniffed) {
+      if (!s.url || seen.has(s.url)) continue;
+      if (s.kind !== 'video' && s.kind !== 'image') continue;
+      if (/avatar|profile_pic|favicon|sprite|logo|1x1/i.test(s.url)) continue;
+      seen.add(s.url);
+      out.push({
+        url: s.url,
+        kind: s.kind === 'video' ? 'video' : 'image',
+        label: s.label || `${s.kind === 'video' ? 'Video' : 'Görsel'} #${out.length + 1}`,
+        thumbnail: s.kind === 'image' ? s.url : undefined,
+      });
+      if (out.length >= 20) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }

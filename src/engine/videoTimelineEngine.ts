@@ -176,7 +176,18 @@ export function applyResolutionCap(
   return {w: toEven(w * k), h: toEven(h * k)};
 }
 
-export type KeyframeEasingType = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut';
+export type KeyframeEasingType = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'bezier';
+
+// [Roadmap Stage 4] Cubic Bezier curve presets for keyframe easing
+export const KEYFRAME_BEZIER_PRESETS: Record<
+  'smooth' | 'snappy' | 'elastic' | 'dramatic',
+  {labelTr: string; labelEn: string; points: [number, number, number, number]}
+> = {
+  smooth: {labelTr: 'Akıcı', labelEn: 'Smooth', points: [0.42, 0, 0.58, 1]},
+  snappy: {labelTr: 'Hızlı Vuruş', labelEn: 'Snappy', points: [0.16, 1, 0.3, 1]},
+  elastic: {labelTr: 'Esnek', labelEn: 'Elastic', points: [0.34, 1.56, 0.64, 1]},
+  dramatic: {labelTr: 'Dramatik', labelEn: 'Dramatic', points: [0.85, 0, 0.15, 1]},
+};
 
 export interface ClipKeyframe {
   id: string;
@@ -187,6 +198,60 @@ export interface ClipKeyframe {
   posY?: number;
   rotation?: number;
   easing?: KeyframeEasingType;
+  /** Optional cubic-bezier control points [x1, y1, x2, y2] when easing === 'bezier' */
+  bezierPoints?: [number, number, number, number];
+}
+
+// [Roadmap Stage 2 #5] Blend Modes & Soft/Feather Masking
+export type ClipBlendMode = 'normal' | 'screen' | 'multiply' | 'overlay' | 'add';
+export type ClipMaskShape = 'none' | 'linear' | 'radial' | 'circle' | 'rect';
+
+export interface ClipMaskSettings {
+  shape: ClipMaskShape;
+  feather: number; // 0..100 softness
+  invert?: boolean;
+  posX?: number; // 0..1 center X (default 0.5)
+  posY?: number; // 0..1 center Y (default 0.5)
+  scale?: number; // 0.1..1.5 (default 0.7)
+  angle?: number; // -180..180 deg for linear wipe/gradient mask
+}
+
+// [Roadmap Stage 2 #7] Audio Volume Keyframe (Envelope)
+export interface AudioVolumeKeyframe {
+  id: string;
+  timeOffsetSec: number;
+  volume: number; // 0..200
+}
+
+// [Roadmap Stage 2 #4] Timeline Marker / Chapter
+export interface TimelineMarker {
+  id: string;
+  timeSec: number;
+  label: string;
+  color?: string;
+  kind?: 'chapter' | 'marker' | 'beat';
+}
+
+// [Roadmap Stage 3B] Shape / Arrow / Regional Blur-Box Censor Layer
+export type ShapeLayerType = 'rect' | 'circle' | 'arrow' | 'blur_box' | 'pixelate_box';
+
+export interface TimelineShapeClip {
+  id: string;
+  shapeType: ShapeLayerType;
+  label: string;
+  timelineStart: number;
+  durationSec: number;
+  x: number; // 0..1 normalized left
+  y: number; // 0..1 normalized top
+  w: number; // 0.05..1 normalized width
+  h: number; // 0.05..1 normalized height
+  color: string;
+  strokeWidth: number;
+  opacity: number; // 10..100
+  blurStrength?: number; // 4..40 for blur_box / pixelate_box
+  rotation?: number; // degrees
+  filled?: boolean;
+  trackRow?: number;
 }
 
 export interface PipOverlayRect {
@@ -247,6 +312,29 @@ export interface TimelineVideoClip {
   animCombo?: ClipAnimComboPreset;
   animComboIntensity?: number; // 20..100
   keyframes: ClipKeyframe[];
+  // [Roadmap Stage 2 #1-#7 & Stage 3B] Per-Clip Color / Transform / VFX / Blend / Mask / Adjustment / J-L Cut / Compound
+  colorGrading?: Partial<ColorGradingSettings>;
+  colorFilter?: ColorFilterPreset;
+  cropBox?: CropBoxRect;
+  rotateDeg?: 0 | 90 | 180 | 270;
+  flipH?: boolean;
+  flipV?: boolean;
+  vfx?: Partial<VisualEffectsSettings>;
+  blendMode?: ClipBlendMode;
+  mask?: ClipMaskSettings;
+  preservePitch?: boolean;
+  customCubeLutText?: string;
+  customCubeLutName?: string;
+  isAdjustmentLayer?: boolean;
+  /** J-Cut / L-Cut independent attached audio offset in seconds (-5..+5) */
+  audioOffsetSec?: number;
+  /** Attached audio stereo pan (-1 left .. 0 center .. +1 right) */
+  audioPan?: number;
+  /** Attached audio volume envelope keyframes */
+  audioVolumeKeyframes?: AudioVolumeKeyframe[];
+  /** Compound Clip / Group Block shared group ID */
+  compoundGroupId?: string;
+  compoundLabel?: string;
 }
 
 export interface TimelineAudioClip {
@@ -270,6 +358,10 @@ export interface TimelineAudioClip {
   blobUrl?: string;
   /** Original video clip id when created by Detach Audio, enabling 1-tap Reattach */
   detachedFromVideoClipId?: string;
+  // [Roadmap Stage 2 #7] Audio Volume Keyframes, Stereo Pan & Pitch Preserve
+  volumeKeyframes?: AudioVolumeKeyframe[];
+  pan?: number; // -1..+1
+  preservePitch?: boolean;
 }
 
 export interface TimelineTextClip {
@@ -298,6 +390,10 @@ export interface TimelineTextClip {
   loopAnimationSpeed?: number; // 0.4..3.0 (default 1)
   transitionIn?: ClipTransitionType;
   transitionDurationSec?: number;
+  // [Roadmap Stage 3B] Word-level karaoke highlight & styled ASS caption metadata
+  karaokeEnabled?: boolean;
+  karaokeHighlightColor?: string;
+  wordTimings?: Array<{word: string; startOffsetSec: number; endOffsetSec: number}>;
 }
 
 export interface TimelineFxClip {
@@ -325,6 +421,13 @@ export interface ColorGradingSettings {
   lift?: number; // -40..+40 shadow lift
   gamma?: number; // -40..+40 midtone gamma
   gain?: number; // -40..+40 highlight gain
+  // [Roadmap Stage 2 #3] Selective HSL & RGB Tone Curves
+  hslHueShift?: number; // -180..+180 deg
+  hslSatBoost?: number; // -100..+100
+  hslLumShift?: number; // -50..+50
+  curveShadow?: number; // -40..+40
+  curveMid?: number; // -40..+40
+  curveHighlight?: number; // -40..+40
 }
 
 export interface AudioMasterDspSettings {
@@ -334,6 +437,8 @@ export interface AudioMasterDspSettings {
   compressor: boolean;
   limiter: boolean;
   denoise?: boolean;
+  // [Roadmap Stage 2 #7] Video Editor -14 LUFS Loudnorm toggle
+  loudnormLufs14?: boolean;
 }
 
 export const DEFAULT_AUDIO_DSP: AudioMasterDspSettings = {
@@ -343,6 +448,7 @@ export const DEFAULT_AUDIO_DSP: AudioMasterDspSettings = {
   compressor: false,
   limiter: true,
   denoise: false,
+  loudnormLufs14: false,
 };
 
 // VideoVisualFxPreset is defined in ./capcutCatalog.ts and re-exported above.
@@ -353,8 +459,9 @@ export interface VisualEffectsSettings {
   chromaKeyEnabled: boolean;
   chromaKeyColor: string;
   chromaKeySimilarity: number;
-  maskShape: 'none' | 'circle' | 'rect';
-  bgRemoveStrength: number;
+  maskShape: 'none' | 'circle' | 'rect' | 'linear' | 'radial';
+  maskFeather?: number; // 0..100
+  maskInvert?: boolean;
   visualFx?: VideoVisualFxPreset;
   visualFxIntensity?: number; // 10..100
 }
@@ -366,6 +473,11 @@ export interface ExportProjectSettings {
   codec: ExportCodec;
   format: ExportFormat;
   audioBitrate: '128k' | '192k' | '256k' | '320k';
+  // [Roadmap Stage 1 #1 & Stage 3A/4] Bitrate, Encoder Preset, Lossless Smart Cut & HW Codec
+  bitrateMbps?: number; // 0 = auto CRF, >0 = explicit video bitrate (Mbps)
+  encoderPreset?: 'ultrafast' | 'veryfast' | 'fast';
+  losslessFastCut?: boolean;
+  useHwCodec?: boolean;
 }
 
 export type WatermarkMode = 'none' | 'text' | 'image';
@@ -466,6 +578,15 @@ export interface NleProjectState {
   audioClips: TimelineAudioClip[];
   textClips: TimelineTextClip[];
   fxClips?: TimelineFxClip[];
+  // [Roadmap Stage 2 #3-#5 & Stage 3B] Shape/Blur layers, Markers/Beats, Custom 3D LUT, Track Locks/Solo & In/Out Export Range
+  shapeClips?: TimelineShapeClip[];
+  markers?: TimelineMarker[];
+  beatMarkers?: number[];
+  customCubeLutText?: string;
+  customCubeLutName?: string;
+  lockedTracks?: Record<string, boolean>;
+  soloTracks?: Record<string, boolean>;
+  inOutRange?: {inSec: number; outSec: number; enabled: boolean};
   watermark?: WatermarkSettings;
   masterVolume: number;
   masterMuted: boolean;
@@ -670,7 +791,7 @@ export function computeAttachedAudioRowMap(
   rowByClipId: Record<string, number>;
 } {
   const attachedOrigClips = [...videoClips]
-    .filter((c) => !c.audioDetached && !c.isFreezeFrame)
+    .filter((c) => !c.audioDetached && !c.isFreezeFrame && !c.isAdjustmentLayer)
     .sort((a, b) => {
       const rowDiff = getClipAudioTrackRow(a) - getClipAudioTrackRow(b);
       if (rowDiff !== 0) return rowDiff;
@@ -723,7 +844,7 @@ export function findMainVideoClipAtTime(
   timelineSec: number
 ): TimelineVideoClip | null {
   const candidates = videoClips
-    .filter((c) => !isClipPipOverlay(c))
+    .filter((c) => !isClipPipOverlay(c) && !c.isAdjustmentLayer)
     .sort(
       (a, b) =>
         getClipTrackIndex(b) - getClipTrackIndex(a) || a.timelineStart - b.timelineStart
@@ -920,7 +1041,8 @@ export function createInitialNleProject(
       chromaKeyColor: '#00FF00',
       chromaKeySimilarity: 25,
       maskShape: 'none',
-      bgRemoveStrength: 0,
+      maskFeather: 0,
+      maskInvert: false,
       visualFx: 'none',
       visualFxIntensity: 75,
     },
@@ -976,6 +1098,11 @@ export function createInitialNleProject(
       },
     ],
     textClips: [],
+    shapeClips: [],
+    markers: [],
+    beatMarkers: [],
+    lockedTracks: {},
+    soloTracks: {},
     watermark: {
       ...DEFAULT_WATERMARK,
       startSec: 0,
@@ -994,6 +1121,10 @@ export function createInitialNleProject(
       codec: 'h264',
       format: 'mp4',
       audioBitrate: '192k',
+      bitrateMbps: 0,
+      encoderPreset: 'ultrafast',
+      losslessFastCut: false,
+      useHwCodec: true,
     },
   };
 }
@@ -1187,7 +1318,11 @@ export function relabelTrackClips(videoClips: TimelineVideoClip[]): TimelineVide
       ...c,
       trackIndex: getClipTrackIndex(c),
       layerMode: 'video' as const,
-      label: c.isFreezeFrame ? `Donuk Kare ${idx + 1}` : `Klip ${idx + 1}`,
+      label: c.isAdjustmentLayer
+        ? c.label || `Ayar Katmanı ${idx + 1}`
+        : c.isFreezeFrame
+          ? `Donuk Kare ${idx + 1}`
+          : `Klip ${idx + 1}`,
     }));
   const pipOverlays = videoClips
     .filter((c) => isClipPipOverlay(c))
@@ -3357,4 +3492,420 @@ export function deleteSavedNleProject(projectId: string): SavedNleProjectSummary
     // Ignore
   }
   return updated;
+}
+
+// =============================================================================
+// [Roadmap Stage 2 #1-#7 & Stage 3B/4] Pro NLE Helpers
+// =============================================================================
+
+/**
+ * Evaluates an audio clip's volume envelope keyframes at a clip-local timestamp.
+ */
+export function interpolateAudioVolume(
+  keyframes: AudioVolumeKeyframe[] | undefined,
+  localTimeSec: number,
+  baseVolume: number
+): number {
+  if (!Array.isArray(keyframes) || keyframes.length === 0) {
+    return baseVolume;
+  }
+  const sorted = [...keyframes].sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
+  const t = Math.max(0, localTimeSec);
+  if (sorted.length === 1 || t <= sorted[0].timeOffsetSec) {
+    return sorted[0].volume;
+  }
+  const last = sorted[sorted.length - 1];
+  if (t >= last.timeOffsetSec) {
+    return last.volume;
+  }
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const k0 = sorted[i];
+    const k1 = sorted[i + 1];
+    if (t >= k0.timeOffsetSec && t <= k1.timeOffsetSec) {
+      const span = Math.max(0.0001, k1.timeOffsetSec - k0.timeOffsetSec);
+      const frac = (t - k0.timeOffsetSec) / span;
+      return Math.round(k0.volume + (k1.volume - k0.volume) * frac);
+    }
+  }
+  return last.volume;
+}
+
+/**
+ * [Roadmap Stage 2 #1] Resolves effective color grading for a clip at `playheadSec`,
+ * layering global project grading -> active Adjustment Layer clips -> clip-level overrides.
+ */
+export function resolveEffectiveClipColor(
+  project: NleProjectState,
+  clip: TimelineVideoClip | undefined,
+  playheadSec: number
+): {grading: ColorGradingSettings; filter: ColorFilterPreset; customCubeLutText?: string} {
+  const base: ColorGradingSettings = {...project.colorGrading};
+  let filter: ColorFilterPreset = project.colorFilter;
+  let customCubeLutText = project.customCubeLutText;
+
+  const mergePartial = (
+    target: ColorGradingSettings,
+    patch: Partial<ColorGradingSettings> | undefined
+  ) => {
+    if (!patch) return;
+    const keys: Array<keyof ColorGradingSettings> = [
+      'brightness',
+      'contrast',
+      'saturation',
+      'exposure',
+      'temperature',
+      'tint',
+      'highlights',
+      'shadows',
+      'sharpness',
+      'vignette',
+      'lift',
+      'gamma',
+      'gain',
+      'hslHueShift',
+      'hslSatBoost',
+      'hslLumShift',
+      'curveShadow',
+      'curveMid',
+      'curveHighlight',
+    ];
+    for (const k of keys) {
+      const v = patch[k];
+      if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
+        const cur = typeof target[k] === 'number' ? (target[k] as number) : 0;
+        target[k] = cur + v;
+      }
+    }
+  };
+
+  // Apply clip-level overrides first
+  if (clip && !clip.isAdjustmentLayer) {
+    if (clip.colorFilter && clip.colorFilter !== 'orig') {
+      filter = clip.colorFilter;
+    }
+    if (clip.colorGrading) {
+      mergePartial(base, clip.colorGrading);
+    }
+    if (clip.customCubeLutText) {
+      customCubeLutText = clip.customCubeLutText;
+    }
+  }
+
+  // Layer any active Adjustment Layer clip at current playhead (sorted bottom->top trackIndex)
+  const activeAdj = project.videoClips
+    .filter(
+      (c) =>
+        Boolean(c.isAdjustmentLayer) &&
+        playheadSec >= c.timelineStart - 0.002 &&
+        playheadSec <= clipTimelineEnd(c) + 0.002
+    )
+    .sort((a, b) => getClipTrackIndex(a) - getClipTrackIndex(b));
+
+  for (const adj of activeAdj) {
+    if (adj.colorFilter && adj.colorFilter !== 'orig') {
+      filter = adj.colorFilter;
+    }
+    if (adj.colorGrading) {
+      mergePartial(base, adj.colorGrading);
+    }
+    if (adj.customCubeLutText) {
+      customCubeLutText = adj.customCubeLutText;
+    }
+  }
+
+  return {grading: base, filter, customCubeLutText};
+}
+
+/**
+ * [Roadmap Stage 2 #1] Creates an Adjustment Layer clip that applies color/LUT/VFX
+ * to all underlying tracks across its timeline span.
+ */
+export function createAdjustmentLayerClip(
+  timelineStart: number,
+  durationSec: number,
+  trackIndex = 1,
+  label = 'Ayar Katmanı'
+): TimelineVideoClip {
+  const safeDur = Math.max(0.5, Number(durationSec.toFixed(3)));
+  return {
+    id: `adj-${nextUidSuffix()}`,
+    label,
+    mediaId: PRIMARY_MEDIA_ID,
+    trackIndex: Math.max(1, Math.min(4, Math.floor(trackIndex))),
+    layerMode: 'video',
+    isAdjustmentLayer: true,
+    sourceStart: 0,
+    sourceEnd: safeDur,
+    timelineStart: Math.max(0, Number(timelineStart.toFixed(4))),
+    speed: 1,
+    reversed: false,
+    isFreezeFrame: false,
+    volume: 0,
+    muted: true,
+    audioDetached: true,
+    fadeInSec: 0,
+    fadeOutSec: 0,
+    opacity: 100,
+    transitionIn: 'none',
+    transitionDurationSec: 0.3,
+    keyframes: [],
+    colorFilter: 'orig',
+    colorGrading: {
+      brightness: 0,
+      contrast: 10,
+      saturation: 12,
+      exposure: 0,
+      temperature: 0,
+      tint: 0,
+      highlights: 0,
+      shadows: 0,
+      sharpness: 0,
+      vignette: 0,
+    },
+  };
+}
+
+/**
+ * [Roadmap Stage 3B] Slip Trim: shifts a clip's in/out window inside its source media
+ * while keeping `timelineStart` and timeline duration completely unchanged.
+ */
+export function slipVideoClipSource(
+  clips: TimelineVideoClip[],
+  clipId: string,
+  deltaSec: number,
+  maxSourceDurSec: number,
+  fps: ProjectFps
+): TimelineVideoClip[] {
+  return clips.map((c) => {
+    if (c.id !== clipId || c.isFreezeFrame || c.isAdjustmentLayer) return c;
+    const len = Math.max(0.05, c.sourceEnd - c.sourceStart);
+    const maxStart = Math.max(0, maxSourceDurSec - len);
+    const nextStart = snapToFrame(
+      Math.max(0, Math.min(maxStart, c.sourceStart + deltaSec)),
+      fps
+    );
+    const nextEnd = snapToFrame(nextStart + len, fps);
+    return {
+      ...c,
+      sourceStart: nextStart,
+      sourceEnd: nextEnd,
+      lockedSourceStart: undefined,
+      lockedSourceEnd: undefined,
+    };
+  });
+}
+
+/**
+ * [Roadmap Stage 2 #4 & Stage 3B] Batch splits video clips at an array of timeline timestamps
+ * (used for Split-at-Beats, Scene Detection, and Black-Frame Auto-Split).
+ */
+export function splitVideoClipsAtTimestamps(
+  clips: TimelineVideoClip[],
+  timestampsSec: number[],
+  fps: ProjectFps,
+  targetTrackIndex?: number
+): {clips: TimelineVideoClip[]; splitCount: number} {
+  const uniqueTimes = Array.from(
+    new Set(
+      timestampsSec
+        .filter((t) => Number.isFinite(t) && t > 0.1)
+        .map((t) => snapToFrame(t, fps))
+    )
+  ).sort((a, b) => a - b);
+
+  let current = [...clips];
+  let splitCount = 0;
+
+  for (const ts of uniqueTimes) {
+    const candidate = current.find((c) => {
+      if (targetTrackIndex !== undefined && getClipTrackIndex(c) !== targetTrackIndex) {
+        return false;
+      }
+      const end = clipTimelineEnd(c);
+      return ts > c.timelineStart + 0.18 && ts < end - 0.18;
+    });
+    if (!candidate) continue;
+    const res = splitVideoClipAtPlayhead(current, candidate.id, ts, fps);
+    if (res.didSplit) {
+      current = res.clips;
+      splitCount += 1;
+    }
+  }
+
+  return {clips: current, splitCount};
+}
+
+/**
+ * [Roadmap Stage 2 #4] Formats timeline markers as YouTube Chapters (`00:00 Intro`).
+ */
+export function formatYouTubeChapters(
+  markers: TimelineMarker[],
+  defaultIntroLabel = 'Giriş'
+): string {
+  const sorted = [...markers]
+    .filter((m) => Number.isFinite(m.timeSec) && m.timeSec >= 0)
+    .sort((a, b) => a.timeSec - b.timeSec);
+  if (sorted.length === 0) return '';
+
+  const formatTs = (sec: number): string => {
+    const total = Math.max(0, Math.floor(sec));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  };
+
+  const lines: string[] = [];
+  if (sorted[0].timeSec >= 1) {
+    lines.push(`00:00 ${defaultIntroLabel}`);
+  }
+  for (const m of sorted) {
+    lines.push(`${formatTs(m.timeSec)} ${(m.label || 'Bölüm').trim()}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * [Roadmap Stage 4] Exports timeline edits as a standard CMX 3600 EDL file
+ * compatible with DaVinci Resolve, Premiere Pro, Shotcut, and Kdenlive.
+ */
+export function exportProjectToEdl(project: NleProjectState): string {
+  const fps = Math.max(1, Math.round(project.fps || 30));
+  const tc = (sec: number): string => {
+    const totalFrames = Math.max(0, Math.round(sec * fps));
+    const ff = totalFrames % fps;
+    const totalSec = Math.floor(totalFrames / fps);
+    const ss = totalSec % 60;
+    const mm = Math.floor(totalSec / 60) % 60;
+    const hh = Math.floor(totalSec / 3600);
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${p(hh)}:${p(mm)}:${p(ss)}:${p(ff)}`;
+  };
+
+  const lines: string[] = [
+    `TITLE: ${(project.projectName || 'MORPH_PROJECT').toUpperCase()}`,
+    'FCM: NON-DROP FRAME',
+    '',
+  ];
+
+  const mainClips = [...project.videoClips]
+    .filter((c) => !c.isAdjustmentLayer)
+    .sort((a, b) => a.timelineStart - b.timelineStart);
+
+  mainClips.forEach((clip, idx) => {
+    const num = String(idx + 1).padStart(3, '0');
+    const reel = (clip.mediaId || 'AX').replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase() || 'AX';
+    const trackCode = clip.muted ? 'V   ' : 'AA/V';
+    const srcIn = tc(clip.sourceStart);
+    const srcOut = tc(clip.sourceEnd);
+    const recIn = tc(clip.timelineStart);
+    const recOut = tc(clipTimelineEnd(clip));
+    lines.push(`${num}  ${reel.padEnd(8, ' ')} ${trackCode}  C        ${srcIn} ${srcOut} ${recIn} ${recOut}`);
+    lines.push(`* FROM CLIP NAME: ${clip.label || `Clip_${idx + 1}`}`);
+    if (Math.abs((clip.speed || 1) - 1) > 0.01) {
+      lines.push(`M2   ${reel.padEnd(8, ' ')} ${(fps * clip.speed).toFixed(1)} ${srcIn}`);
+    }
+    lines.push('');
+  });
+
+  if (project.markers && project.markers.length > 0) {
+    project.markers.forEach((m, idx) => {
+      const num = String(mainClips.length + idx + 1).padStart(3, '0');
+      lines.push(`* LOC: ${tc(m.timeSec)} ${m.color || 'CYAN'} ${m.label} (${num})`);
+    });
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * [Roadmap Stage 4] Exports timeline state as OpenTimelineIO (OTIO v0.16) JSON
+ * for interoperability with OpenCut, Kdenlive, Resolve, and Shotcut.
+ */
+export function exportProjectToOtioJson(project: NleProjectState): string {
+  const rate = Math.max(1, project.fps || 30);
+  const rt = (sec: number) => ({
+    OTIO_SCHEMA: 'RationalTime.1',
+    rate,
+    value: Math.round(Math.max(0, sec) * rate),
+  });
+  const trRange = (startSec: number, durSec: number) => ({
+    OTIO_SCHEMA: 'TimeRange.1',
+    start_time: rt(startSec),
+    duration: rt(Math.max(0.04, durSec)),
+  });
+
+  const videoTrackItems = [...project.videoClips]
+    .filter((c) => !c.isAdjustmentLayer)
+    .sort((a, b) => a.timelineStart - b.timelineStart)
+    .map((clip) => ({
+      OTIO_SCHEMA: 'Clip.2',
+      name: clip.label,
+      metadata: {
+        morph: {
+          trackIndex: getClipTrackIndex(clip),
+          speed: clip.speed,
+          opacity: clip.opacity,
+          blendMode: clip.blendMode || 'normal',
+          layerMode: clip.layerMode || 'video',
+        },
+      },
+      source_range: trRange(clip.sourceStart, clipSourceDuration(clip)),
+      media_reference: {
+        OTIO_SCHEMA: 'ExternalReference.1',
+        target_url: clip.mediaId || project.sourceFileName || 'source.mp4',
+      },
+      effects: clip.speed !== 1 ? [{OTIO_SCHEMA: 'LinearTimeWarp.1', time_scalar: clip.speed}] : [],
+    }));
+
+  const audioTrackItems = [...project.audioClips]
+    .filter((a) => a.kind !== 'original')
+    .sort((a, b) => a.timelineStart - b.timelineStart)
+    .map((clip) => ({
+      OTIO_SCHEMA: 'Clip.2',
+      name: clip.label,
+      source_range: trRange(clip.sourceStart, Math.max(0.1, clip.sourceEnd - clip.sourceStart)),
+      media_reference: {
+        OTIO_SCHEMA: 'ExternalReference.1',
+        target_url: clip.label,
+      },
+    }));
+
+  const otio = {
+    OTIO_SCHEMA: 'Timeline.1',
+    name: project.projectName || 'Morph Project',
+    global_start_time: rt(0),
+    metadata: {
+      morphVersion: '1.4.9-beta.1',
+      aspectRatio: project.aspectRatio,
+      fps: rate,
+    },
+    tracks: {
+      OTIO_SCHEMA: 'Stack.1',
+      name: 'tracks',
+      markers: (project.markers || []).map((m) => ({
+        OTIO_SCHEMA: 'Marker.2',
+        name: m.label,
+        color: m.color || 'CYAN',
+        marked_range: trRange(m.timeSec, 0.04),
+      })),
+      children: [
+        {
+          OTIO_SCHEMA: 'Track.1',
+          name: 'V1',
+          kind: 'Video',
+          children: videoTrackItems,
+        },
+        {
+          OTIO_SCHEMA: 'Track.1',
+          name: 'A1',
+          kind: 'Audio',
+          children: audioTrackItems,
+        },
+      ],
+    },
+  };
+
+  return JSON.stringify(otio, null, 2);
 }

@@ -29,6 +29,7 @@ if (isCheckOnly) {
       'cancelDiskDownload',
       'downloadHlsToMp4',
       'openMediaSnifferBrowser',
+      'expandPlaylist',
       'handleOnDestroy',
     ]) {
       if (!pluginSrc.includes(reqSymbol)) {
@@ -51,6 +52,12 @@ if (isCheckOnly) {
       }
       if (!mText.includes('android.intent.action.SEND')) {
         console.warn('prepare-android --check WARNING: AndroidManifest.xml missing ACTION_SEND share intent filter (run prepare-android.mjs to sync).');
+      }
+      if (!mText.includes('android.permission.CAMERA')) {
+        console.warn('prepare-android --check WARNING: AndroidManifest.xml missing CAMERA permission (run prepare-android.mjs to sync).');
+      }
+      if (!mText.includes('android.intent.action.VIEW')) {
+        console.warn('prepare-android --check WARNING: AndroidManifest.xml missing ACTION_VIEW intent filter (run prepare-android.mjs to sync).');
       }
     }
   }
@@ -156,6 +163,7 @@ if (fs.existsSync(manifestPath)) {
     '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
     '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />',
     '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+    '<uses-permission android:name="android.permission.CAMERA" />',
     '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
     '<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />',
     '<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />',
@@ -178,6 +186,12 @@ if (fs.existsSync(manifestPath)) {
     if (nameMatch && !manifest.includes(nameMatch[1])) {
       manifest = manifest.replace('</manifest>', `    ${perm}\n</manifest>`);
     }
+  }
+  if (!manifest.includes('android.hardware.camera')) {
+    manifest = manifest.replace(
+      '</manifest>',
+      '    <uses-feature android:name="android.hardware.camera" android:required="false" />\n</manifest>'
+    );
   }
 
   if (!manifest.includes('.MorphDownloadService')) {
@@ -209,6 +223,34 @@ if (fs.existsSync(manifestPath)) {
     manifest = manifest.replace(
       /(<activity[^>]*android:name="[^"]*MainActivity"[^>]*>)/,
       `$1${shareFilters}`
+    );
+  }
+
+  // [Roadmap 1.13] Add ACTION_VIEW Open-With intent filters for PDF, ZIP, .morphlock, images/media
+  if (!manifest.includes('android.intent.action.VIEW')) {
+    const viewFilters =
+      '\n            <intent-filter>\n' +
+      '                <action android:name="android.intent.action.VIEW" />\n' +
+      '                <category android:name="android.intent.category.DEFAULT" />\n' +
+      '                <category android:name="android.intent.category.BROWSABLE" />\n' +
+      '                <data android:mimeType="application/pdf" />\n' +
+      '                <data android:mimeType="application/zip" />\n' +
+      '                <data android:mimeType="application/x-zip-compressed" />\n' +
+      '                <data android:mimeType="application/octet-stream" />\n' +
+      '                <data android:mimeType="image/*" />\n' +
+      '                <data android:mimeType="video/*" />\n' +
+      '                <data android:mimeType="audio/*" />\n' +
+      '            </intent-filter>\n' +
+      '            <intent-filter>\n' +
+      '                <action android:name="android.intent.action.VIEW" />\n' +
+      '                <category android:name="android.intent.category.DEFAULT" />\n' +
+      '                <category android:name="android.intent.category.BROWSABLE" />\n' +
+      '                <data android:scheme="content" android:host="*" android:pathPattern=".*\\\\.morphlock" />\n' +
+      '                <data android:scheme="file" android:host="*" android:pathPattern=".*\\\\.morphlock" />\n' +
+      '            </intent-filter>';
+    manifest = manifest.replace(
+      /(<activity[^>]*android:name="[^"]*MainActivity"[^>]*>)/,
+      `$1${viewFilters}`
     );
   }
 
@@ -493,6 +535,7 @@ if (mainActivityPath && fs.existsSync(pluginTemplatePath)) {
   fs.writeFileSync(path.join(pkgDir, 'MorphEnginesPlugin.java'), pluginSrc, 'utf8');
 
   // Write MorphDownloadService.java for background/screen-off foreground downloads
+  // [Roadmap 1.8 & 3C] Tracks remaining active jobs, unique completion IDs, live speed/ETA, Open & Share actions
   const downloadSvcSrc = `package ${appPkg};
 
 import android.app.Notification;
@@ -502,8 +545,12 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
+import androidx.core.content.FileProvider;
+import java.io.File;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class MorphDownloadService extends Service {
     public static final String ACTION_START = "com.morphstudio.app.START_DOWNLOAD";
@@ -514,7 +561,7 @@ public class MorphDownloadService extends Service {
     private static final String CHANNEL_ID = "morph_downloads";
     private static final String COMPLETE_CHANNEL_ID = "morph_downloads_done";
     private static final int NOTIF_ID = 7401;
-    private static final int COMPLETE_NOTIF_ID = 7402;
+    private static final AtomicInteger COMPLETE_NOTIF_SEQ = new AtomicInteger(7420);
     private static final int REQ_OPEN_APP = 7410;
     private static final int REQ_CANCEL_DL = 7411;
 
@@ -544,11 +591,17 @@ public class MorphDownloadService extends Service {
 
         if (ACTION_COMPLETE.equals(action)) {
             String doneName = intent != null ? intent.getStringExtra("label") : null;
-            postCompletionNotification(doneName);
-            stopForegroundCompat();
-            try {
-                stopSelf();
-            } catch (Throwable ignored) {
+            String filePath = intent != null ? intent.getStringExtra("filePath") : null;
+            String mimeType = intent != null ? intent.getStringExtra("mimeType") : null;
+            int remaining = intent != null ? intent.getIntExtra("remaining", 0) : 0;
+            postCompletionNotification(doneName, filePath, mimeType);
+            // [Roadmap 1.8] Only stop foreground service when no other parallel downloads remain active
+            if (remaining <= 0) {
+                stopForegroundCompat();
+                try {
+                    stopSelf();
+                } catch (Throwable ignored) {
+                }
             }
             return START_NOT_STICKY;
         }
@@ -567,10 +620,13 @@ public class MorphDownloadService extends Service {
             ? rawLabel.trim()
             : "Medya indiriliyor…";
         int progress = intent != null ? intent.getIntExtra("progress", -1) : -1;
+        String speedText = intent != null ? intent.getStringExtra("speedText") : null;
+        String etaText = intent != null ? intent.getStringExtra("etaText") : null;
+        int activeCount = intent != null ? intent.getIntExtra("activeCount", 1) : 1;
 
         try {
             ensureChannels();
-            Notification notif = buildOngoingNotification(label, progress);
+            Notification notif = buildOngoingNotification(label, progress, speedText, etaText, activeCount);
             if (!isForegroundRunning || ACTION_START.equals(action)) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
@@ -617,16 +673,41 @@ public class MorphDownloadService extends Service {
         return PendingIntent.getService(this, REQ_CANCEL_DL, cancelIntent, piFlags);
     }
 
-    private Notification buildOngoingNotification(String label, int progress) {
+    private Uri resolveShareableUri(String filePath) {
+        if (filePath == null || filePath.trim().isEmpty()) return null;
+        try {
+            File f = new File(filePath.trim());
+            if (!f.exists() || !f.isFile()) return null;
+            return FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", f);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private Notification buildOngoingNotification(String label, int progress, String speedText, String etaText, int activeCount) {
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ? new Notification.Builder(this, CHANNEL_ID)
             : new Notification.Builder(this);
-        String subText = progress >= 0 && progress <= 100
-            ? ("%" + progress + " · " + label)
-            : label;
+        StringBuilder sb = new StringBuilder();
+        if (progress >= 0 && progress <= 100) {
+            sb.append("%").append(progress);
+        }
+        if (speedText != null && !speedText.trim().isEmpty()) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(speedText.trim());
+        }
+        if (etaText != null && !etaText.trim().isEmpty()) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(etaText.trim());
+        }
+        if (sb.length() > 0) sb.append(" · ");
+        sb.append(label);
+        String title = activeCount > 1
+            ? ("Morph İndiriliyor (" + activeCount + " görev)")
+            : "Morph İndiriliyor";
         builder
-            .setContentTitle("Morph İndiriliyor")
-            .setContentText(subText)
+            .setContentTitle(title)
+            .setContentText(sb.toString())
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentIntent(buildOpenAppIntent())
             .setOngoing(true)
@@ -653,25 +734,67 @@ public class MorphDownloadService extends Service {
         return builder.build();
     }
 
-    private void postCompletionNotification(String fileName) {
+    private void postCompletionNotification(String fileName, String filePath, String mimeType) {
         try {
             ensureChannels();
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm == null) return;
+            int notifId = COMPLETE_NOTIF_SEQ.incrementAndGet();
             String text = (fileName != null && !fileName.trim().isEmpty())
                 ? fileName.trim()
                 : "Dosya Download/Morph klasörüne kaydedildi";
+            String safeMime = (mimeType != null && !mimeType.trim().isEmpty()) ? mimeType.trim() : "*/*";
+            Uri fileUri = resolveShareableUri(filePath);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                piFlags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+
+            PendingIntent contentPi = buildOpenAppIntent();
             Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, COMPLETE_CHANNEL_ID)
                 : new Notification.Builder(this);
+
+            if (fileUri != null) {
+                Intent openFileIntent = new Intent(Intent.ACTION_VIEW);
+                openFileIntent.setDataAndType(fileUri, safeMime);
+                openFileIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                PendingIntent openPi = PendingIntent.getActivity(this, notifId * 2, openFileIntent, piFlags);
+                contentPi = openPi;
+
+                Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                shareIntent.setType(safeMime);
+                shareIntent.putExtra(Intent.EXTRA_STREAM, fileUri);
+                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Intent chooser = Intent.createChooser(shareIntent, "Paylaş");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                PendingIntent sharePi = PendingIntent.getActivity(this, notifId * 2 + 1, chooser, piFlags);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    builder.addAction(new Notification.Action.Builder(
+                        android.R.drawable.ic_menu_view,
+                        "Aç",
+                        openPi
+                    ).build());
+                    builder.addAction(new Notification.Action.Builder(
+                        android.R.drawable.ic_menu_share,
+                        "Paylaş",
+                        sharePi
+                    ).build());
+                } else {
+                    builder.addAction(android.R.drawable.ic_menu_view, "Aç", openPi);
+                    builder.addAction(android.R.drawable.ic_menu_share, "Paylaş", sharePi);
+                }
+            }
+
             builder
                 .setContentTitle("İndirme tamamlandı")
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentIntent(buildOpenAppIntent())
+                .setContentIntent(contentPi)
                 .setAutoCancel(true)
                 .setOngoing(false);
-            nm.notify(COMPLETE_NOTIF_ID, builder.build());
+            nm.notify(notifId, builder.build());
         } catch (Throwable ignored) {
         }
     }
@@ -740,31 +863,45 @@ public class MorphDownloadService extends Service {
 `;
   fs.writeFileSync(proguardRulesPath, proguardContent, 'utf8');
 
-  // Patch MainActivity.java to register MorphEnginesPlugin, enable COOP/COEP for @ffmpeg/core-mt, disable native scrollbars, configure transient immersive bars, and forward hardware Back to SPA
+  // Patch MainActivity.java to register MorphEnginesPlugin, enable COOP/COEP for @ffmpeg/core-mt, WebChromeClient camera bridge, disable native scrollbars, configure transient immersive bars, and forward hardware Back to SPA
   if (
     !mainActivityContent.includes('MorphEnginesPlugin') ||
     !mainActivityContent.includes('setVerticalScrollBarEnabled') ||
     !mainActivityContent.includes('morphNativeBack') ||
     !mainActivityContent.includes('this.bridge.setWebViewClient') ||
     !mainActivityContent.includes('setMediaPlaybackRequiresUserGesture') ||
-    !mainActivityContent.includes('BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE')
+    !mainActivityContent.includes('BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE') ||
+    !mainActivityContent.includes('onPermissionRequest')
   ) {
     const updatedMain = `package ${appPkg};
 
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
+import android.webkit.PermissionRequest;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class MainActivity extends BridgeActivity {
+    private static final int REQ_WEBVIEW_MEDIA_PERMS = 7421;
+    private PermissionRequest pendingWebPermissionRequest = null;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(MorphEnginesPlugin.class);
@@ -784,6 +921,61 @@ public class MainActivity extends BridgeActivity {
                 wv.getSettings().setBuiltInZoomControls(false);
                 wv.getSettings().setDisplayZoomControls(false);
             }
+            wv.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
+                @Override
+                public void onPermissionRequest(final PermissionRequest request) {
+                    if (request == null) return;
+                    runOnUiThread(() -> {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+                            return;
+                        }
+                        String[] resources = request.getResources();
+                        List<String> neededAndroidPerms = new ArrayList<>();
+                        if (resources != null) {
+                            for (String res : resources) {
+                                if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                                        != PackageManager.PERMISSION_GRANTED) {
+                                        neededAndroidPerms.add(Manifest.permission.CAMERA);
+                                    }
+                                } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                                        != PackageManager.PERMISSION_GRANTED) {
+                                        neededAndroidPerms.add(Manifest.permission.RECORD_AUDIO);
+                                    }
+                                }
+                            }
+                        }
+                        if (neededAndroidPerms.isEmpty()) {
+                            try {
+                                request.grant(resources != null ? resources : new String[0]);
+                            } catch (Throwable ignored) {
+                            }
+                            return;
+                        }
+                        if (pendingWebPermissionRequest != null) {
+                            try {
+                                pendingWebPermissionRequest.deny();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        pendingWebPermissionRequest = request;
+                        ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            neededAndroidPerms.toArray(new String[0]),
+                            REQ_WEBVIEW_MEDIA_PERMS
+                        );
+                    });
+                }
+
+                @Override
+                public void onPermissionRequestCanceled(PermissionRequest request) {
+                    if (pendingWebPermissionRequest == request) {
+                        pendingWebPermissionRequest = null;
+                    }
+                    super.onPermissionRequestCanceled(request);
+                }
+            });
             BridgeWebViewClient isolatedClient = new BridgeWebViewClient(this.bridge) {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -824,6 +1016,30 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_WEBVIEW_MEDIA_PERMS && pendingWebPermissionRequest != null) {
+            final PermissionRequest req = pendingWebPermissionRequest;
+            pendingWebPermissionRequest = null;
+            boolean allGranted = grantResults.length > 0;
+            for (int r : grantResults) {
+                if (r != PackageManager.PERMISSION_GRANTED) {
+                    allGranted = false;
+                    break;
+                }
+            }
+            try {
+                if (allGranted) {
+                    req.grant(req.getResources());
+                } else {
+                    req.deny();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
     }
 }
 `;

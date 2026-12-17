@@ -52,6 +52,23 @@ if (isNativeApp()) {
   });
 }
 
+/* Roadmap Stage 3D: Theme-aware bilingual (TR/EN) AppErrorBoundary with CSS variable fallbacks */
+function resolveErrorBoundaryLang(): 'tr' | 'en' {
+  try {
+    const raw = window.localStorage.getItem('morph_studio_prefs_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw) as {lang?: string};
+      if (parsed?.lang === 'en') return 'en';
+      if (parsed?.lang === 'tr') return 'tr';
+    }
+  } catch {
+    // Ignore storage read failures during crash recovery
+  }
+  if (typeof document !== 'undefined' && document.documentElement.lang === 'en') return 'en';
+  if (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('en')) return 'en';
+  return 'tr';
+}
+
 class AppErrorBoundary extends React.Component<
   {children: React.ReactNode},
   {hasError: boolean; message: string}
@@ -61,21 +78,32 @@ class AppErrorBoundary extends React.Component<
     this.state = {hasError: false, message: ''};
   }
   static getDerivedStateFromError(error: Error) {
-    return {hasError: true, message: error?.message || 'Beklenmeyen bir hata oluştu.'};
+    return {hasError: true, message: error?.message || ''};
   }
   render() {
     if (this.state.hasError) {
+      const lang = resolveErrorBoundaryLang();
+      const fallbackMsg =
+        lang === 'tr' ? 'Beklenmeyen bir hata oluştu.' : 'An unexpected error occurred.';
       return (
-        <div className="flex min-h-screen flex-col items-center justify-center bg-[#09090D] p-6 text-center text-[#F4F4F5]">
-          <h1 className="text-base font-bold">Morph bir arayüz hatasıyla karşılaştı</h1>
-          <p className="mt-2 max-w-sm text-xs text-[#A1A1AA]">{this.state.message}</p>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="mt-4 rounded-xl bg-[#8B5CF6] px-4 py-2 text-xs font-semibold text-white"
-          >
-            Yeniden Yükle
-          </button>
+        <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--paper,#0D1320)] p-6 text-center text-[var(--ink,#F4F7FC)]">
+          <div className="w-full max-w-sm rounded-2xl border border-[var(--line,#2A3A52)] bg-[var(--surface,#162033)] p-6 shadow-xl">
+            <h1 className="break-normal text-base font-bold text-[var(--ink,#F4F7FC)]">
+              {lang === 'tr'
+                ? 'Morph bir arayüz hatasıyla karşılaştı'
+                : 'Morph encountered a UI error'}
+            </h1>
+            <p className="mt-2 break-words text-xs leading-relaxed text-[var(--muted,#A6B7CE)]">
+              {this.state.message || fallbackMsg}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="morph-accent-btn mt-4 min-h-[42px] rounded-xl bg-[var(--accent-btn-start,#C93059)] px-4 py-2 text-xs font-semibold text-[var(--accent-ink,#FFFFFF)] transition-transform active:scale-[0.98]"
+            >
+              {lang === 'tr' ? 'Yeniden Yükle' : 'Reload'}
+            </button>
+          </div>
         </div>
       );
     }

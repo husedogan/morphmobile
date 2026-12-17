@@ -38,6 +38,14 @@ interface AutoCaptionPanelProps {
   onApplyStyleAll: () => void;
   onExportSrt: () => void;
   onExportVtt?: () => void;
+  // [Roadmap Stage 3B] Styled .ASS import/export, word-level karaoke toggle & secondary/voiceover audio source selection
+  onExportAss?: () => void;
+  onImportAss?: () => void;
+  audioSourceOptions?: Array<{id: string; label: string}>;
+  selectedAudioSourceId?: string;
+  onChangeAudioSourceId?: (id: string) => void;
+  karaokeEnabled?: boolean;
+  onToggleKaraoke?: () => void;
   onClearAll: () => void;
 }
 
@@ -63,6 +71,13 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
   onApplyStyleAll,
   onExportSrt,
   onExportVtt,
+  onExportAss,
+  onImportAss,
+  audioSourceOptions,
+  selectedAudioSourceId,
+  onChangeAudioSourceId,
+  karaokeEnabled,
+  onToggleKaraoke,
   onClearAll,
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
@@ -132,6 +147,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
               <option value="classic">{tr('Klasik Bant', 'Classic Box')}</option>
               <option value="reels">{tr('Reels / Kalın', 'Reels / Bold')}</option>
               <option value="highlight">{tr('Vurgulu Sarı (Reels)', 'Highlight Yellow (Reels)')}</option>
+              <option value="karaoke">{tr('Karaoke (Kelime Vurgu)', 'Karaoke (Word Highlight)')}</option>
               <option value="cinema">{tr('Sinematik', 'Cinema')}</option>
             </select>
             <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
@@ -156,6 +172,55 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
           </div>
         </label>
       </div>
+
+      {/* [Roadmap Stage 3B] Secondary / Voiceover Track Captioning + Karaoke Toggle */}
+      {(audioSourceOptions && audioSourceOptions.length > 1 && onChangeAudioSourceId) ||
+      onToggleKaraoke ||
+      onImportAss ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {audioSourceOptions && audioSourceOptions.length > 1 && onChangeAudioSourceId && (
+            <div className="relative min-w-0 flex-1">
+              <select
+                value={selectedAudioSourceId || 'main'}
+                disabled={isGenerating}
+                onChange={(e) => onChangeAudioSourceId(e.target.value)}
+                className="min-h-[36px] w-full min-w-0 appearance-none rounded-lg border border-[var(--line)] bg-[var(--inset)] pl-2 pr-7 text-[11px] font-bold text-[var(--ink)] focus:border-[#38BDF8] focus:outline-none disabled:opacity-50"
+              >
+                {audioSourceOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {tr(`Kaynak: ${opt.label}`, `Source: ${opt.label}`)}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+            </div>
+          )}
+
+          {onToggleKaraoke && (
+            <button
+              type="button"
+              onClick={onToggleKaraoke}
+              className={`flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[10.5px] font-bold transition-colors ${
+                karaokeEnabled
+                  ? 'border-amber-400/50 bg-amber-400/15 text-amber-300'
+                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <span>{tr('Karaoke Vurgu', 'Karaoke')}</span>
+            </button>
+          )}
+
+          {onImportAss && (
+            <button
+              type="button"
+              onClick={onImportAss}
+              className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[10.5px] font-bold text-[#C084FC] transition-colors hover:border-[#C084FC]/50"
+            >
+              <span>{tr('.ASS İçe Aktar', 'Import .ASS')}</span>
+            </button>
+          )}
+        </div>
+      ) : null}
 
       {/* Primary Generate Row */}
       <div className="flex flex-wrap items-center gap-2">
@@ -268,6 +333,17 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>{tr('.VTT İndir', 'Export .VTT')}</span>
+              </button>
+            )}
+
+            {onExportAss && (
+              <button
+                type="button"
+                onClick={onExportAss}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold text-[#C084FC] transition-colors hover:border-[#C084FC]/50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{tr('.ASS İndir', 'Export .ASS')}</span>
               </button>
             )}
 

@@ -1366,10 +1366,10 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
       aria-modal="true"
       aria-label={title || (lang === 'tr' ? 'Çark menüsü' : 'Wheel menu')}
     >
-      {/* Clean uniform opaque dim scrim — prevents background ghost text bleed (B12) */}
+      {/* Roadmap Stage 4 #4: Use standardized --scrim-modal token */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-black/72"
+        className="pointer-events-none absolute inset-0 bg-[var(--scrim-modal,rgba(0,0,0,0.72))]"
       />
 
       {(title || canTopCustomize) && (
@@ -1384,9 +1384,10 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
           onClick={(e) => e.stopPropagation()}
           onPointerUp={(e) => e.stopPropagation()}
         >
+          {/* Roadmap Stage 2 #15: Remove truncate whitespace-nowrap clipping on WheelMenu header pill */}
           {title && (
-            <div className="flex min-h-[42px] items-center gap-2 truncate rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-xs font-bold tracking-wide text-[var(--ink)] shadow-lg whitespace-nowrap">
-              <span>{title}</span>
+            <div className="flex min-h-[42px] max-w-full items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-center text-xs font-bold leading-tight tracking-wide break-normal text-[var(--ink)] shadow-lg">
+              <span className="break-normal">{title}</span>
             </div>
           )}
           {canTopCustomize && (
@@ -1397,7 +1398,7 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
                 installGhostClickShield();
                 onOpenCustomize?.();
               }}
-              className="flex min-h-[42px] items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-xs font-semibold text-[var(--ink)] shadow-lg transition-colors hover:border-[var(--accent)] whitespace-nowrap"
+              className="flex min-h-[42px] items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-xs font-semibold leading-tight break-normal text-[var(--ink)] shadow-lg transition-colors hover:border-[var(--accent)]"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent-text)]" />
               <span>{lang === 'tr' ? 'Özelleştir' : 'Customize'}</span>

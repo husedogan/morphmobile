@@ -43,20 +43,26 @@ export const FloatingPerfHud: React.FC<FloatingPerfHudProps> = ({onClose}) => {
     };
   }, []);
 
+  /* Roadmap Stage 3D: Respect active light/dark theme tokens instead of hardcoded dark hex */
+  const closeLabel =
+    typeof document !== 'undefined' && document.documentElement.lang === 'en' ? 'Close' : 'Kapat';
+
   return (
     <div
       role="status"
       aria-live="off"
-      className="fixed left-3 top-14 z-[68] flex items-center gap-2 rounded-2xl border border-[var(--accent)]/40 bg-[#09090F]/92 px-3 py-1.5 text-xs font-bold text-[#F4F4F8] shadow-lg backdrop-blur-md"
+      className="fixed left-3 top-14 z-[68] flex items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)]/95 px-3 py-1.5 text-xs font-bold text-[var(--ink)] shadow-lg backdrop-blur-md"
     >
-      <Activity className="h-3.5 w-3.5 text-[var(--accent)]" />
-      <span>{stats.fps} FPS</span>
-      {stats.heapMb !== null && <span className="text-[#A1A1BA]">· {stats.heapMb} MB</span>}
+      <Activity className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+      <span className="font-mono-num">{stats.fps} FPS</span>
+      {stats.heapMb !== null && (
+        <span className="font-mono-num text-[var(--muted)]">· {stats.heapMb} MB</span>
+      )}
       <button
         type="button"
         onClick={onClose}
-        aria-label="Kapat"
-        className="ml-1 flex h-6 w-6 items-center justify-center rounded-lg bg-white/10 text-[#E4E4E7] hover:bg-white/20"
+        aria-label={closeLabel}
+        className="ml-1 flex h-6 w-6 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
       >
         <X className="h-3.5 w-3.5" />
       </button>

@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -12,10 +12,12 @@ import {
   Music,
   Pause,
   Play,
+  Redo2,
   RotateCcw,
   Scissors,
   Sliders,
   Square,
+  Undo2,
   Upload,
   VolumeX,
   X,
@@ -27,23 +29,30 @@ import {
   AUDIO_EFFECT_MODELS,
   AudioEffectModelId,
   AudioEffectQueueItem,
+  AudioExportBitrate,
+  AudioExportFormat,
+  AudioExportSampleRate,
   EQ_FREQUENCIES,
   EQ_PRESETS,
   Id3Tags,
   SilenceSegment,
+  applyPitchAndTempo,
   connectAudioEffectQueue,
   createAudioEffectQueueItem,
   decodeAudioBlob,
   detectSilenceSegments,
   estimateIntegratedLufs,
+  exportAudioProBlob,
+  exportTaggedMp3,
   extractWaveformPeaks,
   getAudioEffectModel,
+  isValidMp3Blob,
   mergeOrMixAudioBuffers,
   processAudioStudio,
   readId3Tags,
-  writeId3Tags,
+  stripSilenceFromBuffer,
+  trimAudioBuffer,
 } from '../engine/audioProOps';
-import {transcodeAudioBlob} from '../engine/ffmpegOps';
 
 export type AudioStudioTab = 'waveform' | 'eq' | 'silence' | 'mix' | 'id3';
 
@@ -56,6 +65,47 @@ interface AudioProStudioProps {
   onClose: () => void;
   onExportBlob: (blob: Blob, fileName: string, toolLabel: string) => void;
 }
+
+// [Roadmap Stage 3B] Buffer snapshot for Undo / Redo stack
+interface BufferSnapshot {
+  buffer: AudioBuffer;
+  trimStart: number;
+  trimEnd: number;
+  muteStart: number;
+  muteEnd: number;
+  labelTr: string;
+  labelEn: string;
+}
+
+// [Roadmap Stage 3B] Live WebAudio graph handles for click-free real-time DSP & A/B bypass
+interface LivePlaybackNodes {
+  ctx: AudioContext;
+  srcWet: AudioBufferSourceNode;
+  srcDry: AudioBufferSourceNode | null;
+  dryBypassGain: GainNode;
+  wetBypassGain: GainNode;
+  denoiseHp: BiquadFilterNode;
+  denoiseShelf: BiquadFilterNode;
+  denoiseLp: BiquadFilterNode;
+  denoiseGateGain: GainNode;
+  denoiseAnalyser: AnalyserNode;
+  eqFilters: BiquadFilterNode[];
+  fxIn: GainNode;
+  fxOut: GainNode;
+  fxConnectedOut: AudioNode;
+  compressor: DynamicsCompressorNode;
+  wetGain: GainNode;
+  analyser: AnalyserNode;
+  startedAtCtx: number;
+  startOffsetSec: number;
+  effPreviewRate: number;
+  usedOlaPreview: boolean;
+  hasFadesOrMute: boolean;
+}
+
+const MAX_UNDO_HISTORY = 12;
+// [Roadmap Stage 2 #8] Android WebView GPU max texture size protection (< 4096px)
+const MAX_WAVEFORM_CANVAS_PX = 3840;
 
 function fmtTime(sec: number): string {
   const s = Math.max(0, sec);
@@ -84,7 +134,10 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
 
   // Waveform trim, zoom & fade
   const [waveZoom, setWaveZoom] = useState<1 | 2 | 4 | 8>(1);
-  const [exportFormat, setExportFormat] = useState<'wav' | 'mp3' | 'm4a' | 'ogg' | 'flac'>('wav');
+  const [exportFormat, setExportFormat] = useState<AudioExportFormat>('wav');
+  // [Roadmap Stage 4] Multi-format bitrate & sample rate selectors
+  const [exportBitrate, setExportBitrate] = useState<AudioExportBitrate>(192);
+  const [exportSampleRate, setExportSampleRate] = useState<AudioExportSampleRate>(44100);
   const [exportStep, setExportStep] = useState('');
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
@@ -94,16 +147,31 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
   const [muteStart, setMuteStart] = useState(0);
   const [muteEnd, setMuteEnd] = useState(0);
 
+  // [Roadmap Stage 3B] Undo / Redo history for destructive buffer operations
+  const [undoStack, setUndoStack] = useState<BufferSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<BufferSnapshot[]>([]);
+
+  // [Roadmap Stage 1 #4] Track whether loaded file is genuinely MP3 for ID3 export
+  const [isSourceValidMp3, setIsSourceValidMp3] = useState(true);
+
   const expAudioLiveDspPreview = prefs?.expAudioLiveDspPreview !== false;
   const expAudioMultiFormatExport = prefs?.expAudioMultiFormatExport !== false;
 
-  // Playback
+  // Playback & 1-tap Live A/B Bypass
   const [playing, setPlaying] = useState(false);
   const [playhead, setPlayhead] = useState(0);
+  const [abBypass, setAbBypass] = useState(false);
+  const playheadRef = useRef(0);
+  const playheadLineRef = useRef<HTMLDivElement>(null);
+  const waveContainerRef = useRef<HTMLDivElement>(null);
+  const [waveResizeTick, setWaveResizeTick] = useState(0);
   const playCtxRef = useRef<AudioContext | null>(null);
-  const playSrcRef = useRef<AudioBufferSourceNode | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
+  const liveNodesRef = useRef<LivePlaybackNodes | null>(null);
   const playRafRef = useRef<number>(0);
+  const pitchTempoCacheRef = useRef<{
+    key: string;
+    buffer: AudioBuffer;
+  } | null>(null);
 
   // DSP: EQ, Effect Processing Queue, Denoise, Compressor, Normalize
   const [eqBands, setEqBands] = useState<number[]>(() => [...EQ_PRESETS.flat.bands]);
@@ -111,6 +179,12 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     (prefs?.proAudioEffectQueue ?? []).map((id) => createAudioEffectQueueItem(id))
   );
   const [denoiseStrength, setDenoiseStrength] = useState(0);
+  const denoiseStrengthRef = useRef(0);
+  denoiseStrengthRef.current = denoiseStrength;
+  const abBypassRef = useRef(false);
+  abBypassRef.current = abBypass;
+  const expAudioLiveDspPreviewRef = useRef(expAudioLiveDspPreview);
+  expAudioLiveDspPreviewRef.current = expAudioLiveDspPreview;
   const [compressorEnabled, setCompressorEnabled] = useState(false);
   const [normalizeEnabled, setNormalizeEnabled] = useState(true);
   const [targetLufs, setTargetLufs] = useState<number | null>(null);
@@ -129,10 +203,14 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
   const recordTimerRef = useRef<number | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
 
-  // Audio Merge / Overlay Mix
+  // Audio Merge / Overlay Mix + Sidechain Ducking & Track-2 Offset
   const [mixFile, setMixFile] = useState<File | null>(null);
   const [mixMode, setMixMode] = useState<'append' | 'mix'>('append');
   const [mixGain, setMixGain] = useState(0.85);
+  // [Roadmap Stage 3B] Track 2 start offset & real sidechain ducking controls
+  const [mixOffsetSec, setMixOffsetSec] = useState(0);
+  const [mixSidechainDuck, setMixSidechainDuck] = useState(false);
+  const [mixDuckDepthDb, setMixDuckDepthDb] = useState(12);
   const [mixing, setMixing] = useState(false);
   const [mixNotice, setMixNotice] = useState('');
 
@@ -242,6 +320,105 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     };
   }, []);
 
+  // [Roadmap Stage 3B] Undo / Redo snapshot helpers for destructive buffer operations
+  const pushUndoSnapshot = useCallback(
+    (labelTr: string, labelEn: string) => {
+      if (!buffer) return;
+      setUndoStack((prev) => [
+        ...prev.slice(-(MAX_UNDO_HISTORY - 1)),
+        {buffer, trimStart, trimEnd, muteStart, muteEnd, labelTr, labelEn},
+      ]);
+      setRedoStack([]);
+    },
+    [buffer, trimStart, trimEnd, muteStart, muteEnd]
+  );
+
+  const applyBufferSnapshot = useCallback((snap: BufferSnapshot) => {
+    pitchTempoCacheRef.current = null;
+    setBuffer(snap.buffer);
+    setPeaks(extractWaveformPeaks(snap.buffer, 1040));
+    setTrimStart(Math.max(0, Math.min(snap.trimStart, snap.buffer.duration)));
+    setTrimEnd(Math.max(0.1, Math.min(snap.trimEnd, snap.buffer.duration)));
+    setMuteStart(Math.max(0, Math.min(snap.muteStart, snap.buffer.duration)));
+    setMuteEnd(Math.max(0, Math.min(snap.muteEnd, snap.buffer.duration)));
+    playheadRef.current = 0;
+    setPlayhead(0);
+  }, []);
+
+  const handleUndo = () => {
+    if (undoStack.length === 0 || !buffer) return;
+    stopPlayback();
+    const target = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [
+      ...prev.slice(-(MAX_UNDO_HISTORY - 1)),
+      {
+        buffer,
+        trimStart,
+        trimEnd,
+        muteStart,
+        muteEnd,
+        labelTr: target.labelTr,
+        labelEn: target.labelEn,
+      },
+    ]);
+    applyBufferSnapshot(target);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0 || !buffer) return;
+    stopPlayback();
+    const target = redoStack[redoStack.length - 1];
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [
+      ...prev.slice(-(MAX_UNDO_HISTORY - 1)),
+      {
+        buffer,
+        trimStart,
+        trimEnd,
+        muteStart,
+        muteEnd,
+        labelTr: target.labelTr,
+        labelEn: target.labelEn,
+      },
+    ]);
+    applyBufferSnapshot(target);
+  };
+
+  const handleApplyTrimToBuffer = () => {
+    if (!buffer) return;
+    if (trimStart <= 0.05 && trimEnd >= buffer.duration - 0.05) return;
+    stopPlayback();
+    pushUndoSnapshot('Kesim', 'Trim');
+    const trimmed = trimAudioBuffer(buffer, trimStart, trimEnd);
+    pitchTempoCacheRef.current = null;
+    setBuffer(trimmed);
+    setPeaks(extractWaveformPeaks(trimmed, 1040));
+    setTrimStart(0);
+    setTrimEnd(trimmed.duration);
+    setMuteStart(trimmed.duration * 0.35);
+    setMuteEnd(trimmed.duration * 0.5);
+    playheadRef.current = 0;
+    setPlayhead(0);
+  };
+
+  const handleApplySilenceCutToBuffer = () => {
+    if (!buffer || silenceSegments.length === 0) return;
+    stopPlayback();
+    pushUndoSnapshot('Sessizlik Kesimi', 'Silence Cut');
+    const stripped = stripSilenceFromBuffer(buffer, silenceSegments);
+    pitchTempoCacheRef.current = null;
+    setBuffer(stripped);
+    setPeaks(extractWaveformPeaks(stripped, 1040));
+    setTrimStart(0);
+    setTrimEnd(stripped.duration);
+    setMuteStart(stripped.duration * 0.35);
+    setMuteEnd(stripped.duration * 0.5);
+    setRemoveSilence(false);
+    playheadRef.current = 0;
+    setPlayhead(0);
+  };
+
   const handleApplyMix = async () => {
     if (!buffer || !mixFile) return;
     setMixing(true);
@@ -250,18 +427,28 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     try {
       stopPlayback();
       const secBuf = await decodeAudioBlob(mixFile);
-      const merged = mergeOrMixAudioBuffers(buffer, secBuf, mixMode, mixGain);
+      pushUndoSnapshot(
+        mixMode === 'append' ? 'Birleştirme' : mixSidechainDuck ? 'Sidechain Miks' : 'Miks',
+        mixMode === 'append' ? 'Append' : mixSidechainDuck ? 'Sidechain Mix' : 'Mix'
+      );
+      const merged = mergeOrMixAudioBuffers(buffer, secBuf, mixMode, mixGain, {
+        secondaryOffsetSec: mixMode === 'mix' ? mixOffsetSec : 0,
+        sidechainDucking: mixMode === 'mix' ? mixSidechainDuck : false,
+        duckDepthDb: mixDuckDepthDb,
+      });
+      pitchTempoCacheRef.current = null;
       setBuffer(merged);
       setPeaks(extractWaveformPeaks(merged, 1040));
       setTrimStart(0);
       setTrimEnd(merged.duration);
       setMuteStart(merged.duration * 0.35);
       setMuteEnd(merged.duration * 0.5);
+      playheadRef.current = 0;
       setPlayhead(0);
       setMixNotice(
         isTr
-          ? `${mixMode === 'append' ? 'Uç uca birleştirildi' : 'Üst üste mikslendi'} (${fmtTime(merged.duration)}). Şimdi önizleyebilir veya dışa aktarabilirsiniz.`
-          : `${mixMode === 'append' ? 'Appended' : 'Mixed'} (${fmtTime(merged.duration)}). Ready to preview or export.`
+          ? `${mixMode === 'append' ? 'Uç uca birleştirildi' : mixSidechainDuck ? 'Sidechain ducking ile mikslendi' : 'Üst üste mikslendi'} (${fmtTime(merged.duration)}). Şimdi önizleyebilir veya geri alabilirsiniz.`
+          : `${mixMode === 'append' ? 'Appended' : mixSidechainDuck ? 'Mixed with sidechain ducking' : 'Mixed'} (${fmtTime(merged.duration)}). Ready to preview or undo.`
       );
     } catch {
       setErrorMsg(
@@ -333,9 +520,10 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
 
     (async () => {
       try {
-        const [decoded, tags] = await Promise.all([
+        const [decoded, tags, validMp3] = await Promise.all([
           decodeAudioBlob(file),
           readId3Tags(file, file.name),
+          isValidMp3Blob(file, file.name),
         ]);
         if (cancelled) {
           if (tags.coverDataUrl && tags.coverDataUrl.startsWith('blob:')) {
@@ -343,6 +531,11 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
           }
           return;
         }
+        pitchTempoCacheRef.current = null;
+        setUndoStack([]);
+        setRedoStack([]);
+        setIsSourceValidMp3(validMp3);
+        setExportSampleRate(decoded.sampleRate === 48000 ? 48000 : 44100);
         setBuffer(decoded);
         setPeaks(extractWaveformPeaks(decoded, 1040));
         setWaveZoom(1);
@@ -350,6 +543,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         setTrimEnd(decoded.duration);
         setMuteStart(decoded.duration * 0.35);
         setMuteEnd(decoded.duration * 0.5);
+        playheadRef.current = 0;
         setPlayhead(0);
         setId3((prev) => {
           if (prev.coverDataUrl && prev.coverDataUrl !== tags.coverDataUrl && prev.coverDataUrl.startsWith('blob:')) {
@@ -385,21 +579,39 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     [silenceSegments]
   );
 
-  // Draw Waveform Canvas
+  // [Roadmap Stage 2 #8] ResizeObserver for crisp waveform canvas redraw on layout/zoom changes
+  useEffect(() => {
+    const el = waveContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      setWaveResizeTick((t) => t + 1);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open, tab, buffer]);
+
+  // [Roadmap Stage 1 #10 & Stage 2 #8] Draw Waveform Canvas (reads getComputedStyle(canvas), capped <= 3840px, decoupled from 60fps playhead)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !peaks || !buffer) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(240, Math.floor(rect.width));
     const h = Math.max(120, Math.floor(rect.height));
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
+    const rawDpr = Math.min(2, window.devicePixelRatio || 1);
+    // Cap backing pixel width to <= 3840px so Android WebView never exceeds 4096px GPU max texture size
+    const scaleX = Math.min(rawDpr, MAX_WAVEFORM_CANVAS_PX / Math.max(1, w));
+    const backingW = Math.max(1, Math.min(MAX_WAVEFORM_CANVAS_PX, Math.floor(w * scaleX)));
+    const backingH = Math.max(1, Math.min(MAX_WAVEFORM_CANVAS_PX, Math.floor(h * rawDpr)));
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+    }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(backingW / w, 0, 0, backingH / h, 0, 0);
 
-    const cs = typeof window !== 'undefined' ? getComputedStyle(document.documentElement) : null;
+    // [Roadmap Stage 1 #10] Read from canvas itself so .morph-studio-dark tokens apply even in Light Mode
+    const cs = typeof window !== 'undefined' ? getComputedStyle(canvas) : null;
     const bgInset = cs?.getPropertyValue('--inset').trim() || '#0c111a';
     const accent = cs?.getPropertyValue('--accent').trim() || '#f0788a';
     const accentInk = cs?.getPropertyValue('--accent-ink').trim() || '#0c111a';
@@ -530,12 +742,25 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     };
     drawTrimHandle(xStart, true);
     drawTrimHandle(xEnd, false);
+  }, [peaks, buffer, trimStart, trimEnd, fadeIn, fadeOut, waveZoom, waveResizeTick, silenceSegments, tab, removeSilence, muteEnabled, muteStart, muteEnd]);
 
-    // Playhead
-    const xPlay = (playhead / dur) * w;
-    ctx.fillStyle = ink;
-    ctx.fillRect(xPlay - 1, 0, 2, h);
-  }, [peaks, buffer, trimStart, trimEnd, fadeIn, fadeOut, waveZoom, playhead, silenceSegments, tab, removeSilence, muteEnabled, muteStart, muteEnd]);
+  // [Roadmap Stage 2 #8] Lightweight CSS transform playhead overlay sync (zero waveform redraw during playback)
+  const syncPlayheadOverlay = useCallback(
+    (posSec: number) => {
+      const line = playheadLineRef.current;
+      const canvas = canvasRef.current;
+      if (!line || !canvas || !buffer) return;
+      const dur = Math.max(0.01, buffer.duration);
+      const frac = Math.max(0, Math.min(1, posSec / dur));
+      const xPx = frac * canvas.clientWidth;
+      line.style.transform = `translateX(${xPx.toFixed(1)}px)`;
+    },
+    [buffer]
+  );
+
+  useEffect(() => {
+    syncPlayheadOverlay(playhead);
+  }, [playhead, waveZoom, waveResizeTick, tab, syncPlayheadOverlay]);
 
   const drawVuIdle = () => {
     const vu = vuCanvasRef.current;
@@ -549,7 +774,8 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     }
     const ctx = vu.getContext('2d');
     if (!ctx) return;
-    const cs = typeof window !== 'undefined' ? getComputedStyle(document.documentElement) : null;
+    // [Roadmap Stage 1 #10] Read CSS tokens from VU canvas element so .morph-studio-dark applies in Light Mode
+    const cs = typeof window !== 'undefined' ? getComputedStyle(vu) : null;
     const bgSurface = cs?.getPropertyValue('--surface').trim() || '#0b111c';
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = bgSurface;
@@ -573,13 +799,21 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
       cancelAnimationFrame(playRafRef.current);
       playRafRef.current = 0;
     }
-    try {
-      playSrcRef.current?.stop();
-    } catch {
-      // ignore
+    const nodes = liveNodesRef.current;
+    liveNodesRef.current = null;
+    if (nodes) {
+      try {
+        nodes.srcWet.onended = null;
+        nodes.srcWet.stop();
+      } catch {
+        // ignore
+      }
+      try {
+        nodes.srcDry?.stop();
+      } catch {
+        // ignore
+      }
     }
-    playSrcRef.current = null;
-    analyserRef.current = null;
     if (playCtxRef.current) {
       void playCtxRef.current.close().catch(() => {});
       playCtxRef.current = null;
@@ -595,13 +829,21 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         cancelAnimationFrame(playRafRef.current);
         playRafRef.current = 0;
       }
-      try {
-        playSrcRef.current?.stop();
-      } catch {
-        // ignore
+      const nodes = liveNodesRef.current;
+      liveNodesRef.current = null;
+      if (nodes) {
+        try {
+          nodes.srcWet.onended = null;
+          nodes.srcWet.stop();
+        } catch {
+          // ignore
+        }
+        try {
+          nodes.srcDry?.stop();
+        } catch {
+          // ignore
+        }
       }
-      playSrcRef.current = null;
-      analyserRef.current = null;
       if (playCtxRef.current) {
         void playCtxRef.current.close().catch(() => {});
         playCtxRef.current = null;
@@ -609,80 +851,150 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     };
   }, []);
 
-  const togglePlayback = () => {
+  // [Roadmap Stage 3B] Start live playback at an explicit position with A/B Bypass, Real-Time DSP nodes & OLA Pitch/Tempo alignment
+  const startPlaybackFrom = (overrideStartSec?: number) => {
     if (!buffer) return;
-    if (playing || playCtxRef.current) {
-      stopPlayback();
-      return;
-    }
     const AudioCtx = window.AudioContext || (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
     const ctx = new AudioCtx();
     playCtxRef.current = ctx;
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.playbackRate.value = Math.max(0.5, Math.min(2.0, tempoRate));
-    if (src.detune) {
-      src.detune.value = Math.max(-1200, Math.min(1200, pitchSemitones * 100));
-    }
-    const effPreviewRate =
-      Math.max(0.5, Math.min(2.0, tempoRate)) * Math.pow(2, Math.max(-12, Math.min(12, pitchSemitones)) / 12);
 
-    // Live EQ preview during playback
-    let head: AudioNode = src;
-    for (let i = 0; i < EQ_FREQUENCIES.length; i++) {
-      if (Math.abs(eqBands[i]) < 0.05) continue;
+    const reqStart = typeof overrideStartSec === 'number' ? overrideStartSec : playheadRef.current;
+    const startOffset = reqStart >= trimStart && reqStart < trimEnd - 0.1 ? reqStart : trimStart;
+    const dur = Math.max(0.1, trimEnd - startOffset);
+
+    const needsPitchOrTempo = Math.abs(pitchSemitones) >= 0.05 || Math.abs(tempoRate - 1) >= 0.01;
+    const clipSpanSec = Math.max(0.1, trimEnd - trimStart);
+    const canUseOlaPreview = needsPitchOrTempo && clipSpanSec <= 180;
+
+    let wetBuffer: AudioBuffer = buffer;
+    let wetStartSec = startOffset;
+    let wetPlayDur = dur;
+    let effPreviewRate = 1;
+    let usedOlaPreview = false;
+
+    if (canUseOlaPreview) {
+      const cacheKey = `${buffer.length}_${buffer.sampleRate}_${trimStart.toFixed(2)}_${trimEnd.toFixed(2)}_${pitchSemitones}_${tempoRate.toFixed(2)}`;
+      let olaBuf = pitchTempoCacheRef.current?.key === cacheKey ? pitchTempoCacheRef.current.buffer : null;
+      if (!olaBuf) {
+        const sliced = trimAudioBuffer(buffer, trimStart, trimEnd);
+        olaBuf = applyPitchAndTempo(sliced, pitchSemitones, tempoRate);
+        pitchTempoCacheRef.current = {key: cacheKey, buffer: olaBuf};
+      }
+      wetBuffer = olaBuf;
+      const safeTempo = Math.max(0.5, Math.min(2.0, tempoRate));
+      wetStartSec = Math.max(0, Math.min(olaBuf.duration - 0.05, (startOffset - trimStart) / safeTempo));
+      wetPlayDur = Math.max(0.05, olaBuf.duration - wetStartSec);
+      effPreviewRate = safeTempo;
+      usedOlaPreview = true;
+    }
+
+    const srcWet = ctx.createBufferSource();
+    srcWet.buffer = wetBuffer;
+    if (!usedOlaPreview) {
+      const safeTempo = Math.max(0.5, Math.min(2.0, tempoRate));
+      srcWet.playbackRate.value = safeTempo;
+      if (srcWet.detune && Math.abs(pitchSemitones) >= 0.05) {
+        srcWet.detune.value = Math.max(-1200, Math.min(1200, pitchSemitones * 100));
+        effPreviewRate = safeTempo * Math.pow(2, Math.max(-12, Math.min(12, pitchSemitones)) / 12);
+      } else {
+        effPreviewRate = safeTempo;
+      }
+    }
+
+    // Parallel Dry source for click-free 1-Tap Live A/B Bypass (Original vs Processed)
+    const srcDry = ctx.createBufferSource();
+    srcDry.buffer = buffer;
+    srcDry.playbackRate.value = usedOlaPreview
+      ? Math.max(0.5, Math.min(2.0, tempoRate))
+      : effPreviewRate;
+
+    const dryBypassGain = ctx.createGain();
+    dryBypassGain.gain.value = abBypassRef.current ? 1 : 0;
+
+    const wetBypassGain = ctx.createGain();
+    wetBypassGain.gain.value = abBypassRef.current ? 0 : 1;
+
+    // [Roadmap Stage 1 #5] Denoise chain aligned with offline DSP (HPF + gentle high-shelf + air ceiling + live RMS gate)
+    const denoiseHp = ctx.createBiquadFilter();
+    denoiseHp.type = 'highpass';
+    denoiseHp.Q.value = 0.707;
+    const denoiseShelf = ctx.createBiquadFilter();
+    denoiseShelf.type = 'highshelf';
+    denoiseShelf.frequency.value = 8500;
+    const denoiseLp = ctx.createBiquadFilter();
+    denoiseLp.type = 'lowpass';
+    denoiseLp.Q.value = 0.707;
+
+    const dnActive = expAudioLiveDspPreview && denoiseStrength > 0;
+    const dk = Math.max(0, Math.min(1, denoiseStrength / 100));
+    denoiseHp.frequency.value = dnActive ? 60 + denoiseStrength * 1.4 : 10;
+    denoiseShelf.gain.value = dnActive ? -(dk * 7.5) : 0;
+    denoiseLp.frequency.value = dnActive
+      ? Math.max(10500, Math.min(ctx.sampleRate * 0.45, 18500 - dk * 8000))
+      : Math.min(20000, ctx.sampleRate * 0.45);
+
+    const denoiseAnalyser = ctx.createAnalyser();
+    denoiseAnalyser.fftSize = 256;
+    denoiseAnalyser.smoothingTimeConstant = 0.45;
+    const denoiseGateGain = ctx.createGain();
+    denoiseGateGain.gain.value = 1;
+
+    // Always instantiate all 10 EQ filters so any slider updates LIVE in real time without stopping playback
+    const eqFilters: BiquadFilterNode[] = EQ_FREQUENCIES.map((freq, i) => {
       const bq = ctx.createBiquadFilter();
       bq.type = i === 0 ? 'lowshelf' : i === EQ_FREQUENCIES.length - 1 ? 'highshelf' : 'peaking';
-      bq.frequency.value = EQ_FREQUENCIES[i];
-      bq.gain.value = eqBands[i];
-      head.connect(bq);
-      head = bq;
+      bq.frequency.value = freq;
+      bq.Q.value = 1.4;
+      bq.gain.value = eqBands[i] ?? 0;
+      return bq;
+    });
+
+    // Dynamic Effect Queue container (fxIn -> [queue] -> fxOut) for live rewiring during playback
+    const fxIn = ctx.createGain();
+    const fxOut = ctx.createGain();
+    const activeFx = effectQueue.filter((fx) => fx.enabled && fx.intensity > 0);
+    const fxConnectedOut = activeFx.length > 0 ? connectAudioEffectQueue(ctx, fxIn, activeFx) : fxIn;
+    fxConnectedOut.connect(fxOut);
+
+    // Dynamics Compressor node (always in graph, neutral ratio=1 when disabled for live toggling)
+    const compressor = ctx.createDynamicsCompressor();
+    if (expAudioLiveDspPreview && (compressorEnabled || normalizeEnabled)) {
+      compressor.threshold.value = compressorEnabled ? -20 : -10;
+      compressor.knee.value = compressorEnabled ? 24 : 18;
+      compressor.ratio.value = compressorEnabled ? 4.5 : 2.2;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.18;
+    } else {
+      compressor.threshold.value = 0;
+      compressor.knee.value = 0;
+      compressor.ratio.value = 1;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.18;
     }
 
-    // Live Audio Effect Processing Queue preview
-    if (effectQueue.some((fx) => fx.enabled && fx.intensity > 0)) {
-      head = connectAudioEffectQueue(ctx, head, effectQueue);
+    // Connect Wet DSP Chain
+    srcWet.connect(denoiseHp);
+    denoiseHp.connect(denoiseShelf);
+    denoiseShelf.connect(denoiseLp);
+    denoiseLp.connect(denoiseAnalyser);
+    denoiseAnalyser.connect(denoiseGateGain);
+    let head: AudioNode = denoiseGateGain;
+    for (const eq of eqFilters) {
+      head.connect(eq);
+      head = eq;
     }
+    head.connect(fxIn);
+    fxOut.connect(compressor);
 
-    // Experimental Live Web Audio DSP Preview: Denoise filters + Dynamics Compressor
-    if (expAudioLiveDspPreview) {
-      if (denoiseStrength > 0) {
-        const hp = ctx.createBiquadFilter();
-        hp.type = 'highpass';
-        hp.frequency.value = 75 + denoiseStrength * 0.65;
-        hp.Q.value = 0.8;
-        head.connect(hp);
-        head = hp;
-
-        const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.value = Math.max(5500, 14500 - denoiseStrength * 75);
-        lp.Q.value = 0.7;
-        head.connect(lp);
-        head = lp;
-      }
-      if (compressorEnabled || normalizeEnabled) {
-        const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = compressorEnabled ? -22 : -10;
-        comp.knee.value = 18;
-        comp.ratio.value = compressorEnabled ? 4.5 : 2.2;
-        comp.attack.value = 0.01;
-        comp.release.value = 0.18;
-        head.connect(comp);
-        head = comp;
-      }
-    }
-
-    const startOffset = playhead >= trimStart && playhead < trimEnd - 0.1 ? playhead : trimStart;
-    const dur = Math.max(0.1, trimEnd - startOffset);
     const startedAt = ctx.currentTime;
+    const wetGain = ctx.createGain();
+    const hasMuteWin = muteEnabled && muteEnd > muteStart + 0.02;
+    const hasFadesOrMute = expAudioLiveDspPreview && (fadeIn > 0.02 || fadeOut > 0.02 || hasMuteWin);
 
-    const gNode = ctx.createGain();
-    if (expAudioLiveDspPreview) {
+    if (hasFadesOrMute) {
       const clipLen = Math.max(0.05, trimEnd - trimStart);
       const effFi = Math.min(fadeIn, clipLen * 0.5);
       const effFo = Math.min(fadeOut, clipLen * 0.5);
-      const hasMuteWin = muteEnabled && muteEnd > muteStart + 0.02;
       const gainAt = (tSec: number): number => {
         let g = gain;
         if (effFi > 0.02 && tSec < trimStart + effFi) {
@@ -697,12 +1009,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         return Math.max(0.0001, g);
       };
 
-      const rawPts = [
-        startOffset,
-        trimStart + effFi,
-        trimEnd - effFo,
-        trimEnd,
-      ];
+      const rawPts = [startOffset, trimStart + effFi, trimEnd - effFo, trimEnd];
       if (hasMuteWin) {
         rawPts.push(muteStart - 0.015, muteStart, muteEnd, muteEnd + 0.015);
       }
@@ -714,49 +1021,134 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         )
       ).sort((a, b) => a - b);
 
-      gNode.gain.setValueAtTime(gainAt(startOffset), startedAt);
+      wetGain.gain.setValueAtTime(gainAt(startOffset), startedAt);
       for (let i = 1; i < pts.length; i++) {
         const pt = pts[i];
-        gNode.gain.linearRampToValueAtTime(
+        wetGain.gain.linearRampToValueAtTime(
           gainAt(pt),
           startedAt + (pt - startOffset) / Math.max(0.25, effPreviewRate)
         );
       }
     } else {
-      gNode.gain.value = gain;
+      wetGain.gain.value = gain;
     }
 
+    const postMix = ctx.createGain();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 128;
     analyser.smoothingTimeConstant = 0.76;
-    analyserRef.current = analyser;
 
-    head.connect(gNode);
-    gNode.connect(analyser);
+    compressor.connect(wetGain);
+    wetGain.connect(wetBypassGain);
+    wetBypassGain.connect(postMix);
+
+    srcDry.connect(dryBypassGain);
+    dryBypassGain.connect(postMix);
+
+    postMix.connect(analyser);
     analyser.connect(ctx.destination);
+
+    liveNodesRef.current = {
+      ctx,
+      srcWet,
+      srcDry,
+      dryBypassGain,
+      wetBypassGain,
+      denoiseHp,
+      denoiseShelf,
+      denoiseLp,
+      denoiseGateGain,
+      denoiseAnalyser,
+      eqFilters,
+      fxIn,
+      fxOut,
+      fxConnectedOut,
+      compressor,
+      wetGain,
+      analyser,
+      startedAtCtx: startedAt,
+      startOffsetSec: startOffset,
+      effPreviewRate,
+      usedOlaPreview,
+      hasFadesOrMute,
+    };
 
     const freqData = new Uint8Array(analyser.frequencyBinCount);
     const timeData = new Uint8Array(analyser.fftSize);
+    const dnTimeData = new Float32Array(denoiseAnalyser.fftSize);
 
-    src.start(0, startOffset, dur);
-    playSrcRef.current = src;
+    // [Roadmap Stage 1 #10] Cache VU style tokens from vu element once per playback session (respects .morph-studio-dark in Light Mode)
+    const readVuPalette = (vuEl: HTMLCanvasElement) => {
+      const cs = typeof window !== 'undefined' ? getComputedStyle(vuEl) : null;
+      return {
+        bgSurface: cs?.getPropertyValue('--surface').trim() || '#0b111c',
+        accent: cs?.getPropertyValue('--accent').trim() || '#f0788a',
+        accentEnd: cs?.getPropertyValue('--accent-end').trim() || '#f43f5e',
+        danger: cs?.getPropertyValue('--danger').trim() || '#ef4444',
+      };
+    };
+    let cachedVuPalette = vuCanvasRef.current ? readVuPalette(vuCanvasRef.current) : null;
+    let lastReactUiSyncMs = 0;
+
+    srcWet.start(0, wetStartSec, wetPlayDur);
+    srcDry.start(0, startOffset, dur);
     setPlaying(true);
 
-    const tick = () => {
+    const tick = (nowMs: number) => {
       if (playCtxRef.current !== ctx) return;
-      const elapsed = (ctx.currentTime - startedAt) * effPreviewRate;
-      const pos = startOffset + elapsed;
+      const curNodes = liveNodesRef.current;
+      if (!curNodes || curNodes.ctx !== ctx) return;
+
+      const elapsed = (ctx.currentTime - curNodes.startedAtCtx) * curNodes.effPreviewRate;
+      const pos = curNodes.startOffsetSec + elapsed;
       if (pos >= trimEnd) {
+        playheadRef.current = trimStart;
+        syncPlayheadOverlay(trimStart);
         setPlayhead(trimStart);
         stopPlayback();
         return;
       }
-      setPlayhead(pos);
+
+      playheadRef.current = pos;
+      // Smooth 60fps CSS transform playhead without redrawing waveform canvas
+      syncPlayheadOverlay(pos);
+      // Throttle React numeric time readout to ~20Hz to keep UI buttery smooth
+      if (nowMs - lastReactUiSyncMs >= 50) {
+        lastReactUiSyncMs = nowMs;
+        setPlayhead(pos);
+      }
+
+      // [Roadmap Stage 1 #5] Live smooth RMS envelope noise gate aligned with offline applySmoothDenoiseGate
+      const liveDnStrength = expAudioLiveDspPreviewRef.current ? denoiseStrengthRef.current : 0;
+      if (liveDnStrength > 0) {
+        curNodes.denoiseAnalyser.getFloatTimeDomainData(dnTimeData);
+        let sumSq = 0;
+        for (let i = 0; i < dnTimeData.length; i++) {
+          sumSq += dnTimeData[i] * dnTimeData[i];
+        }
+        const rms = Math.sqrt(sumSq / Math.max(1, dnTimeData.length));
+        const k = Math.max(0, Math.min(1, liveDnStrength / 100));
+        const thresh = Math.pow(10, (-52 + k * 22) / 20);
+        const kneeLow = thresh * 0.5;
+        const kneeHigh = thresh * 1.45;
+        const floorGain = Math.pow(10, -(k * 18) / 20);
+        let targetG = 1;
+        if (rms <= kneeLow) {
+          targetG = floorGain;
+        } else if (rms < kneeHigh) {
+          const t = (rms - kneeLow) / Math.max(1e-6, kneeHigh - kneeLow);
+          targetG = floorGain + (1 - floorGain) * (t * t * (3 - 2 * t));
+        }
+        const tc = targetG > curNodes.denoiseGateGain.gain.value ? 0.008 : 0.075;
+        curNodes.denoiseGateGain.gain.setTargetAtTime(targetG, ctx.currentTime, tc);
+      } else {
+        curNodes.denoiseGateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02);
+      }
 
       // Render live VU & frequency spectrum bar
       const vu = vuCanvasRef.current;
-      const an = analyserRef.current;
-      if (vu && an) {
+      if (vu) {
+        if (!cachedVuPalette) cachedVuPalette = readVuPalette(vu);
         const rect = vu.getBoundingClientRect();
         const w = Math.max(200, Math.floor(rect.width || 300));
         const h = Math.max(28, Math.floor(rect.height || 32));
@@ -766,18 +1158,14 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         }
         const vctx = vu.getContext('2d');
         if (vctx) {
-          an.getByteFrequencyData(freqData);
-          an.getByteTimeDomainData(timeData);
+          curNodes.analyser.getByteFrequencyData(freqData);
+          curNodes.analyser.getByteTimeDomainData(timeData);
           let peak = 0;
           for (let i = 0; i < timeData.length; i++) {
             const dev = Math.abs(timeData[i] - 128) / 128;
             if (dev > peak) peak = dev;
           }
-          const cs = typeof window !== 'undefined' ? getComputedStyle(document.documentElement) : null;
-          const bgSurface = cs?.getPropertyValue('--surface').trim() || '#0b111c';
-          const accent = cs?.getPropertyValue('--accent').trim() || '#f0788a';
-          const accentEnd = cs?.getPropertyValue('--accent-end').trim() || '#f43f5e';
-          const danger = cs?.getPropertyValue('--danger').trim() || '#ef4444';
+          const {bgSurface, accent, accentEnd, danger} = cachedVuPalette;
 
           vctx.fillStyle = bgSurface;
           vctx.fillRect(0, 0, w, h);
@@ -811,8 +1199,117 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
       playRafRef.current = requestAnimationFrame(tick);
     };
     playRafRef.current = requestAnimationFrame(tick);
-    src.onended = () => stopPlayback();
+    srcWet.onended = () => {
+      if (playCtxRef.current === ctx) {
+        stopPlayback();
+      }
+    };
   };
+
+  const togglePlayback = () => {
+    if (!buffer) return;
+    if (playing || playCtxRef.current) {
+      stopPlayback();
+      return;
+    }
+    startPlaybackFrom();
+  };
+
+  // [Roadmap Stage 3B] Real-time live WebAudio updates without stopping/restarting playback!
+  // 1) Live 10-band EQ updates
+  useEffect(() => {
+    const nodes = liveNodesRef.current;
+    if (!nodes || nodes.ctx.state === 'closed') return;
+    const now = nodes.ctx.currentTime;
+    for (let i = 0; i < nodes.eqFilters.length; i++) {
+      nodes.eqFilters[i].gain.setTargetAtTime(eqBands[i] ?? 0, now, 0.02);
+    }
+  }, [eqBands]);
+
+  // 2) Live Gain updates
+  useEffect(() => {
+    const nodes = liveNodesRef.current;
+    if (!nodes || nodes.ctx.state === 'closed') return;
+    const now = nodes.ctx.currentTime;
+    if (!nodes.hasFadesOrMute) {
+      nodes.wetGain.gain.cancelScheduledValues(now);
+      nodes.wetGain.gain.setTargetAtTime(Math.max(0.0001, gain), now, 0.02);
+    }
+  }, [gain]);
+
+  // 3) Live Denoise spectral shaping updates
+  useEffect(() => {
+    const nodes = liveNodesRef.current;
+    if (!nodes || nodes.ctx.state === 'closed') return;
+    const now = nodes.ctx.currentTime;
+    const dnActive = expAudioLiveDspPreview && denoiseStrength > 0;
+    const dk = Math.max(0, Math.min(1, denoiseStrength / 100));
+    nodes.denoiseHp.frequency.setTargetAtTime(dnActive ? 60 + denoiseStrength * 1.4 : 10, now, 0.025);
+    nodes.denoiseShelf.gain.setTargetAtTime(dnActive ? -(dk * 7.5) : 0, now, 0.025);
+    nodes.denoiseLp.frequency.setTargetAtTime(
+      dnActive
+        ? Math.max(10500, Math.min(nodes.ctx.sampleRate * 0.45, 18500 - dk * 8000))
+        : Math.min(20000, nodes.ctx.sampleRate * 0.45),
+      now,
+      0.025
+    );
+  }, [denoiseStrength, expAudioLiveDspPreview]);
+
+  // 4) Live Compressor / Normalize dynamics updates
+  useEffect(() => {
+    const nodes = liveNodesRef.current;
+    if (!nodes || nodes.ctx.state === 'closed') return;
+    const now = nodes.ctx.currentTime;
+    if (expAudioLiveDspPreview && (compressorEnabled || normalizeEnabled)) {
+      nodes.compressor.threshold.setTargetAtTime(compressorEnabled ? -20 : -10, now, 0.025);
+      nodes.compressor.knee.setTargetAtTime(compressorEnabled ? 24 : 18, now, 0.025);
+      nodes.compressor.ratio.setTargetAtTime(compressorEnabled ? 4.5 : 2.2, now, 0.025);
+    } else {
+      nodes.compressor.threshold.setTargetAtTime(0, now, 0.025);
+      nodes.compressor.knee.setTargetAtTime(0, now, 0.025);
+      nodes.compressor.ratio.setTargetAtTime(1, now, 0.025);
+    }
+  }, [compressorEnabled, normalizeEnabled, expAudioLiveDspPreview]);
+
+  // 5) Live 1-Tap A/B Bypass crossfade (click-free 15ms transition)
+  useEffect(() => {
+    const nodes = liveNodesRef.current;
+    if (!nodes || nodes.ctx.state === 'closed') return;
+    const now = nodes.ctx.currentTime;
+    nodes.dryBypassGain.gain.setTargetAtTime(abBypass ? 1 : 0, now, 0.015);
+    nodes.wetBypassGain.gain.setTargetAtTime(abBypass ? 0 : 1, now, 0.015);
+  }, [abBypass]);
+
+  // 6) Live Effect Queue dynamic rewiring during playback
+  useEffect(() => {
+    const nodes = liveNodesRef.current;
+    if (!nodes || nodes.ctx.state === 'closed') return;
+    try {
+      nodes.fxIn.disconnect();
+      if (nodes.fxConnectedOut !== nodes.fxIn) {
+        nodes.fxConnectedOut.disconnect();
+      }
+      const activeFx = effectQueue.filter((fx) => fx.enabled && fx.intensity > 0);
+      const nextOut = activeFx.length > 0 ? connectAudioEffectQueue(nodes.ctx, nodes.fxIn, activeFx) : nodes.fxIn;
+      nextOut.connect(nodes.fxOut);
+      nodes.fxConnectedOut = nextOut;
+    } catch {
+      // Ignore transient disconnect errors if context closed concurrently
+    }
+  }, [effectQueue]);
+
+  // 7) Live Pitch/Tempo preview realignment when user adjusts sliders mid-playback
+  useEffect(() => {
+    if (!playing || !liveNodesRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (!playCtxRef.current || !liveNodesRef.current) return;
+      const resumePos = playheadRef.current;
+      stopPlayback();
+      startPlaybackFrom(resumePos);
+    }, 220);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pitchSemitones, tempoRate]);
 
   const handleCanvasPointer = (e: React.PointerEvent<HTMLCanvasElement>, isDown: boolean) => {
     if (!buffer || !canvasRef.current) return;
@@ -839,6 +1336,8 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     } else if (dragHandleRef.current === 'end') {
       setTrimEnd(Math.max(sec, Math.min(buffer.duration, trimStart + 0.2)));
     } else {
+      playheadRef.current = sec;
+      syncPlayheadOverlay(sec);
       setPlayhead(sec);
     }
   };
@@ -850,8 +1349,24 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     try {
       stopPlayback();
       const stem = file.name.replace(/\.[^.]+$/, '');
+      // [Roadmap Stage 1 #4] Safe ID3 export: encodes non-MP3 inputs to valid MP3 before injecting ID3v2.3 tags
       if (tab === 'id3') {
-        const tagged = await writeId3Tags(file, id3);
+        if (!isSourceValidMp3) {
+          setExportStep(
+            isTr
+              ? `MP3 (${exportBitrate}k) kodlanıyor & ID3 ekleniyor...`
+              : `Encoding MP3 (${exportBitrate}k) & writing ID3...`
+          );
+        } else {
+          setExportStep(isTr ? 'ID3 etiketleri yazılıyor...' : 'Writing ID3 tags...');
+        }
+        const {blob: tagged} = await exportTaggedMp3(file, buffer, id3, {
+          fileName: file.name,
+          bitrateKbps: exportBitrate,
+          sampleRateHz: exportSampleRate,
+          ditherEnabled,
+          onStatus: (msg) => setExportStep(msg),
+        });
         onExportBlob(tagged, `${stem}_tagged.mp3`, isTr ? 'ID3 Etiket Düzenleyici' : 'ID3 Tag Editor');
         onClose();
         return;
@@ -878,16 +1393,24 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         pitchSemitones,
         tempoRate,
         gain,
+        targetSampleRate: exportSampleRate,
       });
       const targetFmt = expAudioMultiFormatExport ? exportFormat : 'wav';
       let finalBlob = wavBlob;
       if (targetFmt !== 'wav') {
         setExportStep(
           isTr
-            ? `${targetFmt.toUpperCase()} kodlanıyor...`
-            : `Encoding ${targetFmt.toUpperCase()}...`
+            ? `${targetFmt.toUpperCase()} (${targetFmt === 'flac' ? `${exportSampleRate / 1000}kHz` : `${exportBitrate}k`}) kodlanıyor...`
+            : `Encoding ${targetFmt.toUpperCase()} (${targetFmt === 'flac' ? `${exportSampleRate / 1000}kHz` : `${exportBitrate}k`})...`
         );
-        finalBlob = await transcodeAudioBlob(wavBlob, targetFmt, (msg) => setExportStep(msg));
+        // [Roadmap Stage 4] Multi-format bitrate + sample rate export & ID3 preservation on MP3
+        finalBlob = await exportAudioProBlob(wavBlob, {
+          format: targetFmt,
+          bitrateKbps: exportBitrate,
+          sampleRateHz: exportSampleRate,
+          id3Tags: targetFmt === 'mp3' ? id3 : null,
+          onStatus: (msg) => setExportStep(msg),
+        });
       }
       onExportBlob(
         finalBlob,
@@ -1037,8 +1560,8 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
           </div>
         </div>
 
-        {/* Sub-Tabs */}
-        <div className="grid grid-cols-5 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
+        {/* [Roadmap Stage 2 #8] Sub-Tabs — 361px safe without truncating 'Birleştir' */}
+        <div className="grid grid-cols-5 gap-0.5 border-b border-[var(--line)] bg-[var(--inset)] p-1 sm:gap-1 sm:p-1.5">
           {(
             [
               {id: 'waveform' as const, icon: Scissors, tr: 'Dalga', en: 'Wave'},
@@ -1055,14 +1578,14 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-center text-[10px] leading-tight font-bold transition-all sm:flex-row sm:gap-1.5 sm:px-2 sm:text-xs ${
+                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl border px-0.5 py-1.5 text-center text-[9.5px] leading-tight font-bold tracking-tight transition-all sm:flex-row sm:gap-1.5 sm:px-2 sm:text-xs sm:tracking-normal ${
                   active
                     ? 'morph-accent-btn border-transparent shadow-sm'
                     : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="max-w-full truncate">{isTr ? item.tr : item.en}</span>
+                <span className="break-normal">{isTr ? item.tr : item.en}</span>
               </button>
             );
           })}
@@ -1139,16 +1662,49 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
               {/* Interactive Waveform Canvas + Zoom Bar + Live VU/Spectrum Level Bar */}
               {tab !== 'id3' && (
                 <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-2">
-                  {/* Waveform Zoom Controls (1x / 2x / 4x / 8x) */}
+                  {/* Waveform Zoom Controls (1x / 2x / 4x / 8x) + Undo / Redo */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-[var(--muted)]">
-                      {isTr ? 'Dalga Yakınlaştırma' : 'Waveform Zoom'}
-                      {waveZoom > 1 && (
-                        <span className="ml-1.5 font-normal opacity-80">
-                          ({isTr ? 'Yatay kaydır' : 'Scroll horizontally'})
-                        </span>
-                      )}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-[var(--muted)]">
+                        {isTr ? 'Dalga Yakınlaştırma' : 'Waveform Zoom'}
+                        {waveZoom > 1 && (
+                          <span className="ml-1.5 font-normal opacity-80">
+                            ({isTr ? 'Yatay kaydır' : 'Scroll horizontally'})
+                          </span>
+                        )}
+                      </span>
+                      {/* [Roadmap Stage 3B] Undo / Redo buttons for destructive buffer edits */}
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={undoStack.length === 0}
+                          onClick={handleUndo}
+                          aria-label={isTr ? 'Geri Al' : 'Undo'}
+                          title={
+                            undoStack.length > 0
+                              ? `${isTr ? 'Geri Al' : 'Undo'}: ${isTr ? undoStack[undoStack.length - 1].labelTr : undoStack[undoStack.length - 1].labelEn}`
+                              : isTr ? 'Geri Al' : 'Undo'
+                          }
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-35"
+                        >
+                          <Undo2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={redoStack.length === 0}
+                          onClick={handleRedo}
+                          aria-label={isTr ? 'Yinele' : 'Redo'}
+                          title={
+                            redoStack.length > 0
+                              ? `${isTr ? 'Yinele' : 'Redo'}: ${isTr ? redoStack[redoStack.length - 1].labelTr : redoStack[redoStack.length - 1].labelEn}`
+                              : isTr ? 'Yinele' : 'Redo'
+                          }
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-35"
+                        >
+                          <Redo2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
                     <div className="flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-0.5">
                       {([1, 2, 4, 8] as const).map((z) => (
                         <button
@@ -1167,9 +1723,9 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                     </div>
                   </div>
 
-                  {/* Horizontally Scrollable Zoomed Waveform */}
-                  <div className="w-full overflow-x-auto rounded-xl">
-                    <div style={{width: `${waveZoom * 100}%`, minWidth: '100%'}}>
+                  {/* [Roadmap Stage 2 #8] Horizontally Scrollable Zoomed Waveform with GPU-composited Playhead Overlay */}
+                  <div ref={waveContainerRef} className="w-full overflow-x-auto rounded-xl">
+                    <div className="relative" style={{width: `${waveZoom * 100}%`, minWidth: '100%'}}>
                       <canvas
                         ref={canvasRef}
                         onPointerDown={(e) => handleCanvasPointer(e, true)}
@@ -1184,6 +1740,12 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                         }}
                         className="block h-36 w-full cursor-ew-resize touch-none rounded-xl"
                       />
+                      <div
+                        ref={playheadLineRef}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-0 bottom-0 left-0 w-[2px] bg-[var(--ink)] will-change-transform"
+                        style={{transform: 'translateX(0px)'}}
+                      />
                     </div>
                   </div>
                   <canvas
@@ -1191,7 +1753,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                     className="h-8 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)]"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={togglePlayback}
@@ -1200,13 +1762,44 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                         {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                         <span>{playing ? (isTr ? 'Durdur' : 'Pause') : isTr ? 'Önizle' : 'Play'}</span>
                       </button>
+                      {/* [Roadmap Stage 3B] 1-Tap Live A/B Bypass (Original / Processed) */}
+                      <button
+                        type="button"
+                        aria-pressed={abBypass}
+                        onClick={() => setAbBypass((v) => !v)}
+                        title={
+                          isTr
+                            ? 'Orijinal (A) ile İşlenmiş (B) sesi canlı karşılaştır'
+                            : 'Toggle live Original (A) vs Processed (B) bypass'
+                        }
+                        className={`flex h-10 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold transition-colors break-normal ${
+                          abBypass
+                            ? 'border-amber-500/70 bg-amber-500/15 text-amber-300'
+                            : 'border-[var(--accent)]/50 bg-[var(--accent)]/12 text-[var(--accent-text)]'
+                        }`}
+                      >
+                        <span>
+                          {abBypass
+                            ? isTr ? 'A · Orijinal' : 'A · Dry'
+                            : isTr ? 'B · İşlenmiş' : 'B · Wet'}
+                        </span>
+                      </button>
                       <span className="font-mono-num text-[11px] text-[var(--ink)]">
                         {fmtTime(playhead)} / {fmtTime(buffer.duration)}
                       </span>
                     </div>
-                    <div className="font-mono-num flex items-center gap-2 text-[11px] text-[var(--muted)]">
+                    <div className="font-mono-num flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted)]">
                       <span>{isTr ? 'Aralık:' : 'Range:'} {fmtTime(trimStart)} – {fmtTime(trimEnd)}</span>
                       <span className="font-bold text-[var(--accent-text)]">({fmtTime(trimEnd - trimStart)})</span>
+                      {(trimStart > 0.05 || trimEnd < buffer.duration - 0.05) && (
+                        <button
+                          type="button"
+                          onClick={handleApplyTrimToBuffer}
+                          className="rounded-lg border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-2 py-1 text-[10px] font-bold text-[var(--accent-text)] hover:bg-[var(--accent)]/20 break-normal"
+                        >
+                          {isTr ? 'Kesimi Uygula' : 'Apply Trim'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1324,11 +1917,24 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                   </div>
 
                   {/* Pitch & Tempo Card */}
-                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-[var(--ink)]">
-                        {isTr ? 'Perde & Hız (Pitch & Tempo)' : 'Pitch & Tempo'}
-                      </p>
+                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-3 sm:col-span-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-bold text-[var(--ink)]">
+                          {isTr ? 'Perde & Hız (Pitch & Tempo)' : 'Pitch & Tempo'}
+                        </p>
+                        {(pitchSemitones !== 0 || tempoRate !== 1) && (
+                          <span className="font-mono-num rounded-md border border-[var(--line)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
+                            {trimEnd - trimStart <= 180
+                              ? isTr
+                                ? `Bağımsız Hız · ${tempoRate.toFixed(2)}×`
+                                : `Time-Locked · ${tempoRate.toFixed(2)}×`
+                              : isTr
+                                ? 'Uzun Parça · Varispeed Önizleme'
+                                : 'Long Track · Varispeed Preview'}
+                          </span>
+                        )}
+                      </div>
                       {(pitchSemitones !== 0 || tempoRate !== 1) && (
                         <button
                           type="button"
@@ -1736,15 +2342,26 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                           : `${silenceSegments.length} silent gaps found · ${totalSilenceSec.toFixed(1)}s will be trimmed`}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setRemoveSilence((v) => !v)}
-                      className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
-                        removeSilence ? 'morph-accent-btn' : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
-                      }`}
-                    >
-                      {removeSilence ? (isTr ? 'Aktif' : 'Active') : isTr ? 'Etkinleştir' : 'Enable'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {silenceSegments.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleApplySilenceCutToBuffer}
+                          className="rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 py-2 text-xs font-bold text-[var(--accent-text)] hover:bg-[var(--accent)]/20 break-normal"
+                        >
+                          {isTr ? 'Şimdi Kes' : 'Cut Now'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setRemoveSilence((v) => !v)}
+                        className={`rounded-xl px-3.5 py-2 text-xs font-bold break-normal ${
+                          removeSilence ? 'morph-accent-btn' : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
+                        {removeSilence ? (isTr ? 'Aktif' : 'Active') : isTr ? 'Etkinleştir' : 'Enable'}
+                      </button>
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                     <label className="block text-xs text-[var(--muted)]">
@@ -1873,6 +2490,79 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                       />
                     </label>
 
+                    {/* [Roadmap Stage 3B] Track-2 Start Offset & Real Sidechain Ducking in Mix Mode */}
+                    {mixMode === 'mix' && (
+                      <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
+                        <label className="block text-xs text-[var(--muted)]">
+                          <span className="flex items-center justify-between">
+                            <span>{isTr ? '2. Parça Başlangıç Zamanı (Offset)' : '2nd Track Start Offset'}</span>
+                            <span className="font-mono-num font-bold text-[var(--accent-text)]">
+                              +{mixOffsetSec.toFixed(1)}s
+                            </span>
+                          </span>
+                          <input
+                            type="range"
+                            aria-label={isTr ? '2. Parça Başlangıç Zamanı' : '2nd Track Start Offset'}
+                            min={0}
+                            max={Math.max(10, Math.ceil(buffer.duration))}
+                            step={0.5}
+                            value={mixOffsetSec}
+                            onChange={(e) => setMixOffsetSec(Number(e.target.value))}
+                            style={{
+                              '--slider-pct': `${(mixOffsetSec / Math.max(10, Math.ceil(buffer.duration))) * 100}%`,
+                            } as React.CSSProperties}
+                            className="morph-slider mt-2"
+                          />
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() => setMixSidechainDuck((v) => !v)}
+                          className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition-colors ${
+                            mixSidechainDuck
+                              ? 'border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--ink)]'
+                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="break-normal text-xs font-bold text-[var(--ink)]">
+                              {isTr ? 'Sidechain Ducking (Konuşmada Müziği Kıs)' : 'Sidechain Ducking (Duck Music on Speech)'}
+                            </p>
+                            <p className="mt-0.5 break-normal text-[10.5px] font-normal text-[var(--muted)]">
+                              {isTr
+                                ? '1. parça konuştuğunda 2. parça sesini yumuşak zarfla otomatik kısar'
+                                : 'Automatically attenuates Track 2 smoothly whenever Track 1 speaks'}
+                            </p>
+                          </div>
+                          <span className="morph-switch shrink-0" data-checked={mixSidechainDuck ? 'true' : 'false'}>
+                            <span className="morph-switch-thumb" />
+                          </span>
+                        </button>
+
+                        {mixSidechainDuck && (
+                          <label className="block text-xs text-[var(--muted)]">
+                            <span className="flex items-center justify-between">
+                              <span>{isTr ? 'Kısma Derinliği (Duck Depth)' : 'Ducking Depth'}</span>
+                              <span className="font-mono-num font-bold text-[var(--accent-text)]">
+                                -{mixDuckDepthDb} dB
+                              </span>
+                            </span>
+                            <input
+                              type="range"
+                              aria-label={isTr ? 'Kısma Derinliği' : 'Ducking Depth'}
+                              min={3}
+                              max={20}
+                              step={1}
+                              value={mixDuckDepthDb}
+                              onChange={(e) => setMixDuckDepthDb(Number(e.target.value))}
+                              style={{'--slider-pct': `${((mixDuckDepthDb - 3) / 17) * 100}%`} as React.CSSProperties}
+                              className="morph-slider mt-2"
+                            />
+                          </label>
+                        )}
+                      </div>
+                    )}
+
                     <button
                       type="button"
                       disabled={!mixFile || mixing}
@@ -1902,7 +2592,16 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
 
               {/* TAB 5: ID3 TAG & ALBUM COVER EDITOR */}
               {tab === 'id3' && (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-[160px_1fr]">
+                <div className="space-y-3">
+                  {/* [Roadmap Stage 1 #4] Inform user when non-MP3 input will be safely transcoded to valid MP3 */}
+                  {!isSourceValidMp3 && (
+                    <div className="rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3 py-2 text-[11px] font-semibold text-[var(--ink)] break-normal">
+                      {isTr
+                        ? `Bu dosya ham MP3 değil (${file?.name.split('.').pop()?.toUpperCase() || 'SES'}). ID3 etiketleri kaydedilirken önce geçerli MP3 (${exportBitrate} kbps · ${exportSampleRate / 1000} kHz) formatına kodlanacak.`
+                        : `Input is not a native MP3 (${file?.name.split('.').pop()?.toUpperCase() || 'AUDIO'}). It will be encoded to a valid MP3 (${exportBitrate} kbps · ${exportSampleRate / 1000} kHz) before embedding ID3 tags.`}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-[160px_1fr]">
                   <div className="flex flex-col items-center gap-2">
                     <button
                       type="button"
@@ -1952,6 +2651,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                       </div>
                     ))}
                   </div>
+                  </div>
                 </div>
               )}
             </>
@@ -1960,7 +2660,8 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] px-4 pt-3 pb-[calc(var(--morph-safe-bottom,0px)+0.75rem)]">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* [Roadmap Stage 4] Full Reset of ALL DSP, Silence & Studio flags */}
             <button
               type="button"
               onClick={() => {
@@ -1973,10 +2674,26 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                 setPitchSemitones(0);
                 setTempoRate(1);
                 setRemoveSilence(false);
+                setSilenceDb(-36);
+                setSilenceMinSec(0.5);
+                setMuteEnabled(false);
+                setCompressorEnabled(false);
+                setNormalizeEnabled(false);
+                setTargetLufs(null);
+                setAutoDucking(false);
+                setDitherEnabled(false);
+                setAbBypass(false);
                 setWaveZoom(1);
+                setMixOffsetSec(0);
+                setMixSidechainDuck(false);
+                setMixDuckDepthDb(12);
                 if (buffer) {
                   setTrimStart(0);
                   setTrimEnd(buffer.duration);
+                  setMuteStart(buffer.duration * 0.35);
+                  setMuteEnd(buffer.duration * 0.5);
+                  playheadRef.current = 0;
+                  setPlayhead(0);
                 }
               }}
               className="flex h-10 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--muted)] hover:text-[var(--ink)]"
@@ -2004,6 +2721,57 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                     }`}
                   >
                     {fmt}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* [Roadmap Stage 4] Export Bitrate (128/192/320k) for lossy formats & non-MP3 ID3 */}
+            {((tab !== 'id3' && expAudioMultiFormatExport && (exportFormat === 'mp3' || exportFormat === 'm4a' || exportFormat === 'ogg')) ||
+              (tab === 'id3' && !isSourceValidMp3)) && (
+              <div
+                role="radiogroup"
+                aria-label={isTr ? 'Bit hızı' : 'Bitrate'}
+                className="flex items-center gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-0.5"
+              >
+                {([128, 192, 320] as const).map((br) => (
+                  <button
+                    key={br}
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => setExportBitrate(br)}
+                    className={`font-mono-num min-h-[38px] rounded-lg px-1.5 text-[10.5px] font-extrabold transition-colors ${
+                      exportBitrate === br
+                        ? 'morph-accent-solid shadow-sm'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {br}k
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* [Roadmap Stage 4] Export Sample Rate (44.1 / 48 kHz) */}
+            {(tab !== 'id3' || !isSourceValidMp3) && (
+              <div
+                role="radiogroup"
+                aria-label={isTr ? 'Örnekleme hızı' : 'Sample rate'}
+                className="flex items-center gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-0.5"
+              >
+                {([44100, 48000] as const).map((sr) => (
+                  <button
+                    key={sr}
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => setExportSampleRate(sr)}
+                    className={`font-mono-num min-h-[38px] rounded-lg px-1.5 text-[10.5px] font-extrabold transition-colors ${
+                      exportSampleRate === sr
+                        ? 'morph-accent-solid shadow-sm'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {sr === 44100 ? '44.1k' : '48k'}
                   </button>
                 ))}
               </div>

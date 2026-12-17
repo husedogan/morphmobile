@@ -232,19 +232,21 @@ export const ResultView: React.FC<ResultViewProps> = ({
                   ? `%${savedPct}`
                   : `+%${grownPct}`;
 
+        /* Roadmap Stage 3D: Upgrade Light Mode semantic green/amber contrast to 700 (WCAG AA) */
         const changeTone = isSaved
-          ? 'text-emerald-600 dark:text-emerald-400'
+          ? 'text-emerald-700 dark:text-emerald-400'
           : isGrown
-            ? 'text-amber-600 dark:text-amber-400'
+            ? 'text-amber-700 dark:text-amber-400'
             : 'text-[var(--muted)]';
 
         return (
+          /* Roadmap Stage 2 #15: Remove truncate on 3-col summary numbers so 361px values never clip */
           <div className="mt-4 grid grid-cols-3 divide-x divide-[var(--line)]/70 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)]/85 py-2.5">
             <div className="flex min-w-0 flex-col items-center justify-center px-1.5 text-center sm:px-2">
               <span className="break-normal text-[10px] font-medium text-[var(--muted)]">
                 {lang === 'tr' ? 'Kaynak' : 'Source'}
               </span>
-              <span className="font-mono-num mt-0.5 truncate text-xs font-bold text-[var(--ink)]/75 sm:text-sm">
+              <span className="font-mono-num mt-0.5 break-normal text-xs font-bold leading-tight text-[var(--ink)]/80 sm:text-sm">
                 {formatBytes(sourceBytes)}
               </span>
             </div>
@@ -252,7 +254,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
               <span className="break-normal text-[10px] font-medium text-[var(--muted)]">
                 {lang === 'tr' ? 'Çıktı' : 'Output'}
               </span>
-              <span className="font-mono-num mt-0.5 truncate text-xs font-extrabold text-[var(--ink)] sm:text-sm">
+              <span className="font-mono-num mt-0.5 break-normal text-xs font-extrabold leading-tight text-[var(--ink)] sm:text-sm">
                 {formatBytes(outputBytes)}
               </span>
             </div>
@@ -260,7 +262,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
               <span className="break-normal text-[10px] font-medium text-[var(--muted)]">
                 {changeLabel}
               </span>
-              <span className={`font-mono-num mt-0.5 truncate text-xs font-extrabold sm:text-sm ${changeTone}`}>
+              <span className={`font-mono-num mt-0.5 break-normal text-xs font-extrabold leading-tight sm:text-sm ${changeTone}`}>
                 {changeValue}
               </span>
             </div>
@@ -427,7 +429,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
             onClick={() => setVisibleCount((c) => c + 24)}
             className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
           >
-            <ChevronDown className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <ChevronDown className="h-3.5 w-3.5 text-[var(--accent-text)]" />
             <span>
               {lang === 'tr'
                 ? `Daha Fazla Göster (+${Math.min(24, remainingCount)})`
@@ -470,12 +472,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
             ...(hasVideo ? [{id: 'video_editor' as const, label: lang === 'tr' ? 'Video Editör' : 'Video'}] : []),
             ...(hasPdfOrArch ? [{id: 'pdf_pro' as const, label: lang === 'tr' ? 'PDF & Arşiv' : 'PDF'}] : []),
           ];
-          const gridColsClass =
-            targets.length <= 2
-              ? 'grid-cols-2'
-              : targets.length === 3
-                ? 'grid-cols-3'
-                : 'grid-cols-2 sm:grid-cols-4';
+          /* Roadmap Stage 2 #15: Replace grid-cols-3 + whitespace-nowrap + truncate with wrapping flex strip for 361px */
           return (
             <div className="mt-4 rounded-2xl border border-[var(--accent)]/35 bg-[var(--surface)] p-3">
               <div className="mb-2 flex items-center gap-1.5">
@@ -484,15 +481,15 @@ export const ResultView: React.FC<ResultViewProps> = ({
                   {lang === 'tr' ? 'Çıktıyı Başka Araca Gönder' : 'Send Output to Tool'}
                 </span>
               </div>
-              <div className={`grid ${gridColsClass} gap-1.5`}>
+              <div className="flex flex-wrap gap-1.5">
                 {targets.map((target) => (
                   <button
                     key={target.id}
                     type="button"
                     onClick={() => onChainToStudio(target.id)}
-                    className="flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 py-1.5 text-center text-[11px] font-bold leading-tight whitespace-nowrap break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98]"
+                    className="flex min-h-[42px] flex-1 basis-[calc(50%-0.375rem)] items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-center text-[11px] font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] active:scale-[0.98] sm:basis-auto"
                   >
-                    <span className="truncate">{target.label}</span>
+                    <span className="break-normal">{target.label}</span>
                     {target.primary && <ArrowRight className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />}
                   </button>
                 ))}
@@ -580,7 +577,8 @@ export const ResultView: React.FC<ResultViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={previewItem.item.name}
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 px-safe pt-safe pb-safe backdrop-blur-sm sm:pt-[max(1rem,var(--morph-safe-top))] sm:pb-[max(1rem,var(--morph-safe-bottom))] sm:pl-[max(1rem,var(--morph-safe-left))] sm:pr-[max(1rem,var(--morph-safe-right))]"
+          /* Roadmap Stage 4 #4: Use standardized --scrim-lightbox token */
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--scrim-lightbox,rgba(0,0,0,0.88))] px-safe pt-safe pb-safe backdrop-blur-sm sm:pt-[max(1rem,var(--morph-safe-top))] sm:pb-[max(1rem,var(--morph-safe-bottom))] sm:pl-[max(1rem,var(--morph-safe-left))] sm:pr-[max(1rem,var(--morph-safe-right))]"
           onClick={closePreview}
         >
           <div
@@ -608,8 +606,8 @@ export const ResultView: React.FC<ResultViewProps> = ({
           aria-label={previewItem.item.name}
           className={`fixed inset-0 z-[80] flex flex-col pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[calc(var(--morph-safe-top)+0.75rem)] pb-[calc(var(--morph-safe-bottom)+1rem)] ${
             isVideoFallbackPopup
-              ? 'items-center justify-center bg-black/72 backdrop-blur-sm'
-              : 'bg-black/92 backdrop-blur-md'
+              ? 'items-center justify-center bg-[var(--scrim-modal,rgba(0,0,0,0.72))] backdrop-blur-sm'
+              : 'bg-[var(--scrim-lightbox,rgba(0,0,0,0.90))] backdrop-blur-md'
           }`}
           onClick={closePreview}
         >
@@ -665,7 +663,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
               previewVideoError ? (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="relative w-full max-w-sm rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 text-[var(--ink)] shadow-2xl"
+                  className="relative w-full max-w-sm rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 text-[var(--ink)] shadow-2xl"
                 >
                   <button
                     type="button"
@@ -705,7 +703,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
                             mimeType: previewItem.item.mime,
                           })
                         }
-                        className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-white/20 bg-[var(--accent-btn-start,var(--accent))] px-4 py-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-single-ink)] transition active:scale-[0.98]"
+                        className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-[color-mix(in_srgb,var(--accent-single-ink,#ffffff)_20%,transparent)] bg-[var(--accent-btn-start,var(--accent))] px-4 py-2.5 text-center text-xs font-bold leading-tight break-normal text-[var(--accent-single-ink)] transition active:scale-[0.98]"
                       >
                         <ExternalLink className="h-4 w-4 shrink-0" />
                         <span>{lang === 'tr' ? 'Sistem Oynatıcısında Aç' : 'Open in System Player'}</span>
@@ -714,7 +712,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onDownloadItem(previewItem.item)}
-                        className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-white/20 bg-[var(--accent-btn-start,var(--accent))] px-4 py-2.5 text-xs font-bold whitespace-nowrap text-[var(--accent-single-ink)] transition active:scale-[0.98]"
+                        className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-[color-mix(in_srgb,var(--accent-single-ink,#ffffff)_20%,transparent)] bg-[var(--accent-btn-start,var(--accent))] px-4 py-2.5 text-center text-xs font-bold leading-tight break-normal text-[var(--accent-single-ink)] transition active:scale-[0.98]"
                       >
                         <Download className="h-4 w-4 shrink-0" />
                         <span>{lang === 'tr' ? 'Dosyayı İndir' : 'Download File'}</span>
@@ -734,8 +732,9 @@ export const ResultView: React.FC<ResultViewProps> = ({
                 />
               )
             ) : (
-              <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-3xl border border-white/15 bg-[#141418] p-6 text-white shadow-2xl">
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent)]/20 text-[var(--accent)]">
+              /* Roadmap Stage 1 #11: Theme-aware audio preview card fixes Light Mode 1.06:1 invisible icon */
+              <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 text-[var(--ink)] shadow-2xl">
+                <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[var(--accent-text)]">
                   <Music className="h-8 w-8" />
                 </div>
                 <div className="w-full text-center">
@@ -743,9 +742,9 @@ export const ResultView: React.FC<ResultViewProps> = ({
                     text={previewItem.item.name}
                     lang={lang}
                     as="p"
-                    className="truncate text-sm font-bold"
+                    className="truncate text-sm font-bold text-[var(--ink)]"
                   />
-                  <p className="font-mono-num mt-1 text-xs text-white/60">
+                  <p className="font-mono-num mt-1 text-xs text-[var(--muted)]">
                     {formatBytes(previewItem.item.size)}
                   </p>
                 </div>
@@ -832,7 +831,7 @@ export const ErrorView: React.FC<{
           onClick={handleCopyReport}
           className="flex min-h-[44px] min-w-[130px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--inset)] px-3 py-2 text-xs font-semibold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
         >
-          <Check className={`h-3.5 w-3.5 shrink-0 text-[var(--accent)] ${copied ? 'opacity-100' : 'opacity-70'}`} />
+          <Check className={`h-3.5 w-3.5 shrink-0 text-[var(--accent-text)] ${copied ? 'opacity-100' : 'opacity-70'}`} />
           <span>{copied ? (lang === 'tr' ? 'Kopyalandı!' : 'Copied!') : t('CopyErrorReportBtn', lang)}</span>
         </button>
         <button
@@ -840,7 +839,7 @@ export const ErrorView: React.FC<{
           onClick={handleShareReport}
           className="flex min-h-[44px] min-w-[130px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs font-semibold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
         >
-          <Share2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <Share2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
           <span>{t('ShareDiagnosticBtn', lang)}</span>
         </button>
       </div>
@@ -865,7 +864,7 @@ export const ErrorView: React.FC<{
       <button
         type="button"
         onClick={onDismiss}
-        className="morph-accent-btn mt-6 min-h-[48px] w-full max-w-xs rounded-2xl border border-white/20 px-8 text-sm font-bold"
+        className="morph-accent-btn mt-6 min-h-[48px] w-full max-w-xs rounded-2xl px-8 text-sm font-bold"
       >
         {t('Done', lang)}
       </button>
